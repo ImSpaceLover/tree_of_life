@@ -127,7 +127,7 @@ pub fn cells_near(c0: Cell, p: &V4, radius: f64) -> Vec<Cell> {
 #[derive(Default)]
 pub struct FieldIndex {
     /// How far from a capsule its influence is tracked (R): covers the blend, bark
-    /// and the range at which the player needs true distances (magnet).
+    /// and the distance the player's sphere traces step through.
     pub margin: f64,
     by_cell: HashMap<Cell, Vec<(Cell, u32)>>,
     indexed: HashSet<Cell>,

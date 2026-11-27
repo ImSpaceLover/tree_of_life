@@ -1,14 +1,23 @@
 //! The player: a frame `[right, up, back, position]` in the chart of the cell that
-//! contains it, moved by boosts so drifting is true geodesic motion, with magnet
-//! surfaces, jetpack, collision and a reeling grappling hook, all on the field.
+//! contains it, moved by boosts so drifting is true geodesic motion. Gravity pulls
+//! toward branch axes (see `gravity.rs`), "up" follows it smoothly, and collision,
+//! walking, digging and the reeling grappling hook use the edited terrain field.
 
 use crate::lorentz::*;
 use crate::tiling::*;
 
-/// Anything that can answer "how far is the surface from this point".
+/// The world as physics sees it.
 pub trait FieldQuery {
-    /// Signed distance (R) at `p`, given in the chart of `cell`.
+    /// Signed distance (R) to the terrain surface at `p`, given in the chart of `cell`.
     fn at(&mut self, cell: Cell, p: &V4) -> f64;
+    /// Gravitational acceleration at `p` (tangent vector in the chart of `cell`, R/s²).
+    fn gravity(&mut self, _cell: Cell, _p: &V4) -> V4 {
+        [0.0; 4]
+    }
+    /// Largest safe sphere-tracing step (R): the field is exact only this far out.
+    fn max_step(&self) -> f64 {
+        f64::INFINITY
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -48,11 +57,12 @@ pub mod tuning {
     pub const SPRINT: f64 = 2.5;
     pub const JUMP: f64 = 6.5;
     pub const JET: f64 = 9.0;
-    pub const PULL: f64 = 9.8;
+    /// Below this gravity (m/s²) you are drifting: "up" stops following it.
+    pub const FELT_G: f64 = 0.05;
     pub const REEL: f64 = 30.0;
     pub const REEL_FAST: f64 = 80.0;
     pub const HOOK_RANGE: f64 = 220.0;
-    /// The grapple lets go this close to its anchor, so the magnet lands you.
+    /// The grapple lets go this close to its anchor, so gravity lands you.
     pub const HOOK_RELEASE: f64 = 2.5;
 }
 
@@ -72,6 +82,8 @@ pub struct Player {
     pub grounded: bool,
     /// Distance to the surface (R), if known.
     pub surface: Option<f64>,
+    /// Gravity felt at the last step (m/s²).
+    pub gravity_ms2: f64,
 }
 
 fn len3(v: [f64; 3]) -> f64 {
@@ -95,7 +107,7 @@ fn norm3(v: [f64; 3]) -> [f64; 3] {
 impl Player {
     pub fn new(cell: Cell, frame: M4) -> Player {
         let home = (cell, frame.col(3));
-        Player { cell, frame, pitch: 0.0, vel: [0.0; 3], mode: Mode::Walk, fuel: 1.0, fly_speed: 400.0, grapple: None, home, grounded: false, surface: None }
+        Player { cell, frame, pitch: 0.0, vel: [0.0; 3], mode: Mode::Walk, fuel: 1.0, fly_speed: 400.0, grapple: None, home, grounded: false, surface: None, gravity_ms2: 0.0 }
     }
     pub fn pos(&self) -> V4 {
         self.frame.col(3)
@@ -175,13 +187,13 @@ impl Player {
             if g < eps {
                 return Some((q, s));
             }
-            s += g.max(min_step);
+            s += g.max(min_step).min(f.max_step());
         }
         None
     }
 
-    /// Advance one step. `r_m` is the curvature radius in meters, `magnet_m` the range.
-    pub fn step(&mut self, dt: f64, input: &Input, f: &mut dyn FieldQuery, r_m: f64, magnet_m: f64) {
+    /// Advance one step. `r_m` is the curvature radius in meters.
+    pub fn step(&mut self, dt: f64, input: &Input, f: &mut dyn FieldQuery, r_m: f64) {
         use tuning::*;
         let m = |x: f64| x / r_m; // meters → R
         if input.yaw != 0.0 {
@@ -211,38 +223,48 @@ impl Player {
         let pr = m(BODY_RADIUS);
         let (d, nl) = self.surface_normal(f, m(0.3));
         self.surface = Some(d);
-        let in_range = d < m(magnet_m);
         self.grounded = d < pr + m(0.08);
+        // gravity toward branch axes, in body coordinates
+        let g_world = f.gravity(self.cell, &self.pos());
+        let g_local = self.to_local(&g_world);
+        let g_mag = len3(g_local);
+        self.gravity_ms2 = g_mag * r_m;
+        let felt = self.gravity_ms2 > FELT_G;
 
-        if in_range {
-            // turn "up" toward the surface normal
+        if felt {
+            // turn "up" smoothly against gravity; slower when gravity is weak, so the
+            // view never snaps, and independent of the surface's local shape
+            let target = [-g_local[0] / g_mag, -g_local[1] / g_mag, -g_local[2] / g_mag];
             let upb = [0.0, 1.0, 0.0];
-            let ax = [upb[1] * nl[2] - upb[2] * nl[1], upb[2] * nl[0] - upb[0] * nl[2], upb[0] * nl[1] - upb[1] * nl[0]];
+            let ax = [upb[1] * target[2] - upb[2] * target[1], upb[2] * target[0] - upb[0] * target[2], upb[0] * target[1] - upb[1] * target[0]];
             let sa = len3(ax);
-            let ang = sa.atan2(dot3(upb, nl));
+            let ang = sa.atan2(dot3(upb, target));
             if ang > 1e-5 {
                 let axis = if sa > 1e-9 { [ax[0] / sa, ax[1] / sa, ax[2] / sa] } else { [1.0, 0.0, 0.0] };
-                let rate = if self.grounded { 10.0 } else { 4.0 };
+                let strength = (self.gravity_ms2 / 2.0).min(1.0);
+                let rate = if self.grounded { 6.0 } else { 3.0 } * strength;
                 self.rotate_body(axis, ang * (1.0 - (-dt * rate).exp()));
             }
         }
-        let (_, nl) = if in_range { self.surface_normal(f, m(0.3)) } else { (d, [0.0, 1.0, 0.0]) };
+        // walking happens in the plane of the ground under you
+        let up_g = if felt { norm3(self.to_local(&scale(&g_world, -1.0))) } else { [0.0, 1.0, 0.0] };
+        let ground = if self.grounded && dot3(nl, up_g) > 0.2 { nl } else { up_g };
 
         if self.grounded {
-            let f3 = norm3(add3([0.0, 0.0, -1.0], nl, -dot3([0.0, 0.0, -1.0], nl)));
-            let r3 = norm3(add3([1.0, 0.0, 0.0], nl, -dot3([1.0, 0.0, 0.0], nl)));
+            let f3 = norm3(add3([0.0, 0.0, -1.0], ground, -dot3([0.0, 0.0, -1.0], ground)));
+            let r3 = norm3(add3([1.0, 0.0, 0.0], ground, -dot3([1.0, 0.0, 0.0], ground)));
             let speed = m(WALK) * if input.sprint { SPRINT } else { 1.0 };
             let mut want = add3(add3([0.0; 3], f3, input.forward), r3, input.right);
             if len3(want) > 0.0 {
                 want = norm3(want);
             }
             want = [want[0] * speed, want[1] * speed, want[2] * speed];
-            let vn = dot3(self.vel, nl);
-            let vt = add3(self.vel, nl, -vn);
+            let vn = dot3(self.vel, ground);
+            let vt = add3(self.vel, ground, -vn);
             let k = 1.0 - (-12.0 * dt).exp();
-            self.vel = add3(add3(vt, add3(want, vt, -1.0), k), nl, vn);
+            self.vel = add3(add3(vt, add3(want, vt, -1.0), k), ground, vn);
             if input.jump {
-                self.vel = add3(self.vel, nl, m(JUMP));
+                self.vel = add3(self.vel, up_g, m(JUMP));
             }
             self.fuel = (self.fuel + 0.35 * dt).min(1.0);
         } else {
@@ -257,8 +279,8 @@ impl Player {
                 self.fuel = (self.fuel - 0.1 * dt).max(0.0);
             }
         }
-        if in_range && !self.grounded {
-            self.vel = add3(self.vel, nl, -m(PULL) * dt);
+        if felt {
+            self.vel = add3(self.vel, g_local, dt);
         }
 
         if input.hook {
@@ -269,7 +291,7 @@ impl Player {
             }
         }
         // The grapple reels you in: the rope shortens steadily, and lets go near the
-        // anchor so the magnet takes over and lands you on the surface.
+        // anchor so gravity takes over and lands you on the surface.
         if let Some(g) = &mut self.grapple {
             let reel = if input.reel_fast { REEL_FAST } else { REEL };
             g.len = (g.len - m(reel) * dt).max(0.0);
@@ -312,21 +334,35 @@ impl Player {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::gravity::profile;
 
-    /// A flat-ish test world: a big ball of radius 1 around the origin of cell (0,0,0)'s chart.
-    struct Ball(V4, f64);
+    /// A test world: a big ball around a point of cell (0,0,0)'s chart, pulling toward
+    /// its center with the branch gravity profile (surface gravity `g` m/s²).
+    struct Ball {
+        c: V4,
+        r: f64,
+        g: f64,
+    }
     impl FieldQuery for Ball {
         fn at(&mut self, cell: Cell, p: &V4) -> f64 {
-            let c = chart_map(Cell::new(0, 0, 0), cell).apply(&self.0);
-            hdist(p, &c) - self.1
+            let c = chart_map(Cell::new(0, 0, 0), cell).apply(&self.c);
+            hdist(p, &c) - self.r
+        }
+        fn gravity(&mut self, cell: Cell, p: &V4) -> V4 {
+            let c = chart_map(Cell::new(0, 0, 0), cell).apply(&self.c);
+            let d = hdist(p, &c);
+            if d < 1e-12 {
+                return [0.0; 4];
+            }
+            scale(&toward(p, &c), self.g / 1000.0 * profile(d, self.r))
         }
     }
 
-    fn start(dist_from_surface_m: f64, r_m: f64) -> (Player, Ball) {
+    fn start(dist_from_surface_m: f64, g: f64) -> (Player, Ball) {
         let center = to_h(0.5, 0.5, 1.4);
-        let ball = Ball(center, 0.3);
+        let ball = Ball { c: center, r: 0.3, g };
         let [e0, e1, e2] = complete_basis(&center, &[]);
-        let d = 0.3 + dist_from_surface_m / r_m;
+        let d = 0.3 + dist_from_surface_m / 1000.0;
         let p = exp_map(&center, &e1, d);
         let up = lin(&center, d.sinh(), &e1, d.cosh());
         let mut f = M4::from_cols([e0, up, e2, p]);
@@ -337,40 +373,41 @@ mod tests {
     }
 
     #[test]
-    fn magnet_lands_you_and_collision_holds_you() {
-        let (mut pl, mut ball) = start(30.0, 1000.0);
+    fn gravity_lands_you_and_collision_holds_you() {
+        let (mut pl, mut ball) = start(30.0, 9.8);
         for _ in 0..600 {
-            pl.step(1.0 / 60.0, &Input::default(), &mut ball, 1000.0, 267.0);
+            pl.step(1.0 / 60.0, &Input::default(), &mut ball, 1000.0);
             pl.rechart();
         }
         let d = pl.surface.unwrap() * 1000.0;
         assert!(pl.grounded, "not grounded, {d} m from surface");
         assert!((d - tuning::BODY_RADIUS).abs() < 0.2, "rests at {d} m");
+        assert!((pl.gravity_ms2 - 9.8).abs() < 0.3, "surface gravity {}", pl.gravity_ms2);
     }
 
     #[test]
-    fn outside_magnet_range_you_drift() {
-        let (mut pl, mut ball) = start(500.0, 1000.0);
+    fn far_away_gravity_fades_and_you_drift() {
+        let (mut pl, mut ball) = start(4000.0, 9.8);
         pl.vel = [0.0, 0.0, -0.01];
-        let d0 = pl.surface_normal(&mut ball, 0.0003).0;
         for _ in 0..60 {
-            pl.step(1.0 / 60.0, &Input::default(), &mut ball, 1000.0, 267.0);
+            pl.step(1.0 / 60.0, &Input::default(), &mut ball, 1000.0);
             pl.rechart();
         }
+        assert!(pl.gravity_ms2 < tuning::FELT_G, "gravity {}", pl.gravity_ms2);
         assert!((pl.vel[2] + 0.01).abs() < 1e-9, "velocity changed: {:?}", pl.vel);
-        assert!(pl.surface_normal(&mut ball, 0.0003).0 >= d0 - 1e-9);
     }
 
     #[test]
     fn grapple_reels_you_to_the_surface() {
-        let (mut pl, mut ball) = start(150.0, 1000.0); // beyond the jump, inside hook range
+        // weak gravity, so only the grapple can bring you back in time
+        let (mut pl, mut ball) = start(150.0, 0.2);
         pl.pitch = -1.55; // look straight down at the ball
         let mut inp = Input { hook: true, ..Default::default() };
-        pl.step(1.0 / 60.0, &inp, &mut ball, 1000.0, 20.0);
+        pl.step(1.0 / 60.0, &inp, &mut ball, 1000.0);
         assert!(pl.grapple.is_some(), "hook missed");
         inp.hook = false;
         for _ in 0..60 * 15 {
-            pl.step(1.0 / 60.0, &inp, &mut ball, 1000.0, 20.0);
+            pl.step(1.0 / 60.0, &inp, &mut ball, 1000.0);
             pl.rechart();
         }
         assert!(pl.grounded, "ended {} m away", pl.surface.unwrap() * 1000.0);

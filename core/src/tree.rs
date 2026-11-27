@@ -51,6 +51,8 @@ pub struct Capsule {
     /// Arc length of the chain at `a`, and the chain's first radius (bark pattern scale).
     pub s0: f64,
     pub rref: f64,
+    /// Which branch this capsule belongs to (unique across trees), for gravity.
+    pub chain: u64,
 }
 
 impl Capsule {
@@ -61,7 +63,7 @@ impl Capsule {
         let t0 = if len > 1e-12 { lin(&b, 1.0 / len.sinh(), &a, -len.cosh() / len.sinh()) } else { complete_basis(&a, &[])[0] };
         let n0 = snorm(&orth_to(&tangent_at(&a, &n0), &t0));
         let m0 = complete_basis(&a, &[t0, n0])[2];
-        Capsule { a, b, r0, r1, len, t0, n0, m0, s0, rref }
+        Capsule { a, b, r0, r1, len, t0, n0, m0, s0, rref, chain: 0 }
     }
     pub fn transformed(&self, m: &M4) -> Capsule {
         let a = hnorm(&m.apply(&self.a));
@@ -344,10 +346,13 @@ fn make_chain(pts: Vec<V4>, rs: Vec<f64>) -> Option<Chain> {
 }
 
 fn build_caps(tree: &mut Tree) {
-    for ch in &tree.chains {
+    let base = crate::rng::hash_n(0, &[tree.slot.i, tree.slot.j, tree.slot.k]) as u64;
+    for (ci, ch) in tree.chains.iter().enumerate() {
         let rref = ch.rs[0].max(0.02);
         for k in 0..ch.pts.len() - 1 {
-            tree.caps.push(Capsule::new(ch.pts[k], ch.pts[k + 1], ch.rs[k], ch.rs[k + 1], ch.e1[k], ch.s[k], rref));
+            let mut c = Capsule::new(ch.pts[k], ch.pts[k + 1], ch.rs[k], ch.rs[k + 1], ch.e1[k], ch.s[k], rref);
+            c.chain = (base << 20) ^ ci as u64;
+            tree.caps.push(c);
         }
     }
 }

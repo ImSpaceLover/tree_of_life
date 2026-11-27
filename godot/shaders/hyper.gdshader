@@ -15,8 +15,6 @@ instance uniform vec4 c3;
 uniform mat4 view_m;
 uniform vec3 sky_dir = vec3(0.0, 1.0, 0.0);
 uniform float klein_scale = 1000.0;
-// Tube bark nearer than this (R) is hidden: voxel terrain covers it.
-uniform float tube_hide = 0.0;
 uniform float view_dist = 4.0;
 uniform vec3 fog_color : source_color = vec3(0.66, 0.80, 0.90);
 uniform vec3 glow_color : source_color = vec3(1.0, 0.98, 0.93);
@@ -48,9 +46,6 @@ void fragment() {
 	vec4 h = vh * inversesqrt(max(vh.w * vh.w - dot(vh.xyz, vh.xyz), 1e-30));
 	float d = log(h.w + sqrt(max(h.w * h.w - 1.0, 0.0)));
 	float mat = vex.z;
-	if (mat < 0.1 && d < tube_hide) {
-		discard;
-	}
 	vec4 n = vn + md(vn, h) * h;
 	n *= inversesqrt(max(md(n, n), 1e-30));
 	vec4 e = vec4(0.0, 0.0, 0.0, 1.0) - h.w * h;

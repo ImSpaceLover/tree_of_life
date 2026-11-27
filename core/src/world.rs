@@ -1,44 +1,21 @@
-//! The running world: player physics on the field, edits, tree streaming, tube
-//! meshes for distance, voxel meshes with level of detail up close, and background
-//! meshing jobs. Engine-neutral: a front end feeds `FrameInput`, then applies the
-//! returned mesh events and draws (one Lorentz matrix per mesh).
+//! The running world, as the game's main thread sees it: the player, physics, edits
+//! and saves. Everything slower (trees, terrain meshes, level of detail) happens on
+//! the streamer thread (`stream.rs`); this side only exchanges messages with it, so a
+//! frame never waits on terrain work.
 
 use crate::edits::{self, EditLayer, EditMode, EditOp};
-use crate::field::FieldIndex;
+use crate::field::FAR;
+use crate::gravity::axis_gravity;
 use crate::lorentz::*;
-use crate::mesh::{mesh_piece, MeshData};
 use crate::params::*;
-use crate::player::{FieldQuery, Input, Mode, Player};
+use crate::player::{FieldQuery, Input, Player};
+use crate::stream::{Cmd, Out, Snapshot, Streamer, FIELD_MARGIN};
+pub use crate::stream::{Draw, MeshEvent, MeshKind};
 use crate::tiling::*;
-use crate::tree::{generate, spawn_slot, Tree};
-use crate::visibility::{candidate_slots, SlotCand, VISIBLE_REACH};
-use crate::voxel::{self, NodeJob, NodeKey};
-use rayon::prelude::*;
-use std::collections::{HashMap, HashSet};
-use std::sync::mpsc::{channel, Receiver, Sender};
+use crate::tree::{generate, spawn_slot};
+use std::sync::mpsc::{Receiver, Sender};
 use std::sync::Arc;
-use std::time::Instant;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum MeshKind {
-    Tube,
-    Voxel,
-}
-
-pub enum MeshEvent {
-    Add { id: u64, kind: MeshKind, data: MeshData },
-    Remove { id: u64 },
-}
-
-/// One mesh to draw this frame, and the cell whose chart its vertices are in. The
-/// full transform is `view() · chart_to_player(cell)`: front ends keep the second
-/// factor per mesh (it changes only when the player changes cell) and the first as
-/// one per-frame shader uniform.
-#[derive(Clone, Copy, Debug)]
-pub struct Draw {
-    pub id: u64,
-    pub cell: Cell,
-}
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct FrameInput {
@@ -61,26 +38,47 @@ pub struct Stats {
     pub jobs_in_flight: usize,
     pub triangles: usize,
     pub edits: usize,
+    /// Main-thread time of the last update (ms).
     pub frame_ms: f64,
-    /// Time per phase: physics, trees, tubes, voxels (ms).
+    /// [main-thread physics ms, streamer loop ms, finest LOD level, 0]
     pub phase_ms: [f64; 4],
 }
 
-struct FieldRef<'a> {
-    index: &'a mut FieldIndex,
-    trees: &'a HashMap<Cell, Arc<Tree>>,
-    edits: &'a EditLayer,
-}
-impl FieldQuery for FieldRef<'_> {
-    fn at(&mut self, cell: Cell, p: &V4) -> f64 {
-        self.index.eval(self.trees, self.edits, cell, p)
-    }
+/// Physics' view of the world: the streamer's snapshot plus edits it has not seen yet.
+struct SnapField<'a> {
+    snap: &'a Snapshot,
+    overlay: &'a [EditOp],
+    girth: f64,
+    /// Main-limb surface gravity in R/s².
+    g_main: f64,
 }
 
-struct Built {
-    id: u64,
-    version: u64,
-    tris: usize,
+impl FieldQuery for SnapField<'_> {
+    fn at(&mut self, cell: Cell, p: &V4) -> f64 {
+        let (c, m) = locate(cell, p);
+        let q = if c == cell { *p } else { m.apply(p) };
+        let mut f = self.snap.fields.get(&c).map(|f| f.eval(&q)).unwrap_or(FAR);
+        for op in self.overlay {
+            let center = if op.cell == c { op.center } else { hnorm(&chart_map(op.cell, c).apply(&op.center)) };
+            let d = hdist(&q, &center);
+            f = match op.mode {
+                EditMode::Dig => f.max(op.radius - d),
+                EditMode::Fill => f.min(d - op.radius),
+            };
+        }
+        f
+    }
+    fn gravity(&mut self, cell: Cell, p: &V4) -> V4 {
+        if self.snap.gravity.is_empty() {
+            return [0.0; 4];
+        }
+        let to = chart_map(cell, self.snap.center);
+        let g = axis_gravity(&self.snap.gravity, &to.apply(p), self.girth, self.g_main);
+        to.linv().apply(&g)
+    }
+    fn max_step(&self) -> f64 {
+        FIELD_MARGIN
+    }
 }
 
 pub struct World {
@@ -88,98 +86,103 @@ pub struct World {
     pub player: Player,
     /// Brush radius in meters.
     pub brush_m: f64,
-    trees: HashMap<Cell, Arc<Tree>>,
-    cands: Vec<SlotCand>,
-    cand_from: Option<(Cell, V4)>,
-    cand_dirty: bool,
-    index: FieldIndex,
     edits: EditLayer,
-    // tubes: (slot, piece index) -> mesh id
-    tubes: HashMap<(Cell, usize), Built>,
-    tube_draw: Vec<(u64, Cell)>,
-    tube_want: Vec<(Cell, usize, f64)>,
-    tube_from: Option<(Cell, V4)>,
-    tube_dirty: bool,
-    // voxels
-    versions: HashMap<Cell, u64>,
-    built: HashMap<NodeKey, Built>,
-    pending: HashMap<NodeKey, u64>,
-    shown: HashSet<NodeKey>,
-    targets: Vec<NodeKey>,
-    vox_from: Option<(Cell, V4)>,
-    vox_dirty: bool,
-    shown_dirty: bool,
-    tx: Sender<(NodeKey, u64, MeshData)>,
-    rx: Receiver<(NodeKey, u64, MeshData)>,
-    next_id: u64,
+    snap: Arc<Snapshot>,
+    tx: Sender<Cmd>,
+    rx: Receiver<Out>,
+    thread: Option<std::thread::JoinHandle<()>>,
+    sent_params: WorldParams,
     edit_cooldown: f64,
+    /// Mesh events received from the streamer and not yet taken by the front end.
     pub events: Vec<MeshEvent>,
     pub draws: Vec<Draw>,
     pub stats: Stats,
-    /// Whether the voxel meshes around the player are complete, so near tubes can hide.
-    pub voxels_ready: bool,
 }
 
-fn field_margin(p: &WorldParams) -> f64 {
-    (p.magnet_m / p.r_meters).clamp(0.05, 0.5) + 0.05
+impl Drop for World {
+    fn drop(&mut self) {
+        let _ = self.tx.send(Cmd::Shutdown);
+        if let Some(h) = self.thread.take() {
+            let _ = h.join();
+        }
+    }
 }
 
 impl World {
     pub fn new(params: WorldParams) -> World {
-        let (tx, rx) = channel();
-        let index = FieldIndex::new(field_margin(&params));
-        let player = Player::new(spawn_slot(), M4::IDENTITY);
+        let (tx, rx, thread) = Streamer::spawn(params.clone());
         let mut w = World {
+            sent_params: params.clone(),
             params,
-            player,
+            player: Player::new(spawn_slot(), M4::IDENTITY),
             brush_m: 3.0,
-            trees: HashMap::new(),
-            cands: vec![],
-            cand_from: None,
-            cand_dirty: true,
-            index,
             edits: EditLayer::default(),
-            tubes: HashMap::new(),
-            tube_draw: vec![],
-            tube_want: vec![],
-            tube_from: None,
-            tube_dirty: true,
-            versions: HashMap::new(),
-            built: HashMap::new(),
-            pending: HashMap::new(),
-            shown: HashSet::new(),
-            targets: vec![],
-            vox_from: None,
-            vox_dirty: true,
-            shown_dirty: true,
+            snap: Arc::new(Snapshot::default()),
             tx,
             rx,
-            next_id: 1,
+            thread: Some(thread),
             edit_cooldown: 0.0,
             events: vec![],
             draws: vec![],
             stats: Stats::default(),
-            voxels_ready: false,
         };
         w.respawn();
+        w.wait_for_ground(Duration::from_secs(30));
         w
     }
 
-    fn tree(&mut self, slot: Cell) -> Arc<Tree> {
-        if let Some(t) = self.trees.get(&slot) {
-            return t.clone();
+    /// Block until the streamer has sent a field around the player (startup, loads).
+    pub fn wait_for_ground(&mut self, timeout: Duration) {
+        let t0 = Instant::now();
+        self.send_pos();
+        while t0.elapsed() < timeout {
+            match self.rx.recv_timeout(Duration::from_millis(50)) {
+                Ok(out) => {
+                    self.absorb(out);
+                    if !self.snap.fields.is_empty() && !self.snap.gravity.is_empty() {
+                        return;
+                    }
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                Err(_) => return,
+            }
         }
-        let t = Arc::new(generate(&self.params, slot));
-        self.trees.insert(slot, t.clone());
-        t
+    }
+
+    fn absorb(&mut self, out: Out) {
+        self.events.extend(out.events);
+        if let Some(d) = out.draws {
+            self.draws = d;
+        }
+        if let Some(s) = out.snapshot {
+            self.snap = s;
+        }
+        let s = out.stats;
+        self.stats.trees = s.trees;
+        self.stats.candidates = s.candidates;
+        self.stats.tube_meshes = s.tube_meshes;
+        self.stats.voxel_nodes = s.voxel_nodes;
+        self.stats.voxel_targets = s.voxel_targets;
+        self.stats.jobs_in_flight = s.jobs_in_flight;
+        self.stats.triangles = s.triangles;
+        self.stats.phase_ms[1] = s.loop_ms;
+        self.stats.phase_ms[2] = s.lmax as f64;
+    }
+
+    fn send_pos(&self) {
+        let speed = (self.player.vel[0].powi(2) + self.player.vel[1].powi(2) + self.player.vel[2].powi(2)).sqrt() * self.params.r_meters;
+        let speed = if self.player.mode == crate::player::Mode::Fly { self.player.fly_speed.max(speed) } else { speed };
+        let _ = self.tx.send(Cmd::Pos { cell: self.player.cell, p: self.player.pos(), speed_m_s: speed });
     }
 
     /// Put the player on the sunlit side of the spawn tree's main limb.
     pub fn respawn(&mut self) {
         let slot = spawn_slot();
-        let t = self.tree(slot);
+        let t = generate(&self.params, slot);
         let ch = t.chains.iter().max_by(|a, b| a.rs[0].partial_cmp(&b.rs[0]).unwrap()).unwrap();
-        let k = ch.pts.len() / 2;
+        // the thickest point of the main limb (near the root), away from its ends
+        let n = ch.pts.len();
+        let k = (n / 8..n - n / 8).max_by(|&a, &b| ch.rs[a].partial_cmp(&ch.rs[b]).unwrap()).unwrap_or(n / 2);
         let p0 = ch.pts[k];
         let r = ch.rs[k];
         let tdir = snorm(&tangent_at(&p0, &lin(&toward(&p0, &ch.pts[(k + 1).min(ch.pts.len() - 1)]), 1.0, &toward(&p0, &ch.pts[k.saturating_sub(1)]), -1.0)));
@@ -202,31 +205,15 @@ impl World {
         self.player.pitch = -0.1;
         self.player.rechart();
         self.player.set_home();
-        self.cand_dirty = true;
-        self.vox_dirty = true;
+        self.send_pos();
     }
 
-    /// Throw away everything generated (after a rules or seed change). Edits stay.
+    /// Rebuild everything generated (after a rules or seed change). Edits stay.
     pub fn regenerate(&mut self) {
-        for b in self.tubes.values().chain(self.built.values()) {
-            self.events.push(MeshEvent::Remove { id: b.id });
-        }
-        self.tubes.clear();
-        self.built.clear();
-        self.pending.clear();
-        self.shown.clear();
-        self.targets.clear();
-        self.trees.clear();
-        self.cands.clear();
-        self.tube_want.clear();
-        self.tube_draw.clear();
-        self.tube_dirty = true;
-        self.index = FieldIndex::new(field_margin(&self.params));
-        self.versions.clear();
-        while self.rx.try_recv().is_ok() {}
-        self.cand_dirty = true;
-        self.vox_dirty = true;
-        self.voxels_ready = false;
+        let _ = self.tx.send(Cmd::SetParams(self.params.clone()));
+        self.sent_params = self.params.clone();
+        let _ = self.tx.send(Cmd::Regenerate);
+        self.snap = Arc::new(Snapshot::default());
     }
 
     pub fn edits(&self) -> &EditLayer {
@@ -248,46 +235,44 @@ impl World {
         rules.density = l.rules.density;
         self.params.rules = rules;
         self.edits = l.edits;
-        self.regenerate();
+        let _ = self.tx.send(Cmd::SetParams(self.params.clone()));
+        self.sent_params = self.params.clone();
+        let _ = self.tx.send(Cmd::SetEdits(self.edits.ops.clone()));
+        self.snap = Arc::new(Snapshot::default());
+        self.respawn();
+        self.wait_for_ground(Duration::from_secs(30));
         Ok(l.gen_version == GEN_VERSION)
     }
     pub fn clear_edits(&mut self) {
         self.edits.clear();
-        self.regenerate();
+        let _ = self.tx.send(Cmd::SetEdits(vec![]));
+        self.snap = Arc::new(Snapshot::default());
     }
 
-    /// Cells whose meshes read `c`'s field (it owns their upper-face samples).
-    fn bump(&mut self, cells: &[Cell]) {
-        let mut all: HashSet<Cell> = HashSet::new();
-        for &c in cells {
-            for (a, b) in [(0, 0), (-1, 0), (0, -1), (-1, -1)] {
-                let n = c.offset(a, b);
-                all.insert(n);
-                for x in 0..2 {
-                    for y in 0..2 {
-                        all.insert(Cell::new(2 * n.i + x, 2 * n.j + y, n.k - 1));
-                    }
-                }
-            }
+    fn field(&self) -> SnapField<'_> {
+        let seen = self.snap.ops_seen.min(self.edits.ops.len());
+        SnapField {
+            snap: &self.snap,
+            overlay: &self.edits.ops[seen..],
+            girth: self.params.rules.girth,
+            g_main: self.params.surface_g / self.params.r_meters,
         }
-        for c in all {
-            *self.versions.entry(c).or_default() += 1;
-        }
-        self.vox_dirty = true;
-    }
-
-    fn lmax(&self) -> u8 {
-        let cell_m = 0.85 * self.params.r_meters;
-        ((cell_m / (voxel::N as f64 * self.params.voxel_m)).log2().ceil().max(0.0) as u8).min(9)
     }
 
     pub fn update(&mut self, dt: f64, input: &FrameInput) {
         let t0 = Instant::now();
+        while let Ok(out) = self.rx.try_recv() {
+            self.absorb(out);
+        }
+        if self.params != self.sent_params {
+            let _ = self.tx.send(Cmd::SetParams(self.params.clone()));
+            self.sent_params = self.params.clone();
+        }
         let r_m = self.params.r_meters;
         if input.respawn {
             self.respawn();
         }
-        // --- physics, on the field (generated terrain + edits)
+        // physics on the snapshot of the field
         let sub = 2;
         let mut pin = input.player;
         for s in 0..sub {
@@ -298,344 +283,34 @@ impl World {
                 pin.hook = false;
                 pin.toggle_fly = false;
             }
-            let mut f = FieldRef { index: &mut self.index, trees: &self.trees, edits: &self.edits };
-            self.player.step(dt / sub as f64, &pin, &mut f, r_m, self.params.magnet_m);
-            if self.player.rechart().is_some() {
-                self.cand_dirty = true;
-                self.vox_dirty = true;
-            }
+            let snap = self.snap.clone();
+            let seen = snap.ops_seen.min(self.edits.ops.len());
+            let mut f = SnapField { snap: &snap, overlay: &self.edits.ops[seen..], girth: self.params.rules.girth, g_main: self.params.surface_g / r_m };
+            self.player.step(dt / sub as f64, &pin, &mut f, r_m);
+            self.player.rechart();
         }
         if input.set_home {
             self.player.set_home();
         }
-        // --- edits
+        // edits, in either mode; they apply to physics at once and stream to the terrain
         self.edit_cooldown -= dt;
-        if (input.dig || input.fill) && self.edit_cooldown <= 0.0 && self.player.mode == Mode::Walk {
+        if (input.dig || input.fill) && self.edit_cooldown <= 0.0 {
             self.edit_cooldown = 0.12;
             let brush = self.brush_m * input.brush_scale.max(0.1);
-            let mut f = FieldRef { index: &mut self.index, trees: &self.trees, edits: &self.edits };
-            if let Some((q, _)) = self.player.trace(&mut f, 40.0 / r_m, 0.05 / r_m, 0.1 / r_m) {
-                let op = EditOp { cell: self.player.cell, center: q, radius: brush / r_m, mode: if input.dig { EditMode::Dig } else { EditMode::Fill } };
-                let cells = self.edits.push(op);
-                self.index.invalidate(&cells);
-                self.bump(&cells);
-            }
-        }
-        let t1 = Instant::now();
-        self.stream_trees();
-        let t2 = Instant::now();
-        self.update_tubes();
-        let t3 = Instant::now();
-        self.update_voxels();
-        let t4 = Instant::now();
-        self.make_draws();
-        let ms = |a: Instant, b: Instant| (b - a).as_secs_f64() * 1000.0;
-        self.stats.phase_ms = [ms(t0, t1), ms(t1, t2), ms(t2, t3), ms(t3, t4)];
-        self.stats.frame_ms = t0.elapsed().as_secs_f64() * 1000.0;
-    }
-
-    fn stream_trees(&mut self) {
-        let p = self.player.pos();
-        let cell = self.player.cell;
-        let moved = match self.cand_from {
-            Some((c, q)) => hdist(&chart_map(c, cell).apply(&q), &p) > 0.2,
-            None => true,
-        };
-        if self.cand_dirty || moved {
-            self.cand_dirty = false;
-            self.cand_from = Some((cell, p));
-            // trees visible from here, and every tree that can touch the voxel range
-            let lim = (self.params.view + VISIBLE_REACH).max(self.params.voxel_range + TREE_REACH + self.index.margin + 0.3);
-            self.cands = candidate_slots(&self.params, cell, &p, lim, 200_000);
-            self.tube_dirty = true;
-            // forget far trees
-            if self.trees.len() > 600 {
-                let keep: HashSet<Cell> = self.cands.iter().map(|c| c.slot).collect();
-                let drop: Vec<Cell> = self.trees.keys().filter(|s| !keep.contains(s) && **s != spawn_slot()).cloned().collect();
-                for s in drop {
-                    self.trees.remove(&s);
-                    self.index.remove_tree(s);
-                    let ids: Vec<(Cell, usize)> = self.tubes.keys().filter(|(sl, _)| *sl == s).cloned().collect();
-                    for k in ids {
-                        if let Some(b) = self.tubes.remove(&k) {
-                            self.events.push(MeshEvent::Remove { id: b.id });
-                        }
-                    }
-                }
-            }
-        }
-        // generate missing trees, nearest first, in parallel batches, within a budget
-        let t0 = Instant::now();
-        loop {
-            let missing: Vec<Cell> = self.cands.iter().filter(|c| !self.trees.contains_key(&c.slot)).take(16).map(|c| c.slot).collect();
-            if missing.is_empty() {
-                break;
-            }
-            let params = &self.params;
-            let made: Vec<Tree> = missing.par_iter().map(|s| generate(params, *s)).collect();
-            for t in made {
-                self.trees.insert(t.slot, Arc::new(t));
-            }
-            self.tube_dirty = true;
-            if t0.elapsed().as_secs_f64() > 0.008 {
-                break;
-            }
-        }
-        // index trees that can reach the voxel range, so the field there is complete
-        let lim = self.params.voxel_range + TREE_REACH + self.index.margin + 0.5;
-        let todo: Vec<Cell> = self.cands.iter().filter(|c| c.d < lim && !self.index.is_indexed(c.slot)).map(|c| c.slot).collect();
-        for s in todo {
-            if let Some(t) = self.trees.get(&s).cloned() {
-                let cells = self.index.add_tree(&t);
-                if !cells.is_empty() {
-                    self.bump(&cells);
-                }
-            }
-        }
-        self.stats.trees = self.trees.len();
-        self.stats.candidates = self.cands.len();
-    }
-
-    fn field_complete(&self) -> bool {
-        let lim = self.params.voxel_range + TREE_REACH + self.index.margin + 0.5;
-        self.cands.iter().filter(|c| c.d < lim).all(|c| self.index.is_indexed(c.slot))
-    }
-
-    fn update_tubes(&mut self) {
-        let p = self.player.pos();
-        let cell = self.player.cell;
-        let moved = match self.tube_from {
-            Some((c, q)) => hdist(&chart_map(c, cell).apply(&q), &p) > 0.03,
-            None => true,
-        };
-        if !(self.tube_dirty || moved) {
-            return;
-        }
-        self.tube_dirty = false;
-        self.tube_from = Some((cell, p));
-        let ph = to_half(&p);
-        let mut want: Vec<(Cell, usize, f64)> = vec![];
-        for c in self.cands.iter().filter(|c| c.d < self.params.view + VISIBLE_REACH) {
-            let Some(t) = self.trees.get(&c.slot) else { continue };
-            for (pi, pc) in t.pieces.iter().enumerate() {
-                let d = block_dist(ph, cell, pc.chunk, 1.0 / 8.0, 2.0) - pc.margin;
-                let big_enough = d < 0.5 || pc.margin.sinh() / (d + pc.margin).sinh() > 0.01;
-                if d < self.params.view + 0.2 && big_enough {
-                    want.push((c.slot, pi, d));
-                }
-            }
-        }
-        want.sort_by(|a, b| a.2.partial_cmp(&b.2).unwrap());
-        // build missing meshes in parallel batches within a budget
-        let t0 = Instant::now();
-        let missing: Vec<(Cell, usize)> = want.iter().filter(|w| !self.tubes.contains_key(&(w.0, w.1))).map(|w| (w.0, w.1)).collect();
-        for batch in missing.chunks(24) {
-            let trees = &self.trees;
-            let meshes: Vec<((Cell, usize), MeshData)> = batch
-                .par_iter()
-                .map(|&(s, pi)| {
-                    let t = &trees[&s];
-                    ((s, pi), mesh_piece(t, &t.pieces[pi], true, true, 0.985))
-                })
-                .collect();
-            for (k, m) in meshes {
-                let id = self.next_id;
-                self.next_id += 1;
-                let tris = m.tris();
-                if !m.is_empty() {
-                    self.events.push(MeshEvent::Add { id, kind: MeshKind::Tube, data: m });
-                }
-                self.tubes.insert(k, Built { id, version: 0, tris });
-            }
-            if t0.elapsed().as_secs_f64() > 0.008 {
-                self.tube_dirty = true; // more to build next frame
-                break;
-            }
-        }
-        // drop meshes no longer wanted
-        let keep: HashSet<(Cell, usize)> = want.iter().map(|w| (w.0, w.1)).collect();
-        let stale: Vec<(Cell, usize)> = self.tubes.keys().filter(|k| !keep.contains(k)).cloned().collect();
-        for k in stale {
-            if let Some(b) = self.tubes.remove(&k) {
-                self.events.push(MeshEvent::Remove { id: b.id });
-            }
-        }
-        self.tube_want = want;
-        self.tube_draw = self
-            .tube_want
-            .iter()
-            .filter_map(|w| self.tubes.get(&(w.0, w.1)).filter(|b| b.tris > 0).map(|b| (b.id, self.trees[&w.0].pieces[w.1].chunk)))
-            .collect();
-        self.stats.tube_meshes = self.tube_draw.len();
-    }
-
-    fn update_voxels(&mut self) {
-        // collect finished jobs
-        while let Ok((key, version, m)) = self.rx.try_recv() {
-            self.pending.remove(&key);
-            if let Some(old) = self.built.remove(&key) {
-                self.events.push(MeshEvent::Remove { id: old.id });
-            }
-            let id = self.next_id;
-            self.next_id += 1;
-            let tris = m.tris();
-            if !m.is_empty() {
-                self.events.push(MeshEvent::Add { id, kind: MeshKind::Voxel, data: m });
-            }
-            self.built.insert(key, Built { id, version, tris });
-            self.shown_dirty = true;
-        }
-        if !self.field_complete() {
-            return;
-        }
-        let p = self.player.pos();
-        let cell = self.player.cell;
-        let moved = match self.vox_from {
-            Some((c, q)) => hdist(&chart_map(c, cell).apply(&q), &p) > 0.01,
-            None => true,
-        };
-        if self.vox_dirty || moved {
-            self.vox_dirty = false;
-            self.vox_from = Some((cell, p));
-            self.select_targets();
-            self.shown_dirty = true;
-        }
-        // dispatch jobs for targets that are missing or out of date, nearest first
-        let max_jobs = rayon::current_num_threads() * 8;
-        let mut to_send = vec![];
-        for key in &self.targets {
-            if self.pending.len() + to_send.len() >= max_jobs {
-                break;
-            }
-            let v = *self.versions.get(&key.cell).unwrap_or(&0);
-            let fresh = self.built.get(key).map(|b| b.version == v).unwrap_or(false);
-            if !fresh && self.pending.get(key).map(|&pv| pv != v).unwrap_or(true) {
-                to_send.push((*key, v));
-            }
-        }
-        for (key, v) in to_send {
-            let mut map = HashMap::new();
-            for c in voxel::owner_cells(key.cell) {
-                map.insert(c, self.index.cell_field(&self.trees, &self.edits, c));
-            }
-            let job = NodeJob { key, fields: Arc::new(map), skirt: 1.5, color: crate::mesh::BARK };
-            let tx = self.tx.clone();
-            self.pending.insert(key, v);
-            rayon::spawn(move || {
-                let m = voxel::mesh_node(&job);
-                let _ = tx.send((key, v, m));
-            });
-        }
-        self.stats.jobs_in_flight = self.pending.len();
-        if !self.shown_dirty {
-            return;
-        }
-        self.shown_dirty = false;
-        // what to show: each target if built; otherwise keep whatever covered it before
-        let prev = std::mem::take(&mut self.shown);
-        let mut prev_by_cell: HashMap<Cell, Vec<NodeKey>> = HashMap::new();
-        for k in &prev {
-            prev_by_cell.entry(k.cell).or_default().push(*k);
-        }
-        let mut shown: HashSet<NodeKey> = HashSet::new();
-        let mut complete = true;
-        for t in &self.targets {
-            if self.built.contains_key(t) {
-                shown.insert(*t);
-                continue;
-            }
-            complete = false;
-            let mut a = t.parent();
-            let mut found = false;
-            while let Some(x) = a {
-                if prev.contains(&x) && self.built.contains_key(&x) {
-                    shown.insert(x);
-                    found = true;
-                    break;
-                }
-                a = x.parent();
-            }
-            if !found {
-                if let Some(list) = prev_by_cell.get(&t.cell) {
-                    for d in list.iter().filter(|d| t.contains(d) && self.built.contains_key(d)) {
-                        shown.insert(*d);
-                    }
-                }
-            }
-        }
-        // free meshes nobody shows or wants
-        let target_set: HashSet<NodeKey> = self.targets.iter().cloned().collect();
-        let free: Vec<NodeKey> = self.built.keys().filter(|k| !shown.contains(k) && !target_set.contains(k)).cloned().collect();
-        for k in free {
-            if let Some(b) = self.built.remove(&k) {
-                self.events.push(MeshEvent::Remove { id: b.id });
-            }
-        }
-        self.shown = shown;
-        self.voxels_ready = complete || self.voxels_ready && self.pending.len() < max_jobs;
-        self.stats.voxel_nodes = self.shown.len();
-        self.stats.voxel_targets = self.targets.len();
-        self.stats.jobs_in_flight = self.pending.len();
-    }
-
-    /// Choose the octree leaves to show: split nodes near the player, with hysteresis.
-    fn select_targets(&mut self) {
-        let p = self.player.pos();
-        let cell = self.player.cell;
-        let lmax = self.lmax();
-        let k_split = 1.8;
-        let cells = crate::field::cells_near(cell, &p, self.params.voxel_range);
-        let mut out = vec![];
-        let was_split: HashSet<NodeKey> = self.shown.iter().filter_map(|k| k.parent()).collect();
-        for c in cells {
-            let f = self.index.cell_field(&self.trees, &self.edits, c);
-            if f.caps.is_empty() && f.ops.is_empty() {
-                continue;
-            }
-            let fields = {
-                let mut m = HashMap::new();
-                m.insert(c, f);
-                m
+            let hit = {
+                let mut f = self.field();
+                self.player.trace(&mut f, 40.0 / r_m, 0.05 / r_m, 0.1 / r_m)
             };
-            let ph = to_half(&chart_map(cell, c).apply(&p));
-            let mut stack = vec![NodeKey::root(c)];
-            while let Some(n) = stack.pop() {
-                if !voxel::node_may_have_surface(&fields, &n) {
-                    continue;
-                }
-                let d = n.dist(ph);
-                let size = 2.0 * n.radius();
-                let k = if was_split.contains(&n) { k_split * 1.25 } else { k_split };
-                if n.level < lmax && d < k * size {
-                    stack.extend(n.children());
-                } else if d < self.params.voxel_range {
-                    out.push((n, d));
-                }
+            if let Some((q, _)) = hit {
+                let op = EditOp { cell: self.player.cell, center: q, radius: brush / r_m, mode: if input.dig { EditMode::Dig } else { EditMode::Fill } };
+                self.edits.push(op);
+                let _ = self.tx.send(Cmd::Edit(op));
             }
         }
-        out.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap());
-        self.targets = out.into_iter().map(|x| x.0).collect();
-    }
-
-    fn make_draws(&mut self) {
-        self.draws.clear();
-        let mut tris = 0;
-        for &(id, chunk) in &self.tube_draw {
-            self.draws.push(Draw { id, cell: chunk });
-        }
-        for t in self.tubes.values() {
-            tris += t.tris;
-        }
-        for k in &self.shown {
-            if let Some(b) = self.built.get(k) {
-                if b.tris > 0 {
-                    self.draws.push(Draw { id: b.id, cell: k.cell });
-                    tris += b.tris;
-                }
-            }
-        }
-        self.stats.triangles = tris;
+        self.send_pos();
         self.stats.edits = self.edits.len();
+        self.stats.phase_ms[0] = t0.elapsed().as_secs_f64() * 1000.0;
+        self.stats.frame_ms = self.stats.phase_ms[0];
     }
 
     /// Player chart → camera, column-major.
@@ -646,25 +321,17 @@ impl World {
     pub fn chart_to_player(&self, cell: Cell) -> [f32; 16] {
         chart_map(cell, self.player.cell).to_f32()
     }
-    /// Distance (R) inside which tube bark is hidden because voxels cover it.
-    pub fn tube_hide_distance(&self) -> f64 {
-        if self.voxels_ready {
-            (self.params.voxel_range - 0.25).max(0.0)
-        } else {
-            0.0
-        }
-    }
     /// Brush target in camera coordinates, if the cursor is on a surface in reach.
     pub fn brush_target(&mut self) -> Option<V4> {
         let r_m = self.params.r_meters;
-        let mut f = FieldRef { index: &mut self.index, trees: &self.trees, edits: &self.edits };
+        let mut f = self.field();
         let (q, _) = self.player.trace(&mut f, 40.0 / r_m, 0.05 / r_m, 0.1 / r_m)?;
         Some(self.player.view().apply(&q))
     }
     /// Surface distance (R) and outward normal in body coordinates, for debugging.
     pub fn surface_normal_local(&mut self) -> (f64, [f64; 3]) {
         let h = 0.3 / self.params.r_meters;
-        let mut f = FieldRef { index: &mut self.index, trees: &self.trees, edits: &self.edits };
+        let mut f = self.field();
         self.player.surface_normal(&mut f, h)
     }
     /// Direction of the sky's light point in camera coordinates (unit 3-vector).
@@ -693,96 +360,106 @@ mod tests {
         for _ in 0..frames {
             w.update(1.0 / 30.0, &input);
             w.events.clear();
+            std::thread::sleep(Duration::from_millis(2));
         }
+    }
+    fn run_until(w: &mut World, input: FrameInput, secs: u64, done: impl Fn(&World) -> bool) {
+        let t0 = Instant::now();
+        while t0.elapsed().as_secs() < secs && !done(w) {
+            run(w, 1, input);
+        }
+    }
+    fn params() -> WorldParams {
+        let mut p = WorldParams::default();
+        p.view = 2.5;
+        p.voxel_range = 0.5;
+        p.voxel_m = 8.0; // coarse, to keep tests quick
+        p
     }
 
     #[test]
-    fn world_streams_lands_and_meshes_voxels() {
-        let mut params = WorldParams::default();
-        params.view = 2.5;
-        params.voxel_range = 0.6;
-        params.voxel_m = 8.0; // coarse, to keep the test quick
-        let mut w = World::new(params);
-        let start = std::time::Instant::now();
-        let mut f = FrameInput::default();
-        f.brush_scale = 1.0;
-        run(&mut w, 120, f);
-        // wait for voxel jobs
-        while w.stats.jobs_in_flight > 0 && start.elapsed().as_secs() < 120 {
-            run(&mut w, 1, f);
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        }
-        run(&mut w, 5, f);
+    fn world_streams_lands_meshes_digs_and_saves() {
+        let mut w = World::new(params());
+        let f = FrameInput { brush_scale: 1.0, ..Default::default() };
+        run_until(&mut w, f, 60, |w| w.player.grounded && w.stats.voxel_nodes > 0 && w.stats.jobs_in_flight == 0);
         assert!(w.stats.trees > 0 && w.stats.tube_meshes > 0, "{:?}", w.stats);
         assert!(w.stats.voxel_nodes > 0, "{:?}", w.stats);
         assert!(w.player.grounded, "player not grounded: {:?}", w.player.surface.map(|s| s * 1000.0));
-        // dig straight down and check the edit lands and the field changes there
+        assert!((w.player.gravity_ms2 - 9.8).abs() < 3.0, "gravity on a main limb: {}", w.player.gravity_ms2);
+        // dig straight down, in fly mode too
         w.player.pitch = -1.5;
         let mut d = f;
         d.dig = true;
         let before = w.stats.edits;
         run(&mut w, 5, d);
-        assert!(w.stats.edits > before);
+        assert!(w.stats.edits > before, "digging while walking");
+        let mut fly = f;
+        fly.player.toggle_fly = true;
+        run(&mut w, 1, fly);
+        assert_eq!(w.player.mode, crate::player::Mode::Fly);
+        let mid = w.stats.edits;
+        run(&mut w, 5, d);
+        assert!(w.stats.edits > mid, "digging while flying");
         let bytes = w.save();
         let n = w.edits().len();
-        let mut w2 = World::new(WorldParams::default());
+        let mut w2 = World::new(params());
         assert!(w2.load(&bytes).unwrap());
         assert_eq!(w2.edits().len(), n);
+    }
+
+    #[test]
+    fn standing_player_up_follows_gravity_while_looking_down() {
+        let mut w = World::new(params());
+        let f = FrameInput { brush_scale: 1.0, ..Default::default() };
+        run_until(&mut w, f, 60, |w| w.player.grounded);
+        assert!(w.player.grounded);
+        let mut look = f;
+        look.player.pitch = -0.02;
+        run(&mut w, 60, look);
+        let (cell, p) = (w.player.cell, w.player.pos());
+        let g = w.field().gravity(cell, &p);
+        let gl = w.player.to_local(&g);
+        let gn = (gl[0] * gl[0] + gl[1] * gl[1] + gl[2] * gl[2]).sqrt();
+        assert!(-gl[1] / gn > 0.99, "body up is not against gravity: {gl:?}");
+        let (_, n) = w.surface_normal_local();
+        assert!(n[1] > 0.5, "standing on a wall: {n:?}");
+        let r_m = w.params.r_meters;
+        let mut fr = w.field();
+        let hit = w.player.trace(&mut fr, 50.0 / r_m, 0.05 / r_m, 0.1 / r_m);
+        assert!(hit.map(|h| h.1 * r_m < 5.0).unwrap_or(false), "looking down should hit the ground within a few meters: {:?}", hit.map(|h| h.1 * r_m));
     }
 }
 
 #[cfg(test)]
 mod probe {
     use super::*;
+    /// Fly fast through the world and report the main thread's frame time.
     #[test]
     #[ignore]
-    fn probe_default_settings() {
+    fn probe_fast_flight_main_thread() {
         let mut w = World::new(WorldParams::default());
-        let f = FrameInput { brush_scale: 1.0, ..Default::default() };
-        let t = std::time::Instant::now();
+        let mut f = FrameInput { brush_scale: 1.0, ..Default::default() };
+        f.player.toggle_fly = true;
+        w.update(1.0 / 60.0, &f);
+        f.player.toggle_fly = false;
+        f.player.forward = 1.0;
+        let t = Instant::now();
         let mut worst = 0.0f64;
-        for i in 0..4000 {
+        let mut total = 0.0;
+        let mut n = 0;
+        while t.elapsed().as_secs() < 20 {
+            let a = Instant::now();
             w.update(1.0 / 60.0, &f);
             w.events.clear();
-            worst = worst.max(w.stats.frame_ms);
-            if i % 200 == 0 {
-                eprintln!("{:>6.1}s {:?}", t.elapsed().as_secs_f64(), w.stats);
+            let ms = a.elapsed().as_secs_f64() * 1000.0;
+            worst = worst.max(ms);
+            total += ms;
+            n += 1;
+            if n % 300 == 0 {
+                eprintln!("{:>5.1}s home {:.0} m {:?}", t.elapsed().as_secs_f64(), w.player.home_distance() * 1000.0, w.stats);
             }
-            if i > 100 && w.voxels_ready && w.stats.jobs_in_flight == 0 {
-                break;
-            }
+            std::thread::sleep(Duration::from_millis(16));
         }
-        eprintln!("done in {:.1}s, worst frame {:.1} ms, lmax {}, {:?}", t.elapsed().as_secs_f64(), worst, w.lmax(), w.stats);
-    }
-}
-
-#[cfg(test)]
-mod orientation {
-    use super::*;
-    #[test]
-    fn standing_player_up_matches_surface_normal_while_looking_down() {
-        let mut params = WorldParams::default();
-        params.voxel_range = 0.4;
-        params.voxel_m = 16.0;
-        let mut w = World::new(params);
-        let f = FrameInput { brush_scale: 1.0, ..Default::default() };
-        for _ in 0..240 {
-            w.update(1.0 / 30.0, &f);
-            w.events.clear();
-        }
-        assert!(w.player.grounded);
-        let mut look = f;
-        look.player.pitch = -0.02;
-        for _ in 0..60 {
-            w.update(1.0 / 30.0, &look);
-            w.events.clear();
-        }
-        let (_, n) = w.surface_normal_local();
-        eprintln!("pitch {:.3} normal_body {:?}", w.player.pitch, n);
-        assert!(n[1] > 0.99, "body up is off the surface normal: {n:?}");
-        // the camera looks into the surface: tracing forward hits it close by
-        let mut fr = FieldRef { index: &mut w.index, trees: &w.trees, edits: &w.edits };
-        let hit = w.player.trace(&mut fr, 50.0 / 1000.0, 0.05 / 1000.0, 0.1 / 1000.0);
-        assert!(hit.map(|h| h.1 * 1000.0 < 5.0).unwrap_or(false), "looking down should hit the ground within a few meters: {:?}", hit.map(|h| h.1 * 1000.0));
+        eprintln!("main thread: mean {:.2} ms, worst {:.2} ms over {n} frames", total / n as f64, worst);
     }
 }

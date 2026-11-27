@@ -5,11 +5,13 @@
 
 pub mod edits;
 pub mod field;
+pub mod gravity;
 pub mod lorentz;
 pub mod mesh;
 pub mod params;
 pub mod player;
 pub mod rng;
+pub mod stream;
 pub mod tiling;
 pub mod tree;
 pub mod visibility;

@@ -1,6 +1,6 @@
 # Tree of Life
 
-A gravity-free survival world in hyperbolic 3-space (H³). Giant floating trees, with limbs kilometers wide, grow through a sparse sky. Near a surface its magnet pulls you down onto it; out of range you drift along a geodesic until you hit something, or until you use the jetpack or the grappling hook. The terrain is voxel-based, so you can dig into it and build it up.
+A gravity-free survival world in hyperbolic 3-space (H³). Giant floating trees, with limbs kilometers wide, grow through a sparse sky. Every branch pulls you toward its own axis, so you can walk all the way around a limb; far from the branches gravity fades and you drift along a geodesic until you hit something, or until you use the jetpack or the grappling hook. The terrain is voxel-based, so you can dig into it and build it up.
 
 The game runs in **Godot 4.6+** (tested with 4.7.2), with the hyperbolic engine written in **Rust** as a GDExtension.
 
@@ -47,8 +47,9 @@ godot --path godot --script res://tests/smoke_test.gd -- --shots
 | X | Jetpack brake |
 | E | Fire or release the grapple. It reels you in and lets go near the surface. |
 | Q (hold) | Reel faster |
-| Left / right mouse | Dig / fill |
+| Left / right mouse | Dig / fill (walking or flying) |
 | Mouse wheel | Brush size when walking, flight speed when flying |
+| Ctrl + mouse wheel | Brush size (any mode) |
 | F | Toggle free flight |
 | H / R | Set home here / go back to spawn |
 | Tab | World settings |
@@ -77,11 +78,15 @@ web/     the original WebGL prototype, kept for reference
 
 **Voxels** (`core/src/voxel.rs`). Each cell holds an octree of nodes of 16³ cubes, sampled uniformly in `(u, v, log₂ w)` of the cell chart and meshed with marching cubes. The case table is generated at startup with a face-consistent rule for ambiguous faces, so neighboring cubes always agree. Every sample is evaluated in the chart of its owner cell (faces belong to the low side), so nodes that share a point get bit-identical values and same-resolution neighbors share their boundary vertices exactly. Where resolutions differ (level-of-detail changes, and every vertical cell boundary, where the binary tiling always meets 2:1), skirts hide the cracks.
 
-**Level of detail** (`core/src/world.rs`). Within the voxel range (1R by default), nodes split while closer than about twice their size, down to roughly the finest voxel size (1 m by default), with hysteresis. A node's old mesh stays until its replacement is ready. Meshing runs on worker threads. Beyond the voxel range, branches are drawn as tapered tube meshes, split by order-4 block and culled when they would be only a few pixels wide.
+**Level of detail** (`core/src/world.rs`). Within the voxel range (1R by default), nodes split while closer than about twice their size, down to roughly the finest voxel size (1 m by default), with hysteresis. A node's old mesh stays until its replacement is ready. Meshing runs on worker threads. Branches are also drawn as tapered tube meshes, slightly thinner than the terrain: where voxels exist they cover the tubes, and where voxels are still loading (or beyond the voxel range) the tubes show, so there are never holes. Tubes are split by order-4 block and culled when they would be only a few pixels wide. Built voxel meshes are kept in a cache, so coming back to an area does not rebuild it.
 
 **Edits and saves** (`core/src/edits.rs`). Digging and filling add spheres to an ordered list of operations, indexed by the cells they touch. Every chunk at every level of detail sees the same edited terrain, and only affected nodes are remeshed. A save holds the seed, scale, rules, generator version and the operation list.
 
-**Physics** (`core/src/player.rs`). The player's frame is moved by boosts, so drifting is geodesic motion. The magnet, collision, walking and grapple all evaluate the edited field directly, so tunnels you dig are solid to walk in. The grapple sphere-traces the field, then reels you toward the anchor and lets go near the surface so the magnet lands you.
+**Gravity** (`core/src/gravity.rs`). Each branch pulls toward its own axis like a solid cylinder of uniform density in H³. By Gauss's law, inside a branch of radius r the pull is `g_s · tanh d / tanh r` (zero on the axis, strongest at the surface), and outside it is `g_s · sinh 2r / sinh 2d`, fading over a distance that grows with the branch's width. Surface gravity scales with width too (`∝ tanh r`), set so main limbs have the configured value (9.8 m/s² by default); twigs pull much less. Digging does not change gravity, so "down" stays steady in tunnels.
+
+**Physics** (`core/src/player.rs`). The player's frame is moved by boosts, so drifting is geodesic motion. "Up" turns smoothly against gravity, at a rate that drops when gravity is weak. Collision, walking, digging and the grapple use the edited terrain field, so tunnels you dig are solid to walk in. The grapple sphere-traces the field, then reels you toward the anchor and lets go near the surface so gravity lands you.
+
+**Threads** (`core/src/stream.rs`, `core/src/world.rs`). Tree generation, the field index, tube meshing, voxel level of detail and mesh jobs run on a streamer thread (and the worker pool), never in the frame. The game's main thread runs physics against a snapshot of the field and gravity sources around the player, with new edits applied on top at once, and uploads finished meshes within a few milliseconds per frame. When flying fast, the finest voxel levels and the voxel range shrink, since detail you pass at hundreds of meters per second is not worth building.
 
 ## Rendering notes
 

@@ -91,8 +91,9 @@ pub struct WorldParams {
     pub rules: RulesA,
     /// View distance (R).
     pub view: f64,
-    /// Magnet range (meters).
-    pub magnet_m: f64,
+    /// Surface gravity of a main limb (m/s²). Each branch pulls toward its own axis,
+    /// strongest at its surface, zero on the axis, scaled by its width.
+    pub surface_g: f64,
     /// Voxel terrain is used out to this distance (R); tubes beyond.
     pub voxel_range: f64,
     /// Target size of the finest voxels (meters).
@@ -101,6 +102,6 @@ pub struct WorldParams {
 
 impl Default for WorldParams {
     fn default() -> Self {
-        WorldParams { r_meters: 1000.0, seed: 7, rules: RulesA::default(), view: 4.0, magnet_m: 267.0, voxel_range: 1.0, voxel_m: 1.0 }
+        WorldParams { r_meters: 1000.0, seed: 7, rules: RulesA::default(), view: 4.0, surface_g: 9.8, voxel_range: 1.0, voxel_m: 1.0 }
     }
 }

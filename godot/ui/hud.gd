@@ -26,7 +26,7 @@ const SETTINGS := [
 	["foliage", "Foliage", 0.0, 1.0, 0.05, false, ""],
 	["density", "Trees per region", 0.1, 1.0, 0.05, false, ""],
 	["view", "View distance (R)", 2.5, 5.5, 0.1, false, ""],
-	["magnet_m", "Magnet range", 5.0, 300.0, 1.0, false, "m"],
+	["surface_g", "Surface gravity (main limbs)", 0.5, 30.0, 0.1, false, "m/s²"],
 	["voxel_range", "Voxel terrain range (R)", 0.4, 1.6, 0.05, false, ""],
 	["voxel_m", "Finest voxel size", 0.5, 8.0, 0.25, false, "m"],
 	["seed", "Seed", 0.0, 9999.0, 1.0, false, ""],
@@ -57,7 +57,7 @@ func _ready() -> void:
 	add_child(box)
 
 	_hint = Label.new()
-	_hint.text = "Click to look · WASD move · Space jump/up · Shift down/sprint · F fly · E grapple (Q reel fast) · LMB dig · RMB fill · wheel brush/speed · H home · R respawn · Tab settings · F5 save · F9 load"
+	_hint.text = "Click to look · WASD move · Space jump/up · Shift down/sprint · F fly · E grapple (Q reel fast) · LMB dig · RMB fill · wheel speed/brush · Ctrl+wheel brush · H home · R respawn · Tab settings · F5 save · F9 load"
 	_hint.add_theme_font_size_override("font_size", 12)
 	_hint.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
 	_hint.offset_top = -30
@@ -103,6 +103,7 @@ func _build_panel() -> void:
 		sl.value = world.get_setting(s[0])
 		sl.custom_minimum_size = Vector2(320, 0)
 		sl.value_changed.connect(_on_setting.bind(s, val_l))
+		sl.focus_mode = Control.FOCUS_CLICK
 		row.add_child(top)
 		row.add_child(sl)
 		v.add_child(row)
@@ -119,6 +120,7 @@ func _build_panel() -> void:
 		var btn := Button.new()
 		btn.text = b[0]
 		btn.pressed.connect(b[1])
+		btn.focus_mode = Control.FOCUS_NONE
 		v.add_child(btn)
 	add_child(_panel)
 
@@ -156,12 +158,13 @@ func _say(text: String) -> void:
 	_toast_t = 4.0
 
 
-func _unhandled_input(event: InputEvent) -> void:
+# _input, not _unhandled_input: a focused slider would otherwise swallow Tab for
+# focus navigation, and the panel could no longer be closed.
+func _input(event: InputEvent) -> void:
 	if event is InputEventKey and event.pressed and not event.echo:
 		match event.physical_keycode:
 			KEY_TAB:
-				_panel.visible = not _panel.visible
-				Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if _panel.visible else Input.MOUSE_MODE_CAPTURED
+				toggle_panel()
 				get_viewport().set_input_as_handled()
 			KEY_F5:
 				_save()
@@ -169,12 +172,23 @@ func _unhandled_input(event: InputEvent) -> void:
 				_load()
 
 
+func toggle_panel() -> void:
+	_panel.visible = not _panel.visible
+	if not _panel.visible:
+		get_viewport().gui_release_focus()
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if _panel.visible else Input.MOUSE_MODE_CAPTURED
+
+
+func panel_open() -> bool:
+	return _panel.visible
+
+
 func _process(delta: float) -> void:
 	_hud = world.hud()
 	var h := _hud
 	var surf: float = h["surface_m"]
-	_readout.text = "%s\nspeed     %8.1f m/s\nsurface   %s\nhome      %s\nfuel      %3d%%\nbrush     %6.1f m\ncell      %s\ntrees %d · voxel nodes %d/%d · jobs %d\n%.2fM tris · %d edits · core %.1f ms" % [
-		h["mode"], h["speed_m_s"], _dist(surf) if surf >= 0.0 else "—", _dist(h["home_m"]),
+	_readout.text = "%s · gravity %.1f m/s²\nspeed     %8.1f m/s\nsurface   %s\nhome      %s\nfuel      %3d%%\nbrush     %6.1f m\ncell      %s\ntrees %d · voxel nodes %d/%d · jobs %d\n%.2fM tris · %d edits · core %.1f ms" % [
+		h["mode"], h["gravity"], h["speed_m_s"], _dist(surf) if surf >= 0.0 else "—", _dist(h["home_m"]),
 		int(h["fuel"] * 100.0), h["brush_m"], h["cell"], h["trees"], h["voxel_nodes"], h["voxel_targets"],
 		h["jobs"], h["triangles"] / 1.0e6, h["edits"], h["core_ms"]]
 	if _toast_t > 0.0:
@@ -195,7 +209,7 @@ func draw_overlay(c: Control) -> void:
 	var center := size * 0.5
 	var col := Color(1, 1, 1, 0.85)
 	# brush marker or crosshair
-	var target = world.brush_target() if _hud["mode"] == "walking" else null
+	var target = world.brush_target()
 	if target != null and not camera.is_position_behind(target):
 		var p := camera.unproject_position(target)
 		c.draw_arc(p, 9.0, 0.0, TAU, 32, Color(0.1, 0.1, 0.1, 0.5), 3.0)

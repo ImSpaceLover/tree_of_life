@@ -52,8 +52,43 @@ func _run() -> void:
 	print("edits %d -> %d" % [e0, e1])
 	assert(e1 > e0, "digging should add edits")
 	await _shot("dig")
-	# grapple: with a short magnet, fly up out of its range, look down, fire, get reeled in
-	w.set_magnet_now(20.0)
+	# dig while flying
+	await _hold({"toggle_fly": true}, 1)
+	var e2: int = w.hud()["edits"]
+	await _hold({"dig": true}, 20)
+	print("fly-dig edits %d -> %d" % [e2, w.hud()["edits"]])
+	assert(w.hud()["edits"] > e2, "digging should work in fly mode")
+	await _hold({"toggle_fly": true}, 1)
+	# Tab closes the settings panel even after a slider took focus
+	var hud = main.hud
+	hud.toggle_panel()
+	var slider: HSlider = hud._sliders["view"][0]
+	slider.grab_focus()
+	var tab := InputEventKey.new()
+	tab.physical_keycode = KEY_TAB
+	tab.keycode = KEY_TAB
+	tab.pressed = true
+	Input.parse_input_event(tab)
+	await _frames(3)
+	print("panel open after Tab: ", hud.panel_open())
+	assert(not hud.panel_open(), "Tab should close the panel after a slider was used")
+	# fast flight: lag check
+	await _hold({"toggle_fly": true}, 1)
+	var worst := 0.0
+	var t_fly := Time.get_ticks_usec()
+	for i in 120:
+		var a := Time.get_ticks_usec()
+		main.world.inject_input({"forward": 1.0})
+		await process_frame
+		worst = max(worst, (Time.get_ticks_usec() - a) / 1000.0)
+	print("fast flight: %d frames in %.1fs, worst frame %.1f ms, core %.2f ms, uploads pending %d" % [120, (Time.get_ticks_usec() - t_fly) / 1.0e6, worst, w.hud()["core_ms"], w.hud()["uploads_pending"]])
+	await _shot("flight")
+	await _hold({"toggle_fly": true}, 1)
+	await _frames(30)
+	# grapple: with weak gravity, fly up, look down, fire, get reeled in
+	w.respawn()
+	await _frames(60)
+	w.set_gravity_now(0.2)
 	await _hold({"toggle_fly": true}, 1)
 	await _hold({"up": 1.0}, 6)
 	await _hold({"toggle_fly": true}, 1)
@@ -70,7 +105,7 @@ func _run() -> void:
 			break
 	print("after hook: ", w.hud()["mode"], " surface ", w.hud()["surface_m"])
 	assert(landed, "the grapple should reel the player back onto the surface")
-	w.set_magnet_now(267.0)
+	w.set_gravity_now(9.8)
 	# view from above
 	await _hold({"toggle_fly": true}, 1)
 	await _hold({"up": 1.0}, 60)

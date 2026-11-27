@@ -60,6 +60,10 @@ pub struct HyperWorld {
     #[export]
     sensitivity: f64,
     brush_scale: f64,
+    /// New meshes waiting for upload, and the per-frame upload budget.
+    uploads: std::collections::VecDeque<(u64, MeshData)>,
+    #[export]
+    upload_budget_ms: f64,
     /// Inputs injected by scripts (tests, demos), one per frame.
     injected: std::collections::VecDeque<FrameInput>,
 }
@@ -81,6 +85,8 @@ impl INode3D for HyperWorld {
             edges: HashSet::new(),
             sensitivity: 0.0024,
             brush_scale: 1.0,
+            uploads: Default::default(),
+            upload_budget_ms: 3.0,
             injected: Default::default(),
         }
     }
@@ -187,7 +193,9 @@ impl HyperWorld {
             f.fill = input.is_mouse_button_pressed(MouseButton::RIGHT);
         }
         if self.wheel != 0.0 {
-            if self.world.player.mode == Mode::Fly {
+            // Ctrl + wheel: brush size in any mode; wheel alone: flight speed when flying
+            let ctrl = input.is_key_pressed(Key::CTRL);
+            if self.world.player.mode == Mode::Fly && !ctrl {
                 self.world.player.fly_speed = (self.world.player.fly_speed * (1.15f64).powf(self.wheel)).clamp(3.0, 20000.0);
             } else {
                 self.brush_scale = (self.brush_scale * (1.15f64).powf(self.wheel)).clamp(0.2, 8.0);
@@ -255,38 +263,43 @@ impl HyperWorld {
         }
     }
 
+    /// Removals apply at once; new meshes are uploaded in arrival order (nearest
+    /// first) within a per-frame time budget, so bursts never stall a frame.
     fn apply_events(&mut self) {
-        let events = std::mem::take(&mut self.world.events);
-        if events.is_empty() {
+        for e in std::mem::take(&mut self.world.events) {
+            match e {
+                MeshEvent::Add { id, data, .. } => self.uploads.push_back((id, data)),
+                MeshEvent::Remove { id } => {
+                    if let Some(i) = self.insts.remove(&id) {
+                        let mut rs = RenderingServer::singleton();
+                        rs.free_rid(i.instance);
+                        rs.free_rid(i.mesh);
+                    } else {
+                        self.uploads.retain(|(u, _)| *u != id);
+                    }
+                }
+            }
+        }
+        if self.uploads.is_empty() {
             return;
         }
         let scenario = match self.base().get_world_3d() {
             Some(w) => w.get_scenario(),
             None => return,
         };
-        for e in events {
-            match e {
-                MeshEvent::Add { id, data, .. } => {
-                    let mesh = self.make_mesh(&data);
-                    let mut rs = RenderingServer::singleton();
-                    let instance = rs.instance_create2(mesh, scenario);
-                    let big = 1.0e7;
-                    rs.instance_set_custom_aabb(instance, Aabb::new(Vector3::splat(-big), Vector3::splat(2.0 * big)));
-                    rs.instance_geometry_set_cast_shadows_setting(instance, ShadowCastingSetting::OFF);
-                    rs.instance_set_visible(instance, false);
-                    self.insts.insert(id, Inst { mesh, instance, cell: Cell::default(), visible: false });
-                    // its chart matrix is set when it is first drawn
-                    if let Some(i) = self.insts.get_mut(&id) {
-                        i.cell = Cell::new(i64::MIN, 0, 0);
-                    }
-                }
-                MeshEvent::Remove { id } => {
-                    if let Some(i) = self.insts.remove(&id) {
-                        let mut rs = RenderingServer::singleton();
-                        rs.free_rid(i.instance);
-                        rs.free_rid(i.mesh);
-                    }
-                }
+        let t0 = std::time::Instant::now();
+        while let Some((id, data)) = self.uploads.pop_front() {
+            let mesh = self.make_mesh(&data);
+            let mut rs = RenderingServer::singleton();
+            let instance = rs.instance_create2(mesh, scenario);
+            let big = 1.0e7;
+            rs.instance_set_custom_aabb(instance, Aabb::new(Vector3::splat(-big), Vector3::splat(2.0 * big)));
+            rs.instance_geometry_set_cast_shadows_setting(instance, ShadowCastingSetting::OFF);
+            rs.instance_set_visible(instance, false);
+            // its chart matrix is set when it is first drawn
+            self.insts.insert(id, Inst { mesh, instance, cell: Cell::new(i64::MIN, 0, 0), visible: false });
+            if t0.elapsed().as_secs_f64() * 1000.0 > self.upload_budget_ms {
+                break;
             }
         }
     }
@@ -329,12 +342,10 @@ impl HyperWorld {
         let proj = Projection::from_cols(v4(&v, 0), v4(&v, 1), v4(&v, 2), v4(&v, 3));
         let sky = self.world.sky_dir();
         let sky_v = Vector3::new(sky[0] as f32, sky[1] as f32, sky[2] as f32);
-        let hide = self.world.tube_hide_distance() as f32;
         let view = self.world.params.view as f32;
         if let Some(m) = &mut self.material {
             m.set_shader_parameter("view_m", &proj.to_variant());
             m.set_shader_parameter("sky_dir", &sky_v.to_variant());
-            m.set_shader_parameter("tube_hide", &hide.to_variant());
             m.set_shader_parameter("view_dist", &view.to_variant());
         }
         if let Some(s) = &mut self.sky {
@@ -373,7 +384,7 @@ impl HyperWorld {
         let mode = match (pl.mode, pl.grounded, pl.surface) {
             (Mode::Fly, _, _) => "free flight",
             (_, true, _) => "walking",
-            (_, _, Some(s)) if s * r < self.world.params.magnet_m => "falling to surface",
+            _ if pl.gravity_ms2 > h3core::player::tuning::FELT_G => "falling to surface",
             _ => "drifting",
         };
         let speed = if pl.mode == Mode::Fly { pl.fly_speed } else { (pl.vel[0].powi(2) + pl.vel[1].powi(2) + pl.vel[2].powi(2)).sqrt() * r };
@@ -382,6 +393,8 @@ impl HyperWorld {
         d.set("surface_m", pl.surface.map(|s| s * r).unwrap_or(-1.0));
         d.set("home_m", pl.home_distance() * r);
         d.set("fuel", pl.fuel);
+        d.set("gravity", pl.gravity_ms2);
+        d.set("uploads_pending", self.uploads.len() as i64);
         d.set("cell", format!("{},{},{}", pl.cell.i, pl.cell.j, pl.cell.k));
         d.set("grappled", pl.grapple.is_some());
         d.set("brush_m", self.world.brush_m * self.brush_scale);
@@ -422,7 +435,7 @@ impl HyperWorld {
             "foliage" => p.rules.foliage,
             "density" => p.rules.density,
             "view" => p.view,
-            "magnet_m" => p.magnet_m,
+            "surface_g" => p.surface_g,
             "voxel_range" => p.voxel_range,
             "voxel_m" => p.voxel_m,
             "seed" => p.seed as f64,
@@ -459,9 +472,9 @@ impl HyperWorld {
                 p.view = value;
                 false
             }
-            "magnet_m" => {
-                p.magnet_m = value;
-                true
+            "surface_g" => {
+                p.surface_g = value;
+                false
             }
             "voxel_range" => {
                 p.voxel_range = value;
@@ -513,10 +526,10 @@ impl HyperWorld {
         out.set("normal_body", Vector3::new(n[0] as f32, n[1] as f32, n[2] as f32));
         out
     }
-    /// Set a magnet range (m) without rebuilding (for tests).
+    /// Set the main limbs' surface gravity (m/s²) (for tests and settings).
     #[func]
-    fn set_magnet_now(&mut self, m: f64) {
-        self.world.params.magnet_m = m;
+    fn set_gravity_now(&mut self, g: f64) {
+        self.world.params.surface_g = g;
     }
 
     #[func]
