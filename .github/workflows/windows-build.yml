@@ -7,6 +7,10 @@ on:
   pull_request:
   workflow_dispatch:
 
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
 env:
   GODOT_VERSION: "4.7.2"
   CARGO_TERM_COLOR: always
@@ -84,6 +88,26 @@ jobs:
       - name: Zip the build
         shell: pwsh
         run: Compress-Archive -Path build/windows/* -DestinationPath TreeOfLife-windows.zip
+
+      - name: Publish the rolling "latest-windows" pre-release
+        # Release assets download without signing in, unlike Actions artifacts.
+        if: github.event_name == 'push' && github.ref_name == github.event.repository.default_branch
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git tag -f latest-windows
+          git push -f origin latest-windows
+          gh release view latest-windows *> $null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create latest-windows --prerelease --title "Latest Windows build" --notes "Built automatically from every push."
+            if ($LASTEXITCODE -ne 0) { throw "could not create the release" }
+          }
+          $sha = "${{ github.sha }}".Substring(0, 7)
+          $date = Get-Date -Format "yyyy-MM-dd HH:mm 'UTC'" -AsUTC
+          gh release edit latest-windows --prerelease --notes "Latest Windows build of commit $sha, built $date. Unzip and keep TreeOfLife.exe and tree_of_life_gd.dll in the same folder."
+          gh release upload latest-windows TreeOfLife-windows.zip --clobber
+          if ($LASTEXITCODE -ne 0) { throw "could not upload the build" }
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
