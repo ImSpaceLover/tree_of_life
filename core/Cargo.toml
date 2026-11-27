@@ -1,0 +1,10 @@
+[package]
+name = "h3core"
+version = "0.1.0"
+edition = "2021"
+description = "Hyperbolic 3-space world core: Lorentz math, binary tiling, tree generation, voxel field, meshing, edits, physics"
+
+[dependencies]
+rayon = "1"
+
+[dev-dependencies]

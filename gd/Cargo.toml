@@ -1,0 +1,12 @@
+[package]
+name = "tree_of_life_gd"
+version = "0.1.0"
+edition = "2021"
+description = "Godot GDExtension wrapper for h3core"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+h3core = { path = "../core" }
+godot = "0.5"
