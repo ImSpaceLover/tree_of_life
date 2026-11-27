@@ -1,0 +1,60 @@
+extends Node3D
+## Builds the scene: a camera fixed at the origin (the world moves around it), the
+## hyperbolic sky, the HyperWorld node from the Rust extension, and the HUD.
+
+const AUTOSAVE := "user://autosave.tol"
+
+var world: Node
+var hud: CanvasLayer
+
+
+func _ready() -> void:
+	var cam := Camera3D.new()
+	cam.fov = 70.0
+	cam.current = true
+	add_child(cam)
+
+	var sky_mat := ShaderMaterial.new()
+	sky_mat.shader = load("res://shaders/sky.gdshader")
+	var sky := Sky.new()
+	sky.sky_material = sky_mat
+	sky.process_mode = Sky.PROCESS_MODE_INCREMENTAL
+	sky.radiance_size = Sky.RADIANCE_SIZE_32
+	var env := Environment.new()
+	env.background_mode = Environment.BG_SKY
+	env.sky = sky
+	env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
+	var we := WorldEnvironment.new()
+	we.environment = env
+	add_child(we)
+
+	if not ClassDB.class_exists("HyperWorld"):
+		push_error("The Rust extension is not loaded. Build it with `cargo build` in the repository root, then restart Godot.")
+		var l := Label.new()
+		l.text = "The Rust extension is not loaded.\nBuild it with `cargo build` in the repository root, then restart Godot."
+		l.position = Vector2(40, 40)
+		var layer := CanvasLayer.new()
+		layer.add_child(l)
+		add_child(layer)
+		return
+
+	world = ClassDB.instantiate("HyperWorld")
+	add_child(world)
+	world.attach(cam, sky_mat)
+	if FileAccess.file_exists(AUTOSAVE):
+		var msg: String = world.load_world(AUTOSAVE)
+		if msg != "":
+			push_warning(msg)
+
+	hud = preload("res://ui/hud.gd").new()
+	hud.world = world
+	hud.camera = cam
+	add_child(hud)
+	get_tree().set_auto_accept_quit(false)
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST:
+		if world:
+			world.save_world(AUTOSAVE)
+		get_tree().quit()

@@ -1,0 +1,98 @@
+extends SceneTree
+## Scripted smoke test: run the game, let the world stream in, land, dig, save and
+## reload, optionally take screenshots. Run with:
+##   godot --path godot --script res://tests/smoke_test.gd [-- --shots]
+
+var main
+
+
+func _initialize() -> void:
+	main = load("res://main.tscn").instantiate()
+	root.add_child(main)
+	_run.call_deferred()
+
+
+func _frames(n: int) -> void:
+	for i in n:
+		await process_frame
+
+
+func _shot(name: String) -> void:
+	if not "--shots" in OS.get_cmdline_user_args():
+		return
+	await RenderingServer.frame_post_draw
+	var img := root.get_texture().get_image()
+	img.save_png("user://%s.png" % name)
+	print("SHOT ", ProjectSettings.globalize_path("user://%s.png" % name))
+
+
+func _run() -> void:
+	var w = main.world
+	var t0 := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - t0 < 60000:
+		await _frames(30)
+		var h: Dictionary = w.hud()
+		print("t=%5.1fs mode=%s surface=%.1fm trees=%d voxels=%d/%d jobs=%d tris=%d core=%.1fms phases=%s" % [
+			(Time.get_ticks_msec() - t0) / 1000.0, h["mode"], h["surface_m"], h["trees"], h["voxel_nodes"], h["voxel_targets"], h["jobs"], h["triangles"], h["core_ms"], str(h["phases"])])
+		if h["mode"] == "walking" and h["jobs"] == 0 and h["voxel_nodes"] > 0 and h["voxel_nodes"] == h["voxel_targets"]:
+			break
+	await _shot("ground")
+	var h0: Dictionary = w.hud()
+	assert(h0["mode"] == "walking", "player should have landed")
+	assert(h0["voxel_nodes"] > 0, "voxel terrain should be meshed")
+	print("orientation: ", w.debug_orientation())
+	# dig: look ahead and down, and hold the dig button with a big brush
+	await _hold({"pitch": -0.02}, 30)
+	print("orientation after pitch: ", w.debug_orientation())
+	var e0: int = w.hud()["edits"]
+	await _hold({"dig": true, "brush": 2.0}, 40)
+	await _hold({"pitch": 0.012}, 30)
+	await _settle(w)
+	var e1: int = w.hud()["edits"]
+	print("edits %d -> %d" % [e0, e1])
+	assert(e1 > e0, "digging should add edits")
+	await _shot("dig")
+	# grapple: with a short magnet, fly up out of its range, look down, fire, get reeled in
+	w.set_magnet_now(20.0)
+	await _hold({"toggle_fly": true}, 1)
+	await _hold({"up": 1.0}, 6)
+	await _hold({"toggle_fly": true}, 1)
+	await _hold({"pitch": -0.05}, 20)
+	print("orientation before hook: ", w.debug_orientation())
+	print("before hook: ", w.hud()["mode"], " ", w.hud()["surface_m"])
+	await _hold({"hook": true}, 1)
+	print("grappled: ", w.hud()["grappled"])
+	var landed := false
+	for i in 60:
+		await _frames(10)
+		if w.hud()["mode"] == "walking":
+			landed = true
+			break
+	print("after hook: ", w.hud()["mode"], " surface ", w.hud()["surface_m"])
+	assert(landed, "the grapple should reel the player back onto the surface")
+	w.set_magnet_now(267.0)
+	# view from above
+	await _hold({"toggle_fly": true}, 1)
+	await _hold({"up": 1.0}, 60)
+	await _hold({"pitch": 0.03}, 20)
+	await _settle(w)
+	await _shot("above")
+	print("save: ", w.save_world("user://smoke.tol"))
+	print("load: '", w.load_world("user://smoke.tol"), "'")
+	print("SMOKE OK")
+	quit()
+
+
+func _hold(input: Dictionary, frames: int) -> void:
+	for i in frames:
+		main.world.inject_input(input)
+	while main.world.injected_pending() > 0:
+		await process_frame
+	await process_frame
+
+
+func _settle(w) -> void:
+	for i in 40:
+		await _frames(10)
+		if w.hud()["jobs"] == 0:
+			break

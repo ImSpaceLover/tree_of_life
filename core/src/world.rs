@@ -30,11 +30,14 @@ pub enum MeshEvent {
     Remove { id: u64 },
 }
 
-/// One mesh to draw this frame, with its chart → camera matrix (column-major).
+/// One mesh to draw this frame, and the cell whose chart its vertices are in. The
+/// full transform is `view() · chart_to_player(cell)`: front ends keep the second
+/// factor per mesh (it changes only when the player changes cell) and the first as
+/// one per-frame shader uniform.
 #[derive(Clone, Copy, Debug)]
 pub struct Draw {
     pub id: u64,
-    pub m: [f32; 16],
+    pub cell: Cell,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -59,6 +62,8 @@ pub struct Stats {
     pub triangles: usize,
     pub edits: usize,
     pub frame_ms: f64,
+    /// Time per phase: physics, trees, tubes, voxels (ms).
+    pub phase_ms: [f64; 4],
 }
 
 struct FieldRef<'a> {
@@ -103,6 +108,7 @@ pub struct World {
     targets: Vec<NodeKey>,
     vox_from: Option<(Cell, V4)>,
     vox_dirty: bool,
+    shown_dirty: bool,
     tx: Sender<(NodeKey, u64, MeshData)>,
     rx: Receiver<(NodeKey, u64, MeshData)>,
     next_id: u64,
@@ -145,6 +151,7 @@ impl World {
             targets: vec![],
             vox_from: None,
             vox_dirty: true,
+            shown_dirty: true,
             tx,
             rx,
             next_id: 1,
@@ -314,10 +321,16 @@ impl World {
                 self.bump(&cells);
             }
         }
+        let t1 = Instant::now();
         self.stream_trees();
+        let t2 = Instant::now();
         self.update_tubes();
+        let t3 = Instant::now();
         self.update_voxels();
+        let t4 = Instant::now();
         self.make_draws();
+        let ms = |a: Instant, b: Instant| (b - a).as_secs_f64() * 1000.0;
+        self.stats.phase_ms = [ms(t0, t1), ms(t1, t2), ms(t2, t3), ms(t3, t4)];
         self.stats.frame_ms = t0.elapsed().as_secs_f64() * 1000.0;
     }
 
@@ -470,6 +483,7 @@ impl World {
                 self.events.push(MeshEvent::Add { id, kind: MeshKind::Voxel, data: m });
             }
             self.built.insert(key, Built { id, version, tris });
+            self.shown_dirty = true;
         }
         if !self.field_complete() {
             return;
@@ -484,9 +498,10 @@ impl World {
             self.vox_dirty = false;
             self.vox_from = Some((cell, p));
             self.select_targets();
+            self.shown_dirty = true;
         }
         // dispatch jobs for targets that are missing or out of date, nearest first
-        let max_jobs = rayon::current_num_threads() * 3;
+        let max_jobs = rayon::current_num_threads() * 8;
         let mut to_send = vec![];
         for key in &self.targets {
             if self.pending.len() + to_send.len() >= max_jobs {
@@ -511,8 +526,17 @@ impl World {
                 let _ = tx.send((key, v, m));
             });
         }
+        self.stats.jobs_in_flight = self.pending.len();
+        if !self.shown_dirty {
+            return;
+        }
+        self.shown_dirty = false;
         // what to show: each target if built; otherwise keep whatever covered it before
         let prev = std::mem::take(&mut self.shown);
+        let mut prev_by_cell: HashMap<Cell, Vec<NodeKey>> = HashMap::new();
+        for k in &prev {
+            prev_by_cell.entry(k.cell).or_default().push(*k);
+        }
         let mut shown: HashSet<NodeKey> = HashSet::new();
         let mut complete = true;
         for t in &self.targets {
@@ -532,8 +556,10 @@ impl World {
                 a = x.parent();
             }
             if !found {
-                for d in prev.iter().filter(|d| t.contains(d) && self.built.contains_key(d)) {
-                    shown.insert(*d);
+                if let Some(list) = prev_by_cell.get(&t.cell) {
+                    for d in list.iter().filter(|d| t.contains(d) && self.built.contains_key(d)) {
+                        shown.insert(*d);
+                    }
                 }
             }
         }
@@ -592,14 +618,10 @@ impl World {
     }
 
     fn make_draws(&mut self) {
-        let view = self.player.view();
-        let cell = self.player.cell;
-        let mut maps: HashMap<Cell, [f32; 16]> = HashMap::new();
-        let mut mat = |c: Cell| *maps.entry(c).or_insert_with(|| view.mul(&chart_map(c, cell)).to_f32());
         self.draws.clear();
         let mut tris = 0;
         for &(id, chunk) in &self.tube_draw {
-            self.draws.push(Draw { id, m: mat(chunk) });
+            self.draws.push(Draw { id, cell: chunk });
         }
         for t in self.tubes.values() {
             tris += t.tris;
@@ -607,7 +629,7 @@ impl World {
         for k in &self.shown {
             if let Some(b) = self.built.get(k) {
                 if b.tris > 0 {
-                    self.draws.push(Draw { id: b.id, m: mat(k.cell) });
+                    self.draws.push(Draw { id: b.id, cell: k.cell });
                     tris += b.tris;
                 }
             }
@@ -616,6 +638,35 @@ impl World {
         self.stats.edits = self.edits.len();
     }
 
+    /// Player chart → camera, column-major.
+    pub fn view_f32(&self) -> [f32; 16] {
+        self.player.view().to_f32()
+    }
+    /// Chart of `cell` → the player's chart, column-major.
+    pub fn chart_to_player(&self, cell: Cell) -> [f32; 16] {
+        chart_map(cell, self.player.cell).to_f32()
+    }
+    /// Distance (R) inside which tube bark is hidden because voxels cover it.
+    pub fn tube_hide_distance(&self) -> f64 {
+        if self.voxels_ready {
+            (self.params.voxel_range - 0.25).max(0.0)
+        } else {
+            0.0
+        }
+    }
+    /// Brush target in camera coordinates, if the cursor is on a surface in reach.
+    pub fn brush_target(&mut self) -> Option<V4> {
+        let r_m = self.params.r_meters;
+        let mut f = FieldRef { index: &mut self.index, trees: &self.trees, edits: &self.edits };
+        let (q, _) = self.player.trace(&mut f, 40.0 / r_m, 0.05 / r_m, 0.1 / r_m)?;
+        Some(self.player.view().apply(&q))
+    }
+    /// Surface distance (R) and outward normal in body coordinates, for debugging.
+    pub fn surface_normal_local(&mut self) -> (f64, [f64; 3]) {
+        let h = 0.3 / self.params.r_meters;
+        let mut f = FieldRef { index: &mut self.index, trees: &self.trees, edits: &self.edits };
+        self.player.surface_normal(&mut f, h)
+    }
     /// Direction of the sky's light point in camera coordinates (unit 3-vector).
     pub fn sky_dir(&self) -> [f64; 3] {
         let s = self.player.view().apply(&LIGHT);

@@ -1,4 +1,565 @@
+//! Godot front end for `h3core`.
+//!
+//! `HyperWorld` owns the world, feeds it input every frame, turns its mesh events
+//! into RenderingServer meshes and instances, and exposes HUD data and settings to
+//! GDScript. Rendering uses one shader (`res://shaders/hyper.gdshader`):
+//! each instance carries its chart → player-chart matrix as instance uniforms
+//! (re-sent only when the player changes cell), and the player-chart → camera matrix
+//! is one material uniform per frame. Godot's own transforms and culling are not
+//! used: positions are hyperboloid vectors and every instance gets a huge AABB.
+
+use godot::classes::file_access::ModeFlags;
+use godot::classes::input::MouseMode;
+use godot::classes::rendering_server::{ArrayFormat, PrimitiveType, ShadowCastingSetting};
+use godot::classes::{
+    Camera3D, FileAccess, INode3D, Input, InputEvent, InputEventKey, InputEventMouseButton, InputEventMouseMotion, Node3D, RenderingServer, Shader,
+    ShaderMaterial,
+};
+use godot::global::{Key, MouseButton};
+use godot::obj::EngineBitfield;
 use godot::prelude::*;
+use h3core::lorentz::V4;
+use h3core::mesh::MeshData;
+use h3core::params::WorldParams;
+use h3core::player::Mode;
+use h3core::tiling::Cell;
+use h3core::world::{FrameInput, MeshEvent, World};
+use std::collections::{HashMap, HashSet};
+
 struct TreeOfLife;
+
 #[gdextension]
 unsafe impl ExtensionLibrary for TreeOfLife {}
+
+/// Klein coordinates are scaled by this before projection, so the camera's near
+/// plane can stay at a comfortable value (Klein space is the unit ball).
+const KLEIN_SCALE: f32 = 1000.0;
+
+struct Inst {
+    mesh: Rid,
+    instance: Rid,
+    cell: Cell,
+    visible: bool,
+}
+
+#[derive(GodotClass)]
+#[class(base = Node3D)]
+pub struct HyperWorld {
+    base: Base<Node3D>,
+    world: World,
+    material: Option<Gd<ShaderMaterial>>,
+    sky: Option<Gd<ShaderMaterial>>,
+    camera: Option<Gd<Camera3D>>,
+    insts: HashMap<u64, Inst>,
+    charts_of: Option<Cell>,
+    mouse: Vector2,
+    wheel: f64,
+    prev_keys: HashSet<Key>,
+    edges: HashSet<Key>,
+    /// Mouse look sensitivity (radians per pixel).
+    #[export]
+    sensitivity: f64,
+    brush_scale: f64,
+    /// Inputs injected by scripts (tests, demos), one per frame.
+    injected: std::collections::VecDeque<FrameInput>,
+}
+
+#[godot_api]
+impl INode3D for HyperWorld {
+    fn init(base: Base<Node3D>) -> Self {
+        HyperWorld {
+            base,
+            world: World::new(WorldParams::default()),
+            material: None,
+            sky: None,
+            camera: None,
+            insts: HashMap::new(),
+            charts_of: None,
+            mouse: Vector2::ZERO,
+            wheel: 0.0,
+            prev_keys: HashSet::new(),
+            edges: HashSet::new(),
+            sensitivity: 0.0024,
+            brush_scale: 1.0,
+            injected: Default::default(),
+        }
+    }
+
+    fn ready(&mut self) {
+        let shader = load::<Shader>("res://shaders/hyper.gdshader");
+        let mut mat = ShaderMaterial::new_gd();
+        mat.set_shader(&shader);
+        mat.set_shader_parameter("klein_scale", &KLEIN_SCALE.to_variant());
+        self.material = Some(mat);
+    }
+
+    fn unhandled_input(&mut self, event: Gd<InputEvent>) {
+        let mut input = Input::singleton();
+        let captured = input.get_mouse_mode() == MouseMode::CAPTURED;
+        if let Ok(m) = event.clone().try_cast::<InputEventMouseMotion>() {
+            if captured {
+                self.mouse += m.get_relative();
+            }
+        } else if let Ok(b) = event.clone().try_cast::<InputEventMouseButton>() {
+            if b.is_pressed() {
+                if !captured && b.get_button_index() == MouseButton::LEFT {
+                    input.set_mouse_mode(MouseMode::CAPTURED);
+                } else if b.get_button_index() == MouseButton::WHEEL_UP {
+                    self.wheel += 1.0;
+                } else if b.get_button_index() == MouseButton::WHEEL_DOWN {
+                    self.wheel -= 1.0;
+                }
+            }
+        } else if let Ok(k) = event.try_cast::<InputEventKey>() {
+            if k.is_pressed() && k.get_physical_keycode() == Key::ESCAPE {
+                input.set_mouse_mode(MouseMode::VISIBLE);
+            }
+        }
+    }
+
+    fn process(&mut self, delta: f64) {
+        let mut frame = self.read_input();
+        let inj = self.injected.pop_front().unwrap_or_default();
+        if inj.brush_scale > 0.0 {
+            self.brush_scale = inj.brush_scale;
+            frame.brush_scale = inj.brush_scale;
+        }
+        frame.dig |= inj.dig;
+        frame.fill |= inj.fill;
+        frame.player.hook |= inj.player.hook;
+        frame.player.toggle_fly |= inj.player.toggle_fly;
+        frame.player.forward += inj.player.forward;
+        frame.player.up += inj.player.up;
+        frame.player.pitch += inj.player.pitch;
+        frame.player.yaw += inj.player.yaw;
+        self.world.update(delta.min(0.05), &frame);
+        self.apply_events();
+        self.apply_draws();
+        self.update_uniforms();
+    }
+
+    fn exit_tree(&mut self) {
+        let mut rs = RenderingServer::singleton();
+        for (_, i) in self.insts.drain() {
+            rs.free_rid(i.instance);
+            rs.free_rid(i.mesh);
+        }
+    }
+}
+
+fn v4(m: &[f32; 16], c: usize) -> Vector4 {
+    Vector4::new(m[c * 4], m[c * 4 + 1], m[c * 4 + 2], m[c * 4 + 3])
+}
+
+impl HyperWorld {
+    fn key_down(&self, k: Key) -> bool {
+        self.prev_keys.contains(&k)
+    }
+    fn key_edge(&self, k: Key) -> bool {
+        self.edges.contains(&k)
+    }
+
+    fn read_input(&mut self) -> FrameInput {
+        let input = Input::singleton();
+        let captured = input.get_mouse_mode() == MouseMode::CAPTURED;
+        let watched = [Key::W, Key::A, Key::S, Key::D, Key::SPACE, Key::SHIFT, Key::CTRL, Key::X, Key::Q, Key::E, Key::F, Key::H, Key::R, Key::C];
+        let now: HashSet<Key> = if captured { watched.iter().cloned().filter(|k| input.is_physical_key_pressed(*k)).collect() } else { HashSet::new() };
+        self.edges = now.difference(&self.prev_keys).cloned().collect();
+        self.prev_keys = now;
+        let axis = |a: bool, b: bool| (a as i32 - b as i32) as f64;
+        let mut f = FrameInput::default();
+        let p = &mut f.player;
+        p.right = axis(self.key_down(Key::D), self.key_down(Key::A));
+        p.forward = axis(self.key_down(Key::W), self.key_down(Key::S));
+        p.up = axis(self.key_down(Key::SPACE), self.key_down(Key::SHIFT) || self.key_down(Key::C));
+        p.yaw = -(self.mouse.x as f64) * self.sensitivity;
+        p.pitch = -(self.mouse.y as f64) * self.sensitivity;
+        p.jump = self.key_edge(Key::SPACE);
+        p.sprint = self.key_down(Key::SHIFT);
+        p.brake = self.key_down(Key::X);
+        p.hook = self.key_edge(Key::E);
+        p.reel_fast = self.key_down(Key::Q);
+        p.toggle_fly = self.key_edge(Key::F);
+        f.set_home = self.key_edge(Key::H);
+        f.respawn = self.key_edge(Key::R);
+        if captured {
+            f.dig = input.is_mouse_button_pressed(MouseButton::LEFT);
+            f.fill = input.is_mouse_button_pressed(MouseButton::RIGHT);
+        }
+        if self.wheel != 0.0 {
+            if self.world.player.mode == Mode::Fly {
+                self.world.player.fly_speed = (self.world.player.fly_speed * (1.15f64).powf(self.wheel)).clamp(3.0, 20000.0);
+            } else {
+                self.brush_scale = (self.brush_scale * (1.15f64).powf(self.wheel)).clamp(0.2, 8.0);
+            }
+        }
+        f.brush_scale = self.brush_scale;
+        self.mouse = Vector2::ZERO;
+        self.wheel = 0.0;
+        f
+    }
+
+    fn make_mesh(&self, data: &MeshData) -> Rid {
+        let n = data.pos.len();
+        let s = KLEIN_SCALE;
+        let mut verts = PackedVector3Array::new();
+        let mut cols = PackedColorArray::new();
+        let mut c0 = PackedFloat32Array::new();
+        let mut c1 = PackedFloat32Array::new();
+        let mut c2 = PackedFloat32Array::new();
+        verts.resize(n);
+        cols.resize(n);
+        c0.resize(n * 4);
+        c1.resize(n * 4);
+        c2.resize(n * 4);
+        {
+            let vs = verts.as_mut_slice();
+            let cs = cols.as_mut_slice();
+            let (a, b, c) = (c0.as_mut_slice(), c1.as_mut_slice(), c2.as_mut_slice());
+            for i in 0..n {
+                let p = data.pos[i];
+                let w = p[3].max(1e-6);
+                vs[i] = Vector3::new(p[0] / w * s, p[1] / w * s, p[2] / w * s);
+                let col = data.col[i];
+                cs[i] = Color::from_rgba(col[0], col[1], col[2], col[3]);
+                a[i * 4..i * 4 + 4].copy_from_slice(&p);
+                b[i * 4..i * 4 + 4].copy_from_slice(&data.nor[i]);
+                c[i * 4..i * 4 + 4].copy_from_slice(&data.ex[i]);
+            }
+        }
+        let idx = PackedInt32Array::from(data.idx.as_slice());
+        let mut arrays = VarArray::new();
+        arrays.resize(13, &Variant::nil());
+        arrays.set(0, &verts.to_variant());
+        arrays.set(3, &cols.to_variant());
+        arrays.set(6, &c0.to_variant());
+        arrays.set(7, &c1.to_variant());
+        arrays.set(8, &c2.to_variant());
+        arrays.set(12, &idx.to_variant());
+        const RGBA_FLOAT: u64 = 7;
+        let fmt = ArrayFormat::from_ord((RGBA_FLOAT << 13) | (RGBA_FLOAT << 16) | (RGBA_FLOAT << 19));
+        let mut rs = RenderingServer::singleton();
+        let mesh = rs.mesh_create();
+        rs.mesh_add_surface_from_arrays_ex(mesh, PrimitiveType::TRIANGLES, &arrays.upcast_any_array()).compress_format(fmt).done();
+        if let Some(mat) = &self.material {
+            rs.mesh_surface_set_material(mesh, 0, mat.get_rid());
+        }
+        mesh
+    }
+
+    fn set_chart(&self, inst: Rid, cell: Cell) {
+        let m = self.world.chart_to_player(cell);
+        let mut rs = RenderingServer::singleton();
+        for (c, name) in ["c0", "c1", "c2", "c3"].iter().enumerate() {
+            rs.instance_geometry_set_shader_parameter(inst, *name, &v4(&m, c).to_variant());
+        }
+    }
+
+    fn apply_events(&mut self) {
+        let events = std::mem::take(&mut self.world.events);
+        if events.is_empty() {
+            return;
+        }
+        let scenario = match self.base().get_world_3d() {
+            Some(w) => w.get_scenario(),
+            None => return,
+        };
+        for e in events {
+            match e {
+                MeshEvent::Add { id, data, .. } => {
+                    let mesh = self.make_mesh(&data);
+                    let mut rs = RenderingServer::singleton();
+                    let instance = rs.instance_create2(mesh, scenario);
+                    let big = 1.0e7;
+                    rs.instance_set_custom_aabb(instance, Aabb::new(Vector3::splat(-big), Vector3::splat(2.0 * big)));
+                    rs.instance_geometry_set_cast_shadows_setting(instance, ShadowCastingSetting::OFF);
+                    rs.instance_set_visible(instance, false);
+                    self.insts.insert(id, Inst { mesh, instance, cell: Cell::default(), visible: false });
+                    // its chart matrix is set when it is first drawn
+                    if let Some(i) = self.insts.get_mut(&id) {
+                        i.cell = Cell::new(i64::MIN, 0, 0);
+                    }
+                }
+                MeshEvent::Remove { id } => {
+                    if let Some(i) = self.insts.remove(&id) {
+                        let mut rs = RenderingServer::singleton();
+                        rs.free_rid(i.instance);
+                        rs.free_rid(i.mesh);
+                    }
+                }
+            }
+        }
+    }
+
+    fn apply_draws(&mut self) {
+        let player_cell = self.world.player.cell;
+        let rechart = self.charts_of != Some(player_cell);
+        self.charts_of = Some(player_cell);
+        let draws = self.world.draws.clone();
+        let want: HashSet<u64> = draws.iter().map(|d| d.id).collect();
+        let mut rs = RenderingServer::singleton();
+        // hide what is no longer drawn
+        for (id, i) in self.insts.iter_mut() {
+            if i.visible && !want.contains(id) {
+                rs.instance_set_visible(i.instance, false);
+                i.visible = false;
+            }
+        }
+        for d in draws {
+            let (instance, needs_chart) = match self.insts.get_mut(&d.id) {
+                Some(i) => {
+                    let needs = rechart || i.cell != d.cell;
+                    i.cell = d.cell;
+                    if !i.visible {
+                        rs.instance_set_visible(i.instance, true);
+                        i.visible = true;
+                    }
+                    (i.instance, needs)
+                }
+                None => continue,
+            };
+            if needs_chart {
+                self.set_chart(instance, d.cell);
+            }
+        }
+    }
+
+    fn update_uniforms(&mut self) {
+        let v = self.world.view_f32();
+        let proj = Projection::from_cols(v4(&v, 0), v4(&v, 1), v4(&v, 2), v4(&v, 3));
+        let sky = self.world.sky_dir();
+        let sky_v = Vector3::new(sky[0] as f32, sky[1] as f32, sky[2] as f32);
+        let hide = self.world.tube_hide_distance() as f32;
+        let view = self.world.params.view as f32;
+        if let Some(m) = &mut self.material {
+            m.set_shader_parameter("view_m", &proj.to_variant());
+            m.set_shader_parameter("sky_dir", &sky_v.to_variant());
+            m.set_shader_parameter("tube_hide", &hide.to_variant());
+            m.set_shader_parameter("view_dist", &view.to_variant());
+        }
+        if let Some(s) = &mut self.sky {
+            s.set_shader_parameter("sky_dir", &sky_v.to_variant());
+        }
+        if let Some(c) = &mut self.camera {
+            let r = self.world.params.r_meters;
+            c.set_near((KLEIN_SCALE as f64 * (0.2 / r).tanh()).max(0.0005) as f32);
+            c.set_far(KLEIN_SCALE * 1.01);
+        }
+    }
+
+    /// Camera-space hyperboloid point → Godot world position (camera at origin).
+    fn to_scene(q: &V4) -> Vector3 {
+        let w = q[3].max(1e-9);
+        Vector3::new((q[0] / w) as f32 * KLEIN_SCALE, (q[1] / w) as f32 * KLEIN_SCALE, (q[2] / w) as f32 * KLEIN_SCALE)
+    }
+}
+
+#[godot_api]
+impl HyperWorld {
+    /// Give the world its camera and the sky material whose `sky_dir` it should drive.
+    #[func]
+    fn attach(&mut self, camera: Gd<Camera3D>, sky: Gd<ShaderMaterial>) {
+        self.camera = Some(camera);
+        self.sky = Some(sky);
+    }
+
+    /// Everything the HUD shows.
+    #[func]
+    fn hud(&mut self) -> VarDictionary {
+        let r = self.world.params.r_meters;
+        let pl = &self.world.player;
+        let st = self.world.stats.clone();
+        let mut d = VarDictionary::new();
+        let mode = match (pl.mode, pl.grounded, pl.surface) {
+            (Mode::Fly, _, _) => "free flight",
+            (_, true, _) => "walking",
+            (_, _, Some(s)) if s * r < self.world.params.magnet_m => "falling to surface",
+            _ => "drifting",
+        };
+        let speed = if pl.mode == Mode::Fly { pl.fly_speed } else { (pl.vel[0].powi(2) + pl.vel[1].powi(2) + pl.vel[2].powi(2)).sqrt() * r };
+        d.set("mode", mode);
+        d.set("speed_m_s", speed);
+        d.set("surface_m", pl.surface.map(|s| s * r).unwrap_or(-1.0));
+        d.set("home_m", pl.home_distance() * r);
+        d.set("fuel", pl.fuel);
+        d.set("cell", format!("{},{},{}", pl.cell.i, pl.cell.j, pl.cell.k));
+        d.set("grappled", pl.grapple.is_some());
+        d.set("brush_m", self.world.brush_m * self.brush_scale);
+        d.set("trees", st.trees as i64);
+        d.set("triangles", st.triangles as i64);
+        d.set("voxel_nodes", st.voxel_nodes as i64);
+        d.set("voxel_targets", st.voxel_targets as i64);
+        d.set("jobs", st.jobs_in_flight as i64);
+        d.set("edits", st.edits as i64);
+        d.set("core_ms", st.frame_ms);
+        d.set("phases", &PackedFloat64Array::from(st.phase_ms.as_slice()));
+        let (h, hd) = self.world.home_in_camera();
+        d.set("home_pos", Self::to_scene(&h));
+        d.set("home_in_front", h[2] < 0.0);
+        d.set("home_dist_m", hd * r);
+        if let Some(a) = self.world.grapple_in_camera() {
+            d.set("anchor_pos", Self::to_scene(&a));
+        }
+        d
+    }
+
+    /// Where the brush would act (scene position), or null.
+    #[func]
+    fn brush_target(&mut self) -> Variant {
+        match self.world.brush_target() {
+            Some(q) => Self::to_scene(&q).to_variant(),
+            None => Variant::nil(),
+        }
+    }
+
+    #[func]
+    fn get_setting(&self, name: GString) -> f64 {
+        let p = &self.world.params;
+        match name.to_string().as_str() {
+            "r_meters" => p.r_meters,
+            "girth" => p.rules.girth,
+            "branching" => p.rules.branching,
+            "foliage" => p.rules.foliage,
+            "density" => p.rules.density,
+            "view" => p.view,
+            "magnet_m" => p.magnet_m,
+            "voxel_range" => p.voxel_range,
+            "voxel_m" => p.voxel_m,
+            "seed" => p.seed as f64,
+            _ => 0.0,
+        }
+    }
+
+    /// Change a setting. Returns true if the world must be regenerated to show it.
+    #[func]
+    fn set_setting(&mut self, name: GString, value: f64) -> bool {
+        let p = &mut self.world.params;
+        match name.to_string().as_str() {
+            "r_meters" => {
+                p.r_meters = value;
+                true
+            }
+            "girth" => {
+                p.rules.girth = value;
+                true
+            }
+            "branching" => {
+                p.rules.branching = value;
+                true
+            }
+            "foliage" => {
+                p.rules.foliage = value;
+                true
+            }
+            "density" => {
+                p.rules.density = value;
+                true
+            }
+            "view" => {
+                p.view = value;
+                false
+            }
+            "magnet_m" => {
+                p.magnet_m = value;
+                true
+            }
+            "voxel_range" => {
+                p.voxel_range = value;
+                true
+            }
+            "voxel_m" => {
+                p.voxel_m = value;
+                true
+            }
+            "seed" => {
+                p.seed = value as u32;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// Queue input for one future frame (one call per frame), for scripted tests and
+    /// demos. Keys: dig, fill, hook, toggle_fly (bool); forward, up, pitch, yaw,
+    /// brush (float).
+    #[func]
+    fn inject_input(&mut self, input: VarDictionary) {
+        let b = |k: &str| input.get(k).map(|v| v.try_to::<bool>().unwrap_or(false)).unwrap_or(false);
+        let f = |k: &str| input.get(k).map(|v| v.try_to::<f64>().unwrap_or(0.0)).unwrap_or(0.0);
+        let mut i = FrameInput::default();
+        i.dig = b("dig");
+        i.fill = b("fill");
+        i.player.hook = b("hook");
+        i.player.toggle_fly = b("toggle_fly");
+        i.player.forward = f("forward");
+        i.player.up = f("up");
+        i.player.pitch = f("pitch");
+        i.player.yaw = f("yaw");
+        i.brush_scale = f("brush");
+        self.injected.push_back(i);
+    }
+    /// How many injected inputs are still waiting.
+    #[func]
+    fn injected_pending(&self) -> i64 {
+        self.injected.len() as i64
+    }
+    /// Orientation diagnostics: camera pitch and the surface normal in body axes.
+    #[func]
+    fn debug_orientation(&mut self) -> VarDictionary {
+        let (d, n) = self.world.surface_normal_local();
+        let mut out = VarDictionary::new();
+        out.set("pitch", self.world.player.pitch);
+        out.set("surface_m", d * self.world.params.r_meters);
+        out.set("normal_body", Vector3::new(n[0] as f32, n[1] as f32, n[2] as f32));
+        out
+    }
+    /// Set a magnet range (m) without rebuilding (for tests).
+    #[func]
+    fn set_magnet_now(&mut self, m: f64) {
+        self.world.params.magnet_m = m;
+    }
+
+    #[func]
+    fn regenerate(&mut self) {
+        self.world.regenerate();
+    }
+    #[func]
+    fn respawn(&mut self) {
+        self.world.respawn();
+    }
+    #[func]
+    fn clear_edits(&mut self) {
+        self.world.clear_edits();
+    }
+
+    /// Save parameters and edits to `path` (e.g. "user://world.tol").
+    #[func]
+    fn save_world(&self, path: GString) -> bool {
+        let bytes = self.world.save();
+        match FileAccess::open(&path, ModeFlags::WRITE) {
+            Some(mut f) => f.store_buffer(&PackedByteArray::from(bytes.as_slice())),
+            None => false,
+        }
+    }
+
+    /// Load a save. Returns "" on success or a message describing the problem.
+    #[func]
+    fn load_world(&mut self, path: GString) -> GString {
+        let Some(mut f) = FileAccess::open(&path, ModeFlags::READ) else {
+            return "No save file found.".into();
+        };
+        let len = f.get_length() as i64;
+        let bytes = f.get_buffer(len);
+        match self.world.load(bytes.as_slice()) {
+            Ok(true) => {
+                self.world.respawn();
+                "".into()
+            }
+            Ok(false) => {
+                self.world.respawn();
+                "Loaded, but the save was made with older generation rules, so the terrain under your edits may differ.".into()
+            }
+            Err(e) => GString::from(format!("Could not read the save: {e:?}").as_str()),
+        }
+    }
+}
