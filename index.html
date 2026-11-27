@@ -52,6 +52,7 @@ html, body { height: 100%; margin: 0; overflow: hidden; background: var(--void);
 .row label { font-size: 12.5px; }
 .row output { font-family: var(--mono); font-size: 12px; color: var(--amber); font-variant-numeric: tabular-nums; }
 .row input[type=range] { grid-column: 1 / -1; width: 100%; accent-color: var(--amber); }
+.row select { grid-column: 1 / -1; font: 12.5px var(--ui); color: var(--ink); background: var(--void); border: 1px solid var(--line); border-radius: 4px; padding: 6px; }
 .row .note { grid-column: 1 / -1; font-size: 11px; color: var(--dim); line-height: 1.4; }
 .btnrow { display: flex; gap: 8px; flex-wrap: wrap; }
 .btnrow button, #intro button {
@@ -98,21 +99,29 @@ html, body { height: 100%; margin: 0; overflow: hidden; background: var(--void);
   <div class="row"><label for="sR">Curvature radius R</label><output id="oR"></output>
     <input id="sR" type="range" min="0" max="1" step="0.001">
     <span class="note">Your body, speeds and magnet are in meters; the world is built in units of R. A small R puts curvature at human scale.</span></div>
-  <h2>Tree</h2>
-  <div class="row"><label for="sGirth">Trunk radius</label><output id="oGirth"></output>
-    <input id="sGirth" type="range" min="0.4" max="3" step="0.05"></div>
-  <div class="row"><label for="sBough">Bough density</label><output id="oBough"></output>
-    <input id="sBough" type="range" min="0" max="1" step="0.05"></div>
-  <div class="row"><label for="sTwig">Twig density</label><output id="oTwig"></output>
-    <input id="sTwig" type="range" min="0" max="1" step="0.05"></div>
-  <div class="row"><label for="sStalk">Trees linked to the tree above</label><output id="oStalk"></output>
-    <input id="sStalk" type="range" min="0" max="1" step="0.05"></div>
+  <h2>Branches</h2>
+  <div class="row"><label for="sGen">Generator</label><span></span>
+    <select id="sGen">
+      <option value="A">A · Turtle growth</option>
+      <option value="B">B · Space colonization</option>
+      <option value="C">C · Noise network</option>
+    </select>
+    <span class="note" id="genNote"></span></div>
+  <div class="row"><label for="sGirth">Main limb radius</label><output id="oGirth"></output>
+    <input id="sGirth" type="range" min="0.06" max="0.5" step="0.01"></div>
+  <div class="row"><label for="sBranch">Branching</label><output id="oBranch"></output>
+    <input id="sBranch" type="range" min="0" max="1" step="0.05"></div>
+  <div class="row"><label for="sFol">Foliage</label><output id="oFol"></output>
+    <input id="sFol" type="range" min="0" max="1" step="0.05"></div>
+  <div class="row"><label for="sDens">Trees per region</label><output id="oDens"></output>
+    <input id="sDens" type="range" min="0.1" max="1" step="0.05">
+    <span class="note">One tree can grow in each order-7 block of the tiling, about 7R across. For C this sets the number of network nodes instead.</span></div>
   <h2>Play</h2>
   <div class="row"><label for="sView">View distance</label><output id="oView"></output>
     <input id="sView" type="range" min="2.5" max="5.5" step="0.1">
     <span class="note">Volume grows like e^(2d/R), so each extra R of view costs about 7× the geometry.</span></div>
   <div class="row"><label for="sMag">Magnet range</label><output id="oMag"></output>
-    <input id="sMag" type="range" min="5" max="150" step="1"></div>
+    <input id="sMag" type="range" min="5" max="300" step="1"></div>
   <div class="row"><label for="seedIn">Seed</label><input id="seedIn" type="number" min="0" max="99999" step="1"></div>
   <div class="btnrow">
     <button type="button" id="regen">Regenerate world</button>
@@ -132,7 +141,7 @@ html, body { height: 100%; margin: 0; overflow: hidden; background: var(--void);
 <div id="intro">
   <div class="card panel">
     <h1>Tree of Life: a forest in H³</h1>
-    <p>Each block of a binary tiling of hyperbolic 3-space grows one tree: a trunk, boughs, twigs and glowing pods. There is no gravity. Near a surface, its magnet pulls you down onto it; out of range you drift along a geodesic until you hit something or use the jetpack or grapple.</p>
+    <p>Giant trees float in hyperbolic 3-space, their limbs kilometers wide. There is no gravity. Near a surface, its magnet pulls you down onto it; out of range you drift along a geodesic until you hit something or use the jetpack or grapple. World settings switches between three ways of growing the branches.</p>
     <div class="keys">
       <kbd>Mouse</kbd><span>Look (click the view to capture the mouse, Esc to release)</span>
       <kbd>W A S D</kbd><span>Walk on a surface, or jetpack thrust in the air</span>
@@ -166,10 +175,14 @@ const clampi = (x, a, b) => Math.min(b, Math.max(a, x | 0));
 // Upper half-space (x, y, z>0) <-> hyperboloid. (0,0,1) maps to the origin [0,0,0,1].
 function toH(x, y, z) { const s = x*x + y*y + z*z; return [x/z, y/z, (s - 1)/(2*z), (s + 1)/(2*z)]; }
 function toHalf(p) { const z = 1/(p[3] - p[2]); return [p[0]*z, p[1]*z, z]; }
+// The ideal point z = ∞ of the half-space is the same null vector in every cell chart.
+// It is the sky's light source, and branches grow toward it.
+const LIGHT = [0, 0, 1, 1];
 
 const tangentAt = (p, v) => { const k = mdot(v, p); return [v[0] + k*p[0], v[1] + k*p[1], v[2] + k*p[2], v[3] + k*p[3]]; };
-const toward = (p, q) => snorm(tangentAt(p, q));            // unit tangent at p pointing at q
-const expMap = (p, u, s) => lin(p, Math.cosh(s), u, Math.sinh(s)); // u: unit tangent at p
+const toward = (p, q) => snorm(tangentAt(p, q));                    // unit tangent at p pointing at q
+const expMap = (p, u, s) => lin(p, Math.cosh(s), u, Math.sinh(s));   // u: unit tangent at p
+const orthTo = (v, e) => lin(v, 1, e, -mdot(v, e));                   // remove the e component (e spacelike unit)
 
 // Complete a Minkowski-orthonormal basis of the tangent space at p.
 function completeBasis(p, given) {
@@ -179,7 +192,7 @@ function completeBasis(p, given) {
     let best = null, bn = 0;
     for (const c of C) {
       let v = tangentAt(p, c);
-      for (const e of out) { const q = mdot(v, e); v = lin(v, 1, e, -q); }
+      for (const e of out) v = orthTo(v, e);
       const n2 = mdot(v, v);
       if (n2 > bn) { bn = n2; best = v; }
     }
@@ -238,18 +251,17 @@ function reorth(P) { // Lorentz Gram–Schmidt on a frame [e0 e1 e2 p]
   const es = [];
   for (let i = 0; i < 3; i++) {
     let e = tangentAt(p, col(P, i));
-    for (const f of es) e = lin(e, 1, f, -mdot(e, f));
+    for (const f of es) e = orthTo(e, f);
     e = snorm(e); es.push(e); setCol(P, i, e);
   }
 }
 function det4(M) {
   const m = (r, c) => M[c*4+r];
-  let d = 0;
-  // cofactor expansion along row 0
   const sub = (rows, cols) => {
     const g = (i, j) => m(rows[i], cols[j]);
     return g(0,0)*(g(1,1)*g(2,2) - g(1,2)*g(2,1)) - g(0,1)*(g(1,0)*g(2,2) - g(1,2)*g(2,0)) + g(0,2)*(g(1,0)*g(2,1) - g(1,1)*g(2,0));
   };
+  let d = 0;
   for (let c = 0; c < 4; c++) d += (c % 2 ? -1 : 1) * m(0, c) * sub([1,2,3], [0,1,2,3].filter(x => x !== c));
   return d;
 }
@@ -258,13 +270,27 @@ function det4(M) {
  * Binary tiling. A cell (i, j, k) is x,y ∈ [i·2^k, (i+1)·2^k], z ∈ [2^k, 2^(k+1)]
  * in the upper half-space. All cells are congruent. Each cell has a chart with
  * local coords u = x/2^k - i, w = z/2^k, so the cell itself is [0,1]²×[1,2].
- * A block of order 4 is a cell at level K ≡ 3 (mod 4) plus its descendants
- * three levels down (85 cells). Each block grows one tree.
+ * A block of order m is a cell at level K ≡ m-1 (mod m) plus its descendants
+ * m-1 levels down. Order-7 blocks ("slots", about 7R across) hold one tree each;
+ * order-4 blocks ("chunks") are the units of meshing, culling and precision.
  * ========================================================================== */
-const ORDER = 4;
+const SLOT = 7, CHUNK = 4, SLOT_MARGIN = 1.2;
+const SLOT_N = 2 ** SLOT, SLOT_BOTTOM = 2 ** (1 - SLOT); // children per side; lowest w inside a slot
 function chartMap(a, b) { const lam = 2 ** (a.k - b.k); return simMat(lam, lam*a.i - b.i, lam*a.j - b.j); }
-function blockOfCell(i, j, k) { const K = ORDER*Math.floor(k/ORDER) + ORDER - 1; const s = 2 ** (K - k); return { i: Math.floor(i/s), j: Math.floor(j/s), k: K }; }
+function blockOf(i, j, k, m) { const K = m*Math.floor(k/m) + m - 1; const s = 2 ** (K - k); return { i: Math.floor(i/s), j: Math.floor(j/s), k: K }; }
 const bkey = (I, J, K) => I + ',' + J + ',' + K;
+// Exact hyperbolic distance from half-space point ph to the box [x0,x0+s]×[y0,y0+s]×[z0,z1].
+function boxDist(ph, x0, y0, s, z0, z1) {
+  const dx = Math.max(x0 - ph[0], 0, ph[0] - (x0 + s)), dy = Math.max(y0 - ph[1], 0, ph[1] - (y0 + s));
+  const h2 = dx*dx + dy*dy, zs = clamp(Math.sqrt(h2 + ph[2]*ph[2]), z0, z1);
+  return Math.acosh(1 + (h2 + (ph[2] - zs)**2)/(2*ph[2]*zs));
+}
+// Which chunk contains point p, given in the chart of slot (I,J,K)?
+function chunkOf(p, I, J, K) {
+  const [u, v, w] = toHalf(p), n = Math.floor(Math.log2(w)), s = 2 ** -n;
+  return blockOf(Math.floor((u + I)*s), Math.floor((v + J)*s), K + n, CHUNK);
+}
+const outsideSlot = p => boxDist(toHalf(p), 0, 0, 1, SLOT_BOTTOM, 2) > SLOT_MARGIN;
 
 // Deterministic hashing of (possibly large) integers.
 function h32(a) { a |= 0; a = Math.imul(a ^ (a >>> 16), 0x7feb352d); a = Math.imul(a ^ (a >>> 15), 0x846ca68b); return (a ^ (a >>> 16)) >>> 0; }
@@ -279,102 +305,281 @@ function hashN(...xs) {
 function rng32(seed) { let a = seed >>> 0; return () => { a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 const randTan = (p, rng) => snorm(tangentAt(p, [rng() - 0.5, rng() - 0.5, rng() - 0.5, 0]));
 
-/* ---------- Skeleton: geodesic segments with radii ---------- */
-function makeSeg(a, b, r) {
+/* ---------- Tapered capsules: the surface used by physics ---------- */
+function makeSeg(a, b, r0, r1) {
   a = hnorm(a); b = hnorm(b);
   const L = hdist(a, b);
   const T0 = L > 1e-9 ? lin(b, 1/Math.sinh(L), a, -Math.cosh(L)/Math.sinh(L)) : completeBasis(a, [])[0];
-  return { a, b, r, L, T0 };
+  return { a, b, r0, r1: r1 ?? r0, L, T0 };
 }
-const transformSeg = (s, M) => makeSeg(apply(M, s.a), apply(M, s.b), s.r);
-function segClosest(p, s) { // closest point on a geodesic segment, exact
+function segClosest(p, s) { // closest point on a geodesic segment (exact) and the radius there
   const al = -mdot(p, s.a), be = mdot(p, s.T0);
   const t = clamp(Math.atanh(clamp(be/al, -0.9999999, 0.9999999)), 0, s.L);
   const q = lin(s.a, Math.cosh(t), s.T0, Math.sinh(t));
-  return [hdist(p, q), q];
-}
-function nearestOn(list, p) {
-  let best = null;
-  for (const s of list) { const [d, q] = segClosest(p, s); const g = d - s.r; if (!best || g < best.g) best = { g, d, q, s }; }
-  return best;
-}
-function boxPoint(rng, u0, v0, size, wlo, whi) {
-  return toH(u0 + size*(0.08 + 0.84*rng()), v0 + size*(0.08 + 0.84*rng()), wlo*Math.pow(whi/wlo, 0.1 + 0.8*rng()));
+  return [hdist(p, q), q, s.L > 0 ? s.r0 + (s.r1 - s.r0)*t/s.L : s.r0];
 }
 
-const params = { R: 100, girth: 0.6, boughs: 0.7, twigs: 0.7, stalks: 0.35, view: 3.2, magnet: 40, seed: 7 };
-const skCache = new Map();
+const params = { R: 4000, gen: 'A', girth: 0.22, branch: 0.6, foliage: 0.6, density: 0.7, view: 3.4, magnet: 60, seed: 7 };
 
-// Tree skeleton of block (I,J,K), in that block's top-cell chart (block = [0,1]²×[1/8, 2]).
-function skeleton(I, J, K) {
-  const key = bkey(I, J, K);
-  let sk = skCache.get(key);
-  if (sk) return sk;
-  sk = { trunk: [], boughs: [], twigs: [], balls: [], tint: 1, top: null };
-  skCache.set(key, sk);
-  const rng = rng32(hashN(I, J, K, 101));
-  const spawn = I === 0 && J === 0 && K === 3;
-  if (!spawn && rng() > 0.6) return sk;
-  const G = params.girth, rT = G*(spawn ? 1 : 0.75 + 0.5*rng());
-  sk.tint = 0.85 + 0.3*rng();
-  const clampW = w => clamp(w, 0.135, 0.9);
-  const wc = 0.15*Math.pow(3.3, rng());
-  let A, B, best = -1;
-  for (let t = 0; t < 12; t++) {
-    const a = toH(0.2 + 0.6*rng(), 0.2 + 0.6*rng(), clampW(wc*(0.75 + 0.6*rng())));
-    const b = toH(0.1 + 0.8*rng(), 0.1 + 0.8*rng(), clampW(wc*(0.7 + 0.6*rng())));
-    const L = hdist(a, b), score = L > 4.5 ? 9 - L : L;
-    if (score > best) { best = score; A = a; B = b; }
-    if (L > 2.2 && L < 4.5) break;
+/* ============================================================================
+ * Branch generators. Each returns chains (polylines with a radius per point,
+ * swept into tapered tubes) and balls (foliage clumps, knots, glowing spores),
+ * all in the chart of the tree's slot. Kinds: 0 bark, 1 foliage, 2 spore, 3 knot.
+ * ========================================================================== */
+const rootPoint = rng => toH(0.25 + 0.5*rng(), 0.25 + 0.5*rng(), (1/32)*Math.pow(6, rng()));
+const TREE_REACH = 4; // trees A and B stay within this distance of their root, so a root tells where a tree can be
+const outOfReach = (root, p) => outsideSlot(p) || hdist(root, p) > TREE_REACH;
+function clump(tree, rng, p, size) {
+  const n = 2 + Math.round(2*params.foliage);
+  for (let i = 0; i < n; i++) {
+    const c = expMap(p, randTan(p, rng), size*(0.3 + 0.9*rng()));
+    tree.balls.push({ c, r: size*(0.45 + 0.55*rng()), kind: rng() < 0.04 ? 2 : 1, hue: rng() });
   }
-  const L = hdist(A, B), mid = hnorm(lin(A, 1, B, 1));
-  const M = expMap(mid, randTan(mid, rng), 0.18*L*rng());
-  sk.trunk.push(makeSeg(A, M, rT), makeSeg(M, B, rT*0.9));
-  sk.balls.push({ c: A, r: rT, kind: 0 }, { c: M, r: rT, kind: 0 }, { c: B, r: rT*0.9, kind: 0 });
-  if (rng() < 0.55) {
-    for (let t = 0; t < 6; t++) {
-      const B2 = expMap(M, randTan(M, rng), L*(0.35 + 0.25*rng()));
-      if (hdist(B2, B) > 2*rT + 0.6) { sk.trunk.push(makeSeg(M, B2, rT*0.7)); sk.balls.push({ c: B2, r: rT*0.7, kind: 0 }); break; }
-    }
-  }
-  sk.top = toHalf(A)[2] > toHalf(B)[2] ? A : B;
+}
+function pushChain(tree, pts, rs) {
+  const P = [pts[0]], Rr = [rs[0]];
+  for (let k = 1; k < pts.length; k++) if (hdist(pts[k], P[P.length - 1]) > 1e-6) { P.push(pts[k]); Rr.push(rs[k]); }
+  if (P.length > 1) tree.chains.push({ pts: P, rs: Rr });
+}
 
-  // Boughs: one candidate pair per order-2 sub-block, attached to the nearest trunk point.
-  const subs = [];
-  for (let a = 0; a < 4; a++) for (let b = 0; b < 4; b++) subs.push([4*I + a, 4*J + b, K - 2]);
-  for (const [bi, bj, bk] of subs) {
-    const r2 = rng32(hashN(bi, bj, bk, 202)), size = 2 ** (bk - K), u0 = bi*size - I, v0 = bj*size - J;
-    for (let n = 0; n < 2; n++) {
-      const N = boxPoint(r2, u0, v0, size, size/2, size*2);
-      const nr = nearestOn(sk.trunk, N);
-      const keep = r2() < params.boughs, rr = r2(), ll = r2();
-      if (!nr || nr.g < 0.15 || nr.g > 2.4 || !keep) continue;
-      const rB = Math.max(0.08, Math.min(nr.s.r*0.5, G*0.22*(0.8 + 0.4*rr)));
-      sk.boughs.push(makeSeg(nr.q, N, rB));
-      const away = lin(toward(N, nr.q), -1, randTan(N, r2), 0.6);
-      const N2 = expMap(N, snorm(tangentAt(N, away)), 0.5 + 0.8*ll);
-      sk.boughs.push(makeSeg(N, N2, rB*0.7));
-      sk.balls.push({ c: N, r: rB, kind: 1 }, { c: N2, r: rB*0.7, kind: 1 });
-    }
-  }
-  // Twigs: two candidates per cell, attached to the nearest bough or trunk.
-  const all = sk.trunk.concat(sk.boughs);
-  for (let lv = 1; lv < ORDER; lv++) {
-    const n = 2 ** lv, size = 2 ** -lv, ck = K - lv;
-    for (let a = 0; a < n; a++) for (let b = 0; b < n; b++) {
-      const r3 = rng32(hashN(I*n + a, J*n + b, ck, 303));
-      for (let t = 0; t < 2; t++) {
-        const T = boxPoint(r3, a*size, b*size, size, size, size*2);
-        const nr = nearestOn(all, T);
-        const keep = r3() < params.twigs, rr = r3(), pod = r3() < 0.12, pr = r3();
-        if (!nr || nr.g < 0.03 || nr.g > 0.9 || !keep) continue;
-        const rt = 0.03 + 0.025*rr;
-        sk.twigs.push(makeSeg(nr.q, T, rt));
-        sk.balls.push({ c: T, r: pod ? 0.06 + 0.05*pr : rt, kind: pod ? 3 : 2 });
+// A. Turtle growth: each branch steps along geodesics, turning by smooth noise and
+// bending toward the light. Forks split radii by the pipe model r^2.5 = Σ rᵢ^2.5.
+function genTurtle(rng, tree, root) {
+  const G = params.girth, br = params.branch, fol = params.foliage, ds = 0.2, rMin = 0.012;
+  const queue = [];
+  let nodes = 0;
+  const grow = (p, t, r, depth, len, flare) => {
+    const pts = [p], rs = [r*flare];
+    let [, N1, N2] = completeBasis(p, [t]);
+    const reframe = () => { N1 = snorm(orthTo(tangentAt(p, N1), t)); N2 = snorm(orthTo(orthTo(tangentAt(p, N2), t), N1)); };
+    const ph = [0, 1, 2, 3].map(() => rng()*6.283), f = [0.5 + 0.7*rng(), 1.6 + 1.4*rng(), 0.5 + 0.7*rng(), 1.6 + 1.4*rng()];
+    const curv = 0.2 + 0.35*rng(), interval = () => (1.0 + 1.6*rng())*(1.7 - 1.2*br);
+    const decay = Math.pow(0.5, ds/len);
+    let s = 0, next = interval()*(depth ? 0.5 : 0.8), az = rng()*6.283;
+    while (s < len && nodes < 9000) {
+      const yaw = curv*(Math.sin(s*f[0] + ph[0]) + 0.6*Math.sin(s*f[1] + ph[1]));
+      const pit = curv*(Math.sin(s*f[2] + ph[2]) + 0.6*Math.sin(s*f[3] + ph[3]));
+      const nt = lin(lin(lin(t, 1, N1, yaw*ds), 1, N2, pit*ds), 1, toward(p, LIGHT), 0.1*ds);
+      t = snorm(tangentAt(p, nt)); reframe();
+      const cs = Math.cosh(ds), sn = Math.sinh(ds), p2 = lin(p, cs, t, sn);
+      t = lin(p, sn, t, cs); p = p2; r *= decay; s += ds; nodes++;
+      pts.push(p); rs.push(r);
+      if (r < rMin || outOfReach(root, p)) break;
+      if (r < 0.05 && rng() < 0.1*fol) clump(tree, rng, p, 0.07 + 0.05*rng());
+      if (s >= next && depth < 5) {
+        next = s + interval();
+        const fs = 0.2 + 0.3*rng(), rS = r*Math.pow(fs, 0.4);
+        r *= Math.pow(1 - fs, 0.4);
+        az += 2.4; const a = 0.5 + 0.45*rng();
+        const radial = lin(N1, Math.cos(az), N2, Math.sin(az));
+        queue.push({ p, t: snorm(lin(t, Math.cos(a), radial, Math.sin(a))), r: rS, depth: depth + 1,
+                     len: Math.max(1, (len - s)*0.6 + (1.5 + 2*rng())*Math.sqrt(rS/G)) });
+        t = snorm(tangentAt(p, lin(t, 1, radial, -0.18))); reframe();
       }
     }
+    if (r < 0.07 || depth >= 2) clump(tree, rng, p, 0.12 + 0.1*rng());
+    return { pts, rs };
+  };
+  const axis = randTan(root, rng);
+  const a = grow(root, axis, G, 0, 6 + 4*rng(), 1), b = grow(root, lin(axis, -1, axis, 0), G*0.95, 0, 6 + 4*rng(), 1);
+  pushChain(tree, a.pts.slice().reverse().concat(b.pts.slice(1)), a.rs.slice().reverse().concat(b.rs.slice(1)));
+  while (queue.length && nodes < 9000) {
+    const q = queue.shift(), c = grow(q.p, q.t, q.r, q.depth, q.len, 1.3);
+    pushChain(tree, c.pts, c.rs);
   }
-  return sk;
+}
+
+// B. Space colonization: attractor points scattered in two lobes; branch tips grow
+// toward the attractors that are closest to them, and attractors die when reached.
+function genColonize(rng, tree, root) {
+  const G = params.girth, fol = params.foliage, D = 0.25, coshInfl = Math.cosh(1.8), coshKill = Math.cosh(0.5);
+  const axis = randTan(root, rng);
+  const att = [], want = Math.round(50 + 150*params.branch);
+  for (let i = 0; i < want*3 && att.length < want; i++) {
+    const lobe = rng() < 0.5 ? 1 : -1;
+    const dir = snorm(tangentAt(root, lin(lin(axis, lobe*1.1, randTan(root, rng), 1), 1, toward(root, LIGHT), 0.25)));
+    const a = expMap(root, dir, 1 + 4*Math.pow(rng(), 0.7));
+    if (!outOfReach(root, a)) att.push({ p: a, best: Infinity, bi: -1, alive: true });
+  }
+  const nodes = [{ p: root, parent: -1 }, { p: expMap(root, axis, D), parent: 0 }, { p: expMap(root, lin(axis, -1, axis, 0), D), parent: 0 }];
+  const update = from => {
+    for (const a of att) {
+      if (!a.alive) continue;
+      for (let n = from; n < nodes.length; n++) { const c = -mdot(a.p, nodes[n].p); if (c < a.best) { a.best = c; a.bi = n; } }
+      if (a.best < coshKill) a.alive = false;
+    }
+  };
+  update(0);
+  for (let it = 0; it < 500 && nodes.length < 6000; it++) {
+    const acc = new Map();
+    for (const a of att) {
+      if (!a.alive || a.best > coshInfl) continue;
+      const v = toward(nodes[a.bi].p, a.p), s = acc.get(a.bi);
+      if (s) for (let i = 0; i < 4; i++) s[i] += v[i]; else acc.set(a.bi, v);
+    }
+    if (!acc.size) { // nothing in reach yet: grow the closest node toward its nearest attractor
+      let best = null; for (const a of att) if (a.alive && (!best || a.best < best.best)) best = a;
+      if (!best) break;
+      acc.set(best.bi, toward(nodes[best.bi].p, best.p));
+    }
+    const from = nodes.length;
+    for (const [ni, v] of acc) {
+      const nd = nodes[ni], p = nd.p, d = tangentAt(p, v);
+      if (mdot(d, d) < 1e-12) continue;
+      const dir = snorm(lin(snorm(d), 1, randTan(p, rng), 0.12));
+      if (nd.dirs && nd.dirs.some(q => mdot(q, dir) > 0.82)) continue; // within ~35° of an existing child
+      (nd.dirs || (nd.dirs = [])).push(dir);
+      nodes.push({ p: expMap(p, dir, D), parent: ni });
+    }
+    update(from);
+    if (!att.some(a => a.alive)) break;
+  }
+  const n = nodes.length, kids = Array.from({ length: n }, () => []);
+  for (let i = 1; i < n; i++) kids[nodes[i].parent].push(i);
+  const r = new Float64Array(n);
+  for (let i = n - 1; i >= 0; i--) { let s = 0; for (const c of kids[i]) s += r[c] ** 2.5; r[i] = kids[i].length ? s ** 0.4 : 1; }
+  const scale = G/r[0];
+  for (let i = 0; i < n; i++) r[i] = Math.max(0.008, r[i]*scale);
+  for (let pass = 0; pass < 3; pass++) { // smooth the zig-zag of single-child runs
+    const np = nodes.map((nd, i) => kids[i].length === 1 && nd.parent >= 0
+      ? hnorm(lin(lin(nd.p, 0.5, nodes[nd.parent].p, 0.25), 1, nodes[kids[i][0]].p, 0.25)) : nd.p);
+    np.forEach((p, i) => { nodes[i].p = p; });
+  }
+  // Decompose into chains: follow the thickest child; side children start new chains at the fork.
+  const stack = [{ from: -1, start: 0 }];
+  while (stack.length) {
+    const { from, start } = stack.pop();
+    const pts = from >= 0 ? [nodes[from].p] : [], rs = from >= 0 ? [r[start]*1.1] : [];
+    let i = start;
+    for (;;) {
+      pts.push(nodes[i].p); rs.push(r[i]);
+      if (!kids[i].length) break;
+      let main = kids[i][0];
+      for (const c of kids[i]) if (r[c] > r[main]) main = c;
+      for (const c of kids[i]) if (c !== main) stack.push({ from: i, start: c });
+      i = main;
+    }
+    if (from >= 0 && pts.length < 4) continue; // drop stubs
+    pushChain(tree, pts, rs);
+    if (from >= 0) tree.balls.push({ c: pts[0], r: rs[0], kind: 0 }); // close the fork end
+    if (rng() < 0.15 + 0.45*fol) clump(tree, rng, nodes[i].p, 0.1 + 0.1*rng());
+  }
+}
+
+// C. Noise network: random nodes per slot, joined by a relative-neighborhood graph
+// across neighboring slots, each edge bent by smooth noise. No tree structure, loops allowed.
+const ptsCache = new Map();
+function slotPoints(I, J, K) {
+  const key = bkey(I, J, K);
+  if (ptsCache.has(key)) return ptsCache.get(key);
+  const rng = rng32(hashN(I, J, K, 77)), n = Math.round(2 + 8*params.density), out = [];
+  for (let i = 0; i < n; i++) out.push({ p: toH(0.05 + 0.9*rng(), 0.05 + 0.9*rng(), 0.01*Math.pow(25, rng())), r: 0.55 + 0.35*rng() });
+  if (I === 0 && J === 0 && K === SLOT - 1) out[0].p = toH(0.5, 0.5, 0.05);
+  ptsCache.set(key, out); return out;
+}
+function genNetwork(I, J, K, rng, tree) {
+  const G = params.girth, fol = params.foliage, me = { i: I, j: J, k: K }, myKey = bkey(I, J, K);
+  const own = slotPoints(I, J, K).map(q => ({ p: q.p, r: q.r, src: 0 }));
+  const cand = own.slice();
+  for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) {
+    if (!a && !b) continue;
+    const M = chartMap({ i: I + a, j: J + b, k: K }, me), mine = myKey < bkey(I + a, J + b, K);
+    for (const q of slotPoints(I + a, J + b, K)) cand.push({ p: apply(M, q.p), src: mine ? 1 : -1 });
+  }
+  const PI = Math.floor(I/SLOT_N), PJ = Math.floor(J/SLOT_N), Mp = chartMap({ i: PI, j: PJ, k: K + SLOT }, me);
+  for (const q of slotPoints(PI, PJ, K + SLOT)) cand.push({ p: apply(Mp, q.p), src: 1 }); // children own up-links
+  const maxLen = 4, relax = 1 - 0.3*params.branch;
+  own.forEach((P, pi) => {
+    tree.balls.push({ c: P.p, r: G*P.r, kind: 3 });
+    cand.forEach((Q, qi) => {
+      if (qi === pi || Q.src < 0 || (Q.src === 0 && qi < pi)) return;
+      const L = hdist(P.p, Q.p);
+      if (L > maxLen || L < 0.3) return;
+      for (const X of cand) { if (X === P || X === Q) continue; if (Math.max(hdist(P.p, X.p), hdist(Q.p, X.p)) < L*relax) return; }
+      // bend the geodesic P→Q with smooth noise, pinned at both ends
+      const er = rng32(hashN(I, J, K, pi, qi, 5)), s0 = makeSeg(P.p, Q.p, 0);
+      const [, e1, e2] = completeBasis(s0.a, [s0.T0]);
+      const amp = (0.12 + 0.2*er())*L, f1 = 1 + Math.floor(er()*2), f2 = 1 + Math.floor(er()*3), p1 = er()*6.28, p2 = er()*6.28;
+      const rb = G*(0.4 + 0.35*er()), nSub = Math.max(4, Math.ceil(L/0.3)), pts = [], rs = [];
+      for (let k = 0; k <= nSub; k++) {
+        const s = L*k/nSub, x = s/L, env = Math.sin(Math.PI*x);
+        const d1 = amp*env*Math.sin(f1*Math.PI*x + p1), d2 = amp*env*Math.sin(f2*Math.PI*x + p2);
+        const c = lin(s0.a, Math.cosh(s), s0.T0, Math.sinh(s)), off = lin(e1, d1, e2, d2), m = Math.hypot(d1, d2);
+        pts.push(m > 1e-9 ? expMap(c, lin(off, 1/m, off, 0), m) : c);
+        rs.push(rb*(1 + 0.25*Math.sin(5*x + p2) + 0.7*Math.exp(-((s/0.35)**2)) + 0.7*Math.exp(-(((L - s)/0.35)**2))));
+        if (k > 0 && k < nSub && er() < 0.06*fol) clump(tree, er, pts[k], 0.08 + 0.06*er());
+      }
+      pushChain(tree, pts, rs);
+    });
+  });
+}
+
+/* ---------- Trees: generation, chain frames and the split into chunk pieces ---------- */
+const trees = new Map();
+function seedOf(I, J, K) { // cheap: whether a slot has a tree and where its root is
+  const r = rng32(hashN(I, J, K, 991)), root = rootPoint(r);
+  return { root, exists: (I === 0 && J === 0 && K === SLOT - 1) || r() < params.density };
+}
+function getTree(I, J, K) {
+  const key = bkey(I, J, K);
+  if (trees.has(key)) return trees.get(key);
+  const rng = rng32(hashN(I, J, K, params.gen.charCodeAt(0)));
+  const tree = { key, I, J, K, chains: [], balls: [], tint: 0.9 + 0.2*rng(), pieces: new Map() };
+  const sd = seedOf(I, J, K);
+  if (params.gen === 'C') genNetwork(I, J, K, rng, tree);
+  else if (sd.exists) (params.gen === 'A' ? genTurtle : genColonize)(rng, tree, sd.root);
+  finalizeTree(tree);
+  trees.set(key, tree);
+  return tree;
+}
+function chainFrames(ch) { // parallel-transported frames along a chain, so the swept tube does not twist
+  const n = ch.pts.length; ch.E1 = []; ch.E2 = []; ch.S = [0];
+  for (let k = 0; k < n; k++) {
+    const p = ch.pts[k];
+    let t;
+    if (k === 0) t = toward(p, ch.pts[1]);
+    else if (k === n - 1) t = lin(toward(p, ch.pts[k - 1]), -1, p, 0);
+    else t = snorm(tangentAt(p, lin(toward(p, ch.pts[k + 1]), 1, toward(p, ch.pts[k - 1]), -1)));
+    if (k > 0) ch.S.push(ch.S[k - 1] + hdist(ch.pts[k - 1], p));
+    let e1, e2;
+    if (k === 0) [, e1, e2] = completeBasis(p, [t]);
+    else {
+      e1 = snorm(orthTo(tangentAt(p, ch.E1[k - 1]), t));
+      e2 = snorm(orthTo(orthTo(tangentAt(p, ch.E2[k - 1]), t), e1));
+    }
+    ch.E1.push(e1); ch.E2.push(e2);
+  }
+  ch.nA = clampi(Math.ceil(6 + 2*Math.PI*Math.sinh(Math.max(...ch.rs))/0.07), 6, 36);
+}
+function finalizeTree(tree) {
+  const slot = { i: tree.I, j: tree.J, k: tree.K };
+  const pieceAt = p => {
+    const c = chunkOf(p, tree.I, tree.J, tree.K), key = bkey(c.i, c.j, c.k);
+    let pc = tree.pieces.get(key);
+    if (!pc) {
+      pc = { key, I: c.i, J: c.j, K: c.k, runs: [], balls: [], segs: [], margin: 0.1, mesh: null, tris: 0, M: chartMap(slot, { i: c.i, j: c.j, k: c.k }) };
+      tree.pieces.set(key, pc);
+    }
+    return pc;
+  };
+  for (const ch of tree.chains) {
+    chainFrames(ch);
+    let cur = null, start = 0;
+    const n = ch.pts.length;
+    for (let k = 0; k < n - 1; k++) {
+      const pc = pieceAt(hnorm(lin(ch.pts[k], 1, ch.pts[k + 1], 1)));
+      if (pc !== cur) { if (cur) cur.runs.push({ ch, i0: start, i1: k }); cur = pc; start = k; }
+      pc.segs.push(makeSeg(apply(pc.M, ch.pts[k]), apply(pc.M, ch.pts[k + 1]), ch.rs[k], ch.rs[k + 1]));
+      pc.margin = Math.max(pc.margin, ch.rs[k] + 0.05);
+    }
+    cur.runs.push({ ch, i0: start, i1: n - 1 });
+    tree.balls.push({ c: ch.pts[n - 1], r: ch.rs[n - 1], kind: 0 }); // round the tip
+  }
+  for (const b of tree.balls) {
+    const pc = pieceAt(b.c);
+    pc.balls.push(b); pc.margin = Math.max(pc.margin, b.r + 0.05);
+    if (b.kind === 0 || b.kind === 3) { const c = apply(pc.M, b.c); pc.segs.push(makeSeg(c, c, b.r, b.r)); }
+  }
 }
 
 /* ============================================================================
@@ -392,16 +597,20 @@ if (!gl) {
 }
 
 const FOG_GLSL = `
-uniform vec4 uSky; uniform vec3 uFog; uniform vec3 uGlow;
-vec3 fogColor(vec3 dir){ vec3 sd = normalize(uSky.xyz); float g = max(dot(dir, sd), 0.0); return mix(uFog, uGlow, pow(g, 5.0)*0.75 + 0.06*g); }`;
+uniform vec4 uSky; uniform vec3 uFog; uniform vec3 uGlow; uniform vec3 uDeep;
+vec3 fogColor(vec3 dir){
+  float g = dot(dir, normalize(uSky.xyz));
+  vec3 c = mix(uFog, uDeep, 0.55*max(-g, 0.0));
+  return mix(c, uGlow, pow(max(g, 0.0), 6.0)*0.8 + 0.08*max(g, 0.0));
+}`;
 const VS = `#version 300 es
-layout(location=0) in vec4 aPos; layout(location=1) in vec4 aNor; layout(location=2) in vec3 aCol; layout(location=3) in vec2 aEx;
+layout(location=0) in vec4 aPos; layout(location=1) in vec4 aNor; layout(location=2) in vec3 aCol; layout(location=3) in vec3 aEx;
 uniform mat4 uM; uniform mat4 uP;
-out vec4 vH; out vec4 vN; out vec3 vC; out vec2 vE;
+out vec4 vH; out vec4 vN; out vec3 vC; out vec3 vE;
 void main(){ vH = uM*aPos; vN = uM*aNor; vC = aCol; vE = aEx; gl_Position = uP*vH; }`;
 const FS = `#version 300 es
 precision highp float;
-in vec4 vH; in vec4 vN; in vec3 vC; in vec2 vE;
+in vec4 vH; in vec4 vN; in vec3 vC; in vec3 vE;
 uniform float uView; uniform float uDmax;
 out vec4 o;
 ${FOG_GLSL}
@@ -414,12 +623,17 @@ void main(){
   float head = el > 1e-14 ? md(n, e)*inversesqrt(el) : 1.0;
   vec4 s = uSky + md(uSky, h)*h; float sl = md(s, s);
   float sky = sl > 1e-14 ? md(n, s)*inversesqrt(sl) : 0.0;
-  float stripe = 0.9 + 0.1*sin(vE.x*9.0 + 2.0*sin(vE.x*2.3));
   vec3 col;
-  if (vE.y > 0.5) col = vC*(0.75 + 0.45*max(head, 0.0));
-  else col = vC*stripe*(0.14 + 0.5*max(sky, 0.0) + 0.42*max(head, 0.0) + 0.08*max(-sky, 0.0));
-  float f = 1.0 - exp(-d*0.2);
-  f = max(f, smoothstep(uView - 1.1, uView, d));
+  if (vE.z > 0.75) col = vC*(0.85 + 0.35*max(head, 0.0));                       // glowing spores
+  else if (vE.z > 0.25) col = vC*(0.42 + 0.5*max(sky, 0.0) + 0.18*max(head, 0.0)); // foliage, soft light
+  else {                                                                          // bark plates and cracks
+    float a = vE.x, t = vE.y*6.2831853;
+    float plates = sin(a*2.1 + 2.4*sin(t*7.0 + a*0.6)) * sin(t*13.0 + 1.7*sin(a*1.3));
+    float bark = 0.8 + 0.2*smoothstep(-0.6, 0.6, plates);
+    col = vC*bark*(0.3 + 0.62*max(sky, 0.0) + 0.22*max(head, 0.0) + 0.06*max(-sky, 0.0));
+  }
+  float f = 1.0 - exp(-d*0.22);
+  f = max(f, smoothstep(uView - 1.0, uView, d));
   o = vec4(mix(col, fogColor(normalize(h.xyz)), clamp(f, 0.0, 1.0)), 1.0);
   gl_FragDepth = clamp(d/uDmax, 0.0, 1.0);
 }`;
@@ -452,41 +666,39 @@ function program(vs, fs) {
 const progMesh = program(VS, FS), progBg = program(BG_VS, BG_FS), progLine = program(LN_VS, LN_FS);
 const bgVao = gl.createVertexArray();
 
-const STRIDE = 13; // pos4 nor4 col3 pattern emissive
+const STRIDE = 14; // pos4 nor4 col3 (along, around, material)
 class MeshBuilder {
   constructor() { this.v = []; this.i = []; this.n = 0; }
-  vert(P, N, c, pat, em) { this.v.push(P[0], P[1], P[2], P[3], N[0], N[1], N[2], N[3], c[0], c[1], c[2], pat, em); return this.n++; }
+  vert(P, N, c, a, t, m) { this.v.push(P[0], P[1], P[2], P[3], N[0], N[1], N[2], N[3], c[0], c[1], c[2], a, t, m); return this.n++; }
   grid(base, rows, cols) { // (rows+1)×(cols+1) vertices
     for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
       const a = base + r*(cols + 1) + c, b = a + cols + 1;
       this.i.push(a, b, a + 1, a + 1, b, b + 1);
     }
   }
-  tube(s, c, em) {
-    const [, e1, e2] = completeBasis(s.a, [s.T0]);
-    const ch = Math.cosh(s.r), sh = Math.sinh(s.r);
-    const nA = clampi(Math.ceil(2*Math.PI*sh/0.32), 6, 56), nL = clampi(Math.ceil(s.L*ch/0.5), 1, 64);
-    const base = this.n;
-    for (let li = 0; li <= nL; li++) {
-      const t = s.L*li/nL, cc = lin(s.a, Math.cosh(t), s.T0, Math.sinh(t));
+  run(ch, i0, i1, M, color) { // sweep part of a chain; computed in the slot chart, stored in the chunk chart
+    const nA = ch.nA, base = this.n, r0 = Math.max(ch.rs[0], 0.02);
+    for (let k = i0; k <= i1; k++) {
+      const p = ch.pts[k], r = ch.rs[k], c = Math.cosh(r), s = Math.sinh(r), col = color(r);
       for (let ai = 0; ai <= nA; ai++) {
-        const th = 2*Math.PI*ai/nA, u = lin(e1, Math.cos(th), e2, Math.sin(th));
-        this.vert(lin(cc, ch, u, sh), lin(cc, sh, u, ch), c, t*ch + th*sh*0.15, em);
+        const th = 2*Math.PI*ai/nA, u = lin(ch.E1[k], Math.cos(th), ch.E2[k], Math.sin(th));
+        this.vert(apply(M, lin(p, c, u, s)), apply(M, lin(p, s, u, c)), col, ch.S[k]/r0*1.5, ai/nA, 0);
       }
     }
-    this.grid(base, nL, nA);
+    this.grid(base, i1 - i0, nA);
   }
-  ball(cen, r, c, em) {
+  ball(cen, r, c, mat, lumpy, seed) {
     const [f1, f2, f3] = completeBasis(cen, []);
-    const ch = Math.cosh(r), sh = Math.sinh(r);
-    const nLon = clampi(Math.ceil(2*Math.PI*sh/0.32), 8, 48), nLat = Math.max(4, nLon >> 1);
+    const nLon = clampi(Math.ceil(2*Math.PI*Math.sinh(r)/0.04), 8, mat ? 14 : 40), nLat = Math.max(4, nLon >> 1);
     const base = this.n;
     for (let la = 0; la <= nLat; la++) {
       const ph = Math.PI*la/nLat, sp = Math.sin(ph), cp = Math.cos(ph);
       for (let lo = 0; lo <= nLon; lo++) {
         const th = 2*Math.PI*lo/nLon;
+        const rr = lumpy ? r*(1 + 0.22*Math.sin(3*th + seed)*Math.sin(2*ph + seed*1.7) + 0.1*Math.sin(5*th + 2*ph + seed*3.1)*sp) : r;
+        const cs = Math.cosh(rr), sn = Math.sinh(rr);
         const u = lin(lin(f1, sp*Math.cos(th), f2, sp*Math.sin(th)), 1, f3, cp);
-        this.vert(lin(cen, ch, u, sh), lin(cen, sh, u, ch), c, ph*sh, em);
+        this.vert(lin(cen, cs, u, sn), lin(cen, sn, u, cs), c, ph*3, lo/nLon, mat);
       }
     }
     this.grid(base, nLat, nLon);
@@ -499,7 +711,7 @@ class MeshBuilder {
     gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 4, gl.FLOAT, false, STRIDE*F, 0);
     gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.FLOAT, false, STRIDE*F, 16);
     gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 3, gl.FLOAT, false, STRIDE*F, 32);
-    gl.enableVertexAttribArray(3); gl.vertexAttribPointer(3, 2, gl.FLOAT, false, STRIDE*F, 44);
+    gl.enableVertexAttribArray(3); gl.vertexAttribPointer(3, 3, gl.FLOAT, false, STRIDE*F, 44);
     const ib = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint32Array(this.i), gl.STATIC_DRAW);
     gl.bindVertexArray(null);
     return { vao, vb, ib, count: this.i.length };
@@ -507,47 +719,22 @@ class MeshBuilder {
 }
 function freeMesh(m) { if (!m) return; gl.deleteVertexArray(m.vao); gl.deleteBuffer(m.vb); gl.deleteBuffer(m.ib); }
 
-const COLORS = { trunk: [0.46, 0.37, 0.31], bough: [0.56, 0.46, 0.36], twig: [0.36, 0.58, 0.47], pod: [1.0, 0.64, 0.28], stalk: [0.70, 0.64, 0.52] };
-const tinted = (c, t) => [c[0]*t, c[1]*t, c[2]*t];
-
-/* ---------- Block cache: skeleton + meshes + physics segments ---------- */
-const blocks = new Map();
-function buildBlock(I, J, K) {
-  const key = bkey(I, J, K), sk = skeleton(I, J, K);
-  const blk = { I, J, K, key, phys: [], major: null, twig: null, tris: 0, empty: !sk.trunk.length };
-  if (blk.empty) return blk;
-  const G = params.girth;
-  blk.phys = sk.trunk.concat(sk.boughs, sk.twigs);
-  const stalks = [];
-  const rs = rng32(hashN(I, J, K, 404));
-  if (rs() < params.stalks) {
-    const PI = Math.floor(I/16), PJ = Math.floor(J/16), psk = skeleton(PI, PJ, K + ORDER);
-    if (psk.trunk.length) {
-      const Mp = simMat(16, 16*PI - I, 16*PJ - J);
-      const nr = nearestOn(psk.trunk.concat(psk.boughs).map(s => transformSeg(s, Mp)), sk.top);
-      if (nr && nr.g < 5) stalks.push(makeSeg(sk.top, nr.q, clamp(0.12*G, 0.07, 0.3)));
-    }
+const BARK = [0.68, 0.49, 0.42], BARK_THIN = [0.55, 0.45, 0.36], LEAF = [0.36, 0.64, 0.5], SPORE = [1.0, 0.8, 0.45];
+function buildPiece(tree, pc) {
+  const mb = new MeshBuilder(), t = tree.tint;
+  const bark = r => { const k = clamp((r - 0.02)/0.12, 0, 1); return [0, 1, 2].map(i => (BARK_THIN[i] + (BARK[i] - BARK_THIN[i])*k)*t); };
+  for (const run of pc.runs) mb.run(run.ch, run.i0, run.i1, pc.M, bark);
+  for (const b of pc.balls) {
+    const c = apply(pc.M, b.c);
+    if (b.kind === 1) mb.ball(c, b.r, LEAF.map((x, i) => x*(0.85 + 0.3*b.hue)*(i === 1 ? 1 : 0.95 + 0.1*b.hue)), 0.5, true, b.hue*20);
+    else if (b.kind === 2) mb.ball(c, b.r*0.5, SPORE, 1, false, 0);
+    else mb.ball(c, b.r, bark(b.r), 0, b.kind === 3, 3);
   }
-  blk.phys.push(...stalks);
-  const mj = new MeshBuilder(), tw = new MeshBuilder();
-  const t = sk.tint;
-  for (const s of sk.trunk) mj.tube(s, tinted(COLORS.trunk, t), 0);
-  for (const s of sk.boughs) mj.tube(s, tinted(COLORS.bough, t), 0);
-  for (const s of stalks) mj.tube(s, COLORS.stalk, 0);
-  for (const b of sk.balls) {
-    if (b.kind === 0) mj.ball(b.c, b.r, tinted(COLORS.trunk, t), 0);
-    else if (b.kind === 1) mj.ball(b.c, b.r, tinted(COLORS.bough, t), 0);
-    else if (b.kind === 2) tw.ball(b.c, b.r, COLORS.twig, 0);
-    else tw.ball(b.c, b.r, COLORS.pod, 1);
-  }
-  for (const s of sk.twigs) tw.tube(s, COLORS.twig, 0);
-  blk.major = mj.upload(); blk.twig = tw.upload();
-  blk.tris = ((blk.major ? blk.major.count : 0) + (blk.twig ? blk.twig.count : 0))/3;
-  return blk;
+  pc.mesh = mb.upload(); pc.tris = pc.mesh ? pc.mesh.count/3 : 0;
 }
 function clearWorld() {
-  for (const b of blocks.values()) { freeMesh(b.major); freeMesh(b.twig); }
-  blocks.clear(); skCache.clear(); visible = []; visDirty = true;
+  for (const tr of trees.values()) for (const pc of tr.pieces.values()) freeMesh(pc.mesh);
+  trees.clear(); ptsCache.clear(); candidates = []; drawList = []; candDirty = true; physSegs = [];
 }
 
 /* ============================================================================
@@ -556,12 +743,13 @@ function clearWorld() {
  * Inertial drift is geodesic motion: velocity stays constant in the parallel-
  * transported frame, so it is applied as a boost along the local velocity.
  * ========================================================================== */
-let cell = { i: 0, j: 0, k: 3 };
+let cell = { i: 0, j: 0, k: SLOT - 1 };
 let Pm = I4();
-let pitch = 0, vel = [0, 0, 0], mode = 'walk', fuel = 1, flySpeed = 30;
+let pitch = 0, vel = [0, 0, 0], mode = 'walk', fuel = 1, flySpeed = 400;
 let grapple = null; // { anchor (chart point), len }
-let home = null, spawnState = null;
+let home = null;
 let near = null, grounded = false, showGrid = false;
+let candidates = [], candDirty = true, lastCandP = null, drawList = [], drawDirty = true, physSegs = [], physDirty = true;
 
 function updateChart() {
   for (let guard = 0; guard < 8; guard++) {
@@ -577,7 +765,7 @@ function updateChart() {
     const S = chartMap(cell, next);
     Pm = mul(S, Pm);
     if (grapple) grapple.anchor = apply(S, grapple.anchor);
-    cell = next; reorth(Pm); visDirty = true; gridDirty = true;
+    cell = next; reorth(Pm); candDirty = true; gridDirty = true;
   }
 }
 const camLocal = () => ({ fwd: [0, Math.sin(pitch), -Math.cos(pitch)], up: [0, Math.cos(pitch), Math.sin(pitch)], right: [1, 0, 0] });
@@ -590,29 +778,30 @@ const norm3 = v => { const l = len3(v) || 1; return [v[0]/l, v[1]/l, v[2]/l]; };
 function moveLocal(dir, s) { if (s > 0) { Pm = mul(Pm, boost(dir, s)); } }
 function rotateBody(axis, ang) { Pm = mul(Pm, rot4(axis, ang)); vel = rot3(axis, -ang, vel); }
 
-let physSegs = [];
-function sdfAt(p) { let m = Infinity; for (const s of physSegs) { const g = segClosest(p, s)[0] - s.r; if (g < m) m = g; } return m; }
+function sdfAt(p) { let m = Infinity; for (const s of physSegs) { const [d, , r] = segClosest(p, s); if (d - r < m) m = d - r; } return m; }
 function nearestSurface(p) {
   let best = null;
-  for (const s of physSegs) { const [d, q] = segClosest(p, s); const g = d - s.r; if (!best || g < best.g) best = { g, d, q }; }
+  for (const s of physSegs) { const [d, q, r] = segClosest(p, s); const g = d - r; if (!best || g < best.g) best = { g, d, q }; }
   if (!best || best.d < 1e-9) return null;
-  best.n = lin(toward(p, best.q), -1, [0, 0, 0, 0], 0); // outward normal at p
+  best.n = lin(toward(p, best.q), -1, p, 0); // outward normal at p
   return best;
 }
 
 function placeAtSpawn() {
-  cell = { i: 0, j: 0, k: 3 };
-  const sk = skeleton(0, 0, 3), s = sk.trunk[0];
-  const t = s.L*0.5, c = lin(s.a, Math.cosh(t), s.T0, Math.sinh(t)), T = lin(s.a, Math.sinh(t), s.T0, Math.cosh(t));
-  const [, u] = completeBasis(c, [T]);
-  const D = s.r + 18/params.R;
-  const p = lin(c, Math.cosh(D), u, Math.sinh(D)), up = lin(c, Math.sinh(D), u, Math.cosh(D));
-  const back = lin(T, -1, u, 0);
-  const right = completeBasis(p, [up, back])[2];
+  cell = { i: 0, j: 0, k: SLOT - 1 };
+  const tree = getTree(0, 0, SLOT - 1);
+  let ch = tree.chains[0];
+  for (const c of tree.chains) if (c.rs[0] > ch.rs[0]) ch = c;
+  const k = ch.pts.length >> 1, p0 = ch.pts[k], r = ch.rs[k];
+  const T = snorm(tangentAt(p0, lin(toward(p0, ch.pts[Math.min(k + 1, ch.pts.length - 1)]), 1, toward(p0, ch.pts[Math.max(k - 1, 0)]), -1)));
+  let u = snorm(orthTo(tangentAt(p0, LIGHT), T)); // stand on the sunlit side
+  const D = r + 18/params.R;
+  const p = lin(p0, Math.cosh(D), u, Math.sinh(D)), up = lin(p0, Math.sinh(D), u, Math.cosh(D));
+  const back = lin(T, -1, p, 0), right = completeBasis(p, [up, back])[2];
   Pm = I4(); setCol(Pm, 0, right); setCol(Pm, 1, up); setCol(Pm, 2, back); setCol(Pm, 3, p);
-  if (det4(Pm) < 0) setCol(Pm, 0, lin(right, -1, right, 0));
-  reorth(Pm); pitch = -0.15; vel = [0, 0, 0]; fuel = 1; grapple = null;
-  updateChart(); visDirty = true; gridDirty = true;
+  if (det4(Pm) < 0) setCol(Pm, 0, lin(right, -1, p, 0));
+  reorth(Pm); pitch = -0.1; vel = [0, 0, 0]; fuel = 1; grapple = null;
+  updateChart(); candDirty = true; gridDirty = true;
   home = { cell: { ...cell }, h: col(Pm, 3) };
 }
 
@@ -620,7 +809,7 @@ function placeAtSpawn() {
 const keys = new Set(); let jumpQueued = false, hookQueued = false;
 const GAME_KEYS = ['KeyW','KeyA','KeyS','KeyD','Space','ShiftLeft','ShiftRight','KeyX','KeyQ','KeyE','KeyF','KeyH','KeyR','KeyG'];
 addEventListener('keydown', e => {
-  if (e.target instanceof HTMLInputElement) return;
+  if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
   if (GAME_KEYS.includes(e.code)) e.preventDefault();
   if (e.repeat) return;
   keys.add(e.code);
@@ -648,8 +837,7 @@ addEventListener('mousemove', e => {
   if (document.pointerLockElement === canvas) look(e.movementX, e.movementY);
   else if (dragging) { look(e.clientX - lastX, e.clientY - lastY); lastX = e.clientX; lastY = e.clientY; }
 });
-canvas.addEventListener('wheel', e => { e.preventDefault(); flySpeed = clamp(flySpeed*Math.exp(-e.deltaY*0.001), 3, 600); }, { passive: false });
-// Touch: drag to look, buttons to move.
+canvas.addEventListener('wheel', e => { e.preventDefault(); flySpeed = clamp(flySpeed*Math.exp(-e.deltaY*0.001), 3, 20000); }, { passive: false });
 const coarse = matchMedia('(pointer: coarse)').matches;
 if (coarse) document.getElementById('touch').hidden = false;
 let touchId = null;
@@ -671,16 +859,14 @@ function step(dt) {
   const iy = (keys.has('Space') ? 1 : 0) - (keys.has('ShiftLeft') || keys.has('ShiftRight') ? 1 : 0);
 
   if (mode === 'fly') {
-    let d = add3(add3(add3([0, 0, 0], c.right, ix), c.fwd, iz), c.up, iy);
-    const l = len3(d);
-    if (l > 0) moveLocal(norm3(d), flySpeed/R*dt);
+    const d = add3(add3(add3([0, 0, 0], c.right, ix), c.fwd, iz), c.up, iy);
+    if (len3(d) > 0) moveLocal(norm3(d), flySpeed/R*dt);
     jumpQueued = hookQueued = false;
     near = nearestSurface(col(Pm, 3)); grounded = false;
     return;
   }
 
-  const p0 = col(Pm, 3);
-  near = nearestSurface(p0);
+  near = nearestSurface(col(Pm, 3));
   const magR = params.magnet/R;
   const inRange = near && near.g < magR;
   grounded = !!(near && near.g < pr + 0.08/R);
@@ -695,7 +881,7 @@ function step(dt) {
 
   if (grounded) {
     const f = norm3(add3([0, 0, -1], nl, -dot3([0, 0, -1], nl))), r = norm3(add3([1, 0, 0], nl, -dot3([1, 0, 0], nl)));
-    const speed = 7/R*(keys.has('ShiftLeft') ? 1.8 : 1);
+    const speed = 7/R*(keys.has('ShiftLeft') ? 2.5 : 1);
     let want = add3(add3([0, 0, 0], f, iz), r, ix);
     if (len3(want) > 0) want = norm3(want);
     want = [want[0]*speed, want[1]*speed, want[2]*speed];
@@ -704,7 +890,7 @@ function step(dt) {
     if (jumpQueued) vel = add3(vel, nl, 6.5/R);
     fuel = Math.min(1, fuel + 0.35*dt);
   } else {
-    let d = add3(add3(add3([0, 0, 0], c.right, ix), c.fwd, iz), c.up, iy);
+    const d = add3(add3(add3([0, 0, 0], c.right, ix), c.fwd, iz), c.up, iy);
     if (len3(d) > 0 && fuel > 0) { vel = add3(vel, norm3(d), 9/R*dt); fuel = Math.max(0, fuel - 0.1*dt); }
     if (keys.has('KeyX') && fuel > 0 && len3(vel) > 0) {
       const sp = len3(vel), dv = Math.min(sp, 9/R*dt); vel = add3(vel, vel, -dv/sp); fuel = Math.max(0, fuel - 0.1*dt);
@@ -714,9 +900,7 @@ function step(dt) {
   if (inRange) vel = add3(vel, nl, -9.8/R*dt);
 
   if (hookQueued) { hookQueued = false; if (grapple) grapple = null; else fireGrapple(); }
-  if (grapple) {
-    if (keys.has('KeyQ')) grapple.len = Math.max(1.5/R, grapple.len - 20/R*dt);
-  }
+  if (grapple && keys.has('KeyQ')) grapple.len = Math.max(1.5/R, grapple.len - 20/R*dt);
 
   const sp = len3(vel);
   if (sp > 0) moveLocal([vel[0]/sp, vel[1]/sp, vel[2]/sp], sp*dt);
@@ -730,81 +914,102 @@ function step(dt) {
     }
   }
   const after = nearestSurface(col(Pm, 3));
-  if (after && after.g < pr) { // collide against the capsule SDF
+  if (after && after.g < pr) { // collide against the capsule surface
     const n2 = norm3(toLocal(after.n));
     moveLocal(n2, pr - after.g);
     const vn = dot3(vel, n2); if (vn < 0) vel = add3(vel, n2, -vn);
   }
 }
-function fireGrapple() {
+function traceForward(steps, minStep) {
   const p = col(Pm, 3), f = snorm(toWorld(camLocal().fwd)), range = 160/params.R;
   let s = 0;
-  for (let it = 0; it < 240 && s < range; it++) {
+  for (let it = 0; it < steps && s < range; it++) {
     const q = expMap(p, f, s), g = sdfAt(q);
-    if (g < 0.1/params.R) { grapple = { anchor: q, len: Math.max(s, 1/params.R) }; return true; }
-    s += Math.max(g, 0.25/params.R);
+    if (g < 0.1/params.R) return { q, s };
+    s += Math.max(g, minStep/params.R);
   }
-  return false;
+  return null;
 }
+function fireGrapple() { const hit = traceForward(240, 0.25); if (hit) grapple = { anchor: hit.q, len: Math.max(hit.s, 1/params.R) }; }
 let hookTarget = false;
-function probeGrapple() {
-  const p = col(Pm, 3), f = snorm(toWorld(camLocal().fwd)), range = 160/params.R;
-  let s = 0;
-  for (let it = 0; it < 120 && s < range; it++) { const g = sdfAt(expMap(p, f, s)); if (g < 0.1/params.R) return true; s += Math.max(g, 0.5/params.R); }
-  return false;
-}
 
-/* ---------- Visible blocks: breadth-first search over the block graph ---------- */
-let visible = [], visDirty = true, lastVisP = null, physDirty = true;
-// Trees stay inside the slab w ∈ [1/16, 1.25] of their block chart, so this box bounds each tree.
-const TREE_Z0 = 1/16, TREE_Z1 = 1.25;
-function blockDist(I, J, K, ph) { // exact hyperbolic distance from the player to a tree's bounding box
-  const sig = 2 ** (K - cell.k), x0 = I*sig - cell.i, y0 = J*sig - cell.j, z0 = sig*TREE_Z0, z1 = sig*TREE_Z1;
-  const dx = Math.max(x0 - ph[0], 0, ph[0] - (x0 + sig)), dy = Math.max(y0 - ph[1], 0, ph[1] - (y0 + sig));
-  const h2 = dx*dx + dy*dy, zs = clamp(Math.sqrt(h2 + ph[2]*ph[2]), z0, z1);
-  return Math.acosh(1 + (h2 + (ph[2] - zs)**2)/(2*ph[2]*zs));
-}
-function refreshVisible() {
+/* ---------- Visibility: candidate slots, then the chunk pieces of their trees ---------- */
+function refreshCandidates() {
   const p = col(Pm, 3);
-  if (!visDirty && lastVisP && hdist(p, lastVisP) < 0.25) return;
-  visDirty = false; lastVisP = p; physDirty = true;
-  const ph = toHalf(p), D = params.view + 0.3;
-  const b0 = blockOfCell(cell.i, cell.j, cell.k);
-  const seen = new Map(), out = [], queue = [[b0.i, b0.j, b0.k, 0]];
-  seen.set(bkey(b0.i, b0.j, b0.k), 0);
-  const visit = (I, J, K) => { const k = bkey(I, J, K); if (seen.has(k)) return; const d = blockDist(I, J, K, ph); seen.set(k, d); if (d < D) queue.push([I, J, K, d]); };
-  while (queue.length) {
-    const [I, J, K, d] = queue.pop();
-    out.push({ I, J, K, key: bkey(I, J, K), d });
+  if (!candDirty && lastCandP && hdist(p, lastCandP) < 0.2) return;
+  candDirty = false; lastCandP = p; drawDirty = true;
+  const ph = toHalf(p), Dlim = params.view + SLOT_MARGIN + 0.6, coshD = Math.cosh(Dlim);
+  const slotBox = (I, J, K) => { const sig = 2 ** (K - cell.k); return boxDist(ph, I*sig - cell.i, J*sig - cell.j, sig, sig*SLOT_BOTTOM, sig*2); };
+  const b0 = blockOf(cell.i, cell.j, cell.k, SLOT);
+  const seen = new Set([bkey(b0.i, b0.j, b0.k)]), out = [], queue = [[b0.i, b0.j, b0.k, slotBox(b0.i, b0.j, b0.k)]];
+  let qi = 0;
+  const visit = (I, J, K) => { const k = bkey(I, J, K); if (seen.has(k)) return; seen.add(k); const d = slotBox(I, J, K); if (d < Dlim) queue.push([I, J, K, d]); };
+  while (qi < queue.length && qi < 3000) {
+    const [I, J, K, d] = queue[qi++];
+    if (params.gen === 'C') {
+      const sig = 2 ** (K - cell.k), dc = boxDist(ph, I*sig - cell.i, J*sig - cell.j, sig, sig*0.01, sig*0.25);
+      if (dc < params.view + 2.6) out.push({ I, J, K, key: bkey(I, J, K), d: dc });
+    }
+    else { // keep only slots whose tree exists and whose root is close enough for the tree to reach the view
+      const sd = seedOf(I, J, K);
+      if (sd.exists) {
+        const dr = hdist(p, apply(chartMap({ i: I, j: J, k: K }, cell), sd.root));
+        if (dr < params.view + TREE_REACH + params.girth + 0.3) out.push({ I, J, K, key: bkey(I, J, K), d: dr });
+      }
+    }
     for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) if (a || b) visit(I + a, J + b, K);
-    visit(Math.floor(I/16), Math.floor(J/16), K + ORDER);
-    for (let a = 0; a < 16; a++) for (let b = 0; b < 16; b++) visit(16*I + a, 16*J + b, K - ORDER);
+    visit(Math.floor(I/SLOT_N), Math.floor(J/SLOT_N), K + SLOT);
+    // children: only those whose horizontal extent can come within Dlim
+    const sigC = 2 ** (K - SLOT - cell.k), h = Math.sqrt(2*ph[2]*2*sigC*(coshD - 1));
+    const lo = (x) => clamp(Math.floor((x + cell.i)/sigC) - SLOT_N*I, 0, SLOT_N - 1), loJ = (y) => clamp(Math.floor((y + cell.j)/sigC) - SLOT_N*J, 0, SLOT_N - 1);
+    const a0 = lo(ph[0] - h), a1 = lo(ph[0] + h), c0 = loJ(ph[1] - h), c1 = loJ(ph[1] + h);
+    if ((a1 - a0 + 1)*(c1 - c0 + 1) <= 4096) for (let a = a0; a <= a1; a++) for (let b = c0; b <= c1; b++) visit(SLOT_N*I + a, SLOT_N*J + b, K - SLOT);
   }
   out.sort((x, y) => x.d - y.d);
-  visible = out;
-  if (blocks.size > 1400) { // evict blocks that are far away
-    const keep = new Set(out.map(v => v.key));
-    for (const [k, b] of blocks) if (!keep.has(k)) { freeMesh(b.major); freeMesh(b.twig); blocks.delete(k); }
-    if (skCache.size > 6000) skCache.clear();
+  candidates = out;
+  if (trees.size > 80) { // evict trees that are no longer candidates
+    const keep = new Set(out.map(c => c.key));
+    for (const [k, tr] of trees) if (!keep.has(k)) { for (const pc of tr.pieces.values()) freeMesh(pc.mesh); trees.delete(k); }
+    if (ptsCache.size > 3000) ptsCache.clear();
   }
+}
+function generateSome(budgetMs) {
+  const t0 = performance.now();
+  for (const c of candidates) {
+    if (trees.has(c.key)) continue;
+    getTree(c.I, c.J, c.K); drawDirty = true;
+    if (performance.now() - t0 > budgetMs) break;
+  }
+}
+function refreshDrawList() {
+  if (!drawDirty) return; drawDirty = false; physDirty = true;
+  const ph = toHalf(col(Pm, 3)), out = [];
+  for (const c of candidates) {
+    const tr = trees.get(c.key); if (!tr) continue;
+    for (const pc of tr.pieces.values()) {
+      const sig = 2 ** (pc.K - cell.k), d = boxDist(ph, pc.I*sig - cell.i, pc.J*sig - cell.j, sig, sig/8, sig*2) - pc.margin;
+      // skip pieces that would be only a few pixels wide: apparent size ~ sinh(r)/sinh(distance)
+      if (d < params.view + 0.2 && (d < 0.5 || Math.sinh(pc.margin)/Math.sinh(d + pc.margin) > 0.01)) out.push({ tree: tr, pc, d });
+    }
+  }
+  out.sort((a, b) => a.d - b.d);
+  drawList = out;
 }
 function refreshPhys() {
   if (!physDirty) return; physDirty = false;
   physSegs = [];
-  const range = params.magnet/params.R + 2.6;
-  for (const v of visible) {
-    if (v.d > range) break;
-    const b = blocks.get(v.key); if (!b || b.empty) continue;
-    const S = chartMap({ i: v.I, j: v.J, k: v.K }, cell);
-    for (const s of b.phys) physSegs.push(transformSeg(s, S));
+  const range = params.magnet/params.R + 0.3;
+  for (const it of drawList) {
+    if (it.d > range) break;
+    const S = chartMap({ i: it.pc.I, j: it.pc.J, k: it.pc.K }, cell);
+    for (const s of it.pc.segs) physSegs.push(makeSeg(apply(S, s.a), apply(S, s.b), s.r0, s.r1));
   }
 }
 function buildSome(budgetMs) {
   const t0 = performance.now();
-  for (const v of visible) {
-    if (blocks.has(v.key)) continue;
-    blocks.set(v.key, buildBlock(v.I, v.J, v.K));
-    if (v.d < params.magnet/params.R + 2.6) physDirty = true;
+  for (const it of drawList) {
+    if (it.pc.mesh || it.pc.built) continue;
+    buildPiece(it.tree, it.pc); it.pc.built = true;
     if (performance.now() - t0 > budgetMs) break;
   }
 }
@@ -821,7 +1026,7 @@ function lineMesh(verts) { // verts: [pos4..., rgba...] flattened 8 per vertex
 function boxEdges(out, x0, y0, s, z0, z1, rgba) { // edges of a half-space box, horocyclic edges subdivided
   const P = (x, y, z) => toH(x, y, z), seg = (a, b) => out.push(...a, ...rgba, ...b, ...rgba);
   for (const z of [z0, z1]) for (const [ax, ay, bx, by] of [[0,0,1,0],[1,0,1,1],[1,1,0,1],[0,1,0,0]]) {
-    const N = 12;
+    const N = 16;
     for (let i = 0; i < N; i++) {
       const t0 = i/N, t1 = (i + 1)/N;
       seg(P(x0 + s*(ax + (bx - ax)*t0), y0 + s*(ay + (by - ay)*t0), z), P(x0 + s*(ax + (bx - ax)*t1), y0 + s*(ay + (by - ay)*t1), z));
@@ -833,59 +1038,59 @@ function rebuildGrid() {
   gridDirty = false;
   if (gridMesh) { gl.deleteVertexArray(gridMesh.vao); gl.deleteBuffer(gridMesh.vb); gridMesh = null; }
   if (!showGrid) return;
-  const out = [], cellC = [0.5, 0.85, 0.9, 0.35];
+  const out = [], cellC = [0.1, 0.25, 0.35, 0.5];
   for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) boxEdges(out, a, b, 1, 1, 2, cellC);
-  boxEdges(out, Math.floor(cell.i/2)*2 - cell.i, Math.floor(cell.j/2)*2 - cell.j, 2, 2, 4, [0.5, 0.85, 0.9, 0.2]); // parent cell
-  for (let a = 0; a < 2; a++) for (let b = 0; b < 2; b++) boxEdges(out, a/2, b/2, 0.5, 0.5, 1, [0.5, 0.85, 0.9, 0.25]);
-  const B = blockOfCell(cell.i, cell.j, cell.k), sig = 2 ** (B.k - cell.k);
-  boxEdges(out, B.i*sig - cell.i, B.j*sig - cell.j, sig, sig/8, sig*2, [0.95, 0.65, 0.3, 0.7]);
+  for (const [m, rgba] of [[CHUNK, [0.85, 0.45, 0.15, 0.8]], [SLOT, [0.6, 0.15, 0.5, 0.8]]]) {
+    const B = blockOf(cell.i, cell.j, cell.k, m), sig = 2 ** (B.k - cell.k);
+    boxEdges(out, B.i*sig - cell.i, B.j*sig - cell.j, sig, sig/2 ** (m - 1), sig*2, rgba);
+  }
   gridMesh = lineMesh(out);
 }
 
 /* ---------- Frame ---------- */
-let W = 1, H = 1, aspect = 1, fovY = 70*Math.PI/180;
+let W = 1, H = 1, aspect = 1;
+const fovY = 70*Math.PI/180;
+const hud = document.getElementById('hud2d'), hctx = hud.getContext('2d');
 function resize() {
   const dpr = Math.min(devicePixelRatio || 1, 1.75);
   W = Math.max(1, Math.floor(innerWidth*dpr)); H = Math.max(1, Math.floor(innerHeight*dpr));
   canvas.width = W; canvas.height = H; hud.width = W; hud.height = H; aspect = W/H;
 }
-const hud = document.getElementById('hud2d'), hctx = hud.getContext('2d');
 addEventListener('resize', resize);
 function perspective(near, far) {
   const f = 1/Math.tan(fovY/2);
   return new Float32Array([f/aspect,0,0,0, 0,f,0,0, 0,0,(far + near)/(near - far),-1, 0,0,2*far*near/(near - far),0]);
 }
-const FOG = [0.05, 0.068, 0.12], GLOW = [0.36, 0.33, 0.5];
-let lastT = performance.now(), frameN = 0, drawnBlocks = 0, drawnTris = 0;
+const FOG = [0.66, 0.8, 0.9], GLOW = [1.0, 0.98, 0.93], DEEP = [0.22, 0.5, 0.8];
+let lastT = performance.now(), frameN = 0, drawnPieces = 0, drawnTrees = 0, drawnTris = 0;
 
 function render() {
   const Cam = mul(Pm, rot4([1, 0, 0], pitch)), View = linv(Cam);
   const proj = perspective(Math.tanh(0.25/params.R), 1.0);
-  const sky = apply(View, [0, 0, 1, 1]), skyF = new Float32Array(sky.map(x => x/Math.abs(sky[3] || 1)));
+  const sky = apply(View, LIGHT), skyF = new Float32Array(sky.map(x => x/Math.abs(sky[3] || 1)));
   const Dmax = params.view + 1.5;
   gl.viewport(0, 0, W, H);
   gl.clearColor(FOG[0], FOG[1], FOG[2], 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+  const fogUniforms = pr => { gl.uniform4fv(pr.u.uSky, skyF); gl.uniform3fv(pr.u.uFog, FOG); gl.uniform3fv(pr.u.uGlow, GLOW); gl.uniform3fv(pr.u.uDeep, DEEP); };
 
   gl.disable(gl.DEPTH_TEST); gl.depthMask(false);
   gl.useProgram(progBg.p); gl.bindVertexArray(bgVao);
-  gl.uniform2f(progBg.u.uTan, Math.tan(fovY/2)*aspect, Math.tan(fovY/2));
-  gl.uniform4fv(progBg.u.uSky, skyF); gl.uniform3fv(progBg.u.uFog, FOG); gl.uniform3fv(progBg.u.uGlow, GLOW);
+  gl.uniform2f(progBg.u.uTan, Math.tan(fovY/2)*aspect, Math.tan(fovY/2)); fogUniforms(progBg);
   gl.drawArrays(gl.TRIANGLES, 0, 3);
 
   gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.depthFunc(gl.LESS);
   gl.useProgram(progMesh.p);
-  gl.uniformMatrix4fv(progMesh.u.uP, false, proj);
-  gl.uniform4fv(progMesh.u.uSky, skyF); gl.uniform3fv(progMesh.u.uFog, FOG); gl.uniform3fv(progMesh.u.uGlow, GLOW);
+  gl.uniformMatrix4fv(progMesh.u.uP, false, proj); fogUniforms(progMesh);
   gl.uniform1f(progMesh.u.uView, params.view); gl.uniform1f(progMesh.u.uDmax, Dmax);
-  drawnBlocks = 0; drawnTris = 0;
-  for (const v of visible) {
-    const b = blocks.get(v.key); if (!b || b.empty) continue;
-    const M = mul(View, chartMap({ i: v.I, j: v.J, k: v.K }, cell));
+  drawnPieces = 0; drawnTris = 0; const treesSeen = new Set();
+  for (const it of drawList) {
+    const m = it.pc.mesh; if (!m) continue;
+    const M = mul(View, chartMap({ i: it.pc.I, j: it.pc.J, k: it.pc.K }, cell));
     gl.uniformMatrix4fv(progMesh.u.uM, false, new Float32Array(M));
-    if (b.major) { gl.bindVertexArray(b.major.vao); gl.drawElements(gl.TRIANGLES, b.major.count, gl.UNSIGNED_INT, 0); drawnTris += b.major.count/3; }
-    if (b.twig && v.d < 1.9) { gl.bindVertexArray(b.twig.vao); gl.drawElements(gl.TRIANGLES, b.twig.count, gl.UNSIGNED_INT, 0); drawnTris += b.twig.count/3; }
-    drawnBlocks++;
+    gl.bindVertexArray(m.vao); gl.drawElements(gl.TRIANGLES, m.count, gl.UNSIGNED_INT, 0);
+    drawnTris += m.count/3; drawnPieces++; treesSeen.add(it.tree.key);
   }
+  drawnTrees = treesSeen.size;
 
   gl.useProgram(progLine.p); gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
   gl.uniformMatrix4fv(progLine.u.uP, false, proj); gl.uniform1f(progLine.u.uDmax, Dmax); gl.uniform1f(progLine.u.uView, params.view);
@@ -894,7 +1099,7 @@ function render() {
   if (ropeMesh) { gl.deleteVertexArray(ropeMesh.vao); gl.deleteBuffer(ropeMesh.vb); ropeMesh = null; }
   if (grapple) {
     const p = col(Pm, 3), start = expMap(p, snorm(toWorld(norm3([0.35, -0.45, -0.8]))), 0.6/params.R);
-    ropeMesh = lineMesh([...start, 0.95, 0.85, 0.6, 1, ...grapple.anchor, 0.95, 0.85, 0.6, 1]);
+    ropeMesh = lineMesh([...start, 0.3, 0.2, 0.1, 1, ...grapple.anchor, 0.3, 0.2, 0.1, 1]);
     gl.uniformMatrix4fv(progLine.u.uM, false, new Float32Array(View)); gl.bindVertexArray(ropeMesh.vao); gl.drawArrays(gl.LINES, 0, 2);
   }
   gl.disable(gl.BLEND); gl.bindVertexArray(null);
@@ -904,14 +1109,13 @@ function render() {
 function fmtDist(r) { const m = r*params.R; return m < 1000 ? m.toFixed(0) + ' m' : (m/1000).toFixed(m < 1e4 ? 2 : 1) + ' km'; }
 function drawHud(View) {
   hctx.clearRect(0, 0, W, H);
-  const dpr = W/innerWidth, cx = W/2, cy = H/2;
-  hctx.lineWidth = 1.5*dpr;
-  hctx.strokeStyle = grapple ? '#f0a24a' : (hookTarget ? 'rgba(240,162,74,0.95)' : 'rgba(223,231,228,0.6)');
-  hctx.beginPath(); const r0 = (hookTarget || grapple ? 7 : 4)*dpr;
-  hctx.arc(cx, cy, r0, 0, Math.PI*2); hctx.stroke();
+  const dpr = W/innerWidth, cx = W/2, cy = H/2, r0 = (hookTarget || grapple ? 7 : 4)*dpr;
+  hctx.lineWidth = 3*dpr; hctx.strokeStyle = 'rgba(10,20,30,0.45)';
+  hctx.beginPath(); hctx.arc(cx, cy, r0, 0, Math.PI*2); hctx.stroke();
+  hctx.lineWidth = 1.5*dpr; hctx.strokeStyle = grapple || hookTarget ? '#f0a24a' : 'rgba(255,255,255,0.85)';
+  hctx.beginPath(); hctx.arc(cx, cy, r0, 0, Math.PI*2); hctx.stroke();
   if (home) { // home beacon: exact direction via the chart map, projected to the screen
-    const q = apply(View, apply(chartMap(home.cell, cell), home.h));
-    const f = 1/Math.tan(fovY/2);
+    const q = apply(View, apply(chartMap(home.cell, cell), home.h)), f = 1/Math.tan(fovY/2);
     let sx, sy, onScreen = false;
     if (q[2] < 0) { sx = cx + (f/aspect)*(q[0]/-q[2])*cx; sy = cy - f*(q[1]/-q[2])*cy; onScreen = sx > 20*dpr && sx < W - 20*dpr && sy > 20*dpr && sy < H - 20*dpr; }
     if (!onScreen) {
@@ -920,10 +1124,12 @@ function drawHud(View) {
       const m = Math.min((W/2 - 34*dpr)/Math.abs(dx || 1e-9), (H/2 - 34*dpr)/Math.abs(dy || 1e-9));
       sx = cx + dx*m; sy = cy + dy*m;
     }
-    hctx.fillStyle = '#7fc29a'; hctx.strokeStyle = '#7fc29a';
+    hctx.shadowColor = 'rgba(0,0,0,0.6)'; hctx.shadowBlur = 4*dpr;
+    hctx.fillStyle = '#d8ffe8'; hctx.strokeStyle = '#d8ffe8';
     hctx.beginPath(); hctx.moveTo(sx, sy - 7*dpr); hctx.lineTo(sx + 6*dpr, sy); hctx.lineTo(sx, sy + 7*dpr); hctx.lineTo(sx - 6*dpr, sy); hctx.closePath(); hctx.stroke();
     hctx.font = `${11*dpr}px "JetBrains Mono", ui-monospace, monospace`; hctx.textAlign = 'center';
-    hctx.fillText('HOME ' + fmtDist(Math.acosh(Math.max(1, -mdot(q, [0, 0, 0, 1])))), sx, sy + 20*dpr);
+    hctx.fillText('HOME ' + fmtDist(Math.acosh(Math.max(1, q[3]))), sx, sy + 20*dpr);
+    hctx.shadowBlur = 0;
   }
 }
 
@@ -937,17 +1143,16 @@ function updateReadout() {
   if (home) el('home').textContent = fmtDist(hdist(col(Pm, 3), apply(chartMap(home.cell, cell), home.h)));
   el('fuelfill').style.width = (fuel*100).toFixed(0) + '%';
   el('cell').textContent = `${cell.i},${cell.j},${cell.k}`;
-  el('stats').textContent = `${drawnBlocks} trees · ${(drawnTris/1e6).toFixed(2)}M tris`;
+  el('stats').textContent = `${drawnTrees} trees · ${(drawnTris/1e6).toFixed(2)}M tris`;
 }
 
 function loop(t) {
   const dt = Math.min(0.05, (t - lastT)/1000); lastT = t; frameN++;
   try {
-    const sub = 2;
-    for (let i = 0; i < sub; i++) { step(dt/sub); updateChart(); }
+    for (let i = 0; i < 2; i++) { step(dt/2); updateChart(); }
     reorth(Pm);
-    refreshVisible(); buildSome(frameN < 3 ? 40 : 7); refreshPhys();
-    if (frameN % 6 === 0 && mode === 'walk') hookTarget = probeGrapple();
+    refreshCandidates(); generateSome(frameN < 3 ? 200 : 8); refreshDrawList(); buildSome(frameN < 3 ? 200 : 8); refreshPhys();
+    if (frameN % 6 === 0 && mode === 'walk') hookTarget = !!traceForward(120, 0.5);
     render();
     if (frameN % 6 === 0) updateReadout();
   } catch (e) { console.error(e); }
@@ -955,24 +1160,34 @@ function loop(t) {
 }
 
 /* ---------- Settings UI ---------- */
-const rLog = v => Math.round(20*Math.pow(50, v)), rInv = R => Math.log(R/20)/Math.log(50);
+const GEN_NOTES = {
+  A: 'Each branch is a turtle stepping along geodesics, turning by smooth noise and bending toward the light. Forks split the radius by the pipe model.',
+  B: 'Branch tips grow toward scattered attractor points and use them up. Spacing comes out natural; the shape follows where the attractors are.',
+  C: 'Random nodes joined into a network across regions, each link bent by noise. Fully local and infinite, but it forms loops like roots, not a tree.',
+};
+const rLog = v => Math.round(20*Math.pow(200, v)), rInv = R => Math.log(R/20)/Math.log(200);
 function syncUI() {
-  el('sR').value = rInv(params.R); el('oR').textContent = params.R + ' m';
-  el('sGirth').value = params.girth; el('oGirth').textContent = params.girth.toFixed(2) + ' R';
-  el('sBough').value = params.boughs; el('oBough').textContent = Math.round(params.boughs*100) + '%';
-  el('sTwig').value = params.twigs; el('oTwig').textContent = Math.round(params.twigs*100) + '%';
-  el('sStalk').value = params.stalks; el('oStalk').textContent = Math.round(params.stalks*100) + '%';
-  el('sView').value = params.view; el('oView').textContent = params.view.toFixed(1) + ' R';
+  el('sR').value = rInv(params.R); el('oR').textContent = params.R >= 1000 ? (params.R/1000).toFixed(2) + ' km' : params.R + ' m';
+  el('sGen').value = params.gen; el('genNote').textContent = GEN_NOTES[params.gen];
+  el('sGirth').value = params.girth; el('oGirth').textContent = params.girth.toFixed(2) + ' R · ' + fmtDist(params.girth);
+  el('sBranch').value = params.branch; el('oBranch').textContent = Math.round(params.branch*100) + '%';
+  el('sFol').value = params.foliage; el('oFol').textContent = Math.round(params.foliage*100) + '%';
+  el('sDens').value = params.density; el('oDens').textContent = Math.round(params.density*100) + '%';
+  el('sView').value = params.view; el('oView').textContent = params.view.toFixed(1) + ' R · ' + fmtDist(params.view);
   el('sMag').value = params.magnet; el('oMag').textContent = params.magnet + ' m';
   el('seedIn').value = params.seed;
 }
-const live = { sR: v => { params.R = rLog(+v); physDirty = true; }, sView: v => { params.view = +v; visDirty = true; }, sMag: v => { params.magnet = +v; physDirty = true; },
-  sGirth: v => { params.girth = +v; }, sBough: v => { params.boughs = +v; }, sTwig: v => { params.twigs = +v; }, sStalk: v => { params.stalks = +v; } };
-const regenKeys = new Set(['sGirth', 'sBough', 'sTwig', 'sStalk']);
+const live = {
+  sR: v => { params.R = rLog(+v); physDirty = true; }, sView: v => { params.view = +v; candDirty = true; },
+  sMag: v => { params.magnet = +v; physDirty = true; }, sGirth: v => { params.girth = +v; }, sBranch: v => { params.branch = +v; },
+  sFol: v => { params.foliage = +v; }, sDens: v => { params.density = +v; },
+};
+const regenKeys = new Set(['sGirth', 'sBranch', 'sFol', 'sDens']);
 for (const id in live) {
   el(id).addEventListener('input', e => { live[id](e.target.value); syncUI(); });
   if (regenKeys.has(id)) el(id).addEventListener('change', () => clearWorld());
 }
+el('sGen').addEventListener('change', e => { params.gen = e.target.value; syncUI(); clearWorld(); placeAtSpawn(); });
 el('settings').addEventListener('submit', e => e.preventDefault());
 el('seedIn').addEventListener('change', e => { params.seed = clampi(+e.target.value || 0, 0, 99999); syncUI(); clearWorld(); placeAtSpawn(); });
 el('regen').addEventListener('click', () => { clearWorld(); placeAtSpawn(); });
