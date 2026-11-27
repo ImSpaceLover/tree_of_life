@@ -4,6 +4,12 @@ A gravity-free survival world in hyperbolic 3-space (H³). Giant floating trees,
 
 The game runs in **Godot 4.6+** (tested with 4.7.2), with the hyperbolic engine written in **Rust** as a GDExtension.
 
+## Download a Windows build
+
+Every push builds a Windows version with GitHub Actions (`.github/workflows/windows-build.yml`). Open the latest run under the repository's **Actions** tab, then download **TreeOfLife-windows** from its Artifacts and unzip it. Keep `TreeOfLife.exe` and `tree_of_life_gd.dll` in the same folder.
+
+Pushing a tag that starts with `v` (for example `v0.1`) also attaches the zip to a GitHub Release.
+
 ## Build and run
 
 You need [Rust](https://rustup.rs) (stable) and [Godot 4.6 or newer](https://godotengine.org/download).

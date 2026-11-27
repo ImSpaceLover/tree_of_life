@@ -2,3 +2,4 @@
 /godot/.godot/
 /godot/bin/
 *.import
+/build

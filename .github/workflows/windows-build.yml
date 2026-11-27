@@ -1,0 +1,98 @@
+name: Windows build
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+env:
+  GODOT_VERSION: "4.7.2"
+  CARGO_TERM_COLOR: always
+
+jobs:
+  windows:
+    name: Build Windows .exe
+    runs-on: windows-latest
+    permissions:
+      contents: write # only used to attach the build to a release on v* tags
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+
+      - name: Test the core library
+        run: cargo test --release -p h3core
+
+      - name: Build the GDExtension
+        run: cargo build --release -p tree_of_life_gd
+
+      - name: Cache Godot and export templates
+        id: godot-cache
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/godot
+          key: godot-${{ env.GODOT_VERSION }}-win64
+
+      - name: Download Godot and export templates
+        if: steps.godot-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP "godot"
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          $base = "https://github.com/godotengine/godot/releases/download/$env:GODOT_VERSION-stable"
+          Invoke-WebRequest "$base/Godot_v$env:GODOT_VERSION-stable_win64.exe.zip" -OutFile "$dir\godot.zip"
+          Invoke-WebRequest "$base/Godot_v$env:GODOT_VERSION-stable_export_templates.tpz" -OutFile "$dir\templates.zip"
+          Expand-Archive "$dir\godot.zip" -DestinationPath "$dir\editor"
+          Expand-Archive "$dir\templates.zip" -DestinationPath "$dir\tpz"
+          Remove-Item "$dir\godot.zip", "$dir\templates.zip"
+
+      - name: Install export templates
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP "godot"
+          $dest = Join-Path $env:APPDATA "Godot\export_templates\$env:GODOT_VERSION.stable"
+          New-Item -ItemType Directory -Force -Path $dest | Out-Null
+          Copy-Item "$dir\tpz\templates\*" $dest -Recurse -Force
+          $exe = Get-ChildItem "$dir\editor" -Filter "*_console.exe" | Select-Object -First 1
+          if (-not $exe) { throw "Godot console executable not found" }
+          "GODOT=$($exe.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Import the project
+        shell: pwsh
+        run: |
+          & $env:GODOT --headless --path godot --import
+          exit 0 # the editor may report the missing debug library; the export uses the release one
+
+      - name: Export the Windows build
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path build/windows | Out-Null
+          & $env:GODOT --headless --path godot --export-release "Windows Desktop" ../build/windows/TreeOfLife.exe
+          if (-not (Test-Path build/windows/TreeOfLife.exe)) { throw "Export did not produce TreeOfLife.exe" }
+          if (-not (Test-Path build/windows/tree_of_life_gd.dll)) {
+            # make sure the game finds its extension next to the exe
+            Copy-Item target/release/tree_of_life_gd.dll build/windows/
+          }
+          Get-ChildItem build/windows
+
+      - name: Zip the build
+        shell: pwsh
+        run: Compress-Archive -Path build/windows/* -DestinationPath TreeOfLife-windows.zip
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: TreeOfLife-windows
+          path: build/windows/
+
+      - name: Attach to release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: TreeOfLife-windows.zip
