@@ -1,0 +1,154 @@
+//! Which trees can reach the view: a best-first search over slots ordered by exact
+//! distance, so any cap only ever drops the farthest slots, and every child layer
+//! in range is visited.
+
+use crate::lorentz::*;
+use crate::params::*;
+use crate::tiling::*;
+use crate::tree::seed_of;
+use std::cmp::Ordering;
+use std::collections::{BinaryHeap, HashSet};
+
+#[derive(Clone, Copy, Debug)]
+pub struct SlotCand {
+    pub slot: Cell,
+    /// Distance from the viewer to the tree's root (or to the slot, if unknown).
+    pub d: f64,
+}
+
+struct Item(f64, Cell);
+impl PartialEq for Item {
+    fn eq(&self, o: &Self) -> bool {
+        self.0 == o.0
+    }
+}
+impl Eq for Item {}
+impl PartialOrd for Item {
+    fn partial_cmp(&self, o: &Self) -> Option<Ordering> {
+        Some(self.cmp(o))
+    }
+}
+impl Ord for Item {
+    fn cmp(&self, o: &Self) -> Ordering {
+        o.0.partial_cmp(&self.0).unwrap_or(Ordering::Equal) // min-heap
+    }
+}
+
+/// How far from its root a tree's parts can still be seen. Limbs taper and anything
+/// beyond about asinh(girth/0.01) ≈ 3.8R is under a pixel, so distant trees only
+/// matter near their roots.
+pub const VISIBLE_REACH: f64 = 2.5;
+
+/// Slots whose tree root lies within `root_lim` of the viewer at chart point `p` of
+/// `cell`, sorted by that distance.
+pub fn candidate_slots(params: &WorldParams, cell: Cell, p: &V4, root_lim: f64, max_visits: usize) -> Vec<SlotCand> {
+    let ph = to_half(p);
+    // a slot's box contains its root, so the box is at least as close
+    let dlim = root_lim;
+    let cosh_d = dlim.cosh();
+    let sb = slot_bottom();
+    let slot_d = |s: Cell| block_dist(ph, cell, s, sb, 2.0);
+    let start = block_of(cell, SLOT);
+    let mut seen: HashSet<Cell> = HashSet::new();
+    let mut heap = BinaryHeap::new();
+    seen.insert(start);
+    heap.push(Item(slot_d(start), start));
+    let mut out = vec![];
+    let mut visits = 0;
+    while let Some(Item(_d, s)) = heap.pop() {
+        visits += 1;
+        if visits > max_visits {
+            break;
+        }
+        let (root, exists) = seed_of(params, s);
+        if exists {
+            let dr = hdist(p, &chart_map(s, cell).apply(&root));
+            if dr < root_lim {
+                out.push(SlotCand { slot: s, d: dr });
+            }
+        }
+        let mut visit = |c: Cell, heap: &mut BinaryHeap<Item>| {
+            if seen.insert(c) {
+                let d = slot_d(c);
+                if d < dlim {
+                    heap.push(Item(d, c));
+                }
+            }
+        };
+        for a in -1..=1 {
+            for b in -1..=1 {
+                if a != 0 || b != 0 {
+                    visit(s.offset(a, b), &mut heap);
+                }
+            }
+        }
+        visit(Cell::new(s.i >> SLOT, s.j >> SLOT, s.k + SLOT), &mut heap);
+        // Children: only those whose horizontal extent can come within dlim.
+        // Lower bound of the distance to a child box at horizontal offset h:
+        // cosh d ≥ 1 + (h² + (pz − z1)²₊) / (2 pz z1) with z1 the children's top.
+        let sig_c = pow2(s.k - SLOT - cell.k);
+        let z1 = 2.0 * sig_c;
+        let gap = (ph[2] - z1).max(0.0);
+        let h2 = 2.0 * ph[2] * z1 * (cosh_d - 1.0) - gap * gap;
+        if h2 <= 0.0 {
+            continue;
+        }
+        let h = h2.sqrt();
+        let idx = |x: f64, base: i64, ci: i64| -> i64 {
+            // child index along one axis for chart coordinate x
+            let g = ((x + ci as f64) / sig_c).floor() as i64;
+            (g - SLOT_N * base).clamp(0, SLOT_N - 1)
+        };
+        let a0 = idx(ph[0] - h, s.i, cell.i);
+        let a1 = idx(ph[0] + h, s.i, cell.i);
+        let b0 = idx(ph[1] - h, s.j, cell.j);
+        let b1 = idx(ph[1] + h, s.j, cell.j);
+        for a in a0..=a1 {
+            for b in b0..=b1 {
+                visit(Cell::new(SLOT_N * s.i + a, SLOT_N * s.j + b, s.k - SLOT), &mut heap);
+            }
+        }
+    }
+    out.sort_by(|a, b| a.d.partial_cmp(&b.d).unwrap());
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tree::spawn_slot;
+
+    #[test]
+    fn larger_range_never_loses_trees() {
+        let params = WorldParams::default();
+        let cell = Cell::new(55, 58, 0);
+        let p = to_h(0.6, 0.45, 1.03);
+        let _ = spawn_slot();
+        let mut prev: Vec<Cell> = vec![];
+        for range in [2.9, 3.5, 4.2, 5.0, 5.5] {
+            let c = candidate_slots(&params, cell, &p, range + VISIBLE_REACH, 200_000);
+            let set: HashSet<Cell> = c.iter().map(|x| x.slot).collect();
+            for s in &prev {
+                assert!(set.contains(s), "range {range} lost slot {s:?}");
+            }
+            prev = c.iter().map(|x| x.slot).collect();
+        }
+        assert!(!prev.is_empty());
+    }
+}
+#[cfg(test)]
+mod probe {
+    use super::*;
+    #[test]
+    #[ignore]
+    fn probe_counts() {
+        let params = WorldParams::default();
+        let cell = Cell::new(55, 58, 0);
+        let p = to_h(0.6, 0.45, 1.03);
+        for range in [2.9, 4.0] {
+            let t = std::time::Instant::now();
+            let c = candidate_slots(&params, cell, &p, range + VISIBLE_REACH, 200_000);
+            eprintln!("range {range}: {} cands in {:?}", c.len(), t.elapsed());
+        }
+    }
+}

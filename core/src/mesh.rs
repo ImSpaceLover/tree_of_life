@@ -1,0 +1,156 @@
+//! Engine-neutral mesh data and tube meshing of tree pieces.
+//!
+//! Vertices carry hyperboloid positions and 4D normals in some cell chart; the
+//! renderer applies a per-mesh Lorentz matrix (chart → camera) and projects.
+
+use crate::lorentz::*;
+use crate::tree::{BallKind, Piece, Tree};
+
+/// Material ids stored in `ex[2]`.
+pub const MAT_BARK: f32 = 0.0;
+pub const MAT_LEAF: f32 = 0.5;
+pub const MAT_GLOW: f32 = 1.0;
+
+#[derive(Clone, Debug, Default)]
+pub struct MeshData {
+    /// Hyperboloid position (chart coordinates).
+    pub pos: Vec<[f32; 4]>,
+    /// Unit tangent normal at the vertex.
+    pub nor: Vec<[f32; 4]>,
+    pub col: Vec<[f32; 4]>,
+    /// (pattern along, pattern around, material, unused)
+    pub ex: Vec<[f32; 4]>,
+    pub idx: Vec<i32>,
+}
+
+impl MeshData {
+    pub fn is_empty(&self) -> bool {
+        self.idx.is_empty()
+    }
+    pub fn tris(&self) -> usize {
+        self.idx.len() / 3
+    }
+    #[inline]
+    pub fn vert(&mut self, p: &V4, n: &V4, c: [f32; 3], ex: [f32; 3]) -> i32 {
+        let f = |v: &V4| [v[0] as f32, v[1] as f32, v[2] as f32, v[3] as f32];
+        self.pos.push(f(p));
+        self.nor.push(f(n));
+        self.col.push([c[0], c[1], c[2], 1.0]);
+        self.ex.push([ex[0], ex[1], ex[2], 0.0]);
+        (self.pos.len() - 1) as i32
+    }
+    fn grid(&mut self, base: i32, rows: usize, cols: usize) {
+        for r in 0..rows {
+            for c in 0..cols {
+                let a = base + (r * (cols + 1) + c) as i32;
+                let b = a + cols as i32 + 1;
+                self.idx.extend_from_slice(&[a, b, a + 1, a + 1, b, b + 1]);
+            }
+        }
+    }
+    /// A sphere of geodesic radius `r` around `cen`, optionally lumpy (foliage).
+    pub fn ball(&mut self, cen: &V4, r: f64, c: [f32; 3], mat: f32, lumpy: bool, seed: f64, max_lon: usize) {
+        let [f1, f2, f3] = complete_basis(cen, &[]);
+        let n_lon = ((std::f64::consts::TAU * r.sinh() / 0.04).ceil() as usize).clamp(8, max_lon);
+        let n_lat = (n_lon / 2).max(4);
+        let base = self.pos.len() as i32;
+        for la in 0..=n_lat {
+            let ph = std::f64::consts::PI * la as f64 / n_lat as f64;
+            let (sp, cp) = (ph.sin(), ph.cos());
+            for lo in 0..=n_lon {
+                let th = std::f64::consts::TAU * lo as f64 / n_lon as f64;
+                let rr = if lumpy {
+                    r * (1.0 + 0.22 * (3.0 * th + seed).sin() * (2.0 * ph + seed * 1.7).sin() + 0.1 * (5.0 * th + 2.0 * ph + seed * 3.1).sin() * sp)
+                } else {
+                    r
+                };
+                let (cs, sn) = (rr.cosh(), rr.sinh());
+                let u = lin(&lin(&f1, sp * th.cos(), &f2, sp * th.sin()), 1.0, &f3, cp);
+                self.vert(&lin(cen, cs, &u, sn), &lin(cen, sn, &u, cs), c, [(ph * 3.0) as f32, (lo as f64 / n_lon as f64) as f32, mat]);
+            }
+        }
+        self.grid(base, n_lat, n_lon);
+    }
+}
+
+pub const BARK: [f32; 3] = [0.68, 0.49, 0.42];
+pub const BARK_THIN: [f32; 3] = [0.55, 0.45, 0.36];
+pub const LEAF: [f32; 3] = [0.36, 0.64, 0.5];
+pub const SPORE: [f32; 3] = [1.0, 0.8, 0.45];
+
+pub fn bark_color(r: f64, tint: f64) -> [f32; 3] {
+    let k = ((r - 0.02) / 0.12).clamp(0.0, 1.0) as f32;
+    let t = tint as f32;
+    [0, 1, 2].map(|i| (BARK_THIN[i] + (BARK[i] - BARK_THIN[i]) * k) * t)
+}
+
+/// Mesh one piece of a tree in its chunk's chart. `bark` and `leaves` choose what to
+/// include; `rscale` shrinks the tubes slightly so voxel terrain wins where both exist.
+pub fn mesh_piece(tree: &Tree, piece: &Piece, bark: bool, leaves: bool, rscale: f64) -> MeshData {
+    let mut m = MeshData::default();
+    let map = &piece.map;
+    if bark {
+        for &(ci, i0, i1) in &piece.runs {
+            let ch = &tree.chains[ci];
+            let sides = ch.sides;
+            let base = m.pos.len() as i32;
+            let r0 = ch.rs[0].max(0.02);
+            for k in i0..=i1 {
+                let p = ch.pts[k];
+                let r = ch.rs[k] * rscale;
+                let (c, s) = (r.cosh(), r.sinh());
+                let col = bark_color(ch.rs[k], tree.tint);
+                for ai in 0..=sides {
+                    let th = std::f64::consts::TAU * ai as f64 / sides as f64;
+                    let u = lin(&ch.e1[k], th.cos(), &ch.e2[k], th.sin());
+                    let pos = map.apply(&lin(&p, c, &u, s));
+                    let nor = map.apply(&lin(&p, s, &u, c));
+                    m.vert(&pos, &nor, col, [(ch.s[k] / r0 * 1.5) as f32, (ai as f64 / sides as f64) as f32, MAT_BARK]);
+                }
+            }
+            m.grid(base, i1 - i0, sides);
+            // round off the ends of the chain
+            if i1 == ch.pts.len() - 1 {
+                m.ball(&map.apply(&ch.pts[i1]), ch.rs[i1] * rscale, bark_color(ch.rs[i1], tree.tint), MAT_BARK, false, 0.0, 16);
+            }
+        }
+    }
+    if leaves {
+        for &bi in &piece.balls {
+            let b = &tree.balls[bi];
+            let c = map.apply(&b.c);
+            match b.kind {
+                BallKind::Leaf => {
+                    let h = b.hue as f32;
+                    let col = [LEAF[0] * (0.85 + 0.3 * h) * (0.95 + 0.1 * h), LEAF[1] * (0.85 + 0.3 * h), LEAF[2] * (0.85 + 0.3 * h) * (0.95 + 0.1 * h)];
+                    m.ball(&c, b.r, col, MAT_LEAF, true, b.hue * 20.0, 14);
+                }
+                BallKind::Spore => m.ball(&c, b.r * 0.5, SPORE, MAT_GLOW, false, 0.0, 10),
+            }
+        }
+    }
+    m
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::params::WorldParams;
+    use crate::tree::{generate, spawn_slot};
+
+    #[test]
+    fn pieces_mesh_to_valid_hyperboloid_points() {
+        let t = generate(&WorldParams::default(), spawn_slot());
+        let mut tris = 0;
+        for p in &t.pieces {
+            let m = mesh_piece(&t, p, true, true, 1.0);
+            tris += m.tris();
+            for v in m.pos.iter().step_by(97) {
+                let q = [v[0] as f64, v[1] as f64, v[2] as f64, v[3] as f64];
+                assert!((mdot(&q, &q) + 1.0).abs() < 1e-3 * q[3].abs().max(1.0).powi(2));
+            }
+            assert!(m.idx.iter().all(|&i| (i as usize) < m.pos.len()));
+        }
+        assert!(tris > 1000);
+    }
+}

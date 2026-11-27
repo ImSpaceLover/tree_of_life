@@ -1,0 +1,106 @@
+//! World-wide constants and the tunable parameters of a world.
+
+/// Bumped whenever generation rules change, so saved worlds can tell which rules
+/// built the ground under their edits. Mixed into every generation seed.
+pub const GEN_VERSION: i64 = 1;
+
+/// Trees live one per order-`SLOT` block ("slot", about 7R across).
+pub const SLOT: i64 = 7;
+/// Order of the blocks that tube pieces are split by (units of culling and float precision).
+pub const CHUNK: i64 = 4;
+/// How far outside its slot a tree may grow.
+pub const SLOT_MARGIN: f64 = 1.2;
+/// Trees stay within this distance of their root, so a root alone tells where a tree can be.
+pub const TREE_REACH: f64 = 4.0;
+/// Lowest `w` inside a slot, in the slot's top-cell chart.
+pub fn slot_bottom() -> f64 {
+    (2.0f64).powi((1 - SLOT) as i32)
+}
+pub const SLOT_N: i64 = 1 << SLOT;
+
+/// Tunable rules of generator A (turtle growth). All lengths are in units of R.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RulesA {
+    /// Main limb radius.
+    pub girth: f64,
+    /// 0..1: more forks, closer together.
+    pub branching: f64,
+    /// 0..1: more and larger leaf clumps.
+    pub foliage: f64,
+    /// Chance that a slot grows a tree.
+    pub density: f64,
+    /// Step length of the turtle.
+    pub step: f64,
+    /// Turning rate range (radians per R).
+    pub curvature: (f64, f64),
+    /// Pull toward the light (the ideal point the sky glows from), per R.
+    pub tropism: f64,
+    /// Fork spacing in R at branching 0 / 1 (randomized ±60%).
+    pub fork_spacing: (f64, f64),
+    /// Side-branch angle range (radians).
+    pub fork_angle: (f64, f64),
+    /// Fraction of the cross-section that goes to the side branch.
+    pub side_fraction: (f64, f64),
+    /// Pipe-model exponent: r^e = Σ rᵢ^e.
+    pub pipe_exponent: f64,
+    /// Length of each of the two main limbs (R).
+    pub limb_length: (f64, f64),
+    /// Radius multiplier over one limb length, excluding forks.
+    pub taper: f64,
+    /// Smallest radius before a branch ends.
+    pub min_radius: f64,
+    pub max_depth: u32,
+    pub max_nodes: usize,
+    /// Distance from the reach/slot boundary where limbs start to turn back and taper out.
+    pub boundary_soft: f64,
+    /// Leaf clump size at branch tips.
+    pub tip_clump: (f64, f64),
+}
+
+impl Default for RulesA {
+    fn default() -> Self {
+        RulesA {
+            girth: 0.22,
+            branching: 0.9,
+            foliage: 0.85,
+            density: 0.6,
+            step: 0.2,
+            curvature: (0.2, 0.55),
+            tropism: 0.1,
+            fork_spacing: (2.2, 0.8),
+            fork_angle: (0.5, 0.95),
+            side_fraction: (0.2, 0.5),
+            pipe_exponent: 2.5,
+            limb_length: (6.0, 10.0),
+            taper: 0.5,
+            min_radius: 0.012,
+            max_depth: 5,
+            max_nodes: 9000,
+            boundary_soft: 1.2,
+            tip_clump: (0.12, 0.22),
+        }
+    }
+}
+
+/// Everything that defines a world besides the edits.
+#[derive(Clone, Debug, PartialEq)]
+pub struct WorldParams {
+    /// Curvature radius in meters (the world is built in units of R).
+    pub r_meters: f64,
+    pub seed: u32,
+    pub rules: RulesA,
+    /// View distance (R).
+    pub view: f64,
+    /// Magnet range (meters).
+    pub magnet_m: f64,
+    /// Voxel terrain is used out to this distance (R); tubes beyond.
+    pub voxel_range: f64,
+    /// Target size of the finest voxels (meters).
+    pub voxel_m: f64,
+}
+
+impl Default for WorldParams {
+    fn default() -> Self {
+        WorldParams { r_meters: 1000.0, seed: 7, rules: RulesA::default(), view: 4.0, magnet_m: 267.0, voxel_range: 1.0, voxel_m: 1.0 }
+    }
+}
