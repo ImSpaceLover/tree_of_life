@@ -18,6 +18,13 @@ uniform float klein_scale = 1000.0;
 uniform float view_dist = 4.0;
 // Tube bark nearer than this (R) is hidden: the voxel terrain there is complete.
 uniform float tube_hide = 0.0;
+// Lights. Positions are camera-space hyperboloid points; light_col is rgb + range (R).
+uniform int light_count = 0;
+uniform vec4 light_pos[15];
+uniform vec4 light_col[15];
+uniform float headlamp = 0.0;
+// Meters in one R, for light falloff distances.
+uniform float r_meters = 1000.0;
 uniform vec3 fog_color : source_color = vec3(0.66, 0.80, 0.90);
 uniform vec3 glow_color : source_color = vec3(1.0, 0.98, 0.93);
 uniform vec3 deep_color : source_color = vec3(0.22, 0.50, 0.80);
@@ -44,6 +51,13 @@ void vertex() {
 	POSITION = PROJECTION_MATRIX * vec4(vh.xyz * klein_scale, vh.w);
 }
 
+// Falloff of a light at distance d (R): H³'s inverse square (a sphere's area grows
+// like sinh² d), softened near the light, with a smooth cutoff at its range.
+float falloff(float d, float s0, float range) {
+	float x = sinh(d) / s0;
+	return (1.0 - smoothstep(0.6 * range, range, d)) / (1.0 + x * x);
+}
+
 void fragment() {
 	vec4 h = vh * inversesqrt(max(vh.w * vh.w - dot(vh.xyz, vh.xyz), 1e-30));
 	float d = log(h.w + sqrt(max(h.w * h.w - 1.0, 0.0)));
@@ -61,21 +75,39 @@ void fragment() {
 	float sl = md(s, s);
 	float sky = sl > 1e-14 ? md(n, s) * inversesqrt(sl) : 0.0;
 	vec3 base = pow(vcol.rgb, vec3(2.2));
+	// How open to the sky this point is: 1 outside, 0 deep in a dug cave.
+	float open = vcol.a;
+	// Headlamp: a spotlight from the camera along -Z.
+	vec3 lit = vec3(0.0);
+	if (headlamp > 0.0) {
+		float cone = smoothstep(0.83, 0.93, dot(normalize(h.xyz), vec3(0.0, 0.0, -1.0)));
+		lit += vec3(1.0, 0.95, 0.85) * 1.6 * headlamp * cone * max(head, 0.0) * falloff(d, 10.0 / r_meters, 80.0 / r_meters);
+	}
+	for (int i = 0; i < light_count; i++) {
+		vec4 L = light_pos[i];
+		float dl = acosh(max(-md(h, L), 1.0));
+		vec4 l = L + md(L, h) * h;
+		float ll = md(l, l);
+		float lam = ll > 1e-20 ? max(md(n, l) * inversesqrt(ll), 0.0) : 1.0;
+		lit += light_col[i].rgb * 1.4 * lam * falloff(dl, 6.0 / r_meters, light_col[i].w);
+	}
 	vec3 col;
-	if (mat > 0.75) { // glowing spores
+	if (mat > 0.75) { // glowing spores and lamps
 		col = base * (0.85 + 0.35 * max(head, 0.0));
 	} else if (mat > 0.4) { // foliage: soft light
-		col = base * (0.42 + 0.5 * max(sky, 0.0) + 0.18 * max(head, 0.0));
+		col = base * (open * (0.42 + 0.5 * max(sky, 0.0) + 0.12 * max(head, 0.0)) + lit);
 	} else if (mat > 0.1) { // voxel bark: relief is in the geometry
-		col = base * (0.28 + 0.62 * max(sky, 0.0) + 0.24 * max(head, 0.0) + 0.06 * max(-sky, 0.0));
+		col = base * (open * (0.26 + 0.62 * max(sky, 0.0) + 0.16 * max(head, 0.0) + 0.06 * max(-sky, 0.0)) + 0.01 + lit);
 	} else { // tube bark: plates and cracks in the branch's own coordinates
 		float a = vex.x;
 		float t = vex.y * 6.2831853;
 		float plates = sin(a * 2.1 + 2.4 * sin(t * 7.0 + a * 0.6)) * sin(t * 13.0 + 1.7 * sin(a * 1.3));
 		float bark = 0.8 + 0.2 * smoothstep(-0.6, 0.6, plates);
-		col = base * bark * (0.3 + 0.62 * max(sky, 0.0) + 0.22 * max(head, 0.0) + 0.06 * max(-sky, 0.0));
+		col = base * bark * (open * (0.28 + 0.62 * max(sky, 0.0) + 0.16 * max(head, 0.0) + 0.06 * max(-sky, 0.0)) + lit);
 	}
 	float f = 1.0 - exp(-d * 0.22);
 	f = max(f, smoothstep(view_dist - 1.0, view_dist, d));
-	ALBEDO = mix(col, fogc(normalize(h.xyz)), clamp(f, 0.0, 1.0));
+	// underground, the haze is dark too (glowing things keep the sky haze)
+	vec3 fog = fogc(normalize(h.xyz)) * (mat > 0.75 ? 1.0 : mix(0.03, 1.0, open));
+	ALBEDO = mix(col, fog, clamp(f, 0.0, 1.0));
 }

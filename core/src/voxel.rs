@@ -129,6 +129,10 @@ pub struct NodeJob {
     /// Skirt depth as a fraction of the cube size.
     pub skirt: f64,
     pub color: [f32; 3],
+    /// Depths (R) inside the generated terrain where sky light starts to fade and is
+    /// gone. Caves only exist where the player dug, so depth below the original
+    /// surface says how enclosed a point is. (0, 0) disables it.
+    pub cave: (f64, f64),
 }
 
 // Cube corner n has offset (n&1, (n>>1)&1, (n>>2)&1). Edges as corner pairs.
@@ -323,7 +327,14 @@ pub fn mesh_node(job: &NodeJob) -> MeshData {
                             on(pa.1, pb.1, 4, 8, &mut mask);
                             on(pa.2, pb.2, 16, 32, &mut mask);
                             let ex = [(u * 40.0) as f32, (v * 40.0) as f32, MAT_VOXEL];
-                            (m.vert(&p, &n, job.color, ex), mask)
+                            let vi = m.vert(&p, &n, job.color, ex);
+                            if job.cave.1 > 0.0 {
+                                let (c, cu, cv, ct) = canonical(key.cell, u, v, tt);
+                                let depth = fields.get(&c).map(|f| -f.eval_base(&point(cu, cv, ct))).unwrap_or(0.0);
+                                let x = ((depth - job.cave.0) / (job.cave.1 - job.cave.0)).clamp(0.0, 1.0);
+                                m.col[vi as usize][3] = (1.0 - x * x * (3.0 - 2.0 * x)) as f32;
+                            }
+                            (vi, mask)
                         });
                         vs.push(entry);
                     }
@@ -350,7 +361,9 @@ pub fn mesh_node(job: &NodeJob) -> MeshData {
                 let q = exp_map(&hnorm(&p), &snorm(&n), -depth);
                 let c = m.col[vi as usize];
                 let e = m.ex[vi as usize];
-                m.vert(&q, &n, [c[0], c[1], c[2]], [e[0], e[1], e[2]])
+                let w = m.vert(&q, &n, [c[0], c[1], c[2]], [e[0], e[1], e[2]]);
+                m.col[w as usize][3] = c[3];
+                w
             })
         };
         for t in &tris {
@@ -402,7 +415,7 @@ mod tests {
         let cell = Cell::new(0, 0, 0);
         let key = NodeKey::root(cell);
         let fields = ball_fields(cell, point(0.5, 0.5, 0.5), 0.15);
-        let m = mesh_node(&NodeJob { key, fields, skirt: 0.0, color: [1.0; 3] });
+        let m = mesh_node(&NodeJob { key, fields, skirt: 0.0, color: [1.0; 3], cave: (0.0, 0.0) });
         assert!(m.tris() > 100);
         let mut edges: HashMap<(i32, i32), u32> = HashMap::new();
         for t in m.idx.chunks(3) {
@@ -432,8 +445,8 @@ mod tests {
             map.insert(c, Arc::new(CellField { cell: c, caps: vec![], ops: vec![LocalOp { center: cc, radius: 0.1, mode: EditMode::Fill }] }));
         }
         let fields = Arc::new(map);
-        let ma = mesh_node(&NodeJob { key: NodeKey::root(a), fields: fields.clone(), skirt: 0.0, color: [1.0; 3] });
-        let mb = mesh_node(&NodeJob { key: NodeKey::root(b), fields, skirt: 0.0, color: [1.0; 3] });
+        let ma = mesh_node(&NodeJob { key: NodeKey::root(a), fields: fields.clone(), skirt: 0.0, color: [1.0; 3], cave: (0.0, 0.0) });
+        let mb = mesh_node(&NodeJob { key: NodeKey::root(b), fields, skirt: 0.0, color: [1.0; 3], cave: (0.0, 0.0) });
         let to_a = chart_map(b, a);
         let on_face = |p: &[f32; 4]| (to_half(&[p[0] as f64, p[1] as f64, p[2] as f64, p[3] as f64])[0] - 1.0).abs() < 1e-6;
         let va: Vec<V4> = ma.pos.iter().filter(|p| on_face(p)).map(|p| [p[0] as f64, p[1] as f64, p[2] as f64, p[3] as f64]).collect();
@@ -454,5 +467,68 @@ mod tests {
         assert_eq!((u, v, t), ((0.5 + 1.0) * 0.5, 0.25 * 0.5, 0.0));
         let (o, _, _, _) = canonical(c, 0.25, 0.5, 0.0);
         assert_eq!(o, c);
+    }
+}
+
+#[cfg(test)]
+mod cave_tests {
+    use super::*;
+    use crate::edits::EditMode;
+    use crate::field::LocalOp;
+    use crate::tree::Capsule;
+
+    #[test]
+    fn dug_tunnels_are_dark_and_the_outside_is_open() {
+        // a thick horizontal limb through the cell, with a tunnel dug down into it
+        let r_m = 1000.0;
+        let cell = Cell::new(0, 0, 0);
+        let a = point(-0.5, 0.5, 0.4);
+        let b = point(1.5, 0.5, 0.4);
+        let mut cap = Capsule::new(a, b, 0.12, 0.12, [0.0, 1.0, 0.0, 0.0], 0.0, 0.12);
+        cap.chain = 1;
+        let mid = hnorm(&add(&a, &b)); // on the axis (a geodesic arcs up between a and b)
+        let top = exp_map(&mid, &toward(&mid, &crate::lorentz::LIGHT), 0.12);
+        let mut ops = vec![];
+        for k in 0..12 {
+            // a shaft from the surface toward the axis, 8 m wide, 60 m deep
+            let c = exp_map(&top, &toward(&top, &mid), k as f64 * 5.0 / r_m);
+            ops.push(LocalOp { center: c, radius: 4.0 / r_m, mode: EditMode::Dig });
+        }
+        let mut map = HashMap::new();
+        for c in owner_cells(cell) {
+            let m = chart_map(cell, c);
+            let mut cc = cap;
+            cc = cc.transformed(&m);
+            let ops_c = ops.iter().map(|o| LocalOp { center: m.apply(&o.center), ..*o }).collect();
+            map.insert(c, Arc::new(CellField { cell: c, caps: vec![cc], ops: ops_c }));
+        }
+        let key = NodeKey { cell, level: 3, x: 4, y: 4, z: 0 };
+        // pick the node containing the middle of the shaft
+        let ph = to_half(&exp_map(&top, &toward(&top, &mid), 30.0 / r_m));
+        let key = NodeKey { x: (ph[0] * 8.0) as u32, y: (ph[1] * 8.0) as u32, z: (ph[2].log2() * 8.0) as u32, ..key };
+        let m = mesh_node(&NodeJob { key, fields: Arc::new(map), skirt: 0.0, color: [1.0; 3], cave: (2.0 / r_m, 14.0 / r_m) });
+        assert!(m.tris() > 50, "no surface meshed");
+        let mut deep_dark = 0;
+        let mut deep = 0;
+        let mut outside_open = 0;
+        let mut outside = 0;
+        for (p, c) in m.pos.iter().zip(&m.col) {
+            let q = hnorm(&[p[0] as f64, p[1] as f64, p[2] as f64, p[3] as f64]);
+            let depth = -cap.sdf(&q) * r_m;
+            if depth > 20.0 {
+                deep += 1;
+                if c[3] < 0.2 {
+                    deep_dark += 1;
+                }
+            } else if depth < 0.5 {
+                outside += 1;
+                if c[3] > 0.9 {
+                    outside_open += 1;
+                }
+            }
+        }
+        assert!(deep > 0 && outside > 0, "deep {deep}, outside {outside}");
+        assert_eq!(deep_dark, deep, "every deep tunnel vertex is dark");
+        assert_eq!(outside_open, outside, "the outer surface is open to the sky");
     }
 }

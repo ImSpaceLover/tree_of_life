@@ -3,7 +3,8 @@
 //! the streamer thread (`stream.rs`); this side only exchanges messages with it, so a
 //! frame never waits on terrain work.
 
-use crate::edits::{self, EditLayer, EditMode, EditOp};
+use crate::edits::{self, EditLayer, EditMode, EditOp, Lamp};
+use crate::mesh::MeshData;
 use crate::field::FAR;
 use crate::gravity::axis_gravity;
 use crate::lorentz::*;
@@ -26,6 +27,24 @@ pub struct FrameInput {
     pub brush_scale: f64,
     pub set_home: bool,
     pub respawn: bool,
+    pub toggle_headlamp: bool,
+    /// Place a lamp at the brush target, or remove the one already there.
+    pub toggle_lamp: bool,
+}
+
+/// Lamps glow warm and reach this far (meters).
+pub const LAMP_RANGE_M: f64 = 45.0;
+pub const LAMP_COLOR: [f32; 3] = [1.0, 0.72, 0.42];
+/// Mesh ids at and above this belong to lamps (made on the main thread).
+const LAMP_ID_BASE: u64 = 1 << 62;
+
+/// A light for the shader, in camera coordinates.
+#[derive(Clone, Copy, Debug)]
+pub struct Light {
+    pub pos: V4,
+    pub color: [f32; 3],
+    /// Range in R.
+    pub range: f64,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -95,6 +114,10 @@ pub struct World {
     thread: Option<std::thread::JoinHandle<()>>,
     sent_params: WorldParams,
     edit_cooldown: f64,
+    pub headlamp: bool,
+    lamps: Vec<(Lamp, u64)>,
+    next_lamp_id: u64,
+    stream_draws: Vec<Draw>,
     /// Mesh events received from the streamer and not yet taken by the front end.
     pub events: Vec<MeshEvent>,
     pub draws: Vec<Draw>,
@@ -124,6 +147,10 @@ impl World {
             rx,
             thread: Some(thread),
             edit_cooldown: 0.0,
+            headlamp: false,
+            lamps: vec![],
+            next_lamp_id: LAMP_ID_BASE,
+            stream_draws: vec![],
             events: vec![],
             draws: vec![],
             stats: Stats::default(),
@@ -154,7 +181,7 @@ impl World {
     fn absorb(&mut self, out: Out) {
         self.events.extend(out.events);
         if let Some(d) = out.draws {
-            self.draws = d;
+            self.stream_draws = d;
         }
         if let Some(s) = out.snapshot {
             self.snap = s;
@@ -223,7 +250,59 @@ impl World {
         &self.edits
     }
     pub fn save(&self) -> Vec<u8> {
-        edits::save(&self.params, &self.edits)
+        let lamps: Vec<Lamp> = self.lamps.iter().map(|l| l.0).collect();
+        edits::save(&self.params, &self.edits, &lamps)
+    }
+    pub fn lamps(&self) -> impl Iterator<Item = &Lamp> {
+        self.lamps.iter().map(|l| &l.0)
+    }
+    fn add_lamp(&mut self, lamp: Lamp) {
+        let id = self.next_lamp_id;
+        self.next_lamp_id += 1;
+        let mut m = MeshData::default();
+        m.ball(&lamp.pos, 0.3 / self.params.r_meters, LAMP_COLOR, crate::mesh::MAT_GLOW, false, 0.0, 12);
+        self.events.push(MeshEvent::Add { id, kind: MeshKind::Tube, data: m });
+        self.lamps.push((lamp, id));
+    }
+    fn clear_lamps(&mut self) {
+        for (_, id) in self.lamps.drain(..) {
+            self.events.push(MeshEvent::Remove { id });
+        }
+    }
+    /// Place a lamp just off the surface under the cursor, or remove one near it.
+    fn toggle_lamp(&mut self) {
+        let r_m = self.params.r_meters;
+        let hit = {
+            let mut f = self.field();
+            self.player.trace(&mut f, 40.0 / r_m, 0.05 / r_m, 0.1 / r_m)
+        };
+        let Some((q, _)) = hit else { return };
+        let cell = self.player.cell;
+        let near = self.lamps.iter().position(|(l, _)| hdist(&chart_map(l.cell, cell).apply(&l.pos), &q) < 3.0 / r_m);
+        if let Some(i) = near {
+            let (_, id) = self.lamps.remove(i);
+            self.events.push(MeshEvent::Remove { id });
+        } else {
+            let pos = exp_map(&q, &toward(&q, &self.player.pos()), 0.6 / r_m);
+            self.add_lamp(Lamp { cell, pos });
+        }
+    }
+    /// The nearest lamps (up to `max`) as lights in camera coordinates.
+    pub fn lights_camera(&self, max: usize) -> Vec<Light> {
+        let view = self.player.view();
+        let p = self.player.pos();
+        let range = LAMP_RANGE_M / self.params.r_meters;
+        let mut ls: Vec<(f64, V4)> = self
+            .lamps
+            .iter()
+            .map(|(l, _)| {
+                let q = chart_map(l.cell, self.player.cell).apply(&l.pos);
+                (hdist(&p, &q), q)
+            })
+            .filter(|(d, _)| *d < range + 0.1)
+            .collect();
+        ls.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
+        ls.into_iter().take(max).map(|(_, q)| Light { pos: view.apply(&q), color: LAMP_COLOR, range }).collect()
     }
     /// Load a save: its seed, scale and rules replace the current ones. Returns
     /// whether the save was made with the current generation rules.
@@ -238,6 +317,10 @@ impl World {
         rules.density = l.rules.density;
         self.params.rules = rules;
         self.edits = l.edits;
+        self.clear_lamps();
+        for lamp in l.lamps {
+            self.add_lamp(lamp);
+        }
         let _ = self.tx.send(Cmd::SetParams(self.params.clone()));
         self.sent_params = self.params.clone();
         let _ = self.tx.send(Cmd::SetEdits(self.edits.ops.clone()));
@@ -295,6 +378,12 @@ impl World {
         if input.set_home {
             self.player.set_home();
         }
+        if input.toggle_headlamp {
+            self.headlamp = !self.headlamp;
+        }
+        if input.toggle_lamp {
+            self.toggle_lamp();
+        }
         // edits, in either mode; they apply to physics at once and stream to the terrain
         self.edit_cooldown -= dt;
         if (input.dig || input.fill) && self.edit_cooldown <= 0.0 {
@@ -311,6 +400,11 @@ impl World {
             }
         }
         self.send_pos();
+        self.draws.clear();
+        self.draws.extend_from_slice(&self.stream_draws);
+        for (l, id) in &self.lamps {
+            self.draws.push(Draw { id: *id, cell: l.cell });
+        }
         self.stats.edits = self.edits.len();
         self.stats.phase_ms[0] = t0.elapsed().as_secs_f64() * 1000.0;
         self.stats.frame_ms = self.stats.phase_ms[0];

@@ -41,6 +41,18 @@ pub struct CellField {
 impl CellField {
     /// Signed distance at `p`, given in this cell's chart.
     pub fn eval(&self, p: &V4) -> f64 {
+        let mut f = self.eval_base(p);
+        for op in &self.ops {
+            let d = hdist(p, &op.center);
+            f = match op.mode {
+                EditMode::Dig => f.max(op.radius - d),
+                EditMode::Fill => f.min(d - op.radius),
+            };
+        }
+        f
+    }
+    /// The generated terrain at `p`, before any edits.
+    pub fn eval_base(&self, p: &V4) -> f64 {
         let mut f = FAR;
         for c in &self.caps {
             let (d, t, _) = c.closest(p);
@@ -54,13 +66,6 @@ impl CellField {
             }
             let k = (0.35 * r).clamp(0.002, BLEND);
             f = smin(f, g, k);
-        }
-        for op in &self.ops {
-            let d = hdist(p, &op.center);
-            f = match op.mode {
-                EditMode::Dig => f.max(op.radius - d),
-                EditMode::Fill => f.min(d - op.radius),
-            };
         }
         f
     }

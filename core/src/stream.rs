@@ -116,6 +116,9 @@ pub struct Streamer {
     edits: EditLayer,
     tubes: HashMap<(Cell, usize), Built>,
     tube_draw: Vec<(u64, Cell)>,
+    /// Tube pieces touched by edits: drawn without bark, and their cells get voxel
+    /// terrain at any distance, so what you dig stays dug from far away.
+    edited: HashMap<(Cell, usize), Vec<Cell>>,
     tube_from: Option<(Cell, V4)>,
     tube_dirty: bool,
     versions: HashMap<Cell, u64>,
@@ -156,6 +159,7 @@ impl Streamer {
             edits: EditLayer::default(),
             tubes: HashMap::new(),
             tube_draw: vec![],
+            edited: HashMap::new(),
             tube_from: None,
             tube_dirty: true,
             versions: HashMap::new(),
@@ -230,6 +234,10 @@ impl Streamer {
                 self.index.invalidate(&cells);
                 self.bump(&cells);
                 self.snap_dirty = true;
+                let slots: Vec<Cell> = self.trees.keys().cloned().collect();
+                for s in slots {
+                    self.mark_edited(s, std::slice::from_ref(&op));
+                }
             }
             Cmd::SetParams(p) => {
                 self.params = p;
@@ -250,6 +258,55 @@ impl Streamer {
         }
     }
 
+    /// Mark the pieces of tree `slot` that any of `ops` touches as edited.
+    fn mark_edited(&mut self, slot: Cell, ops: &[EditOp]) {
+        let Some(t) = self.trees.get(&slot).cloned() else { return };
+        if t.caps.is_empty() {
+            return;
+        }
+        // capsule index of each chain's first segment
+        let mut first = Vec::with_capacity(t.chains.len());
+        let mut acc = 0;
+        for ch in &t.chains {
+            first.push(acc);
+            acc += ch.pts.len() - 1;
+        }
+        let mut newly = false;
+        for op in ops {
+            let c = chart_map(op.cell, slot).apply(&op.center);
+            if hdist(&c, &t.root) > TREE_REACH + 0.6 + op.radius {
+                continue;
+            }
+            for (pi, pc) in t.pieces.iter().enumerate() {
+                if self.edited.contains_key(&(slot, pi)) {
+                    continue;
+                }
+                let hit = pc.runs.iter().any(|&(ci, i0, i1)| (i0..i1).any(|k| t.caps[first[ci] + k].sdf(&c) < op.radius));
+                if !hit {
+                    continue;
+                }
+                let mut cells: HashSet<Cell> = HashSet::new();
+                for &(ci, i0, i1) in &pc.runs {
+                    for k in i0..i1 {
+                        let (mid, rb) = t.caps[first[ci] + k].bound();
+                        cells.extend(crate::field::cells_near(slot, &mid, rb + 0.02));
+                    }
+                }
+                self.edited.insert((slot, pi), cells.into_iter().collect());
+                if let Some(b) = self.tubes.remove(&(slot, pi)) {
+                    self.events.push(MeshEvent::Remove { id: b.id });
+                }
+                newly = true;
+            }
+        }
+        if newly {
+            let cells = self.index.add_tree(&t);
+            self.bump(&cells);
+            self.tube_dirty = true;
+            self.vox_dirty = true;
+        }
+    }
+
     fn regenerate(&mut self) {
         for b in self.tubes.values().chain(self.built.values()) {
             self.events.push(MeshEvent::Remove { id: b.id });
@@ -262,6 +319,7 @@ impl Streamer {
         self.trees.clear();
         self.cands.clear();
         self.tube_draw.clear();
+        self.edited.clear();
         self.target_d.clear();
         self.stats.covered = 0.0;
         self.index = FieldIndex::new(FIELD_MARGIN);
@@ -347,6 +405,7 @@ impl Streamer {
                 for s in drop {
                     self.trees.remove(&s);
                     self.index.remove_tree(s);
+                    self.edited.retain(|(sl, _), _| *sl != s);
                     let ids: Vec<(Cell, usize)> = self.tubes.keys().filter(|(sl, _)| *sl == s).cloned().collect();
                     for k in ids {
                         if let Some(b) = self.tubes.remove(&k) {
@@ -364,8 +423,15 @@ impl Streamer {
             }
             let params = &self.params;
             let made: Vec<Tree> = missing.par_iter().map(|s| generate(params, *s)).collect();
+            let new_slots: Vec<Cell> = made.iter().map(|t| t.slot).collect();
             for t in made {
                 self.trees.insert(t.slot, Arc::new(t));
+            }
+            if !self.edits.is_empty() {
+                let ops = self.edits.ops.clone();
+                for s in new_slots {
+                    self.mark_edited(s, &ops);
+                }
             }
             self.tube_dirty = true;
             self.snap_dirty = true;
@@ -421,11 +487,13 @@ impl Streamer {
         let missing: Vec<(Cell, usize)> = want.iter().filter(|w| !self.tubes.contains_key(&(w.0, w.1))).map(|w| (w.0, w.1)).collect();
         for batch in missing.chunks(32) {
             let trees = &self.trees;
+            let edited = &self.edited;
             let meshes: Vec<((Cell, usize), MeshData)> = batch
                 .par_iter()
                 .map(|&(s, pi)| {
                     let t = &trees[&s];
-                    ((s, pi), mesh_piece(t, &t.pieces[pi], true, true, TUBE_SCALE))
+                    let bark = !edited.contains_key(&(s, pi));
+                    ((s, pi), mesh_piece(t, &t.pieces[pi], bark, true, TUBE_SCALE))
                 })
                 .collect();
             for (k, m) in meshes {
@@ -503,7 +571,8 @@ impl Streamer {
             for c in voxel::owner_cells(key.cell) {
                 map.insert(c, self.index.cell_field(&self.trees, &self.edits, c));
             }
-            let job = NodeJob { key, fields: Arc::new(map), skirt: 2.0, color: crate::mesh::BARK };
+            let r = self.params.r_meters;
+            let job = NodeJob { key, fields: Arc::new(map), skirt: 2.0, color: crate::mesh::BARK, cave: (2.0 / r, 14.0 / r) };
             let tx = self.jtx.clone();
             self.pending.insert(key, v);
             rayon::spawn(move || {
@@ -582,10 +651,22 @@ impl Streamer {
         let lmax = self.lmax();
         let range = self.voxel_range();
         let k_split = 1.8;
-        let cells = crate::field::cells_near(cell, &p, range);
+        // cells near the player, plus edited branches' cells out to the view distance
+        let ph0 = to_half(&p);
+        let mut cells: Vec<(Cell, f64)> = crate::field::cells_near(cell, &p, range).into_iter().map(|c| (c, range)).collect();
+        let mut seen: HashSet<Cell> = cells.iter().map(|c| c.0).collect();
+        let view = self.params.view;
+        for list in self.edited.values() {
+            for &c in list {
+                if !seen.contains(&c) && cell_dist(ph0, cell, c) < view {
+                    seen.insert(c);
+                    cells.push((c, view));
+                }
+            }
+        }
         let mut out = vec![];
         let was_split: HashSet<NodeKey> = self.shown.iter().filter_map(|k| k.parent()).collect();
-        for c in cells {
+        for (c, range) in cells {
             let f = self.index.cell_field(&self.trees, &self.edits, c);
             if f.caps.is_empty() && f.ops.is_empty() {
                 continue;
@@ -661,5 +742,52 @@ impl Streamer {
         }
         self.stats.triangles = tris;
         draws
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::edits::EditMode;
+
+    #[test]
+    fn edited_branches_keep_voxels_far_away_and_lose_their_tube_bark() {
+        let mut params = WorldParams::default();
+        params.view = 3.0;
+        params.voxel_range = 0.4;
+        params.voxel_m = 32.0;
+        let mut s = Streamer::new(params);
+        // stand next to the spawn tree's main limb
+        let t = generate(&s.params, spawn_slot());
+        let cap = *t.caps.iter().max_by(|a, b| a.r0.partial_cmp(&b.r0).unwrap()).unwrap();
+        let mid = hnorm(&add(&cap.a, &cap.b));
+        let p = exp_map(&mid, &cap.n0, cap.r0 + 0.05);
+        let (cell, m) = locate(spawn_slot(), &p);
+        s.handle(Cmd::Pos { cell, p: m.apply(&p), speed_m_s: 0.0 });
+        for _ in 0..200 {
+            s.step();
+            if s.field_complete() && s.trees.contains_key(&spawn_slot()) {
+                break;
+            }
+        }
+        // dig into the limb
+        let surf = exp_map(&mid, &cap.n0, cap.r0);
+        let (ec, em) = locate(spawn_slot(), &surf);
+        s.handle(Cmd::Edit(EditOp { cell: ec, center: em.apply(&surf), radius: 0.01, mode: EditMode::Dig }));
+        assert!(!s.edited.is_empty(), "the dug piece should be marked edited");
+        // move 2R away: beyond the voxel range, within the view distance
+        let far = exp_map(&p, &cap.n0, 2.0);
+        let (fc, fm) = locate(cell, &m.apply(&far));
+        s.handle(Cmd::Pos { cell: fc, p: fm.apply(&m.apply(&far)), speed_m_s: 0.0 });
+        for _ in 0..60 {
+            s.step();
+        }
+        let forced: HashSet<Cell> = s.edited.values().flatten().cloned().collect();
+        let far_targets = s.targets.iter().filter(|k| forced.contains(&k.cell)).count();
+        assert!(far_targets > 0, "edited cells should still get voxel nodes from 2R away");
+        // the edited piece's tube mesh has no bark: only leaves (or nothing)
+        let (slot, pi) = *s.edited.keys().next().unwrap();
+        let mesh = mesh_piece(&s.trees[&slot], &s.trees[&slot].pieces[pi], false, true, TUBE_SCALE);
+        assert!(mesh.ex.iter().all(|e| e[2] > 0.25), "edited pieces must not draw bark");
     }
 }

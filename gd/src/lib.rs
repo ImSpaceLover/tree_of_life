@@ -131,6 +131,8 @@ impl INode3D for HyperWorld {
             frame.brush_scale = inj.brush_scale;
         }
         frame.dig |= inj.dig;
+        frame.toggle_headlamp |= inj.toggle_headlamp;
+        frame.toggle_lamp |= inj.toggle_lamp;
         frame.fill |= inj.fill;
         frame.player.hook |= inj.player.hook;
         frame.player.toggle_fly |= inj.player.toggle_fly;
@@ -168,7 +170,7 @@ impl HyperWorld {
     fn read_input(&mut self) -> FrameInput {
         let input = Input::singleton();
         let captured = input.get_mouse_mode() == MouseMode::CAPTURED;
-        let watched = [Key::W, Key::A, Key::S, Key::D, Key::SPACE, Key::SHIFT, Key::CTRL, Key::X, Key::Q, Key::E, Key::F, Key::H, Key::R, Key::C];
+        let watched = [Key::W, Key::A, Key::S, Key::D, Key::SPACE, Key::SHIFT, Key::CTRL, Key::X, Key::Q, Key::E, Key::F, Key::H, Key::R, Key::C, Key::T, Key::L];
         let now: HashSet<Key> = if captured { watched.iter().cloned().filter(|k| input.is_physical_key_pressed(*k)).collect() } else { HashSet::new() };
         self.edges = now.difference(&self.prev_keys).cloned().collect();
         self.prev_keys = now;
@@ -188,6 +190,8 @@ impl HyperWorld {
         p.toggle_fly = self.key_edge(Key::F);
         f.set_home = self.key_edge(Key::H);
         f.respawn = self.key_edge(Key::R);
+        f.toggle_headlamp = self.key_edge(Key::T);
+        f.toggle_lamp = self.key_edge(Key::L);
         if captured {
             f.dig = input.is_mouse_button_pressed(MouseButton::LEFT);
             f.fill = input.is_mouse_button_pressed(MouseButton::RIGHT);
@@ -349,6 +353,22 @@ impl HyperWorld {
             m.set_shader_parameter("sky_dir", &sky_v.to_variant());
             m.set_shader_parameter("view_dist", &view.to_variant());
             m.set_shader_parameter("tube_hide", &hide.to_variant());
+            m.set_shader_parameter("r_meters", &(self.world.params.r_meters as f32).to_variant());
+            m.set_shader_parameter("headlamp", &(if self.world.headlamp { 1.0f32 } else { 0.0 }).to_variant());
+            let lights = self.world.lights_camera(15);
+            let mut pos = PackedVector4Array::new();
+            let mut col = PackedVector4Array::new();
+            for l in &lights {
+                pos.push(Vector4::new(l.pos[0] as f32, l.pos[1] as f32, l.pos[2] as f32, l.pos[3] as f32));
+                col.push(Vector4::new(l.color[0], l.color[1], l.color[2], l.range as f32));
+            }
+            while pos.len() < 15 {
+                pos.push(Vector4::ZERO);
+                col.push(Vector4::ZERO);
+            }
+            m.set_shader_parameter("light_pos", &pos.to_variant());
+            m.set_shader_parameter("light_col", &col.to_variant());
+            m.set_shader_parameter("light_count", &(lights.len() as i32).to_variant());
         }
         if let Some(s) = &mut self.sky {
             s.set_shader_parameter("sky_dir", &sky_v.to_variant());
@@ -396,6 +416,8 @@ impl HyperWorld {
         d.set("home_m", pl.home_distance() * r);
         d.set("fuel", pl.fuel);
         d.set("gravity", pl.gravity_ms2);
+        d.set("headlamp", self.world.headlamp);
+        d.set("lamps", self.world.lamps().count() as i64);
         d.set("uploads_pending", self.uploads.len() as i64);
         d.set("cell", format!("{},{},{}", pl.cell.i, pl.cell.j, pl.cell.k));
         d.set("grappled", pl.grapple.is_some());
@@ -511,6 +533,8 @@ impl HyperWorld {
         i.player.pitch = f("pitch");
         i.player.yaw = f("yaw");
         i.brush_scale = f("brush");
+        i.toggle_headlamp = b("headlamp");
+        i.toggle_lamp = b("lamp");
         self.injected.push_back(i);
     }
     /// How many injected inputs are still waiting.

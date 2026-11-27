@@ -52,6 +52,16 @@ func _run() -> void:
 	print("edits %d -> %d" % [e0, e1])
 	assert(e1 > e0, "digging should add edits")
 	await _shot("dig")
+	# lights: headlamp on, then a lamp placed in the shaft
+	await _hold({"headlamp": true}, 1)
+	await _frames(5)
+	await _shot("dig_headlamp")
+	await _hold({"headlamp": true}, 1)
+	await _hold({"lamp": true}, 1)
+	await _frames(5)
+	print("lamps: ", w.hud()["lamps"])
+	assert(w.hud()["lamps"] == 1, "L should place a lamp")
+	await _shot("dig_lamp")
 	# dig while flying
 	await _hold({"toggle_fly": true}, 1)
 	var e2: int = w.hud()["edits"]
