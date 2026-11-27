@@ -755,3 +755,34 @@ mod probe {
         eprintln!("done in {:.1}s, worst frame {:.1} ms, lmax {}, {:?}", t.elapsed().as_secs_f64(), worst, w.lmax(), w.stats);
     }
 }
+
+#[cfg(test)]
+mod orientation {
+    use super::*;
+    #[test]
+    fn standing_player_up_matches_surface_normal_while_looking_down() {
+        let mut params = WorldParams::default();
+        params.voxel_range = 0.4;
+        params.voxel_m = 16.0;
+        let mut w = World::new(params);
+        let f = FrameInput { brush_scale: 1.0, ..Default::default() };
+        for _ in 0..240 {
+            w.update(1.0 / 30.0, &f);
+            w.events.clear();
+        }
+        assert!(w.player.grounded);
+        let mut look = f;
+        look.player.pitch = -0.02;
+        for _ in 0..60 {
+            w.update(1.0 / 30.0, &look);
+            w.events.clear();
+        }
+        let (_, n) = w.surface_normal_local();
+        eprintln!("pitch {:.3} normal_body {:?}", w.player.pitch, n);
+        assert!(n[1] > 0.99, "body up is off the surface normal: {n:?}");
+        // the camera looks into the surface: tracing forward hits it close by
+        let mut fr = FieldRef { index: &mut w.index, trees: &w.trees, edits: &w.edits };
+        let hit = w.player.trace(&mut fr, 50.0 / 1000.0, 0.05 / 1000.0, 0.1 / 1000.0);
+        assert!(hit.map(|h| h.1 * 1000.0 < 5.0).unwrap_or(false), "looking down should hit the ground within a few meters: {:?}", hit.map(|h| h.1 * 1000.0));
+    }
+}
