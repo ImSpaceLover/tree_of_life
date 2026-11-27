@@ -42,6 +42,8 @@ pub struct Stats {
     pub frame_ms: f64,
     /// [main-thread physics ms, streamer loop ms, finest LOD level, 0]
     pub phase_ms: [f64; 4],
+    /// Every voxel node closer than this (R) is built (see `tube_hide_distance`).
+    pub covered: f64,
 }
 
 /// Physics' view of the world: the streamer's snapshot plus edits it has not seen yet.
@@ -167,6 +169,7 @@ impl World {
         self.stats.triangles = s.triangles;
         self.stats.phase_ms[1] = s.loop_ms;
         self.stats.phase_ms[2] = s.lmax as f64;
+        self.stats.covered = s.covered;
     }
 
     fn send_pos(&self) {
@@ -320,6 +323,12 @@ impl World {
     /// Chart of `cell` → the player's chart, column-major.
     pub fn chart_to_player(&self, cell: Cell) -> [f32; 16] {
         chart_map(cell, self.player.cell).to_f32()
+    }
+    /// Tube bark closer than this (R) is hidden: the voxel terrain there is complete,
+    /// so tubes would only show through dug tunnels. Beyond it, and while terrain is
+    /// loading, tubes stay visible as a fallback so nothing is ever missing.
+    pub fn tube_hide_distance(&self) -> f64 {
+        (self.stats.covered - 0.01).max(0.0)
     }
     /// Brush target in camera coordinates, if the cursor is on a surface in reach.
     pub fn brush_target(&mut self) -> Option<V4> {

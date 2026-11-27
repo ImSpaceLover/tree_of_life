@@ -343,10 +343,12 @@ impl HyperWorld {
         let sky = self.world.sky_dir();
         let sky_v = Vector3::new(sky[0] as f32, sky[1] as f32, sky[2] as f32);
         let view = self.world.params.view as f32;
+        let hide = self.world.tube_hide_distance() as f32;
         if let Some(m) = &mut self.material {
             m.set_shader_parameter("view_m", &proj.to_variant());
             m.set_shader_parameter("sky_dir", &sky_v.to_variant());
             m.set_shader_parameter("view_dist", &view.to_variant());
+            m.set_shader_parameter("tube_hide", &hide.to_variant());
         }
         if let Some(s) = &mut self.sky {
             s.set_shader_parameter("sky_dir", &sky_v.to_variant());

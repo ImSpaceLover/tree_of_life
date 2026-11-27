@@ -62,6 +62,8 @@ pub struct StreamStats {
     pub triangles: usize,
     pub loop_ms: f64,
     pub lmax: u8,
+    /// Every voxel node closer than this (R) is built, so tubes can hide inside it.
+    pub covered: f64,
 }
 
 /// The terrain and gravity around the player, for physics on the main thread.
@@ -121,6 +123,7 @@ pub struct Streamer {
     pending: HashMap<NodeKey, u64>,
     shown: HashSet<NodeKey>,
     targets: Vec<NodeKey>,
+    target_d: Vec<f64>,
     vox_from: Option<(Cell, V4)>,
     vox_at: Instant,
     vox_dirty: bool,
@@ -160,6 +163,7 @@ impl Streamer {
             pending: HashMap::new(),
             shown: HashSet::new(),
             targets: vec![],
+            target_d: vec![],
             vox_from: None,
             vox_at: Instant::now(),
             vox_dirty: true,
@@ -258,6 +262,8 @@ impl Streamer {
         self.trees.clear();
         self.cands.clear();
         self.tube_draw.clear();
+        self.target_d.clear();
+        self.stats.covered = 0.0;
         self.index = FieldIndex::new(FIELD_MARGIN);
         self.versions.clear();
         while self.jrx.try_recv().is_ok() {}
@@ -467,6 +473,7 @@ impl Streamer {
             self.shown_dirty = true;
         }
         if !self.field_complete() {
+            self.stats.covered = 0.0;
             return;
         }
         let (cell, p) = (self.cell, self.p);
@@ -558,6 +565,12 @@ impl Streamer {
             }
         }
         self.shown = shown;
+        // how far out the terrain is complete: up to the nearest target not built yet
+        let first_missing = self.targets.iter().position(|t| !self.built.contains_key(t));
+        self.stats.covered = match first_missing {
+            Some(i) => self.target_d[i],
+            None => self.voxel_range(),
+        };
         self.stats.voxel_nodes = self.shown.len();
         self.stats.voxel_targets = self.targets.len();
         self.stats.lmax = self.lmax();
@@ -596,6 +609,7 @@ impl Streamer {
             }
         }
         out.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap());
+        self.target_d = out.iter().map(|x| x.1).collect();
         self.targets = out.into_iter().map(|x| x.0).collect();
     }
 
