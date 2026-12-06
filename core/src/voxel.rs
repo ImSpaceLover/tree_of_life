@@ -392,7 +392,7 @@ mod tests {
         let mut map = HashMap::new();
         for c in owner_cells(cell) {
             let cc = chart_map(cell, c).apply(&center);
-            map.insert(c, Arc::new(CellField { cell: c, caps: vec![], ops: vec![LocalOp { center: cc, radius: r, mode: EditMode::Fill }] }));
+            map.insert(c, Arc::new(CellField { cell: c, caps: vec![], ops: vec![LocalOp { center: cc, radius: r, mode: EditMode::Fill, shape: crate::edits::Shape::Ball }] }));
         }
         Arc::new(map)
     }
@@ -442,7 +442,7 @@ mod tests {
         let mut map = HashMap::new();
         for c in owner_cells(a).into_iter().chain(owner_cells(b)) {
             let cc = chart_map(a, c).apply(&center);
-            map.insert(c, Arc::new(CellField { cell: c, caps: vec![], ops: vec![LocalOp { center: cc, radius: 0.1, mode: EditMode::Fill }] }));
+            map.insert(c, Arc::new(CellField { cell: c, caps: vec![], ops: vec![LocalOp { center: cc, radius: 0.1, mode: EditMode::Fill, shape: crate::edits::Shape::Ball }] }));
         }
         let fields = Arc::new(map);
         let ma = mesh_node(&NodeJob { key: NodeKey::root(a), fields: fields.clone(), skirt: 0.0, color: [1.0; 3], cave: (0.0, 0.0) });
@@ -492,7 +492,7 @@ mod cave_tests {
         for k in 0..12 {
             // a shaft from the surface toward the axis, 8 m wide, 60 m deep
             let c = exp_map(&top, &toward(&top, &mid), k as f64 * 5.0 / r_m);
-            ops.push(LocalOp { center: c, radius: 4.0 / r_m, mode: EditMode::Dig });
+            ops.push(LocalOp { center: c, radius: 4.0 / r_m, mode: EditMode::Dig, shape: crate::edits::Shape::Ball });
         }
         let mut map = HashMap::new();
         for c in owner_cells(cell) {

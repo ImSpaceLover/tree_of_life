@@ -251,6 +251,18 @@ pub fn rot3(ax: [f64; 3], ang: f64, v: [f64; 3]) -> [f64; 3] {
     ]
 }
 
+/// Axis and angle of a rotation made by `rot` (or products of them).
+pub fn rot_axis_angle(m: &M4) -> ([f64; 3], f64) {
+    let r = |row: usize, col: usize| m.0[col * 4 + row];
+    let c = ((r(0, 0) + r(1, 1) + r(2, 2) - 1.0) / 2.0).clamp(-1.0, 1.0);
+    let ax = [r(2, 1) - r(1, 2), r(0, 2) - r(2, 0), r(1, 0) - r(0, 1)];
+    let l = (ax[0] * ax[0] + ax[1] * ax[1] + ax[2] * ax[2]).sqrt();
+    if l < 1e-12 {
+        return ([0.0, 1.0, 0.0], if c > 0.0 { 0.0 } else { std::f64::consts::PI });
+    }
+    ([ax[0] / l, ax[1] / l, ax[2] / l], l.atan2(2.0 * c))
+}
+
 /// Lorentz Gram–Schmidt on a frame `[e0 e1 e2 p]`.
 pub fn reorth(f: &mut M4) {
     let p = hnorm(&f.col(3));

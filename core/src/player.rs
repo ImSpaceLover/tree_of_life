@@ -61,6 +61,15 @@ pub mod tuning {
     pub const FELT_G: f64 = 0.05;
     pub const REEL: f64 = 30.0;
     pub const REEL_FAST: f64 = 80.0;
+    /// The grapple speeds you up and slows you down at most this fast (m/s²), and
+    /// slows you before the anchor so you arrive gently.
+    pub const REEL_ACCEL: f64 = 20.0;
+    /// Free flight reaches its set speed in about this long (s) ...
+    pub const FLY_RAMP: f64 = 1.5;
+    /// ... but accelerates at least this fast (m/s²).
+    pub const FLY_ACCEL_MIN: f64 = 15.0;
+    /// Starting free-flight speed (m/s).
+    pub const FLY_SPEED: f64 = 60.0;
     pub const HOOK_RANGE: f64 = 220.0;
     /// The grapple lets go this close to its anchor, so gravity lands you.
     pub const HOOK_RELEASE: f64 = 2.5;
@@ -75,8 +84,10 @@ pub struct Player {
     pub vel: [f64; 3],
     pub mode: Mode,
     pub fuel: f64,
-    /// Free-flight speed in m/s.
+    /// Free-flight speed setting in m/s.
     pub fly_speed: f64,
+    /// Free-flight velocity in the body frame (R/s): it eases toward the set speed.
+    pub fly_vel: [f64; 3],
     pub grapple: Option<Grapple>,
     pub home: (Cell, V4),
     pub grounded: bool,
@@ -84,6 +95,9 @@ pub struct Player {
     pub surface: Option<f64>,
     /// Gravity felt at the last step (m/s²).
     pub gravity_ms2: f64,
+    /// How "up" turned to follow gravity during the last step (a body-local
+    /// rotation), so a camera can follow that turn more slowly.
+    pub up_turn: M4,
 }
 
 fn len3(v: [f64; 3]) -> f64 {
@@ -91,6 +105,9 @@ fn len3(v: [f64; 3]) -> f64 {
 }
 fn add3(a: [f64; 3], b: [f64; 3], s: f64) -> [f64; 3] {
     [a[0] + b[0] * s, a[1] + b[1] * s, a[2] + b[2] * s]
+}
+fn scale3(v: [f64; 3], s: f64) -> [f64; 3] {
+    [v[0] * s, v[1] * s, v[2] * s]
 }
 fn dot3(a: [f64; 3], b: [f64; 3]) -> f64 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
@@ -107,7 +124,11 @@ fn norm3(v: [f64; 3]) -> [f64; 3] {
 impl Player {
     pub fn new(cell: Cell, frame: M4) -> Player {
         let home = (cell, frame.col(3));
-        Player { cell, frame, pitch: 0.0, vel: [0.0; 3], mode: Mode::Walk, fuel: 1.0, fly_speed: 400.0, grapple: None, home, grounded: false, surface: None, gravity_ms2: 0.0 }
+        Player { cell, frame, pitch: 0.0, vel: [0.0; 3], mode: Mode::Walk, fuel: 1.0, fly_speed: tuning::FLY_SPEED, fly_vel: [0.0; 3], grapple: None, home, grounded: false, surface: None, gravity_ms2: 0.0, up_turn: M4::IDENTITY }
+    }
+    /// Current speed in m/s, in either mode.
+    pub fn speed_m_s(&self, r_m: f64) -> f64 {
+        len3(if self.mode == Mode::Fly { self.fly_vel } else { self.vel }) * r_m
     }
     pub fn pos(&self) -> V4 {
         self.frame.col(3)
@@ -139,6 +160,7 @@ impl Player {
     fn rotate_body(&mut self, axis: [f64; 3], ang: f64) {
         self.frame = self.frame.mul(&rot(axis, ang));
         self.vel = rot3(axis, -ang, self.vel);
+        self.fly_vel = rot3(axis, -ang, self.fly_vel);
     }
     /// Re-express the player (and anything in its chart) in the chart of the cell
     /// that now contains it. Returns the chart change, if any.
@@ -196,13 +218,20 @@ impl Player {
     pub fn step(&mut self, dt: f64, input: &Input, f: &mut dyn FieldQuery, r_m: f64) {
         use tuning::*;
         let m = |x: f64| x / r_m; // meters → R
+        self.up_turn = M4::IDENTITY;
         if input.yaw != 0.0 {
             self.rotate_body([0.0, 1.0, 0.0], input.yaw);
         }
         self.pitch = (self.pitch + input.pitch).clamp(-1.55, 1.55);
         if input.toggle_fly {
-            self.mode = if self.mode == Mode::Walk { Mode::Fly } else { Mode::Walk };
-            self.vel = [0.0; 3];
+            // keep your momentum across the switch; each mode then eases it as usual
+            if self.mode == Mode::Walk {
+                self.mode = Mode::Fly;
+                self.fly_vel = self.vel;
+            } else {
+                self.mode = Mode::Walk;
+                self.vel = self.fly_vel;
+            }
             self.grapple = None;
         }
         let fwd = self.cam_forward();
@@ -211,8 +240,15 @@ impl Player {
         let wish = add3(add3(add3([0.0; 3], right, input.right), fwd, input.forward), up, input.up);
 
         if self.mode == Mode::Fly {
-            if len3(wish) > 0.0 {
-                self.move_local(norm3(wish), m(self.fly_speed) * dt);
+            // ease toward the wished velocity instead of jumping to it
+            let target = if len3(wish) > 0.0 { scale3(norm3(wish), m(self.fly_speed)) } else { [0.0; 3] };
+            let accel = m((self.fly_speed / FLY_RAMP).max(FLY_ACCEL_MIN));
+            let dv = add3(target, self.fly_vel, -1.0);
+            let l = len3(dv);
+            self.fly_vel = add3(self.fly_vel, dv, if l > accel * dt { accel * dt / l } else { 1.0 });
+            let sp = len3(self.fly_vel);
+            if sp > 0.0 {
+                self.move_local(norm3(self.fly_vel), sp * dt);
             }
             self.grounded = false;
             let (d, _) = self.surface_normal(f, m(0.3));
@@ -243,7 +279,9 @@ impl Player {
                 let axis = if sa > 1e-9 { [ax[0] / sa, ax[1] / sa, ax[2] / sa] } else { [1.0, 0.0, 0.0] };
                 let strength = (self.gravity_ms2 / 2.0).min(1.0);
                 let rate = if self.grounded { 6.0 } else { 3.0 } * strength;
-                self.rotate_body(axis, ang * (1.0 - (-dt * rate).exp()));
+                let turn = ang * (1.0 - (-dt * rate).exp());
+                self.rotate_body(axis, turn);
+                self.up_turn = self.up_turn.mul(&rot(axis, turn));
             }
         }
         // walking happens in the plane of the ground under you
@@ -290,30 +328,36 @@ impl Player {
                 self.grapple = Some(Grapple { anchor: q, len: s });
             }
         }
-        // The grapple reels you in: the rope shortens steadily, and lets go near the
-        // anchor so gravity takes over and lands you on the surface.
-        if let Some(g) = &mut self.grapple {
-            let reel = if input.reel_fast { REEL_FAST } else { REEL };
-            g.len = (g.len - m(reel) * dt).max(0.0);
-        }
-
         let sp = len3(self.vel);
         if sp > 0.0 {
             self.move_local(norm3(self.vel), sp * dt);
         }
 
+        // The grapple reels you in: your speed toward the anchor eases up to the reel
+        // speed, eases down again before the anchor, and the rope lets go near it so
+        // gravity takes over and lands you on the surface. The rope never lengthens.
         if let Some(g) = self.grapple {
             let p = self.pos();
             let dist = hdist(&p, &g.anchor);
             if dist < m(HOOK_RELEASE) + pr {
                 self.grapple = None;
-            } else if dist > g.len {
+            } else {
                 let ul = norm3(self.to_local(&toward(&p, &g.anchor)));
-                self.move_local(ul, dist - g.len);
+                if dist > g.len {
+                    // the taut rope holds: no moving away from the anchor
+                    self.move_local(ul, dist - g.len);
+                    let out = dot3(self.vel, ul);
+                    if out < 0.0 {
+                        self.vel = add3(self.vel, ul, -out);
+                    }
+                }
+                let a = m(REEL_ACCEL);
+                let left = (g.len.min(dist) - m(HOOK_RELEASE) - pr).max(0.0);
+                let want = m(if input.reel_fast { REEL_FAST } else { REEL }).min((2.0 * a * left).sqrt());
                 let vr = dot3(self.vel, ul);
-                let reel_v = m(if input.reel_fast { REEL_FAST } else { REEL });
-                if vr < reel_v {
-                    self.vel = add3(self.vel, ul, reel_v - vr);
+                self.vel = add3(self.vel, ul, (want - vr).clamp(-a * dt, a * dt));
+                if let Some(g) = &mut self.grapple {
+                    g.len = g.len.min(dist);
                 }
             }
         }
@@ -395,6 +439,52 @@ mod tests {
         }
         assert!(pl.gravity_ms2 < tuning::FELT_G, "gravity {}", pl.gravity_ms2);
         assert!((pl.vel[2] + 0.01).abs() < 1e-9, "velocity changed: {:?}", pl.vel);
+    }
+
+    #[test]
+    fn flight_eases_in_and_out() {
+        let (mut pl, mut ball) = start(500.0, 0.0);
+        pl.mode = Mode::Fly;
+        let dt = 1.0 / 60.0;
+        let fwd = Input { forward: 1.0, ..Default::default() };
+        let max_dv = (tuning::FLY_SPEED / tuning::FLY_RAMP).max(tuning::FLY_ACCEL_MIN) * dt + 1e-9;
+        let mut last = 0.0;
+        for i in 0..240 {
+            let inp = if i < 180 { fwd } else { Input::default() };
+            pl.step(dt, &inp, &mut ball, 1000.0);
+            let v = pl.speed_m_s(1000.0);
+            assert!((v - last).abs() <= max_dv, "speed jumped from {last} to {v} m/s");
+            if i == 5 {
+                assert!(v < 0.2 * tuning::FLY_SPEED, "flight should start gently: {v} m/s");
+            }
+            if i == 179 {
+                assert!((v - tuning::FLY_SPEED).abs() < 1e-6, "reaches the set speed: {v}");
+            }
+            last = v;
+        }
+        assert!(last < 0.5 * tuning::FLY_SPEED, "and slows down gently when you let go: {last}");
+    }
+
+    #[test]
+    fn grapple_changes_speed_gently() {
+        let (mut pl, mut ball) = start(150.0, 0.2);
+        pl.pitch = -1.55;
+        let dt = 1.0 / 60.0;
+        pl.step(dt, &Input { hook: true, ..Default::default() }, &mut ball, 1000.0);
+        assert!(pl.grapple.is_some());
+        let mut last = pl.speed_m_s(1000.0);
+        let mut top: f64 = 0.0;
+        while pl.grapple.is_some() {
+            pl.step(dt, &Input::default(), &mut ball, 1000.0);
+            pl.rechart();
+            let v = pl.speed_m_s(1000.0);
+            // the reel's own change, plus a little from the weak gravity
+            assert!((v - last).abs() < (tuning::REEL_ACCEL + 1.0) * dt, "speed jumped from {last} to {v} m/s");
+            top = top.max(v);
+            last = v;
+        }
+        assert!(top > 0.9 * tuning::REEL, "reaches reel speed: {top}");
+        assert!(last < 12.0, "arrives slowly, not at {last} m/s");
     }
 
     #[test]

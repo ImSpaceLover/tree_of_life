@@ -1,9 +1,10 @@
 extends CanvasLayer
-## HUD: readouts, crosshair, home beacon, grapple rope, brush marker, and the
-## world settings panel (Tab). Everything is built in code so there is no scene to
+## HUD: readouts, crosshair and horizon ring, home beacon, grapple rope, brush
+## marker, the comfort vignette, and the settings panel (Tab). Everything is built in code so there is no scene to
 ## keep in sync with the extension.
 
 const SAVE_PATH := "user://world.tol"
+const COMFORT_PATH := "user://comfort.cfg"
 
 var world: Node
 var camera: Camera3D
@@ -17,6 +18,10 @@ var _panel: PanelContainer
 var _sliders := {}
 var _pending_regen := false
 var _hud := {}
+var _vignette: ColorRect
+# comfort settings, kept in COMFORT_PATH between runs
+var _comfort := {"fov": 100.0, "vignette": 0.6, "horizon": true, "third_person": false}
+var _comfort_ui := {}
 
 # name, label, min, max, step, log scale, unit
 const SETTINGS := [
@@ -32,6 +37,28 @@ const SETTINGS := [
 	["seed", "Seed", 0.0, 9999.0, 1.0, false, ""],
 ]
 
+# name, label, min, max, step, log scale, unit (the same layout as SETTINGS)
+const COMFORT_SLIDERS := [
+	["fov", "Field of view (horizontal)", 60.0, 120.0, 1.0, false, "°"],
+	["vignette", "Darken edges when moving", 0.0, 1.0, 0.05, false, ""],
+]
+const COMFORT_TOGGLES := [
+	["third_person", "Third-person camera (V)"],
+	["horizon", "Horizon ring around the crosshair"],
+]
+
+const VIGNETTE_SHADER := """
+shader_type canvas_item;
+// Darkens the edges of the screen; 0 = off, 1 = a narrow window in the middle.
+uniform float amount = 0.0;
+void fragment() {
+	vec2 uv = UV - 0.5;
+	uv.x *= SCREEN_PIXEL_SIZE.y / SCREEN_PIXEL_SIZE.x;
+	float inner = mix(0.95, 0.25, amount);
+	COLOR = vec4(0.0, 0.0, 0.0, smoothstep(inner, inner + 0.35, length(uv)) * min(amount * 1.6, 1.0));
+}
+"""
+
 
 class Overlay:
 	extends Control
@@ -42,6 +69,16 @@ class Overlay:
 
 
 func _ready() -> void:
+	# the vignette goes first, so every other HUD element stays readable on top of it
+	_vignette = ColorRect.new()
+	_vignette.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_vignette.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var vm := ShaderMaterial.new()
+	vm.shader = Shader.new()
+	vm.shader.code = VIGNETTE_SHADER
+	_vignette.material = vm
+	add_child(_vignette)
+
 	_overlay = Overlay.new()
 	_overlay.hud = self
 	_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -57,7 +94,7 @@ func _ready() -> void:
 	add_child(box)
 
 	_hint = Label.new()
-	_hint.text = "Click to look · WASD move · Space jump/up · Shift down/sprint · F fly · E grapple (Q reel fast) · LMB dig · RMB fill · wheel speed/brush · Ctrl+wheel brush · T headlamp · L lamp · H home · R respawn · Tab settings · F5 save · F9 load"
+	_hint.text = "Click to look · WASD move · Space jump/up · Shift down/sprint · F fly · V camera · E grapple (Q reel fast) · LMB dig · RMB fill · wheel speed/brush · Ctrl+wheel brush · T headlamp · L lamp · H home · R respawn · Tab settings · F5 save · F9 load"
 	_hint.add_theme_font_size_override("font_size", 12)
 	_hint.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
 	_hint.offset_top = -30
@@ -72,7 +109,54 @@ func _ready() -> void:
 	_toast.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	add_child(_toast)
 
+	_load_comfort()
 	_build_panel()
+	_apply_comfort()
+
+
+func _load_comfort() -> void:
+	var cfg := ConfigFile.new()
+	if cfg.load(COMFORT_PATH) != OK:
+		return
+	for k in _comfort.keys():
+		_comfort[k] = cfg.get_value("comfort", k, _comfort[k])
+
+
+func _save_comfort() -> void:
+	var cfg := ConfigFile.new()
+	for k in _comfort.keys():
+		cfg.set_value("comfort", k, _comfort[k])
+	cfg.save(COMFORT_PATH)
+
+
+func _apply_comfort() -> void:
+	camera.keep_aspect = Camera3D.KEEP_WIDTH
+	camera.fov = _comfort["fov"]
+	world.set_setting("third_person", 1.0 if _comfort["third_person"] else 0.0)
+
+
+func _add_slider(v: VBoxContainer, s: Array, value: float, on_change: Callable) -> Array:
+	var row := VBoxContainer.new()
+	var top := HBoxContainer.new()
+	var name_l := Label.new()
+	name_l.text = s[1]
+	name_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var val_l := Label.new()
+	top.add_child(name_l)
+	top.add_child(val_l)
+	var sl := HSlider.new()
+	sl.min_value = s[2]
+	sl.max_value = s[3]
+	sl.step = s[4]
+	sl.exp_edit = s[5]
+	sl.value = value
+	sl.custom_minimum_size = Vector2(320, 0)
+	sl.value_changed.connect(on_change.bind(s, val_l))
+	sl.focus_mode = Control.FOCUS_CLICK
+	row.add_child(top)
+	row.add_child(sl)
+	v.add_child(row)
+	return [sl, val_l]
 
 
 func _build_panel() -> void:
@@ -87,28 +171,26 @@ func _build_panel() -> void:
 	title.text = "World settings"
 	v.add_child(title)
 	for s in SETTINGS:
-		var row := VBoxContainer.new()
-		var top := HBoxContainer.new()
-		var name_l := Label.new()
-		name_l.text = s[1]
-		name_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		var val_l := Label.new()
-		top.add_child(name_l)
-		top.add_child(val_l)
-		var sl := HSlider.new()
-		sl.min_value = s[2]
-		sl.max_value = s[3]
-		sl.step = s[4]
-		sl.exp_edit = s[5]
-		sl.value = world.get_setting(s[0])
-		sl.custom_minimum_size = Vector2(320, 0)
-		sl.value_changed.connect(_on_setting.bind(s, val_l))
-		sl.focus_mode = Control.FOCUS_CLICK
-		row.add_child(top)
-		row.add_child(sl)
-		v.add_child(row)
-		_sliders[s[0]] = [sl, val_l]
-		_on_setting(sl.value, s, val_l, true)
+		var pair := _add_slider(v, s, world.get_setting(s[0]), _on_setting)
+		_sliders[s[0]] = pair
+		_on_setting(pair[0].value, s, pair[1], true)
+	v.add_child(HSeparator.new())
+	var comfort_title := Label.new()
+	comfort_title.text = "Comfort"
+	v.add_child(comfort_title)
+	for s in COMFORT_SLIDERS:
+		var pair := _add_slider(v, s, _comfort[s[0]], _on_comfort_slider)
+		_comfort_ui[s[0]] = pair
+		_show_value(pair[0].value, s, pair[1])
+	for t in COMFORT_TOGGLES:
+		var cb := CheckBox.new()
+		cb.text = t[1]
+		cb.button_pressed = _comfort[t[0]]
+		cb.focus_mode = Control.FOCUS_NONE
+		cb.toggled.connect(_on_comfort_toggle.bind(t[0]))
+		v.add_child(cb)
+		_comfort_ui[t[0]] = cb
+	v.add_child(HSeparator.new())
 	var buttons := [
 		["Apply and regenerate", _apply],
 		["Back to spawn", func(): world.respawn()],
@@ -125,8 +207,26 @@ func _build_panel() -> void:
 	add_child(_panel)
 
 
+func _show_value(value: float, s: Array, val_l: Label) -> void:
+	var unit: String = s[6]
+	val_l.text = ("%d" % value if s[4] >= 1.0 else "%.2f" % value) + ("" if unit == "" else (unit if unit == "°" else " " + unit))
+
+
+func _on_comfort_slider(value: float, s: Array, val_l: Label) -> void:
+	_show_value(value, s, val_l)
+	_comfort[s[0]] = value
+	_apply_comfort()
+	_save_comfort()
+
+
+func _on_comfort_toggle(on: bool, key: String) -> void:
+	_comfort[key] = on
+	_apply_comfort()
+	_save_comfort()
+
+
 func _on_setting(value: float, s: Array, val_l: Label, initial := false) -> void:
-	val_l.text = ("%d" % value if s[4] >= 1.0 else "%.2f" % value) + (" " + s[6] if s[6] != "" else "")
+	_show_value(value, s, val_l)
 	if initial:
 		return
 	if world.set_setting(s[0], value):
@@ -186,9 +286,18 @@ func panel_open() -> bool:
 func _process(delta: float) -> void:
 	_hud = world.hud()
 	var h := _hud
+	# V toggles the camera in the extension; keep the checkbox and the saved setting in step
+	if h["third_person"] != _comfort["third_person"]:
+		_comfort["third_person"] = h["third_person"]
+		_comfort_ui["third_person"].set_pressed_no_signal(h["third_person"])
+		_save_comfort()
+	_vignette.material.set_shader_parameter("amount", float(h["comfort"]) * float(_comfort["vignette"]))
 	var surf: float = h["surface_m"]
-	_readout.text = "%s · gravity %.1f m/s²\nspeed     %8.1f m/s\nsurface   %s\nhome      %s\nfuel      %3d%%\nbrush     %6.1f m\ncell      %s\ntrees %d · voxel nodes %d/%d · jobs %d\n%.2fM tris · %d edits · core %.1f ms" % [
-		h["mode"], h["gravity"], h["speed_m_s"], _dist(surf) if surf >= 0.0 else "—", _dist(h["home_m"]),
+	var speed_txt := "%8.1f m/s" % h["speed_m_s"]
+	if h["mode"] == "free flight":
+		speed_txt += " (set %.0f)" % h["fly_speed"]
+	_readout.text = "%s · gravity %.1f m/s²\nspeed     %s\nsurface   %s\nhome      %s\nfuel      %3d%%\nbrush     %6.1f m\ncell      %s\ntrees %d · voxel nodes %d/%d · jobs %d\n%.2fM tris · %d edits · core %.1f ms" % [
+		h["mode"], h["gravity"], speed_txt, _dist(surf) if surf >= 0.0 else "—", _dist(h["home_m"]),
 		int(h["fuel"] * 100.0), h["brush_m"], h["cell"], h["trees"], h["voxel_nodes"], h["voxel_targets"],
 		h["jobs"], h["triangles"] / 1.0e6, h["edits"], h["core_ms"]]
 	if _toast_t > 0.0:
@@ -216,6 +325,8 @@ func draw_overlay(c: Control) -> void:
 		c.draw_arc(p, 9.0, 0.0, TAU, 32, Color(1.0, 0.65, 0.3, 0.95), 1.5)
 	c.draw_arc(center, 4.0, 0.0, TAU, 16, Color(0, 0, 0, 0.4), 3.0)
 	c.draw_arc(center, 4.0, 0.0, TAU, 16, col, 1.5)
+	if _comfort["horizon"]:
+		_draw_horizon(c, center)
 	# grapple rope: a geodesic is a straight line in the Klein model
 	if _hud.has("anchor_pos"):
 		var a: Vector3 = _hud["anchor_pos"]
@@ -239,3 +350,37 @@ func draw_overlay(c: Control) -> void:
 	var pts := PackedVector2Array([sp + Vector2(0, -7), sp + Vector2(6, 0), sp + Vector2(0, 7), sp + Vector2(-6, 0), sp + Vector2(0, -7)])
 	c.draw_polyline(pts, green, 1.5)
 	c.draw_string(ThemeDB.fallback_font, sp + Vector2(-40, 22), "HOME " + _dist(_hud["home_dist_m"]), HORIZONTAL_ALIGNMENT_CENTER, 80, 11, green)
+
+
+## A still reference around the crosshair: a ring, a pointer toward "down" (where
+## gravity pulls) and a horizon line across it, like an aircraft's attitude
+## indicator. When you drift with no gravity, only the ring shows.
+func _draw_horizon(c: Control, center: Vector2) -> void:
+	var r := 34.0
+	var shade := Color(0, 0, 0, 0.3)
+	var ring := Color(1, 1, 1, 0.35)
+	c.draw_arc(center, r, 0.0, TAU, 48, shade, 3.0)
+	c.draw_arc(center, r, 0.0, TAU, 48, ring, 1.0)
+	var felt: float = _hud["gravity_felt"]
+	if felt <= 0.0:
+		return
+	var g: Vector3 = _hud["gravity_dir"]
+	var d := Vector2(g.x, -g.y)  # screen y points down
+	var in_plane := d.length()
+	if in_plane < 0.05:
+		return  # gravity points along the view: no direction to show
+	d /= in_plane
+	var a: float = clamp(felt / 2.0, 0.35, 1.0) * clamp(in_plane * 2.0, 0.0, 1.0)
+	var col := Color(1.0, 0.85, 0.55, 0.9 * a)
+	var dark := Color(0, 0, 0, 0.45 * a)
+	# pointer on the ring toward "down"
+	var tip := center + d * (r + 9.0)
+	var side := Vector2(-d.y, d.x)
+	var tri := PackedVector2Array([tip, center + d * (r + 1.0) + side * 5.0, center + d * (r + 1.0) - side * 5.0])
+	c.draw_colored_polygon(tri, col)
+	# horizon: across the ring, perpendicular to "down"
+	for sgn in [-1.0, 1.0]:
+		var a0: Vector2 = center + side * sgn * (r + 6.0)
+		var a1: Vector2 = center + side * sgn * (r + 34.0)
+		c.draw_line(a0, a1, dark, 4.0)
+		c.draw_line(a0, a1, col, 2.0)

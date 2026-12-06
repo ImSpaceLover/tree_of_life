@@ -66,6 +66,8 @@ pub struct HyperWorld {
     upload_budget_ms: f64,
     /// Inputs injected by scripts (tests, demos), one per frame.
     injected: std::collections::VecDeque<FrameInput>,
+    /// Your body, drawn in third person: (mesh, instance, made for this R).
+    avatar: Option<(Rid, Rid, f64)>,
 }
 
 #[godot_api]
@@ -88,6 +90,7 @@ impl INode3D for HyperWorld {
             uploads: Default::default(),
             upload_budget_ms: 3.0,
             injected: Default::default(),
+            avatar: None,
         }
     }
 
@@ -143,6 +146,7 @@ impl INode3D for HyperWorld {
         self.world.update(delta.min(0.05), &frame);
         self.apply_events();
         self.apply_draws();
+        self.update_avatar();
         self.update_uniforms();
     }
 
@@ -151,6 +155,10 @@ impl INode3D for HyperWorld {
         for (_, i) in self.insts.drain() {
             rs.free_rid(i.instance);
             rs.free_rid(i.mesh);
+        }
+        if let Some((mesh, inst, _)) = self.avatar.take() {
+            rs.free_rid(inst);
+            rs.free_rid(mesh);
         }
     }
 }
@@ -170,7 +178,7 @@ impl HyperWorld {
     fn read_input(&mut self) -> FrameInput {
         let input = Input::singleton();
         let captured = input.get_mouse_mode() == MouseMode::CAPTURED;
-        let watched = [Key::W, Key::A, Key::S, Key::D, Key::SPACE, Key::SHIFT, Key::CTRL, Key::X, Key::Q, Key::E, Key::F, Key::H, Key::R, Key::C, Key::T, Key::L];
+        let watched = [Key::W, Key::A, Key::S, Key::D, Key::SPACE, Key::SHIFT, Key::CTRL, Key::X, Key::Q, Key::E, Key::F, Key::H, Key::R, Key::C, Key::T, Key::L, Key::V];
         let now: HashSet<Key> = if captured { watched.iter().cloned().filter(|k| input.is_physical_key_pressed(*k)).collect() } else { HashSet::new() };
         self.edges = now.difference(&self.prev_keys).cloned().collect();
         self.prev_keys = now;
@@ -192,6 +200,9 @@ impl HyperWorld {
         f.respawn = self.key_edge(Key::R);
         f.toggle_headlamp = self.key_edge(Key::T);
         f.toggle_lamp = self.key_edge(Key::L);
+        if self.key_edge(Key::V) {
+            self.world.third_person = !self.world.third_person;
+        }
         if captured {
             f.dig = input.is_mouse_button_pressed(MouseButton::LEFT);
             f.fill = input.is_mouse_button_pressed(MouseButton::RIGHT);
@@ -257,6 +268,34 @@ impl HyperWorld {
             rs.mesh_surface_set_material(mesh, 0, mat.get_rid());
         }
         mesh
+    }
+
+    /// Third person: draw your body at your position (its chart matrix is your frame).
+    fn update_avatar(&mut self) {
+        let frame = self.world.avatar();
+        let r = self.world.params.r_meters;
+        if frame.is_some() && self.avatar.map(|a| a.2 != r).unwrap_or(true) {
+            let Some(scenario) = self.base().get_world_3d().map(|w| w.get_scenario()) else { return };
+            let mut rs = RenderingServer::singleton();
+            if let Some((mesh, inst, _)) = self.avatar.take() {
+                rs.free_rid(inst);
+                rs.free_rid(mesh);
+            }
+            let mesh = self.make_mesh(&h3core::mesh::avatar_mesh(r));
+            let inst = rs.instance_create2(mesh, scenario);
+            let big = 1.0e7;
+            rs.instance_set_custom_aabb(inst, Aabb::new(Vector3::splat(-big), Vector3::splat(2.0 * big)));
+            rs.instance_geometry_set_cast_shadows_setting(inst, ShadowCastingSetting::OFF);
+            self.avatar = Some((mesh, inst, r));
+        }
+        let Some((_, inst, _)) = self.avatar else { return };
+        let mut rs = RenderingServer::singleton();
+        rs.instance_set_visible(inst, frame.is_some());
+        if let Some(m) = frame {
+            for (c, name) in ["c0", "c1", "c2", "c3"].iter().enumerate() {
+                rs.instance_geometry_set_shader_parameter(inst, *name, &v4(&m, c).to_variant());
+            }
+        }
     }
 
     fn set_chart(&self, inst: Rid, cell: Cell) {
@@ -413,7 +452,8 @@ impl HyperWorld {
             _ if pl.gravity_ms2 > h3core::player::tuning::FELT_G => "falling to surface",
             _ => "drifting",
         };
-        let speed = if pl.mode == Mode::Fly { pl.fly_speed } else { (pl.vel[0].powi(2) + pl.vel[1].powi(2) + pl.vel[2].powi(2)).sqrt() * r };
+        let speed = pl.speed_m_s(r);
+        d.set("fly_speed", pl.fly_speed);
         d.set("mode", mode);
         d.set("speed_m_s", speed);
         d.set("surface_m", pl.surface.map(|s| s * r).unwrap_or(-1.0));
@@ -441,6 +481,13 @@ impl HyperWorld {
         if let Some(a) = self.world.grapple_in_camera() {
             d.set("anchor_pos", Self::to_scene(&a));
         }
+        // comfort: how much unfelt motion there is (for the vignette), and which way
+        // gravity pulls on screen (for the horizon ring)
+        d.set("comfort", self.world.comfort_motion());
+        let (g, gm) = self.world.gravity_camera();
+        d.set("gravity_dir", Vector3::new(g[0] as f32, g[1] as f32, g[2] as f32));
+        d.set("gravity_felt", gm);
+        d.set("third_person", self.world.third_person);
         d
     }
 
@@ -467,6 +514,7 @@ impl HyperWorld {
             "voxel_range" => p.voxel_range,
             "voxel_m" => p.voxel_m,
             "seed" => p.seed as f64,
+            "third_person" => self.world.third_person as i32 as f64,
             _ => 0.0,
         }
     }
@@ -515,6 +563,10 @@ impl HyperWorld {
             "seed" => {
                 p.seed = value as u32;
                 true
+            }
+            "third_person" => {
+                self.world.third_person = value > 0.5;
+                false
             }
             _ => false,
         }

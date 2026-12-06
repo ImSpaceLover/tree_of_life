@@ -50,8 +50,13 @@ impl MeshData {
     }
     /// A sphere of geodesic radius `r` around `cen`, optionally lumpy (foliage).
     pub fn ball(&mut self, cen: &V4, r: f64, c: [f32; 3], mat: f32, lumpy: bool, seed: f64, max_lon: usize) {
-        let [f1, f2, f3] = complete_basis(cen, &[]);
         let n_lon = ((std::f64::consts::TAU * r.sinh() / 0.04).ceil() as usize).clamp(8, max_lon);
+        self.ball_n(cen, r, c, mat, lumpy, seed, n_lon);
+    }
+    /// A sphere with `n_lon` segments around (for small things seen up close).
+    #[allow(clippy::too_many_arguments)]
+    pub fn ball_n(&mut self, cen: &V4, r: f64, c: [f32; 3], mat: f32, lumpy: bool, seed: f64, n_lon: usize) {
+        let [f1, f2, f3] = complete_basis(cen, &[]);
         let n_lat = (n_lon / 2).max(4);
         let base = self.pos.len() as i32;
         for la in 0..=n_lat {
@@ -71,6 +76,19 @@ impl MeshData {
         }
         self.grid(base, n_lat, n_lon);
     }
+}
+
+/// The explorer seen in third person, in body coordinates (x right, y up, -z ahead)
+/// around the origin: a suit, a helmet with a glowing visor facing forward, a jetpack.
+pub fn avatar_mesh(r_m: f64) -> MeshData {
+    let mut m = MeshData::default();
+    let at = |x: f64, y: f64, z: f64| hnorm(&[x / r_m, y / r_m, z / r_m, 1.0]);
+    let suit = [0.86, 0.84, 0.78];
+    m.ball_n(&at(0.0, -0.25, 0.0), 0.5 / r_m, suit, 0.3, false, 0.0, 20);
+    m.ball_n(&at(0.0, 0.45, 0.0), 0.3 / r_m, suit, 0.3, false, 0.0, 18);
+    m.ball_n(&at(0.0, 0.47, -0.2), 0.14 / r_m, [0.45, 0.9, 1.0], MAT_GLOW, false, 0.0, 12);
+    m.ball_n(&at(0.0, -0.05, 0.42), 0.26 / r_m, [0.5, 0.42, 0.36], 0.3, false, 0.0, 14);
+    m
 }
 
 pub const BARK: [f32; 3] = [0.68, 0.49, 0.42];

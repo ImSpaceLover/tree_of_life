@@ -38,6 +38,17 @@ pub const LAMP_COLOR: [f32; 3] = [1.0, 0.72, 0.42];
 /// Mesh ids at and above this belong to lamps (made on the main thread).
 const LAMP_ID_BASE: u64 = 1 << 62;
 
+/// Third-person camera: how far behind you it sits (m), how far above your center
+/// it pivots (m), and how fast (1/s) its "up" catches up with gravity's turns.
+pub const CAM_DISTANCE_M: f64 = 5.0;
+const CAM_PIVOT_M: f64 = 0.5;
+const CAM_FOLLOW: f64 = 1.6;
+/// The camera keeps this far (m) from terrain, and never comes closer than
+/// `CAM_MIN_M` to you; below `AVATAR_HIDE_M` your own body is hidden.
+const CAM_PAD_M: f64 = 0.35;
+const CAM_MIN_M: f64 = 0.3;
+const AVATAR_HIDE_M: f64 = 1.2;
+
 /// A light for the shader, in camera coordinates.
 #[derive(Clone, Copy, Debug)]
 pub struct Light {
@@ -80,12 +91,7 @@ impl FieldQuery for SnapField<'_> {
         let q = if c == cell { *p } else { m.apply(p) };
         let mut f = self.snap.fields.get(&c).map(|f| f.eval(&q)).unwrap_or(FAR);
         for op in self.overlay {
-            let center = if op.cell == c { op.center } else { hnorm(&chart_map(op.cell, c).apply(&op.center)) };
-            let d = hdist(&q, &center);
-            f = match op.mode {
-                EditMode::Dig => f.max(op.radius - d),
-                EditMode::Fill => f.min(d - op.radius),
-            };
+            f = edits::apply_edit(f, op.sdf_in(c, &q), op.mode);
         }
         f
     }
@@ -123,6 +129,19 @@ pub struct World {
     pub events: Vec<MeshEvent>,
     pub draws: Vec<Draw>,
     pub stats: Stats,
+    /// Third-person camera (instead of first person).
+    pub third_person: bool,
+    /// The camera frame `[right, up, back, position]` in the player's chart.
+    cam: M4,
+    /// Third person: the camera's turn relative to the body's view. Gravity's turns of
+    /// "up" go in here first and then fade out, so the camera follows them slowly.
+    cam_lag: M4,
+    /// Third person: current camera distance (R), eased outward after a wall.
+    boom: f64,
+    /// For the comfort vignette: the last position and smoothed velocity (tangent).
+    motion: Option<(Cell, V4, V4)>,
+    /// How much the view is moving in ways your body doesn't feel (0..1).
+    comfort: f64,
 }
 
 impl Drop for World {
@@ -156,6 +175,12 @@ impl World {
             events: vec![],
             draws: vec![],
             stats: Stats::default(),
+            third_person: false,
+            cam: M4::IDENTITY,
+            cam_lag: M4::IDENTITY,
+            boom: 0.0,
+            motion: None,
+            comfort: 0.0,
         };
         w.respawn();
         w.wait_for_ground(Duration::from_secs(30));
@@ -202,8 +227,7 @@ impl World {
     }
 
     fn send_pos(&self) {
-        let speed = (self.player.vel[0].powi(2) + self.player.vel[1].powi(2) + self.player.vel[2].powi(2)).sqrt() * self.params.r_meters;
-        let speed = if self.player.mode == crate::player::Mode::Fly { self.player.fly_speed.max(speed) } else { speed };
+        let speed = self.player.speed_m_s(self.params.r_meters);
         let _ = self.tx.send(Cmd::Pos { cell: self.player.cell, p: self.player.pos(), speed_m_s: speed });
     }
 
@@ -237,6 +261,9 @@ impl World {
         self.player.pitch = -0.1;
         self.player.rechart();
         self.player.set_home();
+        self.cam = self.player.camera();
+        self.cam_lag = M4::IDENTITY;
+        self.motion = None;
         self.send_pos();
     }
 
@@ -291,7 +318,7 @@ impl World {
     }
     /// The nearest lamps (up to `max`) as lights in camera coordinates.
     pub fn lights_camera(&self, max: usize) -> Vec<Light> {
-        let view = self.player.view();
+        let view = self.view();
         let p = self.player.pos();
         let range = LAMP_RANGE_M / self.params.r_meters;
         let mut ls: Vec<(f64, V4)> = self
@@ -362,6 +389,7 @@ impl World {
         }
         // physics on the snapshot of the field
         let sub = 2;
+        let mut gravity_turn = 0.0;
         let mut pin = input.player;
         for s in 0..sub {
             if s > 0 {
@@ -376,6 +404,13 @@ impl World {
             let mut f = SnapField { snap: &snap, overlay: &self.edits.ops[seen..], girth: self.params.rules.girth, g_main: self.params.surface_g / r_m };
             self.player.step(dt / sub as f64, &pin, &mut f, r_m);
             self.player.rechart();
+            // the camera does not take gravity's turn of "up" yet (third person)
+            let g = self.player.up_turn;
+            gravity_turn += rot_axis_angle(&g).1;
+            if self.third_person {
+                let p = rot([1.0, 0.0, 0.0], self.player.pitch);
+                self.cam_lag = p.linv().mul(&g.linv()).mul(&p).mul(&self.cam_lag);
+            }
         }
         if input.set_home {
             self.player.set_home();
@@ -395,12 +430,14 @@ impl World {
                 let mut f = self.field();
                 self.player.trace(&mut f, 40.0 / r_m, 0.05 / r_m, 0.1 / r_m)
             };
-            if let Some((q, _)) = hit {
-                let op = EditOp { cell: self.player.cell, center: q, radius: brush / r_m, mode: if input.dig { EditMode::Dig } else { EditMode::Fill } };
+            if let Some((q, s)) = hit {
+                let b = brush / r_m;
+                let op = if input.dig { self.dig_box(s, b) } else { EditOp::ball(self.player.cell, q, b, EditMode::Fill) };
                 self.edits.push(op);
                 let _ = self.tx.send(Cmd::Edit(op));
             }
         }
+        self.update_camera(dt, gravity_turn);
         self.send_pos();
         self.draws.clear();
         self.draws.extend_from_slice(&self.stream_draws);
@@ -411,6 +448,137 @@ impl World {
         self.stats.covered = self.stream_stats.covered_at(self.player.cell, &self.player.pos());
         self.stats.phase_ms[0] = t0.elapsed().as_secs_f64() * 1000.0;
         self.stats.frame_ms = self.stats.phase_ms[0];
+    }
+
+    /// Player chart → camera.
+    pub fn view(&self) -> M4 {
+        self.cam.linv()
+    }
+
+    /// Place the camera: your eyes in first person; behind and above you in third
+    /// person, kept out of the terrain, with "up" following gravity slowly.
+    fn update_camera(&mut self, dt: f64, gravity_turn: f64) {
+        let r_m = self.params.r_meters;
+        let unfelt_turn;
+        if self.third_person {
+            let (ax, ang) = rot_axis_angle(&self.cam_lag);
+            let ang = ang.min(2.0);
+            let keep = (-dt * CAM_FOLLOW).exp();
+            unfelt_turn = ang * (1.0 - keep);
+            self.cam_lag = rot(ax, ang * keep);
+            let pivot = self.player.frame.mul(&boost([0.0, 1.0, 0.0], CAM_PIVOT_M / r_m));
+            let c0 = pivot.mul(&rot([1.0, 0.0, 0.0], self.player.pitch)).mul(&self.cam_lag);
+            // behind you and a little above the line of sight
+            let l = (1.0f64 + 0.25 * 0.25).sqrt();
+            let back = [0.0, 0.25 / l, 1.0 / l];
+            let want = CAM_DISTANCE_M / r_m;
+            let dir = c0.apply(&[back[0], back[1], back[2], 0.0]);
+            let clear = self.clear_distance(c0.col(3), dir, want);
+            let target = clear.clamp(CAM_MIN_M / r_m, want);
+            // pull in at once in front of a wall; move back out gently
+            self.boom = if target < self.boom { target } else { self.boom + (target - self.boom) * (1.0 - (-dt * 3.0).exp()) };
+            let mut c = c0.mul(&boost(back, self.boom));
+            reorth(&mut c);
+            self.cam = c;
+        } else {
+            self.cam_lag = M4::IDENTITY;
+            self.boom = 0.0;
+            unfelt_turn = gravity_turn;
+            self.cam = self.player.camera();
+        }
+        self.update_comfort(dt, unfelt_turn);
+    }
+
+    /// How far (R) from `p` along `dir` the camera can go before it comes within
+    /// `CAM_PAD_M` of the terrain.
+    fn clear_distance(&self, p: V4, dir: V4, max: f64) -> f64 {
+        let r_m = self.params.r_meters;
+        let cell = self.player.cell;
+        let mut f = self.field();
+        let mut s = 0.0;
+        for _ in 0..64 {
+            if s >= max {
+                return max;
+            }
+            let g = f.at(cell, &exp_map(&p, &dir, s)) - CAM_PAD_M / r_m;
+            if g < 0.02 / r_m {
+                return s;
+            }
+            s += g.min(f.max_step());
+        }
+        s.min(max)
+    }
+
+    /// Track motion your body doesn't feel, for the comfort vignette: speed,
+    /// acceleration, and turns of the view you did not make with the mouse.
+    fn update_comfort(&mut self, dt: f64, unfelt_turn: f64) {
+        if dt <= 0.0 {
+            return;
+        }
+        let r_m = self.params.r_meters;
+        let (cell, p) = (self.player.cell, self.player.pos());
+        let mut accel = 0.0;
+        let mut vel = [0.0; 4];
+        if let Some((pc, pp, pv)) = self.motion {
+            let m = chart_map(pc, cell);
+            let q = m.apply(&pp);
+            let d = hdist(&p, &q);
+            if d / dt < 5000.0 / r_m {
+                // not a teleport (respawn, load)
+                let v = if d > 1e-12 { scale(&toward(&p, &q), -d / dt) } else { [0.0; 4] };
+                let pv = tangent_at(&p, &m.apply(&pv));
+                let k = 1.0 - (-dt / 0.1).exp();
+                vel = lin(&pv, 1.0 - k, &v, k);
+                let dv = lin(&vel, 1.0, &pv, -1.0);
+                accel = mdot(&dv, &dv).max(0.0).sqrt() / dt * r_m;
+            }
+        }
+        self.motion = Some((cell, p, vel));
+        let smooth = |x: f64, a: f64, b: f64| {
+            let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
+            t * t * (3.0 - 2.0 * t)
+        };
+        let speed = 0.55 * smooth(self.player.speed_m_s(r_m), 15.0, 150.0);
+        let acc = 0.8 * smooth(accel, 4.0, 30.0);
+        let turn = 0.8 * smooth(unfelt_turn / dt, 0.25, 1.5);
+        let target = 1.0 - (1.0 - speed) * (1.0 - acc) * (1.0 - turn);
+        let tau = if target > self.comfort { 0.15 } else { 0.7 };
+        self.comfort += (target - self.comfort) * (1.0 - (-dt / tau).exp());
+    }
+
+    /// How much the view is moving in ways your body doesn't feel (0..1), for the
+    /// comfort vignette.
+    pub fn comfort_motion(&self) -> f64 {
+        self.comfort
+    }
+    /// The direction gravity pulls in camera coordinates (unit; zero when drifting),
+    /// and its strength in m/s².
+    pub fn gravity_camera(&self) -> ([f64; 3], f64) {
+        let mut f = self.field();
+        let g = f.gravity(self.player.cell, &self.player.pos());
+        let v = self.view().apply(&g);
+        let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+        if l < 1e-12 || self.player.gravity_ms2 < crate::player::tuning::FELT_G {
+            return ([0.0; 3], 0.0);
+        }
+        ([v[0] / l, v[1] / l, v[2] / l], self.player.gravity_ms2)
+    }
+    /// Third person: your body, its frame (body coordinates → player chart), and
+    /// whether to draw it (not when the camera is pressed up against you).
+    pub fn avatar(&self) -> Option<[f32; 16]> {
+        (self.third_person && self.boom * self.params.r_meters > AVATAR_HIDE_M).then(|| self.player.frame.to_f32())
+    }
+
+    /// The box digging removes: `2b` wide, high and deep, lined up with the view, its
+    /// front face where the look ray meets the surface (`s` along the ray).
+    fn dig_box(&self, s: f64, b: f64) -> EditOp {
+        let cam = self.player.camera();
+        let (p, dir) = (cam.col(3), scale(&cam.col(2), -1.0));
+        let t = s + b;
+        let center = exp_map(&p, &dir, t);
+        // right and up are orthogonal to the ray's plane, so they stay parallel along it
+        let fwd = snorm(&lin(&p, t.sinh(), &dir, t.cosh()));
+        EditOp::cuboid(self.player.cell, center, [cam.col(0), cam.col(1), fwd], [b; 3], EditMode::Dig)
     }
 
     /// Tell the streamer which meshes the front end has uploaded. A voxel mesh is
@@ -425,7 +593,7 @@ impl World {
 
     /// Player chart → camera, column-major.
     pub fn view_f32(&self) -> [f32; 16] {
-        self.player.view().to_f32()
+        self.view().to_f32()
     }
     /// Chart of `cell` → the player's chart, column-major.
     pub fn chart_to_player(&self, cell: Cell) -> [f32; 16] {
@@ -442,7 +610,7 @@ impl World {
         let r_m = self.params.r_meters;
         let mut f = self.field();
         let (q, _) = self.player.trace(&mut f, 40.0 / r_m, 0.05 / r_m, 0.1 / r_m)?;
-        Some(self.player.view().apply(&q))
+        Some(self.view().apply(&q))
     }
     /// Surface distance (R) and outward normal in body coordinates, for debugging.
     pub fn surface_normal_local(&mut self) -> (f64, [f64; 3]) {
@@ -452,19 +620,19 @@ impl World {
     }
     /// Direction of the sky's light point in camera coordinates (unit 3-vector).
     pub fn sky_dir(&self) -> [f64; 3] {
-        let s = self.player.view().apply(&LIGHT);
+        let s = self.view().apply(&LIGHT);
         let l = (s[0] * s[0] + s[1] * s[1] + s[2] * s[2]).sqrt();
         [s[0] / l, s[1] / l, s[2] / l]
     }
     /// Home beacon in camera coordinates (Klein direction and distance in R).
     pub fn home_in_camera(&self) -> (V4, f64) {
         let h = chart_map(self.player.home.0, self.player.cell).apply(&self.player.home.1);
-        let q = self.player.view().apply(&h);
+        let q = self.view().apply(&h);
         (q, hdist(&self.player.pos(), &h))
     }
     /// Grapple anchor in camera coordinates, if attached.
     pub fn grapple_in_camera(&self) -> Option<V4> {
-        self.player.grapple.map(|g| self.player.view().apply(&g.anchor))
+        self.player.grapple.map(|g| self.view().apply(&g.anchor))
     }
 }
 
@@ -515,6 +683,14 @@ mod tests {
         let before = w.stats.edits;
         run(&mut w, 5, d);
         assert!(w.stats.edits > before, "digging while walking");
+        // digging removes a box lined up with the view: its center is now open air,
+        // and the point just in front of its far face, straight ahead, is open too
+        let op = *w.edits().ops.last().unwrap();
+        let crate::edits::Shape::Box { axes, half } = op.shape else { panic!("dig should make a box: {op:?}") };
+        let fwd = w.player.to_local(&chart_map(op.cell, w.player.cell).apply(&axes[2]));
+        assert!(fwd[1] < -0.99, "box depth axis should follow the view (looking down): {fwd:?}");
+        let inner = exp_map(&op.center, &axes[2], half[2] * 0.9);
+        assert!(w.field().at(op.cell, &op.center) > 0.0 && w.field().at(op.cell, &inner) > 0.0);
         let mut fly = f;
         fly.player.toggle_fly = true;
         run(&mut w, 1, fly);
@@ -527,6 +703,33 @@ mod tests {
         let mut w2 = World::new(params());
         assert!(w2.load(&bytes).unwrap());
         assert_eq!(w2.edits().len(), n);
+    }
+
+    #[test]
+    fn third_person_camera_sits_behind_you_outside_the_terrain() {
+        let mut w = World::new(params());
+        let f = FrameInput { brush_scale: 1.0, ..Default::default() };
+        run_until(&mut w, f, 60, |w| w.player.grounded);
+        run(&mut w, 120, f); // let the landing settle
+        // standing still: gravity is down on screen and nothing calls for the vignette
+        let (g, gm) = w.gravity_camera();
+        assert!(gm > 1.0 && g[1] < -0.8, "gravity in camera: {g:?} {gm}");
+        assert!(w.comfort_motion() < 0.05, "vignette while standing: {}", w.comfort_motion());
+        w.third_person = true;
+        run(&mut w, 120, f);
+        let r_m = w.params.r_meters;
+        let cam = w.view().linv().col(3);
+        let d = hdist(&cam, &w.player.pos()) * r_m;
+        assert!(d > CAM_MIN_M && d < CAM_DISTANCE_M + CAM_PIVOT_M + 0.1, "camera {d} m from you");
+        let back = w.player.to_local(&toward(&w.player.pos(), &cam));
+        assert!(back[2] > 0.5, "camera should be behind you: {back:?}");
+        let clearance = w.field().at(w.player.cell, &cam) * r_m;
+        assert!(clearance > CAM_PAD_M * 0.5, "camera {clearance} m from terrain");
+        assert_eq!(w.avatar().is_some(), d > AVATAR_HIDE_M);
+        // back to first person: the camera is at your eyes again
+        w.third_person = false;
+        run(&mut w, 1, f);
+        assert!(hdist(&w.view().linv().col(3), &w.player.pos()) * w.params.r_meters < 1e-3);
     }
 
     #[test]

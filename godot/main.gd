@@ -10,7 +10,8 @@ var hud: CanvasLayer
 
 func _ready() -> void:
 	var cam := Camera3D.new()
-	cam.fov = 70.0
+	cam.keep_aspect = Camera3D.KEEP_WIDTH
+	cam.fov = 100.0  # horizontal; the HUD applies the saved comfort setting
 	cam.current = true
 	add_child(cam)
 

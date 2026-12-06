@@ -47,15 +47,27 @@ godot --path godot --script res://tests/smoke_test.gd -- --shots
 | X | Jetpack brake |
 | E | Fire or release the grapple. It reels you in and lets go near the surface. |
 | Q (hold) | Reel faster |
-| Left / right mouse | Dig / fill (walking or flying) |
+| Left / right mouse | Dig a box in the direction you're looking / fill a ball (walking or flying) |
 | Mouse wheel | Brush size when walking, flight speed when flying |
 | Ctrl + mouse wheel | Brush size (any mode) |
 | F | Toggle free flight |
+| V | First- / third-person camera |
 | T | Headlamp on/off |
 | L | Place a lamp on the surface you're aiming at, or remove the one there |
 | H / R | Set home here / go back to spawn |
-| Tab | World settings |
+| Tab | World and comfort settings |
 | F5 / F9 | Save / load (`user://world.tol`). The game also autosaves on quit. |
+
+## Comfort
+
+The settings panel (Tab) has a **Comfort** section, saved in `user://comfort.cfg`:
+
+- **Third-person camera** (also V). The camera follows a few meters behind you and stays out of the terrain. When gravity turns "up" as you walk around a limb, the camera follows that turn slowly instead of turning with you.
+- **Field of view**, as a horizontal angle (100° by default).
+- **Darken edges when moving**: the edges of the screen darken while you move in ways your body doesn't feel: at speed, while speeding up or slowing down (including the grapple), and while the view turns without your mouse. 0 turns it off.
+- **Horizon ring**: a ring around the crosshair with a pointer toward where gravity pulls and a horizon line across it, so there is always something still to look at.
+
+Free flight and the grapple change speed gently: flight eases up to its set speed (60 m/s by default) over about 1.5 s and eases back down when you let go, and the grapple accelerates you at most 20 m/s² and slows you down before the anchor.
 
 ## Layout
 
@@ -82,7 +94,7 @@ web/     the original WebGL prototype, kept for reference
 
 **Level of detail** (`core/src/world.rs`). Within the voxel range (1R by default), nodes split while closer than about twice their size, down to roughly the finest voxel size (1 m by default), with hysteresis. A node's old mesh stays on screen until its replacement has been uploaded to the GPU (the front end confirms each upload), so terrain never blinks out while uploads lag behind meshing. Detail drops when moving fast, and comes back only after a few seconds of slower movement, so it does not flip back and forth. Meshing runs on worker threads. Branches are also drawn as tapered tube meshes, slightly thinner than the terrain. Out to the distance where every voxel node is already built (shrunk by how far you have moved since), tube bark is hidden wherever the voxels there are fine enough to draw the branch; beyond that, wherever voxels are still loading, and on branches too thin for the local voxel size, the tubes show, so there are never holes. Tubes are split by order-4 block and culled when they would be only a few pixels wide. Built voxel meshes are kept in a cache, so coming back to an area does not rebuild it. Branches you have edited are the exception to tubes: their tube bark is dropped and their cells keep coarse voxel terrain out to the view distance, so what you dig away stays gone from far off.
 
-**Edits and saves** (`core/src/edits.rs`). Digging and filling add spheres to an ordered list of operations, indexed by the cells they touch. Every chunk at every level of detail sees the same edited terrain, and only affected nodes are remeshed. A save holds the seed, scale, rules, generator version and the operation list.
+**Edits and saves** (`core/src/edits.rs`). Digging adds a box lined up with your view (as wide, high and deep as the brush diameter, its front face where you aim), and filling adds a ball, to an ordered list of operations, indexed by the cells they touch. Every chunk at every level of detail sees the same edited terrain, and only affected nodes are remeshed. A save holds the seed, scale, rules, generator version and the operation list (save format 3 stores each operation's shape; older saves load as balls). A box's surface is the intersection of six geodesic planes, so its signed distance is the largest distance to its faces.
 
 **Gravity** (`core/src/gravity.rs`). Each branch pulls toward its own axis like a solid cylinder of uniform density in H³. By Gauss's law, inside a branch of radius r the pull is `g_s · tanh d / tanh r` (zero on the axis, strongest at the surface), and outside it is `g_s · sinh 2r / sinh 2d`, fading over a distance that grows with the branch's width. Surface gravity scales with width too (`∝ tanh r`), set so main limbs have the configured value (9.8 m/s² by default); twigs pull much less. Digging does not change gravity, so "down" stays steady in tunnels.
 

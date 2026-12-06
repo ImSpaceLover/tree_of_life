@@ -5,7 +5,7 @@
 //! holding every capsule and edit that can affect it, already transformed into the
 //! cell's chart, so evaluation is cheap and can run on worker threads.
 
-use crate::edits::{EditLayer, EditMode};
+use crate::edits::{apply_edit, solid_sdf, EditLayer, EditMode, Shape};
 use crate::lorentz::*;
 use crate::tiling::*;
 use crate::tree::{Capsule, Tree};
@@ -27,8 +27,10 @@ fn smin(a: f64, b: f64, k: f64) -> f64 {
 #[derive(Clone, Copy, Debug)]
 pub struct LocalOp {
     pub center: V4,
+    /// Bounding radius (the ball's radius for a ball).
     pub radius: f64,
     pub mode: EditMode,
+    pub shape: Shape,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -43,11 +45,7 @@ impl CellField {
     pub fn eval(&self, p: &V4) -> f64 {
         let mut f = self.eval_base(p);
         for op in &self.ops {
-            let d = hdist(p, &op.center);
-            f = match op.mode {
-                EditMode::Dig => f.max(op.radius - d),
-                EditMode::Fill => f.min(d - op.radius),
-            };
+            f = apply_edit(f, solid_sdf(&op.center, op.radius, &op.shape, p), op.mode);
         }
         f
     }

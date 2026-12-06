@@ -829,7 +829,7 @@ mod tests {
         // dig into the limb
         let surf = exp_map(&mid, &cap.n0, cap.r0);
         let (ec, em) = locate(spawn_slot(), &surf);
-        s.handle(Cmd::Edit(EditOp { cell: ec, center: em.apply(&surf), radius: 0.01, mode: EditMode::Dig }));
+        s.handle(Cmd::Edit(EditOp::ball(ec, em.apply(&surf), 0.01, EditMode::Dig)));
         assert!(!s.edited.is_empty(), "the dug piece should be marked edited");
         // move 2R away: beyond the voxel range, within the view distance
         let far = exp_map(&p, &cap.n0, 2.0);
