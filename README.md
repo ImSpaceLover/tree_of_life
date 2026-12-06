@@ -6,7 +6,7 @@ The game runs in **Godot 4.6+** (tested with 4.7.2), with the hyperbolic engine 
 
 ## Download a Windows build
 
-Every push builds a Windows version with GitHub Actions (`.github/workflows/windows-build.yml`) and publishes it to the **Latest Windows build** pre-release:
+Every push builds a Windows version with GitHub Actions (`.github/workflows/windows-build.yml`). Every push to `main` also publishes it to the **Latest Windows build** pre-release:
 
 **[Download TreeOfLife-windows.zip](https://github.com/ImSpaceLover/tree_of_life/releases/download/latest-windows/TreeOfLife-windows.zip)** (no GitHub account needed)
 
