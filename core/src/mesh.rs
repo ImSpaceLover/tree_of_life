@@ -18,7 +18,7 @@ pub struct MeshData {
     /// Unit tangent normal at the vertex.
     pub nor: Vec<[f32; 4]>,
     pub col: Vec<[f32; 4]>,
-    /// (pattern along, pattern around, material, unused)
+    /// (pattern along, pattern around, material, branch radius in R for tube bark)
     pub ex: Vec<[f32; 4]>,
     pub idx: Vec<i32>,
 }
@@ -105,13 +105,18 @@ pub fn mesh_piece(tree: &Tree, piece: &Piece, bark: bool, leaves: bool, rscale: 
                     let u = lin(&ch.e1[k], th.cos(), &ch.e2[k], th.sin());
                     let pos = map.apply(&lin(&p, c, &u, s));
                     let nor = map.apply(&lin(&p, s, &u, c));
-                    m.vert(&pos, &nor, col, [(ch.s[k] / r0 * 1.5) as f32, (ai as f64 / sides as f64) as f32, MAT_BARK]);
+                    let vi = m.vert(&pos, &nor, col, [(ch.s[k] / r0 * 1.5) as f32, (ai as f64 / sides as f64) as f32, MAT_BARK]);
+                    m.ex[vi as usize][3] = r as f32;
                 }
             }
             m.grid(base, i1 - i0, sides);
             // round off the ends of the chain
             if i1 == ch.pts.len() - 1 {
+                let v0 = m.pos.len();
                 m.ball(&map.apply(&ch.pts[i1]), ch.rs[i1] * rscale, bark_color(ch.rs[i1], tree.tint), MAT_BARK, false, 0.0, 16);
+                for e in &mut m.ex[v0..] {
+                    e[3] = (ch.rs[i1] * rscale) as f32;
+                }
             }
         }
     }

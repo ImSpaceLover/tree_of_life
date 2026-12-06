@@ -16,8 +16,12 @@ uniform mat4 view_m;
 uniform vec3 sky_dir = vec3(0.0, 1.0, 0.0);
 uniform float klein_scale = 1000.0;
 uniform float view_dist = 4.0;
-// Tube bark nearer than this (R) is hidden: the voxel terrain there is complete.
+// Tube bark nearer than this (R) is hidden where the voxel terrain is complete and
+// fine enough to draw the branch (see the fragment shader).
 uniform float tube_hide = 0.0;
+// Voxel level of detail keeps the voxel size at d below about d / 40, so a branch
+// thicker than 2.5 voxels (radius > d * tube_res) is drawn faithfully by voxels.
+uniform float tube_res = 0.0625;
 // Lights. Positions are camera-space hyperboloid points; light_col is rgb + range (R).
 uniform int light_count = 0;
 uniform vec4 light_pos[15];
@@ -62,7 +66,9 @@ void fragment() {
 	vec4 h = vh * inversesqrt(max(vh.w * vh.w - dot(vh.xyz, vh.xyz), 1e-30));
 	float d = log(h.w + sqrt(max(h.w * h.w - 1.0, 0.0)));
 	float mat = vex.z;
-	if (mat < 0.1 && d < tube_hide) {
+	// Thinner branches keep their tube as well: it sits just inside the voxel surface,
+	// so it only shows where coarse voxels are too blocky to draw the branch whole.
+	if (mat < 0.1 && d < tube_hide && vex.w > d * tube_res) {
 		discard;
 	}
 	vec4 n = vn + md(vn, h) * h;

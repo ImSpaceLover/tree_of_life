@@ -292,7 +292,9 @@ impl HyperWorld {
             None => return,
         };
         let t0 = std::time::Instant::now();
+        let mut done = vec![];
         while let Some((id, data)) = self.uploads.pop_front() {
+            done.push(id);
             let mesh = self.make_mesh(&data);
             let mut rs = RenderingServer::singleton();
             let instance = rs.instance_create2(mesh, scenario);
@@ -306,6 +308,8 @@ impl HyperWorld {
                 break;
             }
         }
+        // the streamer shows a new voxel mesh (and drops the one it replaces) only now
+        self.world.mark_uploaded(done);
     }
 
     fn apply_draws(&mut self) {

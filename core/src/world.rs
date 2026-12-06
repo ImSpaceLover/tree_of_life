@@ -10,7 +10,7 @@ use crate::gravity::axis_gravity;
 use crate::lorentz::*;
 use crate::params::*;
 use crate::player::{FieldQuery, Input, Player};
-use crate::stream::{Cmd, Out, Snapshot, Streamer, FIELD_MARGIN};
+use crate::stream::{Cmd, Out, Snapshot, StreamStats, Streamer, FIELD_MARGIN};
 pub use crate::stream::{Draw, MeshEvent, MeshKind};
 use crate::tiling::*;
 use crate::tree::{generate, spawn_slot};
@@ -61,7 +61,7 @@ pub struct Stats {
     pub frame_ms: f64,
     /// [main-thread physics ms, streamer loop ms, finest LOD level, 0]
     pub phase_ms: [f64; 4],
-    /// Every voxel node closer than this (R) is built (see `tube_hide_distance`).
+    /// Every voxel node closer than this (R) to the player is built (see `tube_hide_distance`).
     pub covered: f64,
 }
 
@@ -118,6 +118,7 @@ pub struct World {
     lamps: Vec<(Lamp, u64)>,
     next_lamp_id: u64,
     stream_draws: Vec<Draw>,
+    stream_stats: StreamStats,
     /// Mesh events received from the streamer and not yet taken by the front end.
     pub events: Vec<MeshEvent>,
     pub draws: Vec<Draw>,
@@ -151,6 +152,7 @@ impl World {
             lamps: vec![],
             next_lamp_id: LAMP_ID_BASE,
             stream_draws: vec![],
+            stream_stats: StreamStats::default(),
             events: vec![],
             draws: vec![],
             stats: Stats::default(),
@@ -196,7 +198,7 @@ impl World {
         self.stats.triangles = s.triangles;
         self.stats.phase_ms[1] = s.loop_ms;
         self.stats.phase_ms[2] = s.lmax as f64;
-        self.stats.covered = s.covered;
+        self.stream_stats = s;
     }
 
     fn send_pos(&self) {
@@ -406,8 +408,19 @@ impl World {
             self.draws.push(Draw { id: *id, cell: l.cell });
         }
         self.stats.edits = self.edits.len();
+        self.stats.covered = self.stream_stats.covered_at(self.player.cell, &self.player.pos());
         self.stats.phase_ms[0] = t0.elapsed().as_secs_f64() * 1000.0;
         self.stats.frame_ms = self.stats.phase_ms[0];
+    }
+
+    /// Tell the streamer which meshes the front end has uploaded. A voxel mesh is
+    /// only drawn (and the mesh it replaces only removed) once it is uploaded, so
+    /// terrain never blinks out while uploads lag behind meshing.
+    pub fn mark_uploaded(&self, ids: Vec<u64>) {
+        let ids: Vec<u64> = ids.into_iter().filter(|&id| id < LAMP_ID_BASE).collect();
+        if !ids.is_empty() {
+            let _ = self.tx.send(Cmd::Uploaded(ids));
+        }
     }
 
     /// Player chart → camera, column-major.
@@ -422,7 +435,7 @@ impl World {
     /// so tubes would only show through dug tunnels. Beyond it, and while terrain is
     /// loading, tubes stay visible as a fallback so nothing is ever missing.
     pub fn tube_hide_distance(&self) -> f64 {
-        (self.stats.covered - 0.01).max(0.0)
+        (self.stream_stats.covered_at(self.player.cell, &self.player.pos()) - 0.005).max(0.0)
     }
     /// Brush target in camera coordinates, if the cursor is on a surface in reach.
     pub fn brush_target(&mut self) -> Option<V4> {
@@ -459,10 +472,16 @@ impl World {
 mod tests {
     use super::*;
 
+    /// Stand in for the front end: take the mesh events and report every new mesh uploaded.
+    pub(crate) fn upload_all(w: &mut World) {
+        let ids = w.events.drain(..).filter_map(|e| if let MeshEvent::Add { id, .. } = e { Some(id) } else { None }).collect();
+        w.mark_uploaded(ids);
+    }
+
     fn run(w: &mut World, frames: usize, input: FrameInput) {
         for _ in 0..frames {
             w.update(1.0 / 30.0, &input);
-            w.events.clear();
+            upload_all(w);
             std::thread::sleep(Duration::from_millis(2));
         }
     }
@@ -553,7 +572,7 @@ mod probe {
         while t.elapsed().as_secs() < 20 {
             let a = Instant::now();
             w.update(1.0 / 60.0, &f);
-            w.events.clear();
+            super::tests::upload_all(&mut w);
             let ms = a.elapsed().as_secs_f64() * 1000.0;
             worst = worst.max(ms);
             total += ms;

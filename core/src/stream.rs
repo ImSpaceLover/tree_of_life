@@ -62,8 +62,24 @@ pub struct StreamStats {
     pub triangles: usize,
     pub loop_ms: f64,
     pub lmax: u8,
-    /// Every voxel node closer than this (R) is built, so tubes can hide inside it.
+    /// Every voxel node closer than this (R) to `covered_from` is built, so tubes
+    /// can hide inside it.
     pub covered: f64,
+    /// Where the player was when the voxel nodes behind `covered` were chosen.
+    pub covered_from: Option<(Cell, V4)>,
+}
+
+impl StreamStats {
+    /// The radius around `p` (in `cell`'s chart) inside which every voxel node is
+    /// built. The player keeps moving after the nodes were chosen, so the radius
+    /// shrinks by the distance moved since; otherwise tubes would vanish just ahead
+    /// of terrain that is not there yet.
+    pub fn covered_at(&self, cell: Cell, p: &V4) -> f64 {
+        match self.covered_from {
+            Some((c, q)) if self.covered > 0.0 => (self.covered - hdist(&chart_map(c, cell).apply(&q), p)).max(0.0),
+            _ => 0.0,
+        }
+    }
 }
 
 /// The terrain and gravity around the player, for physics on the main thread.
@@ -84,6 +100,8 @@ pub enum Cmd {
     SetParams(WorldParams),
     SetEdits(Vec<EditOp>),
     Regenerate,
+    /// Mesh ids the front end has uploaded since the last message.
+    Uploaded(Vec<u64>),
     Shutdown,
 }
 
@@ -106,7 +124,10 @@ pub struct Streamer {
     params: WorldParams,
     cell: Cell,
     p: V4,
+    /// Speed for level of detail: follows speed-ups at once and slow-downs over a few
+    /// seconds, so hovering around a threshold does not flip detail back and forth.
     speed_m_s: f64,
+    speed_at: Instant,
     have_pos: bool,
     trees: HashMap<Cell, Arc<Tree>>,
     cands: Vec<SlotCand>,
@@ -122,7 +143,12 @@ pub struct Streamer {
     tube_from: Option<(Cell, V4)>,
     tube_dirty: bool,
     versions: HashMap<Cell, u64>,
+    /// Voxel meshes the front end has uploaded, so they can be drawn.
     built: HashMap<NodeKey, Built>,
+    /// Voxel meshes sent to the front end and not uploaded yet. Until the front end
+    /// confirms one, whatever covered its node before stays on screen.
+    incoming: HashMap<NodeKey, Built>,
+    incoming_ids: HashMap<u64, NodeKey>,
     pending: HashMap<NodeKey, u64>,
     shown: HashSet<NodeKey>,
     targets: Vec<NodeKey>,
@@ -150,6 +176,7 @@ impl Streamer {
             cell: spawn_slot(),
             p: ORIGIN,
             speed_m_s: 0.0,
+            speed_at: Instant::now(),
             have_pos: false,
             trees: HashMap::new(),
             cands: vec![],
@@ -164,6 +191,8 @@ impl Streamer {
             tube_dirty: true,
             versions: HashMap::new(),
             built: HashMap::new(),
+            incoming: HashMap::new(),
+            incoming_ids: HashMap::new(),
             pending: HashMap::new(),
             shown: HashSet::new(),
             targets: vec![],
@@ -226,7 +255,9 @@ impl Streamer {
             Cmd::Pos { cell, p, speed_m_s } => {
                 self.cell = cell;
                 self.p = p;
-                self.speed_m_s = speed_m_s;
+                let dt = self.speed_at.elapsed().as_secs_f64();
+                self.speed_at = Instant::now();
+                self.speed_m_s = speed_m_s.max(self.speed_m_s * (-dt / 3.0).exp());
                 self.have_pos = true;
             }
             Cmd::Edit(op) => {
@@ -254,6 +285,13 @@ impl Streamer {
                 self.regenerate();
             }
             Cmd::Regenerate => self.regenerate(),
+            Cmd::Uploaded(ids) => {
+                for id in ids {
+                    let Some(key) = self.incoming_ids.remove(&id) else { continue };
+                    let Some(b) = self.incoming.remove(&key) else { continue };
+                    self.install(key, b);
+                }
+            }
             Cmd::Shutdown => {}
         }
     }
@@ -308,11 +346,13 @@ impl Streamer {
     }
 
     fn regenerate(&mut self) {
-        for b in self.tubes.values().chain(self.built.values()) {
+        for b in self.tubes.values().chain(self.built.values()).chain(self.incoming.values()) {
             self.events.push(MeshEvent::Remove { id: b.id });
         }
         self.tubes.clear();
         self.built.clear();
+        self.incoming.clear();
+        self.incoming_ids.clear();
         self.pending.clear();
         self.shown.clear();
         self.targets.clear();
@@ -528,17 +568,23 @@ impl Streamer {
     fn update_voxels(&mut self) {
         while let Ok((key, version, m)) = self.jrx.try_recv() {
             self.pending.remove(&key);
-            if let Some(old) = self.built.remove(&key) {
+            // a newer mesh for the same node replaces one still waiting for upload
+            if let Some(old) = self.incoming.remove(&key) {
+                self.incoming_ids.remove(&old.id);
                 self.events.push(MeshEvent::Remove { id: old.id });
             }
             let id = self.next_id;
             self.next_id += 1;
             let tris = m.tris();
-            if !m.is_empty() {
+            let b = Built { id, version, tris, last_used: self.tick };
+            if m.is_empty() {
+                self.install(key, b); // nothing to upload
+            } else {
+                // drawn once the front end has uploaded it (Cmd::Uploaded)
                 self.events.push(MeshEvent::Add { id, kind: MeshKind::Voxel, data: m });
+                self.incoming_ids.insert(id, key);
+                self.incoming.insert(key, b);
             }
-            self.built.insert(key, Built { id, version, tris, last_used: self.tick });
-            self.shown_dirty = true;
         }
         if !self.field_complete() {
             self.stats.covered = 0.0;
@@ -552,6 +598,7 @@ impl Streamer {
             self.vox_from = Some((cell, p));
             self.vox_at = Instant::now();
             self.select_targets();
+            self.stats.covered_from = self.vox_from;
             self.shown_dirty = true;
         }
         let max_jobs = rayon::current_num_threads() * 8;
@@ -561,7 +608,7 @@ impl Streamer {
                 break;
             }
             let v = *self.versions.get(&key.cell).unwrap_or(&0);
-            let fresh = self.built.get(key).map(|b| b.version == v).unwrap_or(false);
+            let fresh = [self.built.get(key), self.incoming.get(key)].iter().flatten().any(|b| b.version == v);
             if !fresh && self.pending.get(key).map(|&pv| pv != v).unwrap_or(true) {
                 to_send.push((*key, v));
             }
@@ -580,7 +627,7 @@ impl Streamer {
                 let _ = tx.send((key, v, m));
             });
         }
-        self.stats.jobs_in_flight = self.pending.len();
+        self.stats.jobs_in_flight = self.pending.len() + self.incoming.len();
         if !self.shown_dirty {
             return;
         }
@@ -643,6 +690,15 @@ impl Streamer {
         self.stats.voxel_nodes = self.shown.len();
         self.stats.voxel_targets = self.targets.len();
         self.stats.lmax = self.lmax();
+    }
+
+    /// Make an uploaded (or empty) mesh drawable, replacing the node's old one.
+    fn install(&mut self, key: NodeKey, mut b: Built) {
+        b.last_used = self.tick;
+        if let Some(old) = self.built.insert(key, b) {
+            self.events.push(MeshEvent::Remove { id: old.id });
+        }
+        self.shown_dirty = true;
     }
 
     /// Choose the octree leaves to show: split nodes near the player, with hysteresis.
@@ -789,5 +845,100 @@ mod tests {
         let (slot, pi) = *s.edited.keys().next().unwrap();
         let mesh = mesh_piece(&s.trees[&slot], &s.trees[&slot].pieces[pi], false, true, TUBE_SCALE);
         assert!(mesh.ex.iter().all(|e| e[2] > 0.25), "edited pieces must not draw bark");
+    }
+
+    /// A stand-in for the Godot front end: meshes become drawable only after an
+    /// upload, and only `budget` uploads happen per frame (like the 3 ms budget).
+    struct FakeFront {
+        queue: std::collections::VecDeque<u64>,
+        uploaded: HashSet<u64>,
+        budget: usize,
+    }
+    impl FakeFront {
+        fn new(budget: usize) -> FakeFront {
+            FakeFront { queue: Default::default(), uploaded: HashSet::new(), budget }
+        }
+        /// Apply one frame's events; returns the ids uploaded this frame.
+        fn frame(&mut self, events: Vec<MeshEvent>) -> Vec<u64> {
+            for e in events {
+                match e {
+                    MeshEvent::Add { id, .. } => self.queue.push_back(id),
+                    MeshEvent::Remove { id } => {
+                        self.uploaded.remove(&id);
+                        self.queue.retain(|q| *q != id);
+                    }
+                }
+            }
+            let mut done = vec![];
+            for _ in 0..self.budget {
+                let Some(id) = self.queue.pop_front() else { break };
+                self.uploaded.insert(id);
+                done.push(id);
+            }
+            done
+        }
+    }
+
+    /// Voxel nodes the streamer shows inside the "complete" radius (where tube bark is
+    /// hidden) whose mesh the front end does not have: visible holes.
+    fn holes(s: &Streamer, front: &FakeFront) -> usize {
+        let covered = s.stats.covered_at(s.cell, &s.p);
+        s.shown
+            .iter()
+            .filter(|k| {
+                let Some(b) = s.built.get(k) else { return false };
+                if b.tris == 0 || front.uploaded.contains(&b.id) {
+                    return false;
+                }
+                let ph = to_half(&chart_map(s.cell, k.cell).apply(&s.p));
+                k.dist(ph) < covered
+            })
+            .count()
+    }
+
+    #[test]
+    fn moving_never_shows_holes_while_meshes_upload() {
+        let mut params = WorldParams::default();
+        params.view = 2.5;
+        params.voxel_range = 0.5;
+        params.voxel_m = 4.0;
+        let mut s = Streamer::new(params);
+        let t = generate(&s.params, spawn_slot());
+        let cap = *t.caps.iter().max_by(|a, b| a.r0.partial_cmp(&b.r0).unwrap()).unwrap();
+        let p0 = exp_map(&cap.a, &cap.n0, cap.r0 + 0.03);
+        let (mut cell, m) = locate(spawn_slot(), &p0);
+        let mut p = m.apply(&p0);
+        let mut dir = chart_map(spawn_slot(), cell).apply(&cap.t0);
+        let mut front = FakeFront::new(6);
+        let mut acks: Vec<u64> = vec![];
+        // settle, then fly along the limb at 60 m/s for 8 s of 60 Hz frames
+        let mut bad_frames = 0;
+        let mut worst = 0;
+        for frame in 0..(60 * 14) {
+            let moving = frame >= 60 * 6;
+            if moving {
+                let step = 0.06 / 60.0;
+                let q = exp_map(&p, &dir, step);
+                let d2 = tangent_at(&q, &lin(&p, step.sinh(), &dir, step.cosh()));
+                let (c2, m2) = locate(cell, &q);
+                p = m2.apply(&q);
+                dir = snorm(&tangent_at(&p, &m2.apply(&d2)));
+                cell = c2;
+            }
+            s.handle(Cmd::Pos { cell, p, speed_m_s: if moving { 60.0 } else { 0.0 } });
+            s.handle(Cmd::Uploaded(std::mem::take(&mut acks)));
+            let out = s.step();
+            acks = front.frame(out.events);
+            if moving {
+                let h = holes(&s, &front);
+                if h > 0 {
+                    bad_frames += 1;
+                    worst = worst.max(h);
+                }
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert!(s.stats.voxel_nodes > 0 && s.stats.covered > 0.0, "{:?}", s.stats);
+        assert_eq!(bad_frames, 0, "frames with holes: {bad_frames}, worst {worst} nodes missing");
     }
 }
