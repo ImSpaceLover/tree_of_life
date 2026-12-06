@@ -20,8 +20,11 @@ use crate::tiling::*;
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 
-/// Cubes per node edge.
+/// Cubes per node edge in tests and tools.
 pub const N: usize = 16;
+/// Cubes per terrain chunk edge in the game: big chunks keep the number of meshes
+/// (and draw calls) low.
+pub const CHUNK_N: usize = 32;
 pub const MAT_VOXEL: f32 = 0.25;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -126,6 +129,8 @@ pub fn canonical(cell: Cell, mut u: f64, mut v: f64, mut t: f64) -> (Cell, f64, 
 pub struct NodeJob {
     pub key: NodeKey,
     pub fields: Arc<HashMap<Cell, Arc<CellField>>>,
+    /// Cubes per edge.
+    pub n: usize,
     /// Skirt depth as a fraction of the cube size.
     pub skirt: f64,
     pub color: [f32; 3],
@@ -236,10 +241,11 @@ pub fn node_may_have_surface(fields: &HashMap<Cell, Arc<CellField>>, key: &NodeK
 
 /// Mesh one node. Vertices are in the node's cell chart.
 pub fn mesh_node(job: &NodeJob) -> MeshData {
+    let n = job.n;
     let key = job.key;
     let (u0, v0, t0, s) = key.extent();
-    let h = s / N as f64;
-    let n1 = N + 1;
+    let h = s / n as f64;
+    let n1 = n + 1;
     // Keep only the capsules and edits that can reach this node (in each owner's chart).
     let center = key.center();
     let reach = key.radius() + BLEND + 0.03;
@@ -269,9 +275,9 @@ pub fn mesh_node(job: &NodeJob) -> MeshData {
     }
     let grad = |i: usize, j: usize, k: usize| -> [f64; 3] {
         let d = |a: usize, b: usize, step: f64| (val[a] - val[b]) / step;
-        let gx = if i == 0 { d(at(1, j, k), at(0, j, k), h) } else if i == N { d(at(N, j, k), at(N - 1, j, k), h) } else { d(at(i + 1, j, k), at(i - 1, j, k), 2.0 * h) };
-        let gy = if j == 0 { d(at(i, 1, k), at(i, 0, k), h) } else if j == N { d(at(i, N, k), at(i, N - 1, k), h) } else { d(at(i, j + 1, k), at(i, j - 1, k), 2.0 * h) };
-        let gz = if k == 0 { d(at(i, j, 1), at(i, j, 0), h) } else if k == N { d(at(i, j, N), at(i, j, N - 1), h) } else { d(at(i, j, k + 1), at(i, j, k - 1), 2.0 * h) };
+        let gx = if i == 0 { d(at(1, j, k), at(0, j, k), h) } else if i == n { d(at(n, j, k), at(n - 1, j, k), h) } else { d(at(i + 1, j, k), at(i - 1, j, k), 2.0 * h) };
+        let gy = if j == 0 { d(at(i, 1, k), at(i, 0, k), h) } else if j == n { d(at(i, n, k), at(i, n - 1, k), h) } else { d(at(i, j + 1, k), at(i, j - 1, k), 2.0 * h) };
+        let gz = if k == 0 { d(at(i, j, 1), at(i, j, 0), h) } else if k == n { d(at(i, j, n), at(i, j, n - 1), h) } else { d(at(i, j, k + 1), at(i, j, k - 1), 2.0 * h) };
         [gx, gy, gz]
     };
     let table = case_table();
@@ -280,9 +286,9 @@ pub fn mesh_node(job: &NodeJob) -> MeshData {
     let mut vmap: HashMap<(usize, usize), (i32, u8)> = HashMap::new();
     let corner = |c: usize, i: usize, j: usize, k: usize| (i + (c & 1), j + ((c >> 1) & 1), k + ((c >> 2) & 1));
     let mut tris: Vec<[(i32, u8); 3]> = vec![];
-    for k in 0..N {
-        for j in 0..N {
-            for i in 0..N {
+    for k in 0..n {
+        for j in 0..n {
+            for i in 0..n {
                 let mut case = 0usize;
                 for c in 0..8 {
                     let (a, b, cc) = corner(c, i, j, k);
@@ -312,14 +318,14 @@ pub fn mesh_node(job: &NodeJob) -> MeshData {
                             let gb = grad(pb.0, pb.1, pb.2);
                             let g = [ga[0] + (gb[0] - ga[0]) * t, ga[1] + (gb[1] - ga[1]) * t, ga[2] + (gb[2] - ga[2]) * t];
                             let p = point(u, v, tt);
-                            let n = grad_to_normal(u, v, tt, g);
+                            let nrm = grad_to_normal(u, v, tt, g);
                             // node faces this vertex lies on: both edge ends on the same boundary plane
                             let mut mask = 0u8;
                             let on = |x: usize, y: usize, lo: u8, hi: u8, m: &mut u8| {
                                 if x == 0 && y == 0 {
                                     *m |= lo;
                                 }
-                                if x == N && y == N {
+                                if x == n && y == n {
                                     *m |= hi;
                                 }
                             };
@@ -327,7 +333,7 @@ pub fn mesh_node(job: &NodeJob) -> MeshData {
                             on(pa.1, pb.1, 4, 8, &mut mask);
                             on(pa.2, pb.2, 16, 32, &mut mask);
                             let ex = [(u * 40.0) as f32, (v * 40.0) as f32, MAT_VOXEL];
-                            let vi = m.vert(&p, &n, job.color, ex);
+                            let vi = m.vert(&p, &nrm, job.color, ex);
                             if job.cave.1 > 0.0 {
                                 let (c, cu, cv, ct) = canonical(key.cell, u, v, tt);
                                 let depth = fields.get(&c).map(|f| -f.eval_base(&point(cu, cv, ct))).unwrap_or(0.0);
@@ -415,7 +421,7 @@ mod tests {
         let cell = Cell::new(0, 0, 0);
         let key = NodeKey::root(cell);
         let fields = ball_fields(cell, point(0.5, 0.5, 0.5), 0.15);
-        let m = mesh_node(&NodeJob { key, fields, skirt: 0.0, color: [1.0; 3], cave: (0.0, 0.0) });
+        let m = mesh_node(&NodeJob { n: N, key, fields, skirt: 0.0, color: [1.0; 3], cave: (0.0, 0.0) });
         assert!(m.tris() > 100);
         let mut edges: HashMap<(i32, i32), u32> = HashMap::new();
         for t in m.idx.chunks(3) {
@@ -445,8 +451,8 @@ mod tests {
             map.insert(c, Arc::new(CellField { cell: c, caps: vec![], ops: vec![LocalOp { center: cc, radius: 0.1, mode: EditMode::Fill, shape: crate::edits::Shape::Ball }] }));
         }
         let fields = Arc::new(map);
-        let ma = mesh_node(&NodeJob { key: NodeKey::root(a), fields: fields.clone(), skirt: 0.0, color: [1.0; 3], cave: (0.0, 0.0) });
-        let mb = mesh_node(&NodeJob { key: NodeKey::root(b), fields, skirt: 0.0, color: [1.0; 3], cave: (0.0, 0.0) });
+        let ma = mesh_node(&NodeJob { n: N, key: NodeKey::root(a), fields: fields.clone(), skirt: 0.0, color: [1.0; 3], cave: (0.0, 0.0) });
+        let mb = mesh_node(&NodeJob { n: N, key: NodeKey::root(b), fields, skirt: 0.0, color: [1.0; 3], cave: (0.0, 0.0) });
         let to_a = chart_map(b, a);
         let on_face = |p: &[f32; 4]| (to_half(&[p[0] as f64, p[1] as f64, p[2] as f64, p[3] as f64])[0] - 1.0).abs() < 1e-6;
         let va: Vec<V4> = ma.pos.iter().filter(|p| on_face(p)).map(|p| [p[0] as f64, p[1] as f64, p[2] as f64, p[3] as f64]).collect();
@@ -506,7 +512,7 @@ mod cave_tests {
         // pick the node containing the middle of the shaft
         let ph = to_half(&exp_map(&top, &toward(&top, &mid), 30.0 / r_m));
         let key = NodeKey { x: (ph[0] * 8.0) as u32, y: (ph[1] * 8.0) as u32, z: (ph[2].log2() * 8.0) as u32, ..key };
-        let m = mesh_node(&NodeJob { key, fields: Arc::new(map), skirt: 0.0, color: [1.0; 3], cave: (2.0 / r_m, 14.0 / r_m) });
+        let m = mesh_node(&NodeJob { n: N, key, fields: Arc::new(map), skirt: 0.0, color: [1.0; 3], cave: (2.0 / r_m, 14.0 / r_m) });
         assert!(m.tris() > 50, "no surface meshed");
         let mut deep_dark = 0;
         let mut deep = 0;

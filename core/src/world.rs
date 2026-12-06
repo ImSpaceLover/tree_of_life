@@ -38,6 +38,10 @@ pub const LAMP_COLOR: [f32; 3] = [1.0, 0.72, 0.42];
 /// Mesh ids at and above this belong to lamps (made on the main thread).
 const LAMP_ID_BASE: u64 = 1 << 62;
 
+/// How far in front of the surface a dug box starts (m).
+const DIG_PAD_M: f64 = 0.5;
+/// Time between edits while the button is held (s).
+const EDIT_COOLDOWN_S: f64 = 0.25;
 /// Third-person camera: how far behind you it sits (m), how far above your center
 /// it pivots (m), and how fast (1/s) its "up" catches up with gravity's turns.
 pub const CAM_DISTANCE_M: f64 = 5.0;
@@ -207,6 +211,13 @@ impl World {
 
     fn absorb(&mut self, out: Out) {
         self.events.extend(out.events);
+        if !out.auto_edits.is_empty() {
+            // pieces a dig cut loose fall away: they join the edit list (and saves)
+            for op in &out.auto_edits {
+                self.edits.push(*op);
+            }
+            let _ = self.tx.send(Cmd::AutoEdits(out.auto_edits));
+        }
         if let Some(d) = out.draws {
             self.stream_draws = d;
         }
@@ -290,7 +301,7 @@ impl World {
         self.next_lamp_id += 1;
         let mut m = MeshData::default();
         m.ball(&lamp.pos, 0.3 / self.params.r_meters, LAMP_COLOR, crate::mesh::MAT_GLOW, false, 0.0, 12);
-        self.events.push(MeshEvent::Add { id, kind: MeshKind::Tube, data: m });
+        self.events.push(MeshEvent::Add { id, kind: MeshKind::Tube, data: m, priority: 0.0 });
         self.lamps.push((lamp, id));
     }
     fn clear_lamps(&mut self) {
@@ -424,7 +435,7 @@ impl World {
         // edits, in either mode; they apply to physics at once and stream to the terrain
         self.edit_cooldown -= dt;
         if (input.dig || input.fill) && self.edit_cooldown <= 0.0 {
-            self.edit_cooldown = 0.12;
+            self.edit_cooldown = EDIT_COOLDOWN_S;
             let brush = self.brush_m * input.brush_scale.max(0.1);
             let hit = {
                 let mut f = self.field();
@@ -570,11 +581,15 @@ impl World {
     }
 
     /// The box digging removes: `2b` wide, high and deep, lined up with the view, its
-    /// front face where the look ray meets the surface (`s` along the ray).
+    /// front face a little in front of where the look ray meets the surface (`s`
+    /// along the ray). Were the face exactly on the surface, the next look ray would
+    /// stop on that face again and dig the same box over and over; this way each dig
+    /// goes `2b - pad` deeper.
     fn dig_box(&self, s: f64, b: f64) -> EditOp {
         let cam = self.player.camera();
         let (p, dir) = (cam.col(3), scale(&cam.col(2), -1.0));
-        let t = s + b;
+        let pad = (DIG_PAD_M / self.params.r_meters).min(0.5 * b).min(0.5 * s);
+        let t = s - pad + b;
         let center = exp_map(&p, &dir, t);
         // right and up are orthogonal to the ray's plane, so they stay parallel along it
         let fwd = snorm(&lin(&p, t.sinh(), &dir, t.cosh()));
@@ -703,6 +718,28 @@ mod tests {
         let mut w2 = World::new(params());
         assert!(w2.load(&bytes).unwrap());
         assert_eq!(w2.edits().len(), n);
+    }
+
+    #[test]
+    fn holding_dig_keeps_digging_deeper() {
+        let mut w = World::new(params());
+        let f = FrameInput { brush_scale: 1.0, ..Default::default() };
+        run_until(&mut w, f, 60, |w| w.player.grounded && w.stats.voxel_nodes > 0);
+        assert!(w.player.grounded);
+        // hover where you stand, looking straight down, and hold dig
+        let mut fly = f;
+        fly.player.toggle_fly = true;
+        run(&mut w, 1, fly);
+        w.player.pitch = -1.5;
+        let mut d = f;
+        d.dig = true;
+        run(&mut w, 40, d); // 1.3 s: several digs
+        let cam = w.player.camera().col(3);
+        let depths: Vec<f64> = w.edits().ops.iter().map(|op| hdist(&chart_map(op.cell, w.player.cell).apply(&op.center), &cam) * w.params.r_meters).collect();
+        assert!(depths.len() >= 3, "{depths:?}");
+        for pair in depths.windows(2) {
+            assert!(pair[1] > pair[0] + 0.5, "each dig should reach deeper than the last: {depths:?}");
+        }
     }
 
     #[test]

@@ -1,0 +1,451 @@
+//! Voxel terrain streaming: which chunks to build, in which order, and which to show.
+//!
+//! * **Chunks** are octree nodes inside each cell's chart (`voxel::NodeKey`), meshed
+//!   with marching cubes at `CHUNK_N`³ cubes. Near you they are small and fine;
+//!   farther away they are bigger and coarser, out to the voxel range.
+//! * **Nearest first.** Meshing runs on this module's own worker threads, which take
+//!   jobs from a queue that is re-sorted by distance every round, so the chunks
+//!   closest to you are always built next, edited chunks included. Only a few jobs
+//!   per worker are queued at a time, so the order keeps up as you move.
+//! * **No holes.** A chunk's new mesh is drawn only once the front end has uploaded
+//!   it; until then whatever covered that place before (the old mesh, a coarser
+//!   parent or finer children) stays on screen.
+//! * **Coverage.** `covered` is how far out every wanted chunk is on screen, so tube
+//!   bark can be hidden inside that radius and shown beyond it.
+
+use crate::edits::EditLayer;
+use crate::field::{CellField, FieldIndex};
+use crate::lorentz::*;
+use crate::mesh::MeshData;
+use crate::stream::{MeshEvent, MeshKind};
+use crate::tiling::*;
+use crate::tree::Tree;
+use crate::voxel::{self, NodeJob, NodeKey, CHUNK_N};
+use std::collections::{HashMap, HashSet};
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::Instant;
+
+/// Built chunk meshes kept for reuse after they leave the wanted set.
+const CHUNK_CACHE: usize = 1500;
+/// Chunks split while closer than this many times their size.
+const SPLIT: f64 = 1.8;
+/// Jobs queued per worker; the rest wait in the scheduler, sorted by distance.
+const QUEUE_PER_WORKER: usize = 3;
+
+pub struct Built {
+    pub id: u64,
+    pub version: u64,
+    pub tris: usize,
+    last_used: u64,
+}
+
+struct Job {
+    key: NodeKey,
+    version: u64,
+    job: NodeJob,
+}
+
+#[derive(Default)]
+struct QueueState {
+    /// Waiting jobs, farthest first, so `pop` takes the nearest.
+    jobs: Vec<Job>,
+    shutdown: bool,
+}
+
+struct Queue {
+    state: Mutex<QueueState>,
+    cv: Condvar,
+}
+
+/// What the terrain needs from the streamer for one round.
+pub struct Ctx<'a> {
+    pub index: &'a mut FieldIndex,
+    pub trees: &'a HashMap<Cell, Arc<Tree>>,
+    pub edits: &'a EditLayer,
+    pub next_id: &'a mut u64,
+    pub events: &'a mut Vec<MeshEvent>,
+    pub tick: u64,
+}
+
+pub struct Terrain {
+    queue: Arc<Queue>,
+    workers: Vec<std::thread::JoinHandle<()>>,
+    done: Receiver<(NodeKey, u64, MeshData)>,
+    /// Meshes the front end has uploaded: they can be drawn.
+    pub built: HashMap<NodeKey, Built>,
+    /// Meshes sent to the front end, waiting for its upload confirmation.
+    pub incoming: HashMap<NodeKey, Built>,
+    incoming_ids: HashMap<u64, NodeKey>,
+    /// Chunks queued or being meshed, with the version they are meshed at.
+    pub pending: HashMap<NodeKey, u64>,
+    /// What is on screen now.
+    pub shown: HashSet<NodeKey>,
+    /// Chunks wanted around the player, nearest first, and their distances (R).
+    pub targets: Vec<NodeKey>,
+    pub target_d: Vec<f64>,
+    versions: HashMap<Cell, u64>,
+    shown_dirty: bool,
+    pub select_dirty: bool,
+    selected_from: Option<(Cell, V4)>,
+    selected_at: Instant,
+    /// Every wanted chunk closer than this (R) to `covered_from` is on screen.
+    pub covered: f64,
+    pub covered_from: Option<(Cell, V4)>,
+    /// The voxel range the targets were chosen with (R).
+    range: f64,
+}
+
+impl Drop for Terrain {
+    fn drop(&mut self) {
+        self.queue.state.lock().unwrap().shutdown = true;
+        self.queue.cv.notify_all();
+        for w in self.workers.drain(..) {
+            let _ = w.join();
+        }
+    }
+}
+
+fn worker(queue: Arc<Queue>, done: Sender<(NodeKey, u64, MeshData)>) {
+    loop {
+        let job = {
+            let mut st = queue.state.lock().unwrap();
+            loop {
+                if st.shutdown {
+                    return;
+                }
+                if let Some(j) = st.jobs.pop() {
+                    break j;
+                }
+                st = queue.cv.wait(st).unwrap();
+            }
+        };
+        let m = voxel::mesh_node(&job.job);
+        if done.send((job.key, job.version, m)).is_err() {
+            return;
+        }
+    }
+}
+
+impl Default for Terrain {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Terrain {
+    pub fn new() -> Terrain {
+        let n = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).saturating_sub(1).clamp(1, 12);
+        let queue = Arc::new(Queue { state: Mutex::new(QueueState::default()), cv: Condvar::new() });
+        let (tx, done) = channel();
+        let workers = (0..n)
+            .map(|i| {
+                let (q, tx) = (queue.clone(), tx.clone());
+                std::thread::Builder::new().name(format!("terrain-{i}")).spawn(move || worker(q, tx)).expect("spawn terrain worker")
+            })
+            .collect();
+        Terrain {
+            queue,
+            workers,
+            done,
+            built: HashMap::new(),
+            incoming: HashMap::new(),
+            incoming_ids: HashMap::new(),
+            pending: HashMap::new(),
+            shown: HashSet::new(),
+            targets: vec![],
+            target_d: vec![],
+            versions: HashMap::new(),
+            shown_dirty: true,
+            select_dirty: true,
+            selected_from: None,
+            selected_at: Instant::now(),
+            covered: 0.0,
+            covered_from: None,
+            range: 0.0,
+        }
+    }
+
+    pub fn worker_count(&self) -> usize {
+        self.workers.len()
+    }
+
+    /// Forget everything (rules or seed changed); the meshes leave the screen.
+    pub fn clear(&mut self, events: &mut Vec<MeshEvent>) {
+        self.queue.state.lock().unwrap().jobs.clear();
+        for b in self.built.values().chain(self.incoming.values()) {
+            events.push(MeshEvent::Remove { id: b.id });
+        }
+        self.built.clear();
+        self.incoming.clear();
+        self.incoming_ids.clear();
+        self.pending.clear();
+        self.shown.clear();
+        self.targets.clear();
+        self.target_d.clear();
+        self.versions.clear();
+        while self.done.try_recv().is_ok() {}
+        self.covered = 0.0;
+        self.covered_from = None;
+        self.select_dirty = true;
+        self.shown_dirty = true;
+    }
+
+    /// The fields of these cells changed: every chunk that reads them is rebuilt.
+    /// (A cell owns its upper-face samples, so the cells below and beside it read it.)
+    pub fn invalidate(&mut self, cells: &[Cell]) {
+        let mut all: HashSet<Cell> = HashSet::new();
+        for &c in cells {
+            for (a, b) in [(0, 0), (-1, 0), (0, -1), (-1, -1)] {
+                let n = c.offset(a, b);
+                all.insert(n);
+                for x in 0..2 {
+                    for y in 0..2 {
+                        all.insert(Cell::new(2 * n.i + x, 2 * n.j + y, n.k - 1));
+                    }
+                }
+            }
+        }
+        for c in all {
+            *self.versions.entry(c).or_default() += 1;
+        }
+    }
+
+    fn version(&self, key: &NodeKey) -> u64 {
+        *self.versions.get(&key.cell).unwrap_or(&0)
+    }
+
+    /// The front end uploaded these meshes: they can replace what was there.
+    pub fn uploaded(&mut self, ids: &[u64], events: &mut Vec<MeshEvent>, tick: u64) {
+        for id in ids {
+            let Some(key) = self.incoming_ids.remove(id) else { continue };
+            let Some(b) = self.incoming.remove(&key) else { continue };
+            self.install(key, b, events, tick);
+        }
+    }
+
+    fn install(&mut self, key: NodeKey, mut b: Built, events: &mut Vec<MeshEvent>, tick: u64) {
+        b.last_used = tick;
+        if let Some(old) = self.built.insert(key, b) {
+            events.push(MeshEvent::Remove { id: old.id });
+        }
+        self.shown_dirty = true;
+    }
+
+    /// Finest octree level: chunks whose cubes are about `voxel_m` meters.
+    pub fn finest_level(r_meters: f64, voxel_m: f64, speed_m_s: f64) -> u8 {
+        let cell_m = 0.85 * r_meters;
+        let full = ((cell_m / (CHUNK_N as f64 * voxel_m)).log2().ceil().max(0.0) as i32).min(9);
+        // when moving fast, detail you pass in a moment is not worth building
+        let drop = (speed_m_s / 30.0).max(1.0).log2().floor() as i32;
+        (full - drop).max(0) as u8
+    }
+
+    /// One round: take finished meshes, choose the wanted chunks, queue the nearest
+    /// missing ones, and update what is shown. `forced` are cells (with their own
+    /// range) that get chunks beyond the voxel range: edited branches.
+    #[allow(clippy::too_many_arguments)]
+    /// Returns whether what is on screen changed.
+    pub fn update(&mut self, ctx: &mut Ctx, cell: Cell, p: &V4, range: f64, lmax: u8, forced: &[(Cell, f64)], r_meters: f64) -> bool {
+        while let Ok((key, version, m)) = self.done.try_recv() {
+            if self.pending.get(&key) == Some(&version) {
+                self.pending.remove(&key);
+            }
+            if let Some(old) = self.incoming.remove(&key) {
+                self.incoming_ids.remove(&old.id);
+                ctx.events.push(MeshEvent::Remove { id: old.id });
+            }
+            let id = *ctx.next_id;
+            *ctx.next_id += 1;
+            let b = Built { id, version, tris: m.tris(), last_used: ctx.tick };
+            if m.is_empty() {
+                self.install(key, b, ctx.events, ctx.tick);
+            } else {
+                // nearer meshes upload first
+                let ph = to_half(&chart_map(cell, key.cell).apply(p));
+                let priority = key.dist(ph) as f32;
+                ctx.events.push(MeshEvent::Add { id, kind: MeshKind::Voxel, data: m, priority });
+                self.incoming_ids.insert(id, key);
+                self.incoming.insert(key, b);
+            }
+        }
+        // choose chunks at most ~8 times a second, and only after moving 5 m
+        let moved = match self.selected_from {
+            Some((c, q)) => hdist(&chart_map(c, cell).apply(&q), p) > 0.005,
+            None => true,
+        };
+        if self.select_dirty || (moved && self.selected_at.elapsed().as_secs_f64() > 0.12) {
+            self.select_dirty = false;
+            self.selected_from = Some((cell, *p));
+            self.selected_at = Instant::now();
+            self.range = range;
+            self.select(ctx, cell, p, range, lmax, forced);
+            self.shown_dirty = true;
+        }
+        self.schedule(ctx, r_meters);
+        if self.shown_dirty {
+            self.shown_dirty = false;
+            self.update_shown(ctx);
+            return true;
+        }
+        false
+    }
+
+    /// Choose the chunks to show: split near the player (with hysteresis so chunks
+    /// don't flip at a boundary), skip chunks with no surface.
+    fn select(&mut self, ctx: &mut Ctx, cell: Cell, p: &V4, range: f64, lmax: u8, forced: &[(Cell, f64)]) {
+        let ph0 = to_half(p);
+        let mut cells: Vec<(Cell, f64)> = crate::field::cells_near(cell, p, range).into_iter().map(|c| (c, range)).collect();
+        let mut seen: HashSet<Cell> = cells.iter().map(|c| c.0).collect();
+        for &(c, r) in forced {
+            if !seen.contains(&c) && cell_dist(ph0, cell, c) < r {
+                seen.insert(c);
+                cells.push((c, r));
+            }
+        }
+        let was_split: HashSet<NodeKey> = self.shown.iter().filter_map(|k| k.parent()).collect();
+        let mut out = vec![];
+        for (c, range) in cells {
+            let f = ctx.index.cell_field(ctx.trees, ctx.edits, c);
+            if f.caps.is_empty() && f.ops.is_empty() {
+                continue;
+            }
+            let mut fields = HashMap::new();
+            fields.insert(c, f);
+            let ph = to_half(&chart_map(cell, c).apply(p));
+            let mut stack = vec![NodeKey::root(c)];
+            while let Some(n) = stack.pop() {
+                if !voxel::node_may_have_surface(&fields, &n) {
+                    continue;
+                }
+                let d = n.dist(ph);
+                let size = 2.0 * n.radius();
+                let k = if was_split.contains(&n) { SPLIT * 1.25 } else { SPLIT };
+                if n.level < lmax && d < k * size {
+                    stack.extend(n.children());
+                } else if d < range {
+                    out.push((n, d));
+                }
+            }
+        }
+        out.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap());
+        self.target_d = out.iter().map(|x| x.1).collect();
+        self.targets = out.into_iter().map(|x| x.0).collect();
+        self.covered_from = self.selected_from;
+    }
+
+    /// Refill the job queue with the nearest chunks that need a (new) mesh.
+    fn schedule(&mut self, ctx: &mut Ctx, r_meters: f64) {
+        let cap = self.workers.len() * QUEUE_PER_WORKER;
+        let mut st = self.queue.state.lock().unwrap();
+        // take back what no worker has started, and re-sort everything
+        for j in st.jobs.drain(..) {
+            if self.pending.get(&j.key) == Some(&j.version) {
+                self.pending.remove(&j.key);
+            }
+        }
+        let mut jobs = Vec::with_capacity(cap);
+        for key in &self.targets {
+            if jobs.len() >= cap {
+                break;
+            }
+            let v = self.version(key);
+            let fresh = [self.built.get(key), self.incoming.get(key)].iter().flatten().any(|b| b.version == v);
+            if fresh || self.pending.get(key) == Some(&v) {
+                continue;
+            }
+            let mut map = HashMap::new();
+            for c in voxel::owner_cells(key.cell) {
+                let f: Arc<CellField> = ctx.index.cell_field(ctx.trees, ctx.edits, c);
+                map.insert(c, f);
+            }
+            let job = NodeJob { key: *key, fields: Arc::new(map), n: CHUNK_N, skirt: 2.0, color: crate::mesh::BARK, cave: (2.0 / r_meters, 14.0 / r_meters) };
+            self.pending.insert(*key, v);
+            jobs.push(Job { key: *key, version: v, job });
+        }
+        jobs.reverse(); // farthest first: workers pop the nearest
+        let any = !jobs.is_empty();
+        st.jobs = jobs;
+        drop(st);
+        if any {
+            self.queue.cv.notify_all();
+        }
+    }
+
+    /// Show each wanted chunk that is on screen-ready; where one is not, keep what
+    /// covered its place before (a coarser parent or finer children).
+    fn update_shown(&mut self, ctx: &mut Ctx) {
+        let prev = std::mem::take(&mut self.shown);
+        let mut prev_by_cell: HashMap<Cell, Vec<NodeKey>> = HashMap::new();
+        for k in &prev {
+            prev_by_cell.entry(k.cell).or_default().push(*k);
+        }
+        let mut shown: HashSet<NodeKey> = HashSet::new();
+        for t in &self.targets {
+            if self.built.contains_key(t) {
+                shown.insert(*t);
+                continue;
+            }
+            let mut a = t.parent();
+            let mut found = false;
+            while let Some(x) = a {
+                if prev.contains(&x) && self.built.contains_key(&x) {
+                    shown.insert(x);
+                    found = true;
+                    break;
+                }
+                a = x.parent();
+            }
+            if !found {
+                if let Some(list) = prev_by_cell.get(&t.cell) {
+                    for d in list.iter().filter(|d| t.contains(d) && self.built.contains_key(d)) {
+                        shown.insert(*d);
+                    }
+                }
+            }
+        }
+        let target_set: HashSet<NodeKey> = self.targets.iter().cloned().collect();
+        for (k, b) in self.built.iter_mut() {
+            if shown.contains(k) || target_set.contains(k) {
+                b.last_used = ctx.tick;
+            }
+        }
+        // keep a cache of built meshes; free the least recently used beyond it
+        if self.built.len() > CHUNK_CACHE {
+            let mut old: Vec<(u64, NodeKey)> = self.built.iter().filter(|(k, _)| !shown.contains(k) && !target_set.contains(k)).map(|(k, b)| (b.last_used, *k)).collect();
+            old.sort();
+            for (_, k) in old.into_iter().take(self.built.len() - CHUNK_CACHE) {
+                if let Some(b) = self.built.remove(&k) {
+                    ctx.events.push(MeshEvent::Remove { id: b.id });
+                }
+            }
+        }
+        self.shown = shown;
+        let first_missing = self.targets.iter().position(|t| !self.built.contains_key(t));
+        self.covered = match first_missing {
+            Some(i) => self.target_d[i],
+            // everything wanted is there: the terrain is complete out to the range
+            None => self.range,
+        };
+    }
+
+    /// Draw list entries for the chunks on screen, and their triangle count.
+    pub fn draws(&self) -> (Vec<(u64, Cell)>, usize) {
+        let mut out = Vec::with_capacity(self.shown.len());
+        let mut tris = 0;
+        for k in &self.shown {
+            if let Some(b) = self.built.get(k) {
+                if b.tris > 0 {
+                    out.push((b.id, k.cell));
+                    tris += b.tris;
+                }
+            }
+        }
+        (out, tris)
+    }
+
+    /// Chunks wanted and not on screen yet (queued, meshing or uploading).
+    pub fn in_flight(&self) -> usize {
+        self.pending.len() + self.incoming.len()
+    }
+}

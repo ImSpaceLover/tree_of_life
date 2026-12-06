@@ -61,7 +61,8 @@ pub struct HyperWorld {
     sensitivity: f64,
     brush_scale: f64,
     /// New meshes waiting for upload, and the per-frame upload budget.
-    uploads: std::collections::VecDeque<(u64, MeshData)>,
+    /// Meshes waiting for upload, farthest first: the nearest is popped next.
+    uploads: Vec<(f32, u64, MeshData)>,
     #[export]
     upload_budget_ms: f64,
     /// Inputs injected by scripts (tests, demos), one per frame.
@@ -306,19 +307,23 @@ impl HyperWorld {
         }
     }
 
-    /// Removals apply at once; new meshes are uploaded in arrival order (nearest
-    /// first) within a per-frame time budget, so bursts never stall a frame.
+    /// Removals apply at once; new meshes are uploaded nearest first within a
+    /// per-frame time budget, so bursts never stall a frame.
     fn apply_events(&mut self) {
+        let mut added = false;
         for e in std::mem::take(&mut self.world.events) {
             match e {
-                MeshEvent::Add { id, data, .. } => self.uploads.push_back((id, data)),
+                MeshEvent::Add { id, data, priority, .. } => {
+                    self.uploads.push((priority, id, data));
+                    added = true;
+                }
                 MeshEvent::Remove { id } => {
                     if let Some(i) = self.insts.remove(&id) {
                         let mut rs = RenderingServer::singleton();
                         rs.free_rid(i.instance);
                         rs.free_rid(i.mesh);
                     } else {
-                        self.uploads.retain(|(u, _)| *u != id);
+                        self.uploads.retain(|(_, u, _)| *u != id);
                     }
                 }
             }
@@ -326,13 +331,16 @@ impl HyperWorld {
         if self.uploads.is_empty() {
             return;
         }
+        if added {
+            self.uploads.sort_by(|a, b| b.0.total_cmp(&a.0));
+        }
         let scenario = match self.base().get_world_3d() {
             Some(w) => w.get_scenario(),
             None => return,
         };
         let t0 = std::time::Instant::now();
         let mut done = vec![];
-        while let Some((id, data)) = self.uploads.pop_front() {
+        while let Some((_, id, data)) = self.uploads.pop() {
             done.push(id);
             let mesh = self.make_mesh(&data);
             let mut rs = RenderingServer::singleton();
