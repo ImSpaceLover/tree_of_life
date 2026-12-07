@@ -1,11 +1,13 @@
 //! The terrain's signed distance field: a smooth union of the trees' tapered
-//! capsules, with bark relief, then the edit layer applied in order.
+//! capsules, with bark relief, and the player's edits baked into grid values on top
+//! (see `bake`).
 //!
-//! The field is a pure function of position. Each cell gets a cached `CellField`
-//! holding every capsule and edit that can affect it, already transformed into the
-//! cell's chart, so evaluation is cheap and can run on worker threads.
+//! Each cell gets a cached `CellField` holding every capsule that can affect it,
+//! already transformed into the cell's chart, and its baked edits, so evaluation is
+//! cheap and can run on worker threads.
 
-use crate::edits::{apply_edit, solid_sdf, EditLayer, EditMode, Shape};
+use crate::bake::{Baker, CellEdits};
+use crate::edits::EditOp;
 use crate::lorentz::*;
 use crate::tiling::*;
 use crate::tree::{Capsule, Tree};
@@ -25,31 +27,39 @@ fn smin(a: f64, b: f64, k: f64) -> f64 {
     a.min(b) - h * h * k * 0.25
 }
 
-/// An edit in a cell's chart.
-#[derive(Clone, Copy, Debug)]
-pub struct LocalOp {
-    pub center: V4,
-    /// Bounding radius (the ball's radius for a ball).
-    pub radius: f64,
-    pub mode: EditMode,
-    pub shape: Shape,
-}
-
 #[derive(Clone, Debug, Default)]
 pub struct CellField {
     pub cell: Cell,
     pub caps: Vec<Capsule>,
-    pub ops: Vec<LocalOp>,
+    /// The player's edits, baked (None where there are none).
+    pub edits: Option<Arc<CellEdits>>,
 }
 
 impl CellField {
-    /// Signed distance at `p`, given in this cell's chart.
+    /// Signed distance at `p`, given in this cell's chart: exact where nothing was
+    /// edited, blended from the baked grid values near edits.
     pub fn eval(&self, p: &V4) -> f64 {
-        let mut f = self.eval_base(p);
-        for op in &self.ops {
-            f = apply_edit(f, solid_sdf(&op.center, op.radius, &op.shape, p), op.mode);
+        if let Some(e) = &self.edits {
+            if let Some(f) = e.blend(p, |q| self.eval_base(q)) {
+                return f;
+            }
         }
+        self.eval_base(p)
+    }
+    /// A field with `ops` baked on a grid of `level` (for tests and tools).
+    pub fn baked(cell: Cell, caps: Vec<Capsule>, ops: &[EditOp], level: u8, band: f64) -> CellField {
+        let mut f = CellField { cell, caps, edits: None };
+        let mut e = CellEdits::new(level);
+        for op in ops {
+            e.bake_op(&f, cell, op, band);
+        }
+        f.edits = (e.bricks() > 0).then(|| Arc::new(e));
         f
+    }
+    /// The value at grid point (i, j, k) of the baked grid, if an edit set it.
+    #[inline]
+    pub fn edited_at(&self, i: u32, j: u32, k: u32) -> Option<f64> {
+        self.edits.as_ref()?.get(i, j, k)
     }
     /// The generated terrain at `p`, before any edits.
     pub fn eval_base(&self, p: &V4) -> f64 {
@@ -143,7 +153,23 @@ pub fn cells_near(c0: Cell, p: &V4, radius: f64) -> Vec<Cell> {
     out
 }
 
-/// Which capsules can affect which cells, and cached per-cell fields.
+/// The capsules indexed for `cell`, in its chart.
+fn caps_of(by_cell: &HashMap<Cell, Vec<(Cell, u32)>>, trees: &HashMap<Cell, Arc<Tree>>, cell: Cell) -> Vec<Capsule> {
+    let mut caps = vec![];
+    if let Some(list) = by_cell.get(&cell) {
+        let mut maps: HashMap<Cell, M4> = HashMap::new();
+        for (slot, ci) in list {
+            if let Some(t) = trees.get(slot) {
+                let m = *maps.entry(*slot).or_insert_with(|| chart_map(*slot, cell));
+                caps.push(t.caps[*ci as usize].transformed(&m));
+            }
+        }
+    }
+    caps
+}
+
+/// Which capsules can affect which cells, cached per-cell fields, and the baked
+/// edits.
 #[derive(Default)]
 pub struct FieldIndex {
     /// How far from a capsule its influence is tracked (R): covers the blend, bark
@@ -152,11 +178,44 @@ pub struct FieldIndex {
     by_cell: HashMap<Cell, Vec<(Cell, u32)>>,
     indexed: HashSet<Cell>,
     cache: HashMap<Cell, Arc<CellField>>,
+    /// The edits, baked per cell.
+    bake: Baker,
 }
 
 impl FieldIndex {
     pub fn new(margin: f64) -> FieldIndex {
-        FieldIndex { margin, ..Default::default() }
+        let (level, band) = crate::bake::bake_grid(&crate::params::WorldParams::default());
+        FieldIndex { margin, bake: Baker::new(level, band), ..Default::default() }
+    }
+    /// Set the baking grid (see `bake::bake_grid`).
+    pub fn set_bake_grid(&mut self, level: u8, band: f64) {
+        if (level, band) != (self.bake.level, self.bake.band) {
+            self.bake.set_grid(level, band);
+            self.cache.clear();
+        }
+    }
+    pub fn bake_level(&self) -> u8 {
+        self.bake.level
+    }
+    /// Add an edit, baked now. Returns the cells whose field changed.
+    pub fn push_edit(&mut self, trees: &HashMap<Cell, Arc<Tree>>, op: EditOp) -> Vec<Cell> {
+        let by_cell = &self.by_cell;
+        let mut base = |c: Cell| CellField { cell: c, caps: caps_of(by_cell, trees, c), edits: None };
+        let cells = self.bake.push(op, Some(&mut base));
+        self.invalidate(&cells);
+        cells
+    }
+    /// Add an edit, baked when its cells are next read (loading a save).
+    pub fn push_edit_later(&mut self, op: EditOp) {
+        let cells = self.bake.push(op, None);
+        self.invalidate(&cells);
+    }
+    pub fn clear_edits(&mut self) {
+        self.bake.clear();
+        self.cache.clear();
+    }
+    pub fn edit_count(&self) -> usize {
+        self.bake.len()
     }
     pub fn is_indexed(&self, slot: Cell) -> bool {
         self.indexed.contains(&slot)
@@ -174,23 +233,26 @@ impl FieldIndex {
                 touched.insert(cell);
             }
         }
-        for c in &touched {
-            self.cache.remove(c);
-        }
-        touched.into_iter().collect()
+        let touched: Vec<Cell> = touched.into_iter().collect();
+        self.invalidate(&touched);
+        self.bake.changed(&touched);
+        touched
     }
     pub fn remove_tree(&mut self, slot: Cell) {
         if !self.indexed.remove(&slot) {
             return;
         }
+        let mut changed = vec![];
         self.by_cell.retain(|cell, v| {
             let before = v.len();
             v.retain(|(s, _)| *s != slot);
             if v.len() != before {
-                self.cache.remove(cell);
+                changed.push(*cell);
             }
             !v.is_empty()
         });
+        self.invalidate(&changed);
+        self.bake.changed(&changed);
     }
     pub fn invalidate(&mut self, cells: &[Cell]) {
         for c in cells {
@@ -198,30 +260,21 @@ impl FieldIndex {
         }
     }
     /// The field of one cell, built on first use.
-    pub fn cell_field(&mut self, trees: &HashMap<Cell, Arc<Tree>>, edits: &EditLayer, cell: Cell) -> Arc<CellField> {
+    pub fn cell_field(&mut self, trees: &HashMap<Cell, Arc<Tree>>, cell: Cell) -> Arc<CellField> {
         if let Some(f) = self.cache.get(&cell) {
             return f.clone();
         }
-        let mut caps = vec![];
-        if let Some(list) = self.by_cell.get(&cell) {
-            let mut maps: HashMap<Cell, M4> = HashMap::new();
-            for (slot, ci) in list {
-                if let Some(t) = trees.get(slot) {
-                    let m = *maps.entry(*slot).or_insert_with(|| chart_map(*slot, cell));
-                    caps.push(t.caps[*ci as usize].transformed(&m));
-                }
-            }
-        }
-        let ops = edits.local_ops(cell);
-        let f = Arc::new(CellField { cell, caps, ops });
+        let mut f = CellField { cell, caps: caps_of(&self.by_cell, trees, cell), edits: None };
+        f.edits = self.bake.get(cell, &f).filter(|e| e.bricks() > 0);
+        let f = Arc::new(f);
         self.cache.insert(cell, f.clone());
         f
     }
     /// Field value at a point given in the chart of `cell` (any position).
-    pub fn eval(&mut self, trees: &HashMap<Cell, Arc<Tree>>, edits: &EditLayer, cell: Cell, p: &V4) -> f64 {
+    pub fn eval(&mut self, trees: &HashMap<Cell, Arc<Tree>>, cell: Cell, p: &V4) -> f64 {
         let (c, m) = locate(cell, p);
         let q = if c == cell { *p } else { m.apply(p) };
-        self.cell_field(trees, edits, c).eval(&q)
+        self.cell_field(trees, c).eval(&q)
     }
     pub fn cached_cells(&self) -> usize {
         self.cache.len()
@@ -242,13 +295,12 @@ mod tests {
         trees.insert(t.slot, t.clone());
         let mut idx = FieldIndex::new(0.4);
         idx.add_tree(&t);
-        let edits = EditLayer::default();
         let c = t.caps[t.caps.len() / 3];
         let mid = hnorm(&add(&c.a, &c.b));
-        let inside = idx.eval(&trees, &edits, t.slot, &mid);
+        let inside = idx.eval(&trees, t.slot, &mid);
         assert!(inside < -0.5 * c.r0.min(c.r1), "inside = {inside}");
         let out_dir = c.n0;
-        let outside = idx.eval(&trees, &edits, t.slot, &exp_map(&mid, &out_dir, c.r0 + 0.2));
+        let outside = idx.eval(&trees, t.slot, &exp_map(&mid, &out_dir, c.r0 + 0.2));
         assert!(outside > 0.1 && outside < 0.3, "outside = {outside}");
     }
 
@@ -260,7 +312,6 @@ mod tests {
         trees.insert(t.slot, t.clone());
         let mut idx = FieldIndex::new(0.4);
         idx.add_tree(&t);
-        let edits = EditLayer::default();
         let c = t.caps[10];
         let p = exp_map(&c.a, &c.n0, c.r0 * 1.1);
         let (cell, m) = locate(t.slot, &p);
@@ -268,8 +319,8 @@ mod tests {
         // the same point expressed from the parent's chart
         let par = cell.parent();
         let qp = chart_map(cell, par).apply(&q);
-        let a = idx.eval(&trees, &edits, cell, &q);
-        let b = idx.eval(&trees, &edits, par, &qp);
+        let a = idx.eval(&trees, cell, &q);
+        let b = idx.eval(&trees, par, &qp);
         assert!((a - b).abs() < 1e-9, "{a} vs {b}");
     }
 }

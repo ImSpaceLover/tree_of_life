@@ -16,7 +16,6 @@
 //! * **Coverage.** `covered` is how far out every wanted chunk is on screen, so tube
 //!   bark can be hidden inside that radius and shown beyond it.
 
-use crate::edits::EditLayer;
 use crate::field::{CellField, FieldIndex};
 use crate::lorentz::*;
 use crate::mesh::MeshData;
@@ -80,7 +79,6 @@ struct Queue {
 pub struct Ctx<'a> {
     pub index: &'a mut FieldIndex,
     pub trees: &'a HashMap<Cell, Arc<Tree>>,
-    pub edits: &'a EditLayer,
     pub next_id: &'a mut u64,
     pub events: &'a mut Vec<MeshEvent>,
     pub tick: u64,
@@ -428,8 +426,8 @@ impl Terrain {
         let was_split: HashSet<NodeKey> = self.shown.iter().filter_map(|k| k.parent()).collect();
         let mut out = vec![];
         for (c, range) in cells {
-            let f = ctx.index.cell_field(ctx.trees, ctx.edits, c);
-            if f.caps.is_empty() && f.ops.is_empty() {
+            let f = ctx.index.cell_field(ctx.trees, c);
+            if f.caps.is_empty() && f.edits.is_none() {
                 continue;
             }
             let mut fields = HashMap::new();
@@ -484,7 +482,7 @@ impl Terrain {
             }
             let mut map = HashMap::new();
             for c in voxel::owner_cells(key.cell) {
-                let f: Arc<CellField> = ctx.index.cell_field(ctx.trees, ctx.edits, c);
+                let f: Arc<CellField> = ctx.index.cell_field(ctx.trees, c);
                 map.insert(c, f);
             }
             let job = NodeJob { key: *key, fields: Arc::new(map), n: CHUNK_N, skirt: 2.0, color: crate::mesh::BARK, cave: (2.0 / r_meters, 14.0 / r_meters) };

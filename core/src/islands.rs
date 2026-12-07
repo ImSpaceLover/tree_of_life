@@ -11,7 +11,7 @@
 //!
 //! It is removed with dig balls that cover it without reaching any other solid.
 
-use crate::edits::{apply_edit, solid_sdf, EditLayer, EditMode, EditOp};
+use crate::edits::{apply_edit, EditMode, EditOp};
 use crate::field::{CellField, FieldIndex};
 use crate::lorentz::*;
 use crate::tiling::*;
@@ -84,7 +84,7 @@ impl Grid {
 }
 
 /// An orthonormal basis of the tangent space at `p`.
-fn tangent_basis(p: &V4) -> [V4; 3] {
+pub(crate) fn tangent_basis(p: &V4) -> [V4; 3] {
     let mut out: Vec<V4> = vec![];
     for a in 0..4 {
         let mut e = [0.0; 4];
@@ -186,10 +186,10 @@ fn cover(g: &Grid, voxels: &[usize], label: u32, labels: &[u32], solid: &[bool],
     cover(g, &a, label, labels, solid, out) && cover(g, &b, label, labels, solid, out)
 }
 
-/// The dig balls that remove the small floating pieces `op` (the newest edit in
-/// `edits`, already applied) cut loose. Empty if there are none.
-pub fn floating_islands(index: &mut FieldIndex, trees: &HashMap<Cell, Arc<Tree>>, edits: &EditLayer, op: &EditOp, r_meters: f64) -> Vec<EditOp> {
-    islands_up_to(index, trees, edits, op, r_meters, ISLAND_MAX_M3)
+/// The dig balls that remove the small floating pieces `op` (not yet applied to
+/// `index`) would cut loose. Empty if there are none.
+pub fn floating_islands(index: &mut FieldIndex, trees: &HashMap<Cell, Arc<Tree>>, op: &EditOp, r_meters: f64) -> Vec<EditOp> {
+    islands_up_to(index, trees, op, r_meters, ISLAND_MAX_M3)
 }
 
 /// The search for loose pieces, with the fields it reads gathered up front so it can
@@ -202,27 +202,26 @@ pub struct IslandJob {
 }
 
 impl IslandJob {
-    /// None when `op` can't cut anything loose (it fills).
-    pub fn prepare(index: &mut FieldIndex, trees: &HashMap<Cell, Arc<Tree>>, edits: &EditLayer, op: &EditOp, r_meters: f64) -> Option<IslandJob> {
-        Self::prepare_up_to(index, trees, edits, op, r_meters, ISLAND_MAX_M3)
+    /// Gather the field before `op` is applied. None when `op` can't cut anything
+    /// loose (it fills).
+    pub fn prepare(index: &mut FieldIndex, trees: &HashMap<Cell, Arc<Tree>>, op: &EditOp, r_meters: f64) -> Option<IslandJob> {
+        Self::prepare_up_to(index, trees, op, r_meters, ISLAND_MAX_M3)
     }
-    fn prepare_up_to(index: &mut FieldIndex, trees: &HashMap<Cell, Arc<Tree>>, edits: &EditLayer, op: &EditOp, r_meters: f64, max_m3: f64) -> Option<IslandJob> {
+    fn prepare_up_to(index: &mut FieldIndex, trees: &HashMap<Cell, Arc<Tree>>, op: &EditOp, r_meters: f64, max_m3: f64) -> Option<IslandJob> {
         if op.mode != EditMode::Dig {
             return None;
         }
         let half_m = (op.radius * r_meters + MARGIN_M).min(40.0);
         let reach = half_m * 3f64.sqrt() / r_meters + 0.002;
-        // only what can reach the sampled cube: with many small sculpting edits a
-        // cell's op list gets long
+        // only the capsules that can reach the sampled cube
         let fields = crate::field::cells_near(op.cell, &op.center, reach)
             .into_iter()
             .map(|c| {
-                let f = index.cell_field(trees, edits, c);
+                let f = index.cell_field(trees, c);
                 let ctr = hnorm(&chart_map(op.cell, c).apply(&op.center));
                 let near = reach + 0.002;
                 let caps = f.caps.iter().filter(|cap| cap.sdf(&ctr) < near + crate::field::BLEND).cloned().collect();
-                let ops = f.ops.iter().filter(|lo| hdist(&ctr, &lo.center) < near + lo.radius).cloned().collect();
-                (c, Arc::new(CellField { cell: c, caps, ops }))
+                (c, Arc::new(CellField { cell: c, caps, edits: f.edits.clone() }))
             })
             .collect();
         Some(IslandJob { fields, op: *op, r_meters, max_m3 })
@@ -232,8 +231,8 @@ impl IslandJob {
     }
 }
 
-fn islands_up_to(index: &mut FieldIndex, trees: &HashMap<Cell, Arc<Tree>>, edits: &EditLayer, op: &EditOp, r_meters: f64, max_m3: f64) -> Vec<EditOp> {
-    IslandJob::prepare_up_to(index, trees, edits, op, r_meters, max_m3).map(|j| j.run()).unwrap_or_default()
+fn islands_up_to(index: &mut FieldIndex, trees: &HashMap<Cell, Arc<Tree>>, op: &EditOp, r_meters: f64, max_m3: f64) -> Vec<EditOp> {
+    IslandJob::prepare_up_to(index, trees, op, r_meters, max_m3).map(|j| j.run()).unwrap_or_default()
 }
 
 fn islands_in(fields: &HashMap<Cell, Arc<CellField>>, op: &EditOp, r_meters: f64, max_m3: f64) -> Vec<EditOp> {
@@ -242,12 +241,8 @@ fn islands_in(fields: &HashMap<Cell, Arc<CellField>>, op: &EditOp, r_meters: f64
     let n = ((2.0 * half_m / h_m).ceil() as usize + 1).max(5);
     let center = hnorm(&op.center);
     let g = Grid { n, h_m, center, basis: tangent_basis(&center), r_meters };
-    // sample: now, before this op, and the generated terrain alone
-    struct Local {
-        field: Arc<CellField>,
-        skip: Option<usize>,
-    }
-    let mut locals: HashMap<Cell, Local> = HashMap::new();
+    // sample: before this op, with it, and the generated terrain alone
+    let mut locals: HashMap<Cell, Arc<CellField>> = HashMap::new();
     let total = n * n * n;
     let mut solid = vec![false; total];
     let mut pre = vec![false; total];
@@ -257,22 +252,10 @@ fn islands_in(fields: &HashMap<Cell, Arc<CellField>>, op: &EditOp, r_meters: f64
         let q = g.point([c[0] as f64, c[1] as f64, c[2] as f64]);
         let (cell, m) = locate(op.cell, &q);
         let ql = m.apply(&q);
-        let l = locals.entry(cell).or_insert_with(|| {
-            let field = fields.get(&cell).cloned().unwrap_or_else(|| Arc::new(CellField { cell, caps: vec![], ops: vec![] }));
-            let oc = hnorm(&chart_map(op.cell, cell).apply(&op.center));
-            let skip = field.ops.iter().rposition(|lo| lo.mode == op.mode && (lo.radius - op.radius).abs() < 1e-12 && hdist(&lo.center, &oc) < 1e-7);
-            Local { field, skip }
-        });
-        let base = l.field.eval_base(&ql);
-        let mut f = base;
-        let mut f_pre = base;
-        for (i, lo) in l.field.ops.iter().enumerate() {
-            let s = solid_sdf(&lo.center, lo.radius, &lo.shape, &ql);
-            f = apply_edit(f, s, lo.mode);
-            if Some(i) != l.skip {
-                f_pre = apply_edit(f_pre, s, lo.mode);
-            }
-        }
+        let field = locals.entry(cell).or_insert_with(|| fields.get(&cell).cloned().unwrap_or_else(|| Arc::new(CellField { cell, caps: vec![], edits: None })));
+        let base = field.eval_base(&ql);
+        let f_pre = field.eval(&ql);
+        let f = apply_edit(f_pre, op.sdf_in(cell, &ql), op.mode);
         solid[id] = f < 0.0;
         pre[id] = f_pre < 0.0;
         generated[id] = base < 0.0;
@@ -336,13 +319,13 @@ mod tests {
         (params, trees, index)
     }
 
-    fn dig(index: &mut FieldIndex, edits: &mut EditLayer, op: EditOp) {
-        let cells = edits.push(op);
-        index.invalidate(&cells);
+    fn dig(index: &mut FieldIndex, trees: &HashMap<Cell, Arc<Tree>>, op: EditOp) {
+        index.push_edit(trees, op);
     }
 
-    /// Six slabs dug around a 2 m cube deep inside a limb: the last one cuts it loose.
-    fn carve_shell(index: &mut FieldIndex, edits: &mut EditLayer, slot: Cell, c: &V4, r_m: f64) -> EditOp {
+    /// Six slabs around a 2 m cube deep inside a limb: the first five are dug; the
+    /// last, which cuts it loose, is returned undug.
+    fn carve_shell(index: &mut FieldIndex, trees: &HashMap<Cell, Arc<Tree>>, slot: Cell, c: &V4, r_m: f64) -> EditOp {
         let basis = tangent_basis(c);
         let mut last = None;
         for a in 0..3 {
@@ -353,7 +336,9 @@ mod tests {
                 half[a] = 0.5 / r_m;
                 let (cell, m) = locate(slot, &center);
                 let op = EditOp::cuboid(cell, m.apply(&center), axes.map(|e| m.apply(&e)), half, EditMode::Dig);
-                dig(index, edits, op);
+                if let Some(prev) = last {
+                    dig(index, trees, prev);
+                }
                 last = Some(op);
             }
         }
@@ -368,8 +353,7 @@ mod tests {
         let cap = *t.caps.iter().max_by(|a, b| a.r0.partial_cmp(&b.r0).unwrap()).unwrap();
         let mid = hnorm(&add(&cap.a, &cap.b));
         let c = exp_map(&mid, &cap.n0, cap.r0.min(cap.r1) - 6.0 / r_m);
-        assert!(index.eval(&trees, &EditLayer::default(), t.slot, &c) < -4.0 / r_m, "deep inside the limb");
-        let mut edits = EditLayer::default();
+        assert!(index.eval(&trees, t.slot, &c) < -4.0 / r_m, "deep inside the limb");
         // a single slab leaves nothing floating
         let basis = tangent_basis(&c);
         let first = {
@@ -377,25 +361,26 @@ mod tests {
             let (cell, m) = locate(t.slot, &center);
             EditOp::cuboid(cell, m.apply(&center), basis.map(|e| m.apply(&snorm(&tangent_at(&center, &e)))), [1.0 / r_m; 3], EditMode::Dig)
         };
-        dig(&mut index, &mut edits, first);
-        assert!(floating_islands(&mut index, &trees, &edits, &first, r_m).is_empty(), "one dig cuts nothing loose");
-        let op = carve_shell(&mut index, &mut edits, t.slot, &c, r_m);
-        assert!(index.eval(&trees, &edits, t.slot, &c) < 0.0, "the cube is still there");
+        assert!(floating_islands(&mut index, &trees, &first, r_m).is_empty(), "one dig cuts nothing loose");
+        dig(&mut index, &trees, first);
+        let op = carve_shell(&mut index, &trees, t.slot, &c, r_m);
         let t0 = std::time::Instant::now();
-        let balls = floating_islands(&mut index, &trees, &edits, &op, r_m);
+        let balls = floating_islands(&mut index, &trees, &op, r_m);
+        dig(&mut index, &trees, op);
+        assert!(index.eval(&trees, t.slot, &c) < 0.0, "the cube is still there");
         eprintln!("{} balls in {:?}", balls.len(), t0.elapsed());
         assert!(!balls.is_empty(), "the loose cube should be removed");
         for b in &balls {
-            dig(&mut index, &mut edits, *b);
+            dig(&mut index, &trees, *b);
         }
         for a in 0..3 {
             for sign in [-1.0, 0.0, 1.0] {
                 let q = exp_map(&c, &basis[a], sign * 0.7 / r_m);
-                assert!(index.eval(&trees, &edits, t.slot, &q) > 0.0, "the cube is gone");
+                assert!(index.eval(&trees, t.slot, &q) > 0.0, "the cube is gone");
                 // the wood outside the shell stays
                 if sign != 0.0 {
                     let out = exp_map(&c, &basis[a], sign * 3.2 / r_m);
-                    assert!(index.eval(&trees, &edits, t.slot, &out) < 0.0, "the wood around stays");
+                    assert!(index.eval(&trees, t.slot, &out) < 0.0, "the wood around stays");
                 }
             }
         }
@@ -409,11 +394,10 @@ mod tests {
         let cap = *t.caps.iter().max_by(|a, b| a.r0.partial_cmp(&b.r0).unwrap()).unwrap();
         let mid = hnorm(&add(&cap.a, &cap.b));
         let c = exp_map(&mid, &cap.n0, cap.r0.min(cap.r1) - 6.0 / r_m);
-        let mut edits = EditLayer::default();
-        let op = carve_shell(&mut index, &mut edits, t.slot, &c, r_m);
+        let op = carve_shell(&mut index, &trees, t.slot, &c, r_m);
         // the same 8 m³ cube, judged against a 4 m³ limit, is too big to remove
-        assert!(islands_up_to(&mut index, &trees, &edits, &op, r_m, 4.0).is_empty());
-        assert!(!islands_up_to(&mut index, &trees, &edits, &op, r_m, 20.0).is_empty());
+        assert!(islands_up_to(&mut index, &trees, &op, r_m, 4.0).is_empty());
+        assert!(!islands_up_to(&mut index, &trees, &op, r_m, 20.0).is_empty());
     }
 
     #[test]
@@ -425,12 +409,10 @@ mod tests {
         // a fill blob 6 m out from a limb, attached to it by nothing; dig a notch in it
         let blob = exp_map(&cap.a, &cap.n0, cap.r0 + 8.0 / r_m);
         let (c, m) = locate(t.slot, &blob);
-        let mut edits = EditLayer::default();
-        dig(&mut index, &mut edits, EditOp::ball(c, m.apply(&blob), 2.0 / r_m, EditMode::Fill));
+        dig(&mut index, &trees, EditOp::ball(c, m.apply(&blob), 2.0 / r_m, EditMode::Fill));
         let notch = exp_map(&blob, &cap.n0, 2.0 / r_m);
         let (c2, m2) = locate(t.slot, &notch);
         let op = EditOp::ball(c2, m2.apply(&notch), 0.8 / r_m, EditMode::Dig);
-        dig(&mut index, &mut edits, op);
-        assert!(floating_islands(&mut index, &trees, &edits, &op, r_m).is_empty());
+        assert!(floating_islands(&mut index, &trees, &op, r_m).is_empty());
     }
 }

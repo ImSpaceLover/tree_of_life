@@ -93,6 +93,8 @@ pub struct Snapshot {
     pub gravity: Vec<Capsule>,
     /// How many edits (from the start of the edit list) the fields include.
     pub ops_seen: usize,
+    /// The cells in `fields` that hold edits.
+    pub edited: Vec<Cell>,
 }
 
 pub enum Cmd {
@@ -168,6 +170,7 @@ pub struct Streamer {
 impl Streamer {
     pub fn new(params: WorldParams) -> Streamer {
         let (islands_tx, islands_rx) = channel();
+        let index = Self::new_index(&params, &EditLayer::default());
         Streamer {
             params,
             cell: spawn_slot(),
@@ -179,7 +182,7 @@ impl Streamer {
             cands: vec![],
             cand_from: None,
             cand_dirty: true,
-            index: FieldIndex::new(FIELD_MARGIN),
+            index,
             edits: EditLayer::default(),
             tubes: HashMap::new(),
             tube_draw: vec![],
@@ -199,6 +202,17 @@ impl Streamer {
             draws_dirty: true,
             stats: StreamStats::default(),
         }
+    }
+
+    /// An empty field index with `edits` to bake as cells are read.
+    fn new_index(params: &WorldParams, edits: &EditLayer) -> FieldIndex {
+        let mut index = FieldIndex::new(FIELD_MARGIN);
+        let (level, band) = crate::bake::bake_grid(params);
+        index.set_bake_grid(level, band);
+        for op in &edits.ops {
+            index.push_edit_later(*op);
+        }
+        index
     }
 
     /// Start the streamer on its own thread.
@@ -249,9 +263,11 @@ impl Streamer {
                 self.have_pos = true;
             }
             Cmd::Edit(op) => {
+                // look for loose pieces on another thread (from the field before the
+                // dig, which the job applies itself): the dig shows meanwhile
+                let job = crate::islands::IslandJob::prepare(&mut self.index, &self.trees, &op, self.params.r_meters);
                 self.apply_edit(op);
-                // look for loose pieces on another thread: the dig shows meanwhile
-                if let Some(job) = crate::islands::IslandJob::prepare(&mut self.index, &self.trees, &self.edits, &op, self.params.r_meters) {
+                if let Some(job) = job {
                     let tx = self.islands_tx.clone();
                     let gen = self.edit_gen;
                     std::thread::spawn(move || {
@@ -266,6 +282,8 @@ impl Streamer {
             }
             Cmd::SetParams(p) => {
                 self.params = p;
+                let (level, band) = crate::bake::bake_grid(&self.params);
+                self.index.set_bake_grid(level, band);
                 self.cand_dirty = true;
                 self.tube_dirty = true;
                 self.terrain.select_dirty = true;
@@ -287,8 +305,9 @@ impl Streamer {
     }
 
     fn apply_edit(&mut self, op: EditOp) {
-        let cells = self.edits.push(op);
-        self.index.invalidate(&cells);
+        self.edits.push(op);
+        // bake it in: re-meshing reads values, never the edit list
+        self.index.push_edit(&self.trees, op);
         self.terrain.invalidate_region(op.cell, &op.center, op.radius);
         self.terrain.select_dirty = true;
         self.snap_dirty = true;
@@ -358,7 +377,7 @@ impl Streamer {
         self.tube_draw.clear();
         self.edited.clear();
         self.stats.covered = 0.0;
-        self.index = FieldIndex::new(FIELD_MARGIN);
+        self.index = Self::new_index(&self.params, &self.edits);
         self.cand_dirty = true;
         self.tube_dirty = true;
         self.snap_dirty = true;
@@ -547,7 +566,7 @@ impl Streamer {
                 }
             }
         }
-        let mut ctx = Ctx { index: &mut self.index, trees: &self.trees, edits: &self.edits, next_id: &mut self.next_id, events: &mut self.events, tick: self.tick };
+        let mut ctx = Ctx { index: &mut self.index, trees: &self.trees, next_id: &mut self.next_id, events: &mut self.events, tick: self.tick };
         if self.terrain.update(&mut ctx, cell, &p, range, lmax, &forced, self.params.r_meters) {
             self.draws_dirty = true;
         }
@@ -569,7 +588,7 @@ impl Streamer {
         self.snap_from = Some((cell, p));
         let mut fields = HashMap::new();
         for c in crate::field::cells_near(cell, &p, SNAP_FIELD_RADIUS) {
-            fields.insert(c, self.index.cell_field(&self.trees, &self.edits, c));
+            fields.insert(c, self.index.cell_field(&self.trees, c));
         }
         // gravity sources: every branch whose surface is within reach of gravity
         let reach = CUTOFF.min(1.5);
@@ -585,7 +604,8 @@ impl Streamer {
                 }
             }
         }
-        Some(Arc::new(Snapshot { center: cell, fields, gravity, ops_seen: self.edits.len() }))
+        let edited = fields.iter().filter(|(_, f)| f.edits.is_some()).map(|(c, _)| *c).collect();
+        Some(Arc::new(Snapshot { center: cell, fields, gravity, ops_seen: self.edits.len(), edited }))
     }
 
     fn make_draws(&mut self) -> Vec<Draw> {
@@ -830,13 +850,25 @@ mod edit_probe {
         };
         let (f, a, secs) = settle(&mut s, &mut front, &mut acks, 60 * 60);
         eprintln!("initial load: {f} frames, {a} meshes, {secs:.2}s");
-        // hold-to-dig: a scoop every 5 frames (12 a second) for 4 s
+        // hold-to-dig in one spot: a scoop every 5 frames (12 a second) for a while,
+        // reporting how long each batch of 100 scoops takes to show
+        let scoops: usize = std::env::var("PROBE_SCOOPS").ok().and_then(|v| v.parse().ok()).unwrap_or(48);
         let mut worst_step: f64 = 0.0;
         let mut lag_frames = 0;
         let t_hold = Instant::now();
-        for n in 0..240 {
+        let mut t_block = Instant::now();
+        for n in 0..scoops * 5 {
             if n % 5 == 0 {
-                let surf = exp_map(&mid, &cap.n0, cap.r0 - (n / 5) as f64 * 0.3 / r_m);
+                let k = n / 5;
+                if k > 0 && k % 100 == 0 {
+                    eprintln!("scoops {}..{}: {:.1}s, worst step {:.0} ms", k - 100, k, t_block.elapsed().as_secs_f64(), worst_step * 1000.0);
+                    t_block = Instant::now();
+                    worst_step = 0.0;
+                }
+                // wander around a 4 m circle 1 m deep, like digging out a room
+                let a = k as f64 * 0.7;
+                let off = lin(&exp_map(&mid, &cap.n0, cap.r0 - 1.0 / r_m), 1.0, &[0.0; 4], 0.0);
+                let surf = exp_map(&off, &snorm(&tangent_at(&off, &lin(&cap.t0, a.cos(), &cap.n0, 0.0))), (2.0 * a.sin()) / r_m);
                 let (ec, em) = locate(spawn_slot(), &surf);
                 s.handle(Cmd::Edit(EditOp::ball(ec, em.apply(&surf), 3.0 / r_m, EditMode::Dig)));
             }
@@ -851,7 +883,7 @@ mod edit_probe {
             }
             std::thread::sleep(Duration::from_millis(16));
         }
-        eprintln!("hold dig: {:.1}s, worst streamer step {:.0} ms, frames with a dig pending {lag_frames}/240", t_hold.elapsed().as_secs_f64(), worst_step * 1000.0);
+        eprintln!("hold dig: {} scoops in {:.1}s, frames with a dig pending {lag_frames}/{}", scoops, t_hold.elapsed().as_secs_f64(), scoops * 5);
         for n in 0..4 {
             let surf = exp_map(&mid, &cap.n0, cap.r0 - n as f64 * 1.5 / r_m);
             let (ec, em) = locate(spawn_slot(), &surf);

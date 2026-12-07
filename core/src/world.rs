@@ -101,7 +101,7 @@ pub struct Stats {
 #[derive(Default)]
 pub struct GridCache {
     key: (usize, usize, u64),
-    values: HashMap<(Cell, u64, u64, u64), f64>,
+    values: HashMap<(Cell, u32, u32, u32), f64>,
 }
 
 /// Physics' view of the world: the streamer's snapshot plus edits it has not seen yet.
@@ -119,27 +119,57 @@ pub(crate) struct SnapField<'a> {
     g_main: f64,
     /// Grid spacing in chart coordinates (u, v and τ = log2 z), and the sample cache.
     grid: Option<(f64, &'a RefCell<GridCache>)>,
+    /// Largest step (R) sphere traces may trust inside edited cells (see
+    /// `bake::BAKE_SAFE_STEP_M`).
+    safe: f64,
 }
 
 impl SnapField<'_> {
-    /// The exact field at `q` in the chart of `c`.
+    /// The field at `q` in the chart of `c`, with the edits physics has not seen yet.
     fn exact(&self, c: Cell, q: &V4) -> f64 {
-        let mut f = self.snap.fields.get(&c).map(|f| f.eval(q)).unwrap_or(FAR);
+        let f = self.snap.fields.get(&c).map(|f| f.eval(q)).unwrap_or(FAR);
+        self.with_overlay(c, q, f)
+    }
+    fn with_overlay(&self, c: Cell, q: &V4, mut f: f64) -> f64 {
         for op in self.overlay {
             f = edits::apply_edit(f, op.sdf_in(c, q), op.mode);
         }
         f
     }
-    /// The field at grid corner (u, v, τ) of cell `c`, from its owner cell's chart.
-    fn corner(&self, cache: &mut GridCache, c: Cell, u: f64, v: f64, t: f64) -> f64 {
-        let (o, u, v, t) = crate::voxel::canonical(c, u, v, t);
-        let key = (o, u.to_bits(), v.to_bits(), t.to_bits());
+    /// The field at grid point (i, j, k) of cell `c` (`n` intervals per axis): its
+    /// baked value, or else the generated field from the point's owner cell.
+    fn corner(&self, cache: &mut GridCache, c: Cell, n: u32, i: u32, j: u32, k: u32) -> f64 {
+        let key = (c, i, j, k);
         if let Some(x) = cache.values.get(&key) {
             return *x;
         }
-        let x = self.exact(o, &to_h(u, v, 2f64.powf(t)));
+        let nf = n as f64;
+        let (u, v, t) = (i as f64 / nf, j as f64 / nf, k as f64 / nf);
+        let own = self.snap.fields.get(&c);
+        let baked = own.and_then(|f| f.edits.as_ref()).map(|e| (e.n, e.get(i, j, k)));
+        let x = match baked {
+            Some((en, Some(x))) if en == n => x,
+            // edits on another grid (settings just changed): blend them
+            Some((en, _)) if en != n => own.map(|f| f.eval(&to_h(u, v, 2f64.powf(t)))).unwrap_or(FAR),
+            _ => {
+                let (o, u, v, t) = crate::voxel::canonical(c, u, v, t);
+                self.snap.fields.get(&o).map(|f| f.eval_base(&to_h(u, v, 2f64.powf(t)))).unwrap_or(FAR)
+            }
+        };
+        let x = self.with_overlay(c, &to_h(u, v, 2f64.powf(t)), x);
         cache.values.insert(key, x);
         x
+    }
+    /// Baked values ignore edits farther than their band, so positive values in
+    /// and near edited cells can overstate the distance to a filled solid: cap
+    /// them by the safe step, or by the distance to the nearest edited cell.
+    fn capped(&self, c: Cell, q: &V4, f: f64) -> f64 {
+        if f <= self.safe || self.snap.edited.is_empty() {
+            return f;
+        }
+        let ph = to_half(q);
+        let near = self.snap.edited.iter().map(|e| cell_dist(ph, c, *e)).fold(f64::INFINITY, f64::min);
+        f.min(near.max(self.safe))
     }
 }
 
@@ -148,12 +178,13 @@ struct OwnedField {
     snap: Arc<Snapshot>,
     overlay: Vec<EditOp>,
     h: f64,
+    safe: f64,
     cache: RefCell<GridCache>,
 }
 
 impl FieldQuery for OwnedField {
     fn at(&mut self, cell: Cell, p: &V4) -> f64 {
-        let mut f = SnapField { snap: &self.snap, overlay: &self.overlay, girth: 0.0, g_main: 0.0, grid: Some((self.h, &self.cache)) };
+        let mut f = SnapField { snap: &self.snap, overlay: &self.overlay, girth: 0.0, g_main: 0.0, grid: Some((self.h, &self.cache)), safe: self.safe };
         f.at(cell, p)
     }
 }
@@ -180,24 +211,27 @@ impl FieldQuery for SnapField<'_> {
     fn at(&mut self, cell: Cell, p: &V4) -> f64 {
         let (c, m) = locate(cell, p);
         let q = if c == cell { *p } else { m.apply(p) };
-        let Some((h, cache)) = self.grid else { return self.exact(c, &q) };
+        let Some((h, cache)) = self.grid else { return self.capped(c, &q, self.exact(c, &q)) };
+        let n = (1.0 / h).round() as u32;
         let ph = to_half(&q);
-        let g = [ph[0] / h, ph[1] / h, ph[2].log2() / h];
-        let i = [g[0].floor(), g[1].floor(), g[2].floor()];
-        let w = [g[0] - i[0], g[1] - i[1], g[2] - i[2]];
+        let nf = n as f64;
+        let g = [ph[0] * nf, ph[1] * nf, ph[2].log2() * nf];
+        let i = g.map(|x| (x.floor().max(0.0) as u32).min(n - 1));
+        let w = [0, 1, 2].map(|a| (g[a] - i[a] as f64).clamp(0.0, 1.0));
         let mut cache = cache.borrow_mut();
         if cache.values.len() > 400_000 {
             cache.values.clear();
         }
         let mut f = 0.0;
-        for n in 0..8 {
-            let (a, b, d) = ((n & 1) as f64, ((n >> 1) & 1) as f64, ((n >> 2) & 1) as f64);
-            let wt = (if a > 0.0 { w[0] } else { 1.0 - w[0] }) * (if b > 0.0 { w[1] } else { 1.0 - w[1] }) * (if d > 0.0 { w[2] } else { 1.0 - w[2] });
+        for c8 in 0..8u32 {
+            let (a, b, d) = (c8 & 1, (c8 >> 1) & 1, (c8 >> 2) & 1);
+            let wt = (if a > 0 { w[0] } else { 1.0 - w[0] }) * (if b > 0 { w[1] } else { 1.0 - w[1] }) * (if d > 0 { w[2] } else { 1.0 - w[2] });
             if wt > 0.0 {
-                f += wt * self.corner(&mut cache, c, (i[0] + a) * h, (i[1] + b) * h, (i[2] + d) * h);
+                f += wt * self.corner(&mut cache, c, n, i[0] + a, i[1] + b, i[2] + d);
             }
         }
-        f
+        drop(cache);
+        self.capped(c, &q, f)
     }
     fn gravity(&mut self, cell: Cell, p: &V4) -> V4 {
         if self.snap.gravity.is_empty() {
@@ -443,7 +477,7 @@ impl World {
         self.debug.from = Some((cell, pos));
         self.debug.key = key;
         let seen = self.snap.ops_seen.min(self.edits.ops.len());
-        let mut field = OwnedField { snap: self.snap.clone(), overlay: self.edits.ops[seen..].to_vec(), h: self.grid_step(), cache: RefCell::new(GridCache::default()) };
+        let mut field = OwnedField { snap: self.snap.clone(), overlay: self.edits.ops[seen..].to_vec(), h: self.grid_step(), safe: self.safe_step(), cache: RefCell::new(GridCache::default()) };
         let axes = [self.player.frame.col(0), self.player.frame.col(1), self.player.frame.col(2)];
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
@@ -540,7 +574,11 @@ impl World {
             girth: self.params.rules.girth,
             g_main: self.params.surface_g / self.params.r_meters,
             grid: Some((self.grid_step(), self.grid_cache())),
+            safe: self.safe_step(),
         }
+    }
+    fn safe_step(&self) -> f64 {
+        crate::bake::BAKE_SAFE_STEP_M / self.params.r_meters
     }
     /// The finest chunks' grid spacing in chart coordinates (at most ~1 m cubes, so
     /// coarse terrain settings still let you feel what you dig).
@@ -585,7 +623,7 @@ impl World {
             let h = self.grid_step();
             refresh_grid(&self.grid, (Arc::as_ptr(&snap) as usize, self.edits.len(), h.to_bits()));
             let grid = Some((h, &self.grid));
-            let mut f = SnapField { snap: &snap, overlay: &self.edits.ops[seen..], girth: self.params.rules.girth, g_main: self.params.surface_g / r_m, grid };
+            let mut f = SnapField { snap: &snap, overlay: &self.edits.ops[seen..], girth: self.params.rules.girth, g_main: self.params.surface_g / r_m, grid, safe: self.safe_step() };
             self.player.step(dt / sub as f64, &pin, &mut f, r_m);
             self.player.rechart();
             // the camera does not take gravity's turn of "up" yet (third person)
@@ -882,17 +920,16 @@ mod tests {
         let surf = exp_map(&mid, &cap.n0, cap.r0);
         let (cell, m) = locate(spawn_slot(), &surf);
         let q = m.apply(&surf);
-        let mut edits = EditLayer::default();
         let n = snorm(&tangent_at(&q, &chart_map(spawn_slot(), cell).apply(&cap.n0)));
         let side = snorm(&tangent_at(&q, &chart_map(spawn_slot(), cell).apply(&cap.t0)));
         let third = {
             let b = crate::lorentz::complete_basis(&q, &[n, side]);
             b[2]
         };
-        edits.push(EditOp::cuboid(cell, q, [side, third, n], [2.0 / r_m; 3], EditMode::Dig));
         let mut index = FieldIndex::new(FIELD_MARGIN);
         index.add_tree(&t);
         let trees: HashMap<Cell, Arc<crate::tree::Tree>> = [(t.slot, Arc::new(t.clone()))].into_iter().collect();
+        index.push_edit(&trees, EditOp::cuboid(cell, q, [side, third, n], [2.0 / r_m; 3], EditMode::Dig));
         let l = crate::terrain::Terrain::finest_level(r_m, 1.0, 0.0);
         let h = 1.0 / ((1u64 << l) as f64 * CHUNK_N as f64);
         let ph = to_half(&q);
@@ -901,15 +938,15 @@ mod tests {
         let mut fields = HashMap::new();
         let mut snap = Snapshot::default();
         for c in owner_cells(cell).into_iter().chain(crate::field::cells_near(cell, &q, 0.02)) {
-            let f = index.cell_field(&trees, &edits, c);
+            let f = index.cell_field(&trees, c);
             fields.insert(c, f.clone());
             snap.fields.insert(c, f);
         }
-        snap.ops_seen = edits.len();
+        snap.ops_seen = 1;
         let mesh = mesh_node(&NodeJob { key, fields: Arc::new(fields), n: CHUNK_N, skirt: 0.0, color: [1.0; 3], cave: (0.0, 0.0) });
         assert!(mesh.tris() > 50, "the chunk should hold the dug surface");
         let cache = RefCell::new(GridCache::default());
-        let mut grid = SnapField { snap: &snap, overlay: &[], girth: 0.0, g_main: 0.0, grid: Some((h, &cache)) };
+        let mut grid = SnapField { snap: &snap, overlay: &[], girth: 0.0, g_main: 0.0, grid: Some((h, &cache)), safe: 2.0 / r_m };
         let mut worst: f64 = 0.0;
         for p in &mesh.pos {
             let v = hnorm(&[p[0] as f64, p[1] as f64, p[2] as f64, p[3] as f64]);

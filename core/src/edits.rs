@@ -1,10 +1,10 @@
 //! The edit layer: an ordered list of dig/fill solids (balls, and boxes aligned
 //! with the view) on top of the generated terrain, indexed by the cells they touch, and its save-file format.
 //!
-//! Edits are stored as operations rather than voxels, so every chunk at every level
-//! of detail sees exactly the same terrain, and a save is small.
+//! The list is the record of what the player did, so a save is small. The field
+//! never walks it: each edit is baked into grid values when made (see `bake`).
 
-use crate::field::{cells_near, LocalOp};
+use crate::field::cells_near;
 use crate::lorentz::*;
 use crate::params::{RulesA, WorldParams, GEN_VERSION};
 use crate::tiling::*;
@@ -128,20 +128,6 @@ impl EditLayer {
         }
         cells
     }
-    /// The ops touching `cell`, in order, in its chart.
-    pub fn local_ops(&self, cell: Cell) -> Vec<LocalOp> {
-        let Some(ids) = self.by_cell.get(&cell) else { return vec![] };
-        ids.iter()
-            .map(|&i| {
-                let op = &self.ops[i as usize];
-                if op.cell == cell {
-                    return LocalOp { center: op.center, radius: op.radius, mode: op.mode, shape: op.shape };
-                }
-                let m = chart_map(op.cell, cell);
-                LocalOp { center: hnorm(&m.apply(&op.center)), radius: op.radius, mode: op.mode, shape: op.shape.transformed(&m) }
-            })
-            .collect()
-    }
     pub fn len(&self) -> usize {
         self.ops.len()
     }
@@ -151,10 +137,6 @@ impl EditLayer {
     pub fn clear(&mut self) {
         self.ops.clear();
         self.by_cell.clear();
-    }
-    /// Indices of the ops touching `cell`, in order.
-    pub fn ops_in(&self, cell: Cell) -> &[u32] {
-        self.by_cell.get(&cell).map(|v| v.as_slice()).unwrap_or(&[])
     }
 }
 
@@ -380,6 +362,6 @@ mod tests {
         let cells = e.push(EditOp::ball(Cell::new(5, 5, 0), to_h(1.0, 1.0, 1.98), 0.05, EditMode::Dig));
         assert!(cells.contains(&Cell::new(5, 5, 0)) && cells.contains(&Cell::new(6, 6, 0)));
         assert!(cells.contains(&Cell::new(5, 5, 0).parent()));
-        assert_eq!(e.local_ops(Cell::new(6, 5, 0)).len(), 1);
+        assert!(cells.contains(&Cell::new(6, 5, 0)));
     }
 }

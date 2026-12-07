@@ -3,6 +3,7 @@
 //! Everything here is plain Rust with no Godot dependency, so it can be unit-tested
 //! and reused by any front end.
 
+pub mod bake;
 pub mod debugview;
 pub mod edits;
 pub mod field;

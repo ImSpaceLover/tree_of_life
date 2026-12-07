@@ -233,7 +233,7 @@ pub fn node_may_have_surface(fields: &HashMap<Cell, Arc<CellField>>, key: &NodeK
     let c = key.center();
     let r = key.radius() + BLEND + 0.002;
     let rough = f.rough(&c);
-    if f.ops.iter().any(|op| hdist(&c, &op.center) < r + op.radius) {
+    if f.edits.as_ref().is_some_and(|e| e.touches_node(key.level, key.x, key.y, key.z)) {
         return true;
     }
     rough.abs() < r + 0.05 * r.max(0.2)
@@ -246,7 +246,7 @@ pub fn mesh_node(job: &NodeJob) -> MeshData {
     let (u0, v0, t0, s) = key.extent();
     let h = s / n as f64;
     let n1 = n + 1;
-    // Keep only the capsules and edits that can reach this node (in each owner's chart).
+    // Keep only the capsules that can reach this node (in each owner's chart).
     let center = key.center();
     let reach = key.radius() + BLEND + 0.03;
     let fields: HashMap<Cell, CellField> = job
@@ -255,18 +255,32 @@ pub fn mesh_node(job: &NodeJob) -> MeshData {
         .map(|(c, f)| {
             let ctr = if *c == key.cell { center } else { chart_map(key.cell, *c).apply(&center) };
             let caps = f.caps.iter().filter(|cap| cap.sdf(&ctr) < reach + 0.02 * cap.r0.max(cap.r1)).cloned().collect();
-            let ops = f.ops.iter().filter(|op| hdist(&ctr, &op.center) < reach + op.radius).cloned().collect();
-            (*c, CellField { cell: *c, caps, ops })
+            (*c, CellField { cell: *c, caps, edits: f.edits.clone() })
         })
         .collect();
-    // samples, each evaluated in the chart of its canonical owner cell
+    // Baked edits of the node's own cell, if its samples are points of their grid:
+    // sample i is grid point (origin + i)·step.
+    let baked = fields.get(&key.cell).and_then(|f| f.edits.as_ref()).and_then(|e| {
+        let per = (1u64 << key.level) * n as u64;
+        (e.n as u64 >= per && (e.n as u64).is_multiple_of(per)).then(|| (e, (e.n as u64 / per) as u32))
+    });
+    // samples: edited values from the own cell's grid, the rest evaluated in the
+    // chart of their canonical owner cell
     let mut val = vec![0f64; n1 * n1 * n1];
     let at = |i: usize, j: usize, k: usize| i + n1 * (j + n1 * k);
+    let origin = [key.x * n as u32, key.y * n as u32, key.z * n as u32];
     for k in 0..n1 {
         for j in 0..n1 {
             for i in 0..n1 {
+                if let Some((e, step)) = baked {
+                    if let Some(x) = e.get((origin[0] + i as u32) * step, (origin[1] + j as u32) * step, (origin[2] + k as u32) * step) {
+                        val[at(i, j, k)] = x;
+                        continue;
+                    }
+                }
                 let (c, u, v, t) = canonical(key.cell, u0 + h * i as f64, v0 + h * j as f64, t0 + h * k as f64);
                 val[at(i, j, k)] = match fields.get(&c) {
+                    Some(f) if baked.is_some() => f.eval_base(&point(u, v, t)),
                     Some(f) => f.eval(&point(u, v, t)),
                     None => crate::field::FAR,
                 };
@@ -393,16 +407,13 @@ pub fn mesh_node(job: &NodeJob) -> MeshData {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::field::{CellField, LocalOp};
-    use crate::edits::EditMode;
+    use crate::edits::{EditMode, EditOp};
+    use crate::field::CellField;
 
     fn ball_fields(cell: Cell, center: V4, r: f64) -> Arc<HashMap<Cell, Arc<CellField>>> {
-        // a "fill" op in empty space makes a ball; give every owner cell its own copy
-        let mut map = HashMap::new();
-        for c in owner_cells(cell) {
-            let cc = chart_map(cell, c).apply(&center);
-            map.insert(c, Arc::new(CellField { cell: c, caps: vec![], ops: vec![LocalOp { center: cc, radius: r, mode: EditMode::Fill, shape: crate::edits::Shape::Ball }] }));
-        }
+        // a "fill" op in empty space makes a ball; every owner cell bakes it
+        let op = EditOp::ball(cell, center, r, EditMode::Fill);
+        let map = owner_cells(cell).into_iter().map(|c| (c, Arc::new(CellField::baked(c, vec![], &[op], 0, 0.05)))).collect();
         Arc::new(map)
     }
 
@@ -448,11 +459,8 @@ mod tests {
         let a = Cell::new(4, 4, 0);
         let b = a.offset(1, 0);
         let center = point(1.0, 0.5, 0.5);
-        let mut map = HashMap::new();
-        for c in owner_cells(a).into_iter().chain(owner_cells(b)) {
-            let cc = chart_map(a, c).apply(&center);
-            map.insert(c, Arc::new(CellField { cell: c, caps: vec![], ops: vec![LocalOp { center: cc, radius: 0.1, mode: EditMode::Fill, shape: crate::edits::Shape::Ball }] }));
-        }
+        let op = EditOp::ball(a, center, 0.1, EditMode::Fill);
+        let map: HashMap<Cell, Arc<CellField>> = owner_cells(a).into_iter().chain(owner_cells(b)).map(|c| (c, Arc::new(CellField::baked(c, vec![], &[op], 0, 0.05)))).collect();
         let fields = Arc::new(map);
         let ma = mesh_node(&NodeJob { n: N, key: NodeKey::root(a), fields: fields.clone(), skirt: 0.0, color: [1.0; 3], cave: (0.0, 0.0) });
         let mb = mesh_node(&NodeJob { n: N, key: NodeKey::root(b), fields, skirt: 0.0, color: [1.0; 3], cave: (0.0, 0.0) });
@@ -482,8 +490,8 @@ mod tests {
 #[cfg(test)]
 mod cave_tests {
     use super::*;
-    use crate::edits::EditMode;
-    use crate::field::LocalOp;
+    use crate::edits::{EditMode, EditOp};
+    use crate::field::CellField;
     use crate::tree::Capsule;
 
     #[test]
@@ -501,15 +509,15 @@ mod cave_tests {
         for k in 0..12 {
             // a shaft from the surface toward the axis, 8 m wide, 60 m deep
             let c = exp_map(&top, &toward(&top, &mid), k as f64 * 5.0 / r_m);
-            ops.push(LocalOp { center: c, radius: 4.0 / r_m, mode: EditMode::Dig, shape: crate::edits::Shape::Ball });
+            ops.push(EditOp::ball(cell, c, 4.0 / r_m, EditMode::Dig));
         }
         let mut map = HashMap::new();
         for c in owner_cells(cell) {
             let m = chart_map(cell, c);
             let mut cc = cap;
             cc = cc.transformed(&m);
-            let ops_c = ops.iter().map(|o| LocalOp { center: m.apply(&o.center), ..*o }).collect();
-            map.insert(c, Arc::new(CellField { cell: c, caps: vec![cc], ops: ops_c }));
+            // the node is at level 3 with N = 16 samples: a level 2 grid (128) matches
+            map.insert(c, Arc::new(CellField::baked(c, vec![cc], &ops, 2, 4.0 / r_m)));
         }
         let key = NodeKey { cell, level: 3, x: 4, y: 4, z: 0 };
         // pick the node containing the middle of the shaft
