@@ -18,3 +18,154 @@ window/size/viewport_height=900
 
 renderer/rendering_method="forward_plus"
 anti_aliasing/quality/msaa_3d=2
+
+[shader_globals]
+
+hyp_view_m={
+"type": "mat4",
+"value": Projection(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1)
+}
+hyp_sky_dir={
+"type": "vec3",
+"value": Vector3(0, 1, 0)
+}
+hyp_view_dist={
+"type": "float",
+"value": 4.0
+}
+hyp_tube_hide={
+"type": "float",
+"value": 0.0
+}
+hyp_headlamp={
+"type": "float",
+"value": 0.0
+}
+hyp_r_meters={
+"type": "float",
+"value": 1000.0
+}
+hyp_light_count={
+"type": "int",
+"value": 0
+}
+hyp_lp0={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
+hyp_lc0={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
+hyp_lp1={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
+hyp_lc1={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
+hyp_lp2={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
+hyp_lc2={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
+hyp_lp3={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
+hyp_lc3={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
+hyp_lp4={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
+hyp_lc4={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
+hyp_lp5={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
+hyp_lc5={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
+hyp_lp6={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
+hyp_lc6={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
+hyp_lp7={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
+hyp_lc7={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
+hyp_lp8={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
+hyp_lc8={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
+hyp_lp9={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
+hyp_lc9={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
+hyp_lp10={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
+hyp_lc10={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
+hyp_lp11={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
+hyp_lc11={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
+hyp_lp12={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
+hyp_lc12={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
+hyp_lp13={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
+hyp_lc13={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
+hyp_lp14={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
+hyp_lc14={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}

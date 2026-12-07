@@ -3,9 +3,11 @@
 //! `HyperWorld` owns the world, feeds it input every frame, turns its mesh events
 //! into RenderingServer meshes and instances, and exposes HUD data and settings to
 //! GDScript. Rendering uses one shader (`res://shaders/hyper.gdshader`):
-//! each instance carries its chart → player-chart matrix as instance uniforms
-//! (re-sent only when the player changes cell), and the player-chart → camera matrix
-//! is one material uniform per frame. Godot's own transforms and culling are not
+//! every cell drawn gets a material holding its chart → player-chart matrix (shared
+//! by all meshes in that cell, re-sent only when the player changes cell), and what
+//! changes every frame (the player-chart → camera matrix, lights) is in global
+//! shader uniforms. Per-instance uniforms would overflow Godot's fixed-size buffer
+//! for them with thousands of meshes, and meshes past the limit draw wrongly. Godot's own transforms and culling are not
 //! used: positions are hyperboloid vectors and every instance gets a huge AABB.
 
 use godot::classes::file_access::ModeFlags;
@@ -47,7 +49,9 @@ struct Inst {
 pub struct HyperWorld {
     base: Base<Node3D>,
     world: World,
-    material: Option<Gd<ShaderMaterial>>,
+    shader: Option<Gd<Shader>>,
+    /// One material per cell drawn, with that cell's chart matrix.
+    cell_mats: HashMap<Cell, Gd<ShaderMaterial>>,
     sky: Option<Gd<ShaderMaterial>>,
     camera: Option<Gd<Camera3D>>,
     insts: HashMap<u64, Inst>,
@@ -69,6 +73,7 @@ pub struct HyperWorld {
     injected: std::collections::VecDeque<FrameInput>,
     /// Your body, drawn in third person: (mesh, instance, made for this R).
     avatar: Option<(Rid, Rid, f64)>,
+    avatar_mat: Option<Gd<ShaderMaterial>>,
 }
 
 #[godot_api]
@@ -77,7 +82,8 @@ impl INode3D for HyperWorld {
         HyperWorld {
             base,
             world: World::new(WorldParams::default()),
-            material: None,
+            shader: None,
+            cell_mats: HashMap::new(),
             sky: None,
             camera: None,
             insts: HashMap::new(),
@@ -92,15 +98,13 @@ impl INode3D for HyperWorld {
             upload_budget_ms: 3.0,
             injected: Default::default(),
             avatar: None,
+            avatar_mat: None,
         }
     }
 
     fn ready(&mut self) {
-        let shader = load::<Shader>("res://shaders/hyper.gdshader");
-        let mut mat = ShaderMaterial::new_gd();
-        mat.set_shader(&shader);
-        mat.set_shader_parameter("klein_scale", &KLEIN_SCALE.to_variant());
-        self.material = Some(mat);
+        // its global uniforms (hyp_*) are declared in project.godot [shader_globals]
+        self.shader = Some(load::<Shader>("res://shaders/hyper.gdshader"));
     }
 
     fn unhandled_input(&mut self, event: Gd<InputEvent>) {
@@ -265,9 +269,6 @@ impl HyperWorld {
         let mut rs = RenderingServer::singleton();
         let mesh = rs.mesh_create();
         rs.mesh_add_surface_from_arrays_ex(mesh, PrimitiveType::TRIANGLES, &arrays.upcast_any_array()).compress_format(fmt).done();
-        if let Some(mat) = &self.material {
-            rs.mesh_surface_set_material(mesh, 0, mat.get_rid());
-        }
         mesh
     }
 
@@ -287,24 +288,38 @@ impl HyperWorld {
             let big = 1.0e7;
             rs.instance_set_custom_aabb(inst, Aabb::new(Vector3::splat(-big), Vector3::splat(2.0 * big)));
             rs.instance_geometry_set_cast_shadows_setting(inst, ShadowCastingSetting::OFF);
+            if self.avatar_mat.is_none() {
+                self.avatar_mat = self.new_material();
+            }
+            if let Some(mat) = &self.avatar_mat {
+                rs.instance_geometry_set_material_override(inst, mat.get_rid());
+            }
             self.avatar = Some((mesh, inst, r));
         }
         let Some((_, inst, _)) = self.avatar else { return };
         let mut rs = RenderingServer::singleton();
         rs.instance_set_visible(inst, frame.is_some());
-        if let Some(m) = frame {
-            for (c, name) in ["c0", "c1", "c2", "c3"].iter().enumerate() {
-                rs.instance_geometry_set_shader_parameter(inst, *name, &v4(&m, c).to_variant());
-            }
+        if let (Some(m), Some(mat)) = (frame, &mut self.avatar_mat) {
+            set_matrix(mat, &m);
         }
     }
 
-    fn set_chart(&self, inst: Rid, cell: Cell) {
-        let m = self.world.chart_to_player(cell);
-        let mut rs = RenderingServer::singleton();
-        for (c, name) in ["c0", "c1", "c2", "c3"].iter().enumerate() {
-            rs.instance_geometry_set_shader_parameter(inst, *name, &v4(&m, c).to_variant());
+    fn new_material(&self) -> Option<Gd<ShaderMaterial>> {
+        let shader = self.shader.as_ref()?;
+        let mut mat = ShaderMaterial::new_gd();
+        mat.set_shader(shader);
+        mat.set_shader_parameter("klein_scale", &KLEIN_SCALE.to_variant());
+        Some(mat)
+    }
+
+    /// The material of `cell`'s meshes, made on first use.
+    fn cell_material(&mut self, cell: Cell) -> Option<Rid> {
+        if !self.cell_mats.contains_key(&cell) {
+            let mut mat = self.new_material()?;
+            set_matrix(&mut mat, &self.world.chart_to_player(cell));
+            self.cell_mats.insert(cell, mat);
         }
+        self.cell_mats.get(&cell).map(|m| m.get_rid())
     }
 
     /// Removals apply at once; new meshes are uploaded nearest first within a
@@ -373,10 +388,30 @@ impl HyperWorld {
                 i.visible = false;
             }
         }
+        if rechart {
+            // cells no longer drawn lose their material; the rest follow the new chart
+            let used: HashSet<Cell> = draws.iter().map(|d| d.cell).collect();
+            let gone: Vec<Cell> = self.cell_mats.keys().filter(|c| !used.contains(c)).cloned().collect();
+            if !gone.is_empty() {
+                let gone_set: HashSet<Cell> = gone.iter().cloned().collect();
+                for i in self.insts.values_mut() {
+                    if gone_set.contains(&i.cell) {
+                        rs.instance_geometry_set_material_override(i.instance, Rid::Invalid);
+                        i.cell = Cell::new(i64::MIN, 0, 0);
+                    }
+                }
+                for c in gone {
+                    self.cell_mats.remove(&c);
+                }
+            }
+            for (c, mat) in self.cell_mats.iter_mut() {
+                set_matrix(mat, &self.world.chart_to_player(*c));
+            }
+        }
         for d in draws {
-            let (instance, needs_chart) = match self.insts.get_mut(&d.id) {
+            let (instance, needs_mat) = match self.insts.get_mut(&d.id) {
                 Some(i) => {
-                    let needs = rechart || i.cell != d.cell;
+                    let needs = i.cell != d.cell;
                     i.cell = d.cell;
                     if !i.visible {
                         rs.instance_set_visible(i.instance, true);
@@ -386,8 +421,10 @@ impl HyperWorld {
                 }
                 None => continue,
             };
-            if needs_chart {
-                self.set_chart(instance, d.cell);
+            if needs_mat {
+                if let Some(mat) = self.cell_material(d.cell) {
+                    rs.instance_geometry_set_material_override(instance, mat);
+                }
             }
         }
     }
@@ -399,28 +436,26 @@ impl HyperWorld {
         let sky_v = Vector3::new(sky[0] as f32, sky[1] as f32, sky[2] as f32);
         let view = self.world.params.view as f32;
         let hide = self.world.tube_hide_distance() as f32;
-        if let Some(m) = &mut self.material {
-            m.set_shader_parameter("view_m", &proj.to_variant());
-            m.set_shader_parameter("sky_dir", &sky_v.to_variant());
-            m.set_shader_parameter("view_dist", &view.to_variant());
-            m.set_shader_parameter("tube_hide", &hide.to_variant());
-            m.set_shader_parameter("r_meters", &(self.world.params.r_meters as f32).to_variant());
-            m.set_shader_parameter("headlamp", &(if self.world.headlamp { 1.0f32 } else { 0.0 }).to_variant());
-            let lights = self.world.lights_camera(15);
-            let mut pos = PackedVector4Array::new();
-            let mut col = PackedVector4Array::new();
-            for l in &lights {
-                pos.push(Vector4::new(l.pos[0] as f32, l.pos[1] as f32, l.pos[2] as f32, l.pos[3] as f32));
-                col.push(Vector4::new(l.color[0], l.color[1], l.color[2], l.range as f32));
-            }
-            while pos.len() < 15 {
-                pos.push(Vector4::ZERO);
-                col.push(Vector4::ZERO);
-            }
-            m.set_shader_parameter("light_pos", &pos.to_variant());
-            m.set_shader_parameter("light_col", &col.to_variant());
-            m.set_shader_parameter("light_count", &(lights.len() as i32).to_variant());
+        let mut rs = RenderingServer::singleton();
+        rs.global_shader_parameter_set("hyp_view_m", &proj.to_variant());
+        rs.global_shader_parameter_set("hyp_sky_dir", &sky_v.to_variant());
+        rs.global_shader_parameter_set("hyp_view_dist", &view.to_variant());
+        rs.global_shader_parameter_set("hyp_tube_hide", &hide.to_variant());
+        rs.global_shader_parameter_set("hyp_r_meters", &(self.world.params.r_meters as f32).to_variant());
+        rs.global_shader_parameter_set("hyp_headlamp", &(if self.world.headlamp { 1.0f32 } else { 0.0 }).to_variant());
+        let lights = self.world.lights_camera(15);
+        for i in 0..15 {
+            let (p, c) = match lights.get(i) {
+                Some(l) => (
+                    Vector4::new(l.pos[0] as f32, l.pos[1] as f32, l.pos[2] as f32, l.pos[3] as f32),
+                    Vector4::new(l.color[0], l.color[1], l.color[2], l.range as f32),
+                ),
+                None => (Vector4::ZERO, Vector4::ZERO),
+            };
+            rs.global_shader_parameter_set(&format!("hyp_lp{i}"), &p.to_variant());
+            rs.global_shader_parameter_set(&format!("hyp_lc{i}"), &c.to_variant());
         }
+        rs.global_shader_parameter_set("hyp_light_count", &(lights.len() as i32).to_variant());
         if let Some(s) = &mut self.sky {
             s.set_shader_parameter("sky_dir", &sky_v.to_variant());
         }
@@ -664,5 +699,12 @@ impl HyperWorld {
             }
             Err(e) => GString::from(format!("Could not read the save: {e:?}").as_str()),
         }
+    }
+}
+
+/// Put a chart → player-chart matrix (column-major) into a material's c0..c3.
+fn set_matrix(mat: &mut Gd<ShaderMaterial>, m: &[f32; 16]) {
+    for (c, name) in ["c0", "c1", "c2", "c3"].iter().enumerate() {
+        mat.set_shader_parameter(*name, &v4(m, c).to_variant());
     }
 }
