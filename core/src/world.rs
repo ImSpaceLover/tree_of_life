@@ -614,9 +614,9 @@ impl World {
                 let mut f = self.field();
                 self.player.trace(&mut f, 40.0 / r_m, 0.05 / r_m, 0.1 / r_m)
             };
-            if let Some((_, s)) = hit {
+            if let Some((q, _)) = hit {
                 let b = brush / r_m;
-                let op = self.sculpt(s, b, input.dig);
+                let op = self.sculpt(&q, b, input.dig);
                 self.edits.push(op);
                 let _ = self.tx.send(Cmd::Edit(op));
             }
@@ -757,39 +757,54 @@ impl World {
         (self.third_person && self.boom * self.params.r_meters > AVATAR_HIDE_M).then(|| self.player.frame.to_f32())
     }
 
-    /// One scoop: a ball of the brush radius `b` that just reaches `SCULPT_BITE_M`
-    /// past the surface where the look ray meets it (`s` along the ray) when digging,
-    /// or bulges that far out of it when filling. Its cap is a smooth, shallow dish;
-    /// holding the button keeps shaving (or building up) where you aim, like
-    /// Astroneer's terrain tool.
-    fn sculpt(&self, s: f64, b: f64, dig: bool) -> EditOp {
-        let (center, rad) = self.scoop(s, b, dig);
+    /// One scoop: a ball of the brush radius `b` set on the surface normal at the
+    /// aimed-at point `q`, so that it reaches `SCULPT_BITE_M` into the surface there
+    /// when digging, or bulges that far out of it when filling. Its cap is a smooth,
+    /// shallow dish centered on the reticle whatever the viewing angle; holding the
+    /// button keeps shaving (or building up) where you aim, like Astroneer's tool.
+    fn sculpt(&self, q: &V4, b: f64, dig: bool) -> EditOp {
+        let (center, rad) = self.scoop(q, b, dig);
         EditOp::ball(self.player.cell, center, rad, if dig { EditMode::Dig } else { EditMode::Fill })
     }
 
-    /// The ball of one scoop (center in the player's chart, radius).
-    fn scoop(&self, s: f64, b: f64, dig: bool) -> (V4, f64) {
+    /// The ball of one scoop at `q` (center in the player's chart, radius).
+    fn scoop(&self, q: &V4, b: f64, dig: bool) -> (V4, f64) {
         let r_m = self.params.r_meters;
-        let cam = self.player.camera();
-        let (p, dir) = (cam.col(3), scale(&cam.col(2), -1.0));
         let rad = SCULPT_BALL * b;
         let bite = (SCULPT_BITE_M / r_m).min(0.5 * b);
-        // digging: the ball sits in front of the surface; filling: behind it
-        let t = if dig { s + bite - rad } else { s + rad - bite };
-        let center = if t >= 0.0 { exp_map(&p, &dir, t) } else { exp_map(&p, &scale(&dir, -1.0), -t) };
+        let n = self.normal_at(q).unwrap_or_else(|| snorm(&toward(q, &self.player.camera().col(3))));
+        // digging: the ball sits outside the surface; filling: inside it
+        let off = rad - bite;
+        let center = if dig { exp_map(q, &n, off) } else { exp_map(q, &scale(&n, -1.0), off) };
         (center, rad)
+    }
+
+    /// Outward surface normal of the collision field at `q` (player chart).
+    fn normal_at(&self, q: &V4) -> Option<V4> {
+        let r_m = self.params.r_meters;
+        let h = 0.15 / r_m;
+        let cell = self.player.cell;
+        let basis = complete_basis(q, &[]);
+        let mut f = self.field();
+        let mut w = [0.0; 4];
+        for e in &basis {
+            let g = (f.at(cell, &exp_map(q, e, h)) - f.at(cell, &exp_map(q, e, -h))) / (2.0 * h);
+            w = add(&w, &scale(e, g));
+        }
+        let l = mdot(&w, &w);
+        (l > 1e-12).then(|| scale(&w, 1.0 / l.sqrt()))
     }
 
     /// The brush outline: the ball the next dig scoop would take, in camera
     /// coordinates, and its radius (R). None when no surface is within reach.
     pub fn brush_camera(&self, brush_scale: f64) -> Option<(V4, f64)> {
         let r_m = self.params.r_meters;
-        let (_, s) = {
+        let (q, _) = {
             let mut f = self.field();
             self.player.trace(&mut f, 40.0 / r_m, 0.05 / r_m, 0.1 / r_m)?
         };
         let b = self.brush_m * brush_scale.max(0.1) / r_m;
-        let (c, rad) = self.scoop(s, b, true);
+        let (c, rad) = self.scoop(&q, b, true);
         Some((self.view().apply(&c), rad))
     }
 

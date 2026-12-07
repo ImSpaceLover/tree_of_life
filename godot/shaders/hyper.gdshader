@@ -76,6 +76,14 @@ varying vec4 vex;
 varying vec4 vcol;
 
 float md(vec4 a, vec4 b) { return dot(a.xyz, b.xyz) - a.w * b.w; }
+// Distance between two nearby hyperboloid points without the precision loss of
+// acosh(-<a,b>) in 32-bit floats: from the chord, with w - 1 = |xyz|² / (w + 1).
+float hdist_near(vec4 a, vec4 b) {
+	vec3 dx = a.xyz - b.xyz;
+	float dw = dot(a.xyz, a.xyz) / (a.w + 1.0) - dot(b.xyz, b.xyz) / (b.w + 1.0);
+	float chord = sqrt(max(dot(dx, dx) - dw * dw, 0.0));
+	return 2.0 * asinh(0.5 * chord);
+}
 
 vec3 fogc(vec3 dir) {
 	float g = dot(dir, normalize(hyp_sky_dir));
@@ -172,10 +180,10 @@ void fragment() {
 	}
 	if (hyp_brush_r > 0.0 && mat < 0.75) {
 		// ring where the scoop's ball meets the surface, a faint tint inside it
-		float db = acosh(max(-md(h, hyp_brush), 1.0)) - hyp_brush_r;
-		float w = 0.06 / hyp_r_meters;
+		float db = hdist_near(h, hyp_brush) - hyp_brush_r;
+		// about two pixels wide at any distance
 		float aa = max(fwidth(db), 1e-9);
-		float ring = 1.0 - smoothstep(w, w + aa, abs(db));
+		float ring = 1.0 - smoothstep(1.0 * aa, 2.0 * aa, abs(db));
 		float inside = 1.0 - smoothstep(0.0, aa, db);
 		vec3 bc = mix(vec3(0.35, 0.9, 1.0), vec3(0.45, 1.0, 0.45), hyp_brush_fill);
 		col = mix(col, bc, 0.85 * ring) + bc * 0.07 * inside;
