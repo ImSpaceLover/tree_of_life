@@ -49,6 +49,18 @@ hyp_light_count={
 "type": "int",
 "value": 0
 }
+hyp_brush={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 1)
+}
+hyp_brush_r={
+"type": "float",
+"value": 0.0
+}
+hyp_brush_fill={
+"type": "float",
+"value": 0.0
+}
 hyp_lp0={
 "type": "vec4",
 "value": Vector4(0, 0, 0, 0)

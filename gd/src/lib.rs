@@ -507,6 +507,16 @@ impl HyperWorld {
             rs.global_shader_parameter_set(&format!("hyp_lc{i}"), &c.to_variant());
         }
         rs.global_shader_parameter_set("hyp_light_count", &(lights.len() as i32).to_variant());
+        // brush outline: what the next scoop takes
+        let (bp, br) = match self.world.brush_camera(self.brush_scale) {
+            Some((c, r)) => (Vector4::new(c[0] as f32, c[1] as f32, c[2] as f32, c[3] as f32), r as f32),
+            None => (Vector4::new(0.0, 0.0, 0.0, 1.0), 0.0),
+        };
+        let input = Input::singleton();
+        let filling = input.get_mouse_mode() == MouseMode::CAPTURED && input.is_mouse_button_pressed(MouseButton::RIGHT);
+        rs.global_shader_parameter_set("hyp_brush", &bp.to_variant());
+        rs.global_shader_parameter_set("hyp_brush_r", &br.to_variant());
+        rs.global_shader_parameter_set("hyp_brush_fill", &(if filling { 1.0f32 } else { 0.0 }).to_variant());
         if let Some(s) = &mut self.sky {
             s.set_shader_parameter("sky_dir", &sky_v.to_variant());
         }

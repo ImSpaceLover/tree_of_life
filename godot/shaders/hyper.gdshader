@@ -28,6 +28,11 @@ global uniform float hyp_tube_hide;
 uniform float tube_res = 0.0625;
 // Lights. Positions are camera-space hyperboloid points; light_col is rgb + range (R).
 global uniform int hyp_light_count;
+// Brush outline: the ball the next dig scoop takes (camera coordinates, radius in R;
+// radius 0 hides it), and whether the fill button is held (changes its color).
+global uniform vec4 hyp_brush;
+global uniform float hyp_brush_r;
+global uniform float hyp_brush_fill;
 global uniform vec4 hyp_lp0;
 global uniform vec4 hyp_lp1;
 global uniform vec4 hyp_lp2;
@@ -105,6 +110,26 @@ void fragment() {
 	}
 	vec4 n = vn + md(vn, h) * h;
 	n *= inversesqrt(max(md(n, n), 1e-30));
+	if (mat > 0.1 && mat < 0.4) {
+		// voxel terrain is shaded flat, a facet per triangle: the face normal is the
+		// tangent direction Minkowski-orthogonal to the point and its screen-space
+		// derivatives (both tangent to the flat Klein triangle)
+		vec4 a = h;
+		vec4 b = dFdx(vh);
+		vec4 c = dFdy(vh);
+		vec4 f;
+		f.x = a.y * (b.z * c.w - b.w * c.z) - a.z * (b.y * c.w - b.w * c.y) + a.w * (b.y * c.z - b.z * c.y);
+		f.y = -(a.x * (b.z * c.w - b.w * c.z) - a.z * (b.x * c.w - b.w * c.x) + a.w * (b.x * c.z - b.z * c.x));
+		f.z = a.x * (b.y * c.w - b.w * c.y) - a.y * (b.x * c.w - b.w * c.x) + a.w * (b.x * c.y - b.y * c.x);
+		f.w = -(a.x * (b.y * c.z - b.z * c.y) - a.y * (b.x * c.z - b.z * c.x) + a.z * (b.x * c.y - b.y * c.x));
+		f.w = -f.w; // lower the index: Minkowski-orthogonal instead of Euclidean
+		f += md(f, h) * h;
+		float fl = md(f, f);
+		if (fl > 1e-30) {
+			f *= inversesqrt(fl);
+			n = md(f, n) < 0.0 ? -f : f;
+		}
+	}
 	vec4 e = vec4(0.0, 0.0, 0.0, 1.0) - h.w * h;
 	float el = md(e, e);
 	float head = el > 1e-14 ? md(n, e) * inversesqrt(el) : 1.0;
@@ -136,14 +161,24 @@ void fragment() {
 		col = base * (0.85 + 0.35 * max(head, 0.0));
 	} else if (mat > 0.4) { // foliage: soft light
 		col = base * (open * (0.42 + 0.5 * max(sky, 0.0) + 0.12 * max(head, 0.0)) + lit);
-	} else if (mat > 0.1) { // voxel bark: relief is in the geometry
-		col = base * (open * (0.26 + 0.62 * max(sky, 0.0) + 0.16 * max(head, 0.0) + 0.06 * max(-sky, 0.0)) + 0.01 + lit);
+	} else if (mat > 0.1) { // voxel bark: relief is in the geometry; lit like the tubes
+		col = base * (open * (0.28 + 0.62 * max(sky, 0.0) + 0.16 * max(head, 0.0) + 0.06 * max(-sky, 0.0)) + lit);
 	} else { // tube bark: plates and cracks in the branch's own coordinates
 		float a = vex.x;
 		float t = vex.y * 6.2831853;
 		float plates = sin(a * 2.1 + 2.4 * sin(t * 7.0 + a * 0.6)) * sin(t * 13.0 + 1.7 * sin(a * 1.3));
 		float bark = 0.8 + 0.2 * smoothstep(-0.6, 0.6, plates);
 		col = base * bark * (open * (0.28 + 0.62 * max(sky, 0.0) + 0.16 * max(head, 0.0) + 0.06 * max(-sky, 0.0)) + lit);
+	}
+	if (hyp_brush_r > 0.0 && mat < 0.75) {
+		// ring where the scoop's ball meets the surface, a faint tint inside it
+		float db = acosh(max(-md(h, hyp_brush), 1.0)) - hyp_brush_r;
+		float w = 0.06 / hyp_r_meters;
+		float aa = max(fwidth(db), 1e-9);
+		float ring = 1.0 - smoothstep(w, w + aa, abs(db));
+		float inside = 1.0 - smoothstep(0.0, aa, db);
+		vec3 bc = mix(vec3(0.35, 0.9, 1.0), vec3(0.45, 1.0, 0.45), hyp_brush_fill);
+		col = mix(col, bc, 0.85 * ring) + bc * 0.07 * inside;
 	}
 	float f = 1.0 - exp(-d * 0.22);
 	f = max(f, smoothstep(hyp_view_dist - 1.0, hyp_view_dist, d));

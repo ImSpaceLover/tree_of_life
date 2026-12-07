@@ -763,6 +763,12 @@ impl World {
     /// holding the button keeps shaving (or building up) where you aim, like
     /// Astroneer's terrain tool.
     fn sculpt(&self, s: f64, b: f64, dig: bool) -> EditOp {
+        let (center, rad) = self.scoop(s, b, dig);
+        EditOp::ball(self.player.cell, center, rad, if dig { EditMode::Dig } else { EditMode::Fill })
+    }
+
+    /// The ball of one scoop (center in the player's chart, radius).
+    fn scoop(&self, s: f64, b: f64, dig: bool) -> (V4, f64) {
         let r_m = self.params.r_meters;
         let cam = self.player.camera();
         let (p, dir) = (cam.col(3), scale(&cam.col(2), -1.0));
@@ -771,7 +777,20 @@ impl World {
         // digging: the ball sits in front of the surface; filling: behind it
         let t = if dig { s + bite - rad } else { s + rad - bite };
         let center = if t >= 0.0 { exp_map(&p, &dir, t) } else { exp_map(&p, &scale(&dir, -1.0), -t) };
-        EditOp::ball(self.player.cell, center, rad, if dig { EditMode::Dig } else { EditMode::Fill })
+        (center, rad)
+    }
+
+    /// The brush outline: the ball the next dig scoop would take, in camera
+    /// coordinates, and its radius (R). None when no surface is within reach.
+    pub fn brush_camera(&self, brush_scale: f64) -> Option<(V4, f64)> {
+        let r_m = self.params.r_meters;
+        let (_, s) = {
+            let mut f = self.field();
+            self.player.trace(&mut f, 40.0 / r_m, 0.05 / r_m, 0.1 / r_m)?
+        };
+        let b = self.brush_m * brush_scale.max(0.1) / r_m;
+        let (c, rad) = self.scoop(s, b, true);
+        Some((self.view().apply(&c), rad))
     }
 
 
@@ -947,6 +966,23 @@ mod tests {
         let mut w2 = World::new(params());
         assert!(w2.load(&bytes).unwrap());
         assert_eq!(w2.edits().len(), n);
+    }
+
+    #[test]
+    fn brush_outline_marks_the_next_scoop() {
+        let mut w = World::new(params());
+        let f = FrameInput { brush_scale: 1.0, ..Default::default() };
+        run_until(&mut w, f, 60, |w| w.player.grounded && w.stats.voxel_nodes > 0);
+        w.player.pitch = -1.5;
+        let r_m = w.params.r_meters;
+        let (c, rad) = w.brush_camera(1.0).expect("ground in reach");
+        assert!((rad * r_m - w.brush_m).abs() < 1e-6);
+        // the aimed-at surface point is the scoop's bite inside its ball
+        let mut fq = w.field();
+        let (q, _) = w.player.trace(&mut fq, 40.0 / r_m, 0.05 / r_m, 0.1 / r_m).unwrap();
+        let qc = w.view().apply(&q);
+        let inside = (rad - hdist(&hnorm(&c), &hnorm(&qc))) * r_m;
+        assert!((inside - SCULPT_BITE_M).abs() < 0.1, "bite {inside} m");
     }
 
     #[test]

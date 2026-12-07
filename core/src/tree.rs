@@ -53,6 +53,8 @@ pub struct Capsule {
     pub rref: f64,
     /// Which branch this capsule belongs to (unique across trees), for gravity.
     pub chain: u64,
+    /// The tree's bark tint, so voxel terrain takes the same color as its tube.
+    pub tint: f64,
 }
 
 impl Capsule {
@@ -63,7 +65,7 @@ impl Capsule {
         let t0 = if len > 1e-12 { lin(&b, 1.0 / len.sinh(), &a, -len.cosh() / len.sinh()) } else { complete_basis(&a, &[])[0] };
         let n0 = snorm(&orth_to(&tangent_at(&a, &n0), &t0));
         let m0 = complete_basis(&a, &[t0, n0])[2];
-        Capsule { a, b, r0, r1, len, t0, n0, m0, s0, rref, chain: 0 }
+        Capsule { a, b, r0, r1, len, t0, n0, m0, s0, rref, chain: 0, tint: 1.0 }
     }
     pub fn transformed(&self, m: &M4) -> Capsule {
         let a = hnorm(&m.apply(&self.a));
@@ -352,6 +354,7 @@ fn build_caps(tree: &mut Tree) {
         for k in 0..ch.pts.len() - 1 {
             let mut c = Capsule::new(ch.pts[k], ch.pts[k + 1], ch.rs[k], ch.rs[k + 1], ch.e1[k], ch.s[k], rref);
             c.chain = (base << 20) ^ ci as u64;
+            c.tint = tree.tint;
             tree.caps.push(c);
         }
     }

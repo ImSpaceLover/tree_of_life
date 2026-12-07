@@ -14,6 +14,8 @@ use std::sync::Arc;
 
 /// Largest smooth-union radius (R).
 pub const BLEND: f64 = 0.04;
+/// The tube shader's bark pattern darkens by 0.8..1.0; voxel bark takes its average.
+pub const TUBE_BARK_SHADE: f32 = 0.9;
 /// Value returned far from everything.
 pub const FAR: f64 = 4.0;
 
@@ -66,6 +68,21 @@ impl CellField {
             f = smin(f, g, k);
         }
         f
+    }
+    /// Bark color at `p`: that of the nearest branch's tube mesh (its radius and the
+    /// tree's tint, darkened like the tube's average bark pattern), so voxel terrain
+    /// and tubes match. None when there are no branches.
+    pub fn bark_color(&self, p: &V4) -> Option<[f32; 3]> {
+        let mut best: Option<(f64, &crate::tree::Capsule)> = None;
+        for c in &self.caps {
+            let d = c.sdf(p);
+            if best.is_none_or(|b| d < b.0) {
+                best = Some((d, c));
+            }
+        }
+        let (_, c) = best?;
+        let (_, t, _) = c.closest(p);
+        Some(crate::mesh::bark_color(c.radius_at(t), c.tint).map(|x| x * TUBE_BARK_SHADE))
     }
     /// Distance to the nearest capsule surface, ignoring blending, bark and edits.
     /// Cheap lower bound used to skip empty space.

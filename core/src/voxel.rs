@@ -333,10 +333,13 @@ pub fn mesh_node(job: &NodeJob) -> MeshData {
                             on(pa.1, pb.1, 4, 8, &mut mask);
                             on(pa.2, pb.2, 16, 32, &mut mask);
                             let ex = [(u * 40.0) as f32, (v * 40.0) as f32, MAT_VOXEL];
-                            let vi = m.vert(&p, &nrm, job.color, ex);
+                            let (c, cu, cv, ct) = canonical(key.cell, u, v, tt);
+                            let owner = fields.get(&c);
+                            let cp = point(cu, cv, ct);
+                            let color = owner.and_then(|f| f.bark_color(&cp)).unwrap_or(job.color);
+                            let vi = m.vert(&p, &nrm, color, ex);
                             if job.cave.1 > 0.0 {
-                                let (c, cu, cv, ct) = canonical(key.cell, u, v, tt);
-                                let depth = fields.get(&c).map(|f| -f.eval_base(&point(cu, cv, ct))).unwrap_or(0.0);
+                                let depth = owner.map(|f| -f.eval_base(&cp)).unwrap_or(0.0);
                                 let x = ((depth - job.cave.0) / (job.cave.1 - job.cave.0)).clamp(0.0, 1.0);
                                 m.col[vi as usize][3] = (1.0 - x * x * (3.0 - 2.0 * x)) as f32;
                             }
