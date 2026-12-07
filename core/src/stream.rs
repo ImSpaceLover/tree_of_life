@@ -35,6 +35,8 @@ const TUBE_SCALE: f64 = 0.97;
 pub enum MeshKind {
     Tube,
     Voxel,
+    /// Debug overlay, drawn as lines (its triangles' edges).
+    Debug,
 }
 
 pub enum MeshEvent {
@@ -154,12 +156,18 @@ pub struct Streamer {
     snap_dirty: bool,
     events: Vec<MeshEvent>,
     auto_edits: Vec<EditOp>,
+    /// Loose pieces found by island searches, tagged with the edit list generation
+    /// they were searched in (a loaded save discards older results).
+    islands_tx: Sender<(u64, Vec<EditOp>)>,
+    islands_rx: Receiver<(u64, Vec<EditOp>)>,
+    edit_gen: u64,
     draws_dirty: bool,
     stats: StreamStats,
 }
 
 impl Streamer {
     pub fn new(params: WorldParams) -> Streamer {
+        let (islands_tx, islands_rx) = channel();
         Streamer {
             params,
             cell: spawn_slot(),
@@ -185,6 +193,9 @@ impl Streamer {
             snap_dirty: true,
             events: vec![],
             auto_edits: vec![],
+            islands_tx,
+            islands_rx,
+            edit_gen: 0,
             draws_dirty: true,
             stats: StreamStats::default(),
         }
@@ -239,8 +250,14 @@ impl Streamer {
             }
             Cmd::Edit(op) => {
                 self.apply_edit(op);
-                let loose = crate::islands::floating_islands(&mut self.index, &self.trees, &self.edits, &op, self.params.r_meters);
-                self.auto_edits.extend(loose);
+                // look for loose pieces on another thread: the dig shows meanwhile
+                if let Some(job) = crate::islands::IslandJob::prepare(&mut self.index, &self.trees, &self.edits, &op, self.params.r_meters) {
+                    let tx = self.islands_tx.clone();
+                    let gen = self.edit_gen;
+                    std::thread::spawn(move || {
+                        let _ = tx.send((gen, job.run()));
+                    });
+                }
             }
             Cmd::AutoEdits(ops) => {
                 for op in ops {
@@ -256,6 +273,7 @@ impl Streamer {
             }
             Cmd::SetEdits(ops) => {
                 self.auto_edits.clear();
+                self.edit_gen += 1;
                 self.edits.clear();
                 for op in ops {
                     self.edits.push(op);
@@ -271,7 +289,7 @@ impl Streamer {
     fn apply_edit(&mut self, op: EditOp) {
         let cells = self.edits.push(op);
         self.index.invalidate(&cells);
-        self.terrain.invalidate(&cells);
+        self.terrain.invalidate_region(op.cell, &op.center, op.radius);
         self.terrain.select_dirty = true;
         self.snap_dirty = true;
         let slots: Vec<Cell> = self.trees.keys().cloned().collect();
@@ -351,6 +369,12 @@ impl Streamer {
     pub fn step(&mut self) -> Out {
         let t0 = Instant::now();
         self.tick += 1;
+        while let Ok((gen, ops)) = self.islands_rx.try_recv() {
+            // the world adopts them and sends them back as `Cmd::AutoEdits`
+            if gen == self.edit_gen {
+                self.auto_edits.extend(ops);
+            }
+        }
         self.stream_trees();
         self.update_tubes();
         self.update_voxels();
@@ -763,6 +787,57 @@ mod load_probe {
                     t0.elapsed().as_secs_f64(), if moving {"move"} else {"stand"}, s.stats.covered_at(cell, &p) * 1000.0, s.terrain.targets.len(), s.terrain.built.len(), s.terrain.shown.len(), s.terrain.pending.len(), s.terrain.incoming.len(), s.stats.trees, front.queue.len());
             }
             std::thread::sleep(Duration::from_millis(16));
+        }
+    }
+}
+#[cfg(test)]
+mod edit_probe {
+    use super::*;
+    use super::tests::FakeFront;
+    use crate::edits::EditMode;
+    /// How long a dig takes to show, with default settings.
+    #[test]
+    #[ignore]
+    fn probe_edit_latency() {
+        let params = WorldParams::default();
+        let r_m = params.r_meters;
+        let mut s = Streamer::new(params);
+        let t = generate(&s.params, spawn_slot());
+        let cap = *t.caps.iter().max_by(|a, b| a.r0.partial_cmp(&b.r0).unwrap()).unwrap();
+        let mid = hnorm(&add(&cap.a, &cap.b));
+        let p0 = exp_map(&mid, &cap.n0, cap.r0 + 2.0 / r_m);
+        let (cell, m) = locate(spawn_slot(), &p0);
+        let p = m.apply(&p0);
+        let mut front = FakeFront::new(8);
+        let mut acks = vec![];
+        let mut frame = 0;
+        let mut settle = |s: &mut Streamer, front: &mut FakeFront, acks: &mut Vec<u64>, max: usize| -> (usize, usize, f64) {
+            let t0 = Instant::now();
+            let mut adds = 0;
+            for f in 0..max {
+                s.handle(Cmd::Pos { cell, p, speed_m_s: 0.0 });
+                s.handle(Cmd::Uploaded(std::mem::take(acks)));
+                let out = s.step();
+                adds += out.events.iter().filter(|e| matches!(e, MeshEvent::Add { .. })).count();
+                *acks = front.frame(out.events);
+                frame += 1;
+                if s.terrain.in_flight() == 0 && s.terrain.settled() && f > 2 {
+                    return (f, adds, t0.elapsed().as_secs_f64());
+                }
+                std::thread::sleep(Duration::from_millis(16));
+            }
+            (max, adds, t0.elapsed().as_secs_f64())
+        };
+        let (f, a, secs) = settle(&mut s, &mut front, &mut acks, 60 * 60);
+        eprintln!("initial load: {f} frames, {a} meshes, {secs:.2}s");
+        for n in 0..4 {
+            let surf = exp_map(&mid, &cap.n0, cap.r0 - n as f64 * 1.5 / r_m);
+            let (ec, em) = locate(spawn_slot(), &surf);
+            let t0 = Instant::now();
+            s.handle(Cmd::Edit(EditOp::ball(ec, em.apply(&surf), 2.0 / r_m, EditMode::Dig)));
+            let handle = t0.elapsed().as_secs_f64();
+            let (f, a, secs) = settle(&mut s, &mut front, &mut acks, 60 * 30);
+            eprintln!("dig {n}: handle {:.0} ms, shown after {f} frames ({secs:.2}s), {a} meshes", handle * 1000.0);
         }
     }
 }

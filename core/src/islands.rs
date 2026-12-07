@@ -192,10 +192,39 @@ pub fn floating_islands(index: &mut FieldIndex, trees: &HashMap<Cell, Arc<Tree>>
     islands_up_to(index, trees, edits, op, r_meters, ISLAND_MAX_M3)
 }
 
-fn islands_up_to(index: &mut FieldIndex, trees: &HashMap<Cell, Arc<Tree>>, edits: &EditLayer, op: &EditOp, r_meters: f64, max_m3: f64) -> Vec<EditOp> {
-    if op.mode != EditMode::Dig {
-        return vec![];
+/// The search for loose pieces, with the fields it reads gathered up front so it can
+/// run on another thread while the game goes on.
+pub struct IslandJob {
+    fields: HashMap<Cell, Arc<CellField>>,
+    op: EditOp,
+    r_meters: f64,
+    max_m3: f64,
+}
+
+impl IslandJob {
+    /// None when `op` can't cut anything loose (it fills).
+    pub fn prepare(index: &mut FieldIndex, trees: &HashMap<Cell, Arc<Tree>>, edits: &EditLayer, op: &EditOp, r_meters: f64) -> Option<IslandJob> {
+        Self::prepare_up_to(index, trees, edits, op, r_meters, ISLAND_MAX_M3)
     }
+    fn prepare_up_to(index: &mut FieldIndex, trees: &HashMap<Cell, Arc<Tree>>, edits: &EditLayer, op: &EditOp, r_meters: f64, max_m3: f64) -> Option<IslandJob> {
+        if op.mode != EditMode::Dig {
+            return None;
+        }
+        let half_m = (op.radius * r_meters + MARGIN_M).min(40.0);
+        let reach = half_m * 3f64.sqrt() / r_meters + 0.002;
+        let fields = crate::field::cells_near(op.cell, &op.center, reach).into_iter().map(|c| (c, index.cell_field(trees, edits, c))).collect();
+        Some(IslandJob { fields, op: *op, r_meters, max_m3 })
+    }
+    pub fn run(&self) -> Vec<EditOp> {
+        islands_in(&self.fields, &self.op, self.r_meters, self.max_m3)
+    }
+}
+
+fn islands_up_to(index: &mut FieldIndex, trees: &HashMap<Cell, Arc<Tree>>, edits: &EditLayer, op: &EditOp, r_meters: f64, max_m3: f64) -> Vec<EditOp> {
+    IslandJob::prepare_up_to(index, trees, edits, op, r_meters, max_m3).map(|j| j.run()).unwrap_or_default()
+}
+
+fn islands_in(fields: &HashMap<Cell, Arc<CellField>>, op: &EditOp, r_meters: f64, max_m3: f64) -> Vec<EditOp> {
     let half_m = (op.radius * r_meters + MARGIN_M).min(40.0);
     let h_m = SPACING_M.max(2.0 * half_m / (MAX_GRID - 1) as f64);
     let n = ((2.0 * half_m / h_m).ceil() as usize + 1).max(5);
@@ -217,7 +246,7 @@ fn islands_up_to(index: &mut FieldIndex, trees: &HashMap<Cell, Arc<Tree>>, edits
         let (cell, m) = locate(op.cell, &q);
         let ql = m.apply(&q);
         let l = locals.entry(cell).or_insert_with(|| {
-            let field = index.cell_field(trees, edits, cell);
+            let field = fields.get(&cell).cloned().unwrap_or_else(|| Arc::new(CellField { cell, caps: vec![], ops: vec![] }));
             let oc = hnorm(&chart_map(op.cell, cell).apply(&op.center));
             let skip = field.ops.iter().rposition(|lo| lo.mode == op.mode && (lo.radius - op.radius).abs() < 1e-12 && hdist(&lo.center, &oc) < 1e-7);
             Local { field, skip }

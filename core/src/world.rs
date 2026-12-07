@@ -14,6 +14,8 @@ use crate::stream::{Cmd, Out, Snapshot, StreamStats, Streamer, FIELD_MARGIN};
 pub use crate::stream::{Draw, MeshEvent, MeshKind};
 use crate::tiling::*;
 use crate::tree::{generate, spawn_slot};
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -30,6 +32,8 @@ pub struct FrameInput {
     pub toggle_headlamp: bool,
     /// Place a lamp at the brush target, or remove the one already there.
     pub toggle_lamp: bool,
+    /// Scripts only (the key is read by the front end): toggle the collision view.
+    pub toggle_collision_view: bool,
 }
 
 /// Lamps glow warm and reach this far (meters).
@@ -37,6 +41,14 @@ pub const LAMP_RANGE_M: f64 = 45.0;
 pub const LAMP_COLOR: [f32; 3] = [1.0, 0.72, 0.42];
 /// Mesh ids at and above this belong to lamps (made on the main thread).
 const LAMP_ID_BASE: u64 = 1 << 62;
+
+/// Mesh ids at and above this belong to the collision debug view.
+const DEBUG_ID_BASE: u64 = 1 << 61;
+/// Collision view: half the width of the cube meshed around you, its sample spacing,
+/// and how far you move before it is meshed again (m).
+const DEBUG_HALF_M: f64 = 14.0;
+const DEBUG_STEP_M: f64 = 0.4;
+const DEBUG_MOVE_M: f64 = 3.0;
 
 /// How far in front of the surface a dug box starts (m).
 const DIG_PAD_M: f64 = 0.5;
@@ -80,22 +92,106 @@ pub struct Stats {
     pub covered: f64,
 }
 
+/// Field samples at the corners of the finest terrain grid, shared by all physics
+/// queries until the field changes (new snapshot or edit).
+#[derive(Default)]
+pub struct GridCache {
+    key: (usize, usize, u64),
+    values: HashMap<(Cell, u64, u64, u64), f64>,
+}
+
 /// Physics' view of the world: the streamer's snapshot plus edits it has not seen yet.
-struct SnapField<'a> {
+///
+/// Like games that collide against the mesh they draw, physics feels the terrain as
+/// it is drawn: the field is sampled at the corners of the finest chunk grid and
+/// blended between them (trilinear), which is what marching cubes builds the visible
+/// surface from. The exact field would have sharp dug edges the mesh rounds off, and
+/// you would stand in visible wood (or float over a visible hole).
+pub(crate) struct SnapField<'a> {
     snap: &'a Snapshot,
     overlay: &'a [EditOp],
     girth: f64,
     /// Main-limb surface gravity in R/s².
     g_main: f64,
+    /// Grid spacing in chart coordinates (u, v and τ = log2 z), and the sample cache.
+    grid: Option<(f64, &'a RefCell<GridCache>)>,
+}
+
+impl SnapField<'_> {
+    /// The exact field at `q` in the chart of `c`.
+    fn exact(&self, c: Cell, q: &V4) -> f64 {
+        let mut f = self.snap.fields.get(&c).map(|f| f.eval(q)).unwrap_or(FAR);
+        for op in self.overlay {
+            f = edits::apply_edit(f, op.sdf_in(c, q), op.mode);
+        }
+        f
+    }
+    /// The field at grid corner (u, v, τ) of cell `c`, from its owner cell's chart.
+    fn corner(&self, cache: &mut GridCache, c: Cell, u: f64, v: f64, t: f64) -> f64 {
+        let (o, u, v, t) = crate::voxel::canonical(c, u, v, t);
+        let key = (o, u.to_bits(), v.to_bits(), t.to_bits());
+        if let Some(x) = cache.values.get(&key) {
+            return *x;
+        }
+        let x = self.exact(o, &to_h(u, v, 2f64.powf(t)));
+        cache.values.insert(key, x);
+        x
+    }
+}
+
+/// The physics field with everything owned, for the debug mesher's thread.
+struct OwnedField {
+    snap: Arc<Snapshot>,
+    overlay: Vec<EditOp>,
+    h: f64,
+    cache: RefCell<GridCache>,
+}
+
+impl FieldQuery for OwnedField {
+    fn at(&mut self, cell: Cell, p: &V4) -> f64 {
+        let mut f = SnapField { snap: &self.snap, overlay: &self.overlay, girth: 0.0, g_main: 0.0, grid: Some((self.h, &self.cache)) };
+        f.at(cell, p)
+    }
+}
+
+/// The collision debug view's state: its mesh on screen and the one being made.
+#[derive(Default)]
+struct DebugView {
+    making: Option<Receiver<(Cell, MeshData)>>,
+    shown: Option<(u64, Cell)>,
+    from: Option<(Cell, V4)>,
+    key: (usize, usize),
+    next_id: u64,
+}
+
+fn refresh_grid(grid: &RefCell<GridCache>, key: (usize, usize, u64)) {
+    let mut c = grid.borrow_mut();
+    if c.key != key {
+        c.key = key;
+        c.values.clear();
+    }
 }
 
 impl FieldQuery for SnapField<'_> {
     fn at(&mut self, cell: Cell, p: &V4) -> f64 {
         let (c, m) = locate(cell, p);
         let q = if c == cell { *p } else { m.apply(p) };
-        let mut f = self.snap.fields.get(&c).map(|f| f.eval(&q)).unwrap_or(FAR);
-        for op in self.overlay {
-            f = edits::apply_edit(f, op.sdf_in(c, &q), op.mode);
+        let Some((h, cache)) = self.grid else { return self.exact(c, &q) };
+        let ph = to_half(&q);
+        let g = [ph[0] / h, ph[1] / h, ph[2].log2() / h];
+        let i = [g[0].floor(), g[1].floor(), g[2].floor()];
+        let w = [g[0] - i[0], g[1] - i[1], g[2] - i[2]];
+        let mut cache = cache.borrow_mut();
+        if cache.values.len() > 400_000 {
+            cache.values.clear();
+        }
+        let mut f = 0.0;
+        for n in 0..8 {
+            let (a, b, d) = ((n & 1) as f64, ((n >> 1) & 1) as f64, ((n >> 2) & 1) as f64);
+            let wt = (if a > 0.0 { w[0] } else { 1.0 - w[0] }) * (if b > 0.0 { w[1] } else { 1.0 - w[1] }) * (if d > 0.0 { w[2] } else { 1.0 - w[2] });
+            if wt > 0.0 {
+                f += wt * self.corner(&mut cache, c, (i[0] + a) * h, (i[1] + b) * h, (i[2] + d) * h);
+            }
         }
         f
     }
@@ -129,6 +225,10 @@ pub struct World {
     next_lamp_id: u64,
     stream_draws: Vec<Draw>,
     stream_stats: StreamStats,
+    grid: RefCell<GridCache>,
+    /// Draw the surface physics collides with as a wireframe (debug).
+    pub debug_collision: bool,
+    debug: DebugView,
     /// Mesh events received from the streamer and not yet taken by the front end.
     pub events: Vec<MeshEvent>,
     pub draws: Vec<Draw>,
@@ -176,6 +276,9 @@ impl World {
             next_lamp_id: LAMP_ID_BASE,
             stream_draws: vec![],
             stream_stats: StreamStats::default(),
+            grid: RefCell::new(GridCache::default()),
+            debug_collision: false,
+            debug: DebugView::default(),
             events: vec![],
             draws: vec![],
             stats: Stats::default(),
@@ -296,6 +399,56 @@ impl World {
     pub fn lamps(&self) -> impl Iterator<Item = &Lamp> {
         self.lamps.iter().map(|l| &l.0)
     }
+    /// Keep the collision wireframe around you up to date: re-meshed on a thread
+    /// whenever you moved a few meters or the field changed.
+    fn update_debug_view(&mut self) {
+        if !self.debug_collision {
+            if let Some((id, _)) = self.debug.shown.take() {
+                self.events.push(MeshEvent::Remove { id });
+            }
+            self.debug.making = None;
+            self.debug.from = None;
+            return;
+        }
+        if let Some(rx) = &self.debug.making {
+            match rx.try_recv() {
+                Ok((cell, data)) => {
+                    if let Some((id, _)) = self.debug.shown.take() {
+                        self.events.push(MeshEvent::Remove { id });
+                    }
+                    let id = DEBUG_ID_BASE + self.debug.next_id;
+                    self.debug.next_id += 1;
+                    self.events.push(MeshEvent::Add { id, kind: MeshKind::Debug, data, priority: -2.0 });
+                    self.debug.shown = Some((id, cell));
+                    self.debug.making = None;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => return,
+                Err(_) => self.debug.making = None,
+            }
+        }
+        let r_m = self.params.r_meters;
+        let (cell, pos) = (self.player.cell, self.player.pos());
+        let key = (Arc::as_ptr(&self.snap) as usize, self.edits.len());
+        let moved = match self.debug.from {
+            Some((c, q)) => hdist(&chart_map(c, cell).apply(&q), &pos) > DEBUG_MOVE_M / r_m,
+            None => true,
+        };
+        if !moved && key == self.debug.key {
+            return;
+        }
+        self.debug.from = Some((cell, pos));
+        self.debug.key = key;
+        let seen = self.snap.ops_seen.min(self.edits.ops.len());
+        let mut field = OwnedField { snap: self.snap.clone(), overlay: self.edits.ops[seen..].to_vec(), h: self.grid_step(), cache: RefCell::new(GridCache::default()) };
+        let axes = [self.player.frame.col(0), self.player.frame.col(1), self.player.frame.col(2)];
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let m = crate::debugview::collision_mesh(&mut field, cell, &pos, axes, DEBUG_HALF_M, DEBUG_STEP_M, r_m);
+            let _ = tx.send((cell, m));
+        });
+        self.debug.making = Some(rx);
+    }
+
     fn add_lamp(&mut self, lamp: Lamp) {
         let id = self.next_lamp_id;
         self.next_lamp_id += 1;
@@ -375,14 +528,26 @@ impl World {
         self.snap = Arc::new(Snapshot::default());
     }
 
-    fn field(&self) -> SnapField<'_> {
+    pub(crate) fn field(&self) -> SnapField<'_> {
         let seen = self.snap.ops_seen.min(self.edits.ops.len());
         SnapField {
             snap: &self.snap,
             overlay: &self.edits.ops[seen..],
             girth: self.params.rules.girth,
             g_main: self.params.surface_g / self.params.r_meters,
+            grid: Some((self.grid_step(), self.grid_cache())),
         }
+    }
+    /// The finest chunks' grid spacing in chart coordinates (at most ~1 m cubes, so
+    /// coarse terrain settings still let you feel what you dig).
+    fn grid_step(&self) -> f64 {
+        let l = crate::terrain::Terrain::finest_level(self.params.r_meters, self.params.voxel_m.min(1.0), 0.0);
+        1.0 / ((1u64 << l) as f64 * crate::voxel::CHUNK_N as f64)
+    }
+    /// The grid sample cache, emptied when the field changed.
+    fn grid_cache(&self) -> &RefCell<GridCache> {
+        refresh_grid(&self.grid, (Arc::as_ptr(&self.snap) as usize, self.edits.len(), self.grid_step().to_bits()));
+        &self.grid
     }
 
     pub fn update(&mut self, dt: f64, input: &FrameInput) {
@@ -399,7 +564,8 @@ impl World {
             self.respawn();
         }
         // physics on the snapshot of the field
-        let sub = 2;
+        // fixed-length substeps (at most 1/120 s), so a slow frame can't tunnel
+        let sub = (dt * 120.0).ceil().clamp(1.0, 8.0) as usize;
         let mut gravity_turn = 0.0;
         let mut pin = input.player;
         for s in 0..sub {
@@ -412,7 +578,10 @@ impl World {
             }
             let snap = self.snap.clone();
             let seen = snap.ops_seen.min(self.edits.ops.len());
-            let mut f = SnapField { snap: &snap, overlay: &self.edits.ops[seen..], girth: self.params.rules.girth, g_main: self.params.surface_g / r_m };
+            let h = self.grid_step();
+            refresh_grid(&self.grid, (Arc::as_ptr(&snap) as usize, self.edits.len(), h.to_bits()));
+            let grid = Some((h, &self.grid));
+            let mut f = SnapField { snap: &snap, overlay: &self.edits.ops[seen..], girth: self.params.rules.girth, g_main: self.params.surface_g / r_m, grid };
             self.player.step(dt / sub as f64, &pin, &mut f, r_m);
             self.player.rechart();
             // the camera does not take gravity's turn of "up" yet (third person)
@@ -454,6 +623,10 @@ impl World {
         self.draws.extend_from_slice(&self.stream_draws);
         for (l, id) in &self.lamps {
             self.draws.push(Draw { id: *id, cell: l.cell });
+        }
+        self.update_debug_view();
+        if let Some((id, cell)) = self.debug.shown {
+            self.draws.push(Draw { id, cell });
         }
         self.stats.edits = self.edits.len();
         self.stats.covered = self.stream_stats.covered_at(self.player.cell, &self.player.pos());
@@ -654,6 +827,56 @@ impl World {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What physics feels lies on the surface that is drawn: at every vertex of a
+    /// finest chunk (cut by a dug box, with its sharp edges) the collision field is ~0.
+    #[test]
+    fn collision_matches_the_drawn_surface_after_a_dig() {
+        use crate::field::FieldIndex;
+        use crate::voxel::{mesh_node, owner_cells, NodeJob, NodeKey, CHUNK_N};
+        let params = WorldParams::default();
+        let r_m = params.r_meters;
+        let t = generate(&params, spawn_slot());
+        let cap = *t.caps.iter().max_by(|a, b| a.r0.partial_cmp(&b.r0).unwrap()).unwrap();
+        let mid = hnorm(&add(&cap.a, &cap.b));
+        let surf = exp_map(&mid, &cap.n0, cap.r0);
+        let (cell, m) = locate(spawn_slot(), &surf);
+        let q = m.apply(&surf);
+        let mut edits = EditLayer::default();
+        let n = snorm(&tangent_at(&q, &chart_map(spawn_slot(), cell).apply(&cap.n0)));
+        let side = snorm(&tangent_at(&q, &chart_map(spawn_slot(), cell).apply(&cap.t0)));
+        let third = {
+            let b = crate::lorentz::complete_basis(&q, &[n, side]);
+            b[2]
+        };
+        edits.push(EditOp::cuboid(cell, q, [side, third, n], [2.0 / r_m; 3], EditMode::Dig));
+        let mut index = FieldIndex::new(FIELD_MARGIN);
+        index.add_tree(&t);
+        let trees: HashMap<Cell, Arc<crate::tree::Tree>> = [(t.slot, Arc::new(t.clone()))].into_iter().collect();
+        let l = crate::terrain::Terrain::finest_level(r_m, 1.0, 0.0);
+        let h = 1.0 / ((1u64 << l) as f64 * CHUNK_N as f64);
+        let ph = to_half(&q);
+        let s = (1u64 << l) as f64;
+        let key = NodeKey { cell, level: l, x: (ph[0] * s) as u32, y: (ph[1] * s) as u32, z: (ph[2].log2() * s) as u32 };
+        let mut fields = HashMap::new();
+        let mut snap = Snapshot::default();
+        for c in owner_cells(cell).into_iter().chain(crate::field::cells_near(cell, &q, 0.02)) {
+            let f = index.cell_field(&trees, &edits, c);
+            fields.insert(c, f.clone());
+            snap.fields.insert(c, f);
+        }
+        snap.ops_seen = edits.len();
+        let mesh = mesh_node(&NodeJob { key, fields: Arc::new(fields), n: CHUNK_N, skirt: 0.0, color: [1.0; 3], cave: (0.0, 0.0) });
+        assert!(mesh.tris() > 50, "the chunk should hold the dug surface");
+        let cache = RefCell::new(GridCache::default());
+        let mut grid = SnapField { snap: &snap, overlay: &[], girth: 0.0, g_main: 0.0, grid: Some((h, &cache)) };
+        let mut worst: f64 = 0.0;
+        for p in &mesh.pos {
+            let v = hnorm(&[p[0] as f64, p[1] as f64, p[2] as f64, p[3] as f64]);
+            worst = worst.max(grid.at(cell, &v).abs() * r_m);
+        }
+        assert!(worst < 0.05, "collision is {worst:.3} m off the drawn surface");
+    }
 
     /// Stand in for the front end: take the mesh events and report every new mesh uploaded.
     pub(crate) fn upload_all(w: &mut World) {

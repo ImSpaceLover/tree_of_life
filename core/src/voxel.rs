@@ -141,7 +141,7 @@ pub struct NodeJob {
 }
 
 // Cube corner n has offset (n&1, (n>>1)&1, (n>>2)&1). Edges as corner pairs.
-const EDGES: [(usize, usize); 12] = [(0, 1), (2, 3), (4, 5), (6, 7), (0, 2), (1, 3), (4, 6), (5, 7), (0, 4), (1, 5), (2, 6), (3, 7)];
+pub(crate) const EDGES: [(usize, usize); 12] = [(0, 1), (2, 3), (4, 5), (6, 7), (0, 2), (1, 3), (4, 6), (5, 7), (0, 4), (1, 5), (2, 6), (3, 7)];
 // Faces as corner cycles (in order around the face).
 const FACES: [[usize; 4]; 6] = [[0, 2, 6, 4], [1, 3, 7, 5], [0, 1, 5, 4], [2, 3, 7, 6], [0, 1, 3, 2], [4, 5, 7, 6]];
 
@@ -150,7 +150,7 @@ fn edge_of(a: usize, b: usize) -> usize {
 }
 
 /// For each of the 256 sign cases, polygons as cycles of edge indices.
-fn case_table() -> &'static Vec<Vec<Vec<usize>>> {
+pub(crate) fn case_table() -> &'static Vec<Vec<Vec<usize>>> {
     static T: OnceLock<Vec<Vec<Vec<usize>>>> = OnceLock::new();
     T.get_or_init(|| {
         let mut table = Vec::with_capacity(256);

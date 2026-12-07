@@ -53,6 +53,9 @@ pub struct Input {
 /// Body size and movement constants in meters and seconds.
 pub mod tuning {
     pub const BODY_RADIUS: f64 = 0.9;
+    /// Step (m) of the finite differences that give the surface normal in collisions:
+    /// small, so creases left by digs push you the right way.
+    pub const COLLIDE_H_M: f64 = 0.1;
     pub const WALK: f64 = 7.0;
     pub const SPRINT: f64 = 2.5;
     pub const JUMP: f64 = 6.5;
@@ -328,9 +331,19 @@ impl Player {
                 self.grapple = Some(Grapple { anchor: q, len: s });
             }
         }
+        // move in pieces no longer than a fifth of your body, colliding after each,
+        // so a fast step can't carry you into (or through) a wall
         let sp = len3(self.vel);
         if sp > 0.0 {
-            self.move_local(norm3(self.vel), sp * dt);
+            let pieces = ((sp * dt) / (0.2 * pr)).ceil().clamp(1.0, 32.0) as usize;
+            for _ in 0..pieces {
+                let sp = len3(self.vel);
+                if sp <= 0.0 {
+                    break;
+                }
+                self.move_local(norm3(self.vel), sp * dt / pieces as f64);
+                self.collide(f, pr, r_m);
+            }
         }
 
         // The grapple reels you in: your speed toward the anchor eases up to the reel
@@ -362,16 +375,25 @@ impl Player {
             }
         }
 
-        // collide against the field
-        let (d2, n2) = self.surface_normal(f, m(0.3));
-        if d2 < pr {
-            self.move_local(n2, pr - d2);
-            let vn = dot3(self.vel, n2);
+        self.collide(f, pr, r_m);
+        reorth(&mut self.frame);
+    }
+
+    /// Push the body sphere (radius `pr`) out of the terrain and drop the velocity
+    /// into it. Several passes: after digs the field has creases (where a dug shape
+    /// meets the wood) and one push along a blended normal may not clear them.
+    fn collide(&mut self, f: &mut dyn FieldQuery, pr: f64, r_m: f64) {
+        for _ in 0..4 {
+            let (d, n) = self.surface_normal(f, tuning::COLLIDE_H_M / r_m);
+            if d >= pr || len3(n) < 0.5 {
+                return;
+            }
+            self.move_local(n, pr - d);
+            let vn = dot3(self.vel, n);
             if vn < 0.0 {
-                self.vel = add3(self.vel, n2, -vn);
+                self.vel = add3(self.vel, n, -vn);
             }
         }
-        reorth(&mut self.frame);
     }
 }
 

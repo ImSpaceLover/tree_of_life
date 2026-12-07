@@ -94,7 +94,7 @@ func _ready() -> void:
 	add_child(box)
 
 	_hint = Label.new()
-	_hint.text = "Click to look · WASD move · Space jump/up · Shift down/sprint · F fly · V camera · E grapple (Q reel fast) · LMB dig · RMB fill · wheel speed/brush · Ctrl+wheel brush · T headlamp · L lamp · H home · R respawn · Tab settings · F5 save · F9 load"
+	_hint.text = "Click to look · WASD move · Space jump/up · Shift down/sprint · F fly · V camera · E grapple (Q reel fast) · LMB dig · RMB fill · wheel speed/brush · Ctrl+wheel brush · T headlamp · L lamp · F3 collision view · H home · R respawn · Tab settings · F5 save · F9 load"
 	_hint.add_theme_font_size_override("font_size", 12)
 	_hint.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
 	_hint.offset_top = -30

@@ -22,6 +22,7 @@ use godot::obj::EngineBitfield;
 use godot::prelude::*;
 use h3core::lorentz::V4;
 use h3core::mesh::MeshData;
+use h3core::world::MeshKind;
 use h3core::params::WorldParams;
 use h3core::player::Mode;
 use h3core::tiling::Cell;
@@ -66,7 +67,7 @@ pub struct HyperWorld {
     brush_scale: f64,
     /// New meshes waiting for upload, and the per-frame upload budget.
     /// Meshes waiting for upload, farthest first: the nearest is popped next.
-    uploads: Vec<(f32, u64, MeshData)>,
+    uploads: Vec<(f32, u64, MeshData, bool)>,
     #[export]
     upload_budget_ms: f64,
     /// Inputs injected by scripts (tests, demos), one per frame.
@@ -74,6 +75,8 @@ pub struct HyperWorld {
     /// Your body, drawn in third person: (mesh, instance, made for this R).
     avatar: Option<(Rid, Rid, f64)>,
     avatar_mat: Option<Gd<ShaderMaterial>>,
+    /// Collision view in third person: your collision sphere as a wireframe.
+    sphere: Option<(Rid, Rid, f64)>,
 }
 
 #[godot_api]
@@ -99,6 +102,7 @@ impl INode3D for HyperWorld {
             injected: Default::default(),
             avatar: None,
             avatar_mat: None,
+            sphere: None,
         }
     }
 
@@ -141,6 +145,9 @@ impl INode3D for HyperWorld {
         frame.dig |= inj.dig;
         frame.toggle_headlamp |= inj.toggle_headlamp;
         frame.toggle_lamp |= inj.toggle_lamp;
+        if inj.toggle_collision_view {
+            self.world.debug_collision = !self.world.debug_collision;
+        }
         frame.fill |= inj.fill;
         frame.player.hook |= inj.player.hook;
         frame.player.toggle_fly |= inj.player.toggle_fly;
@@ -161,7 +168,7 @@ impl INode3D for HyperWorld {
             rs.free_rid(i.instance);
             rs.free_rid(i.mesh);
         }
-        if let Some((mesh, inst, _)) = self.avatar.take() {
+        for (mesh, inst, _) in [self.avatar.take(), self.sphere.take()].into_iter().flatten() {
             rs.free_rid(inst);
             rs.free_rid(mesh);
         }
@@ -183,7 +190,7 @@ impl HyperWorld {
     fn read_input(&mut self) -> FrameInput {
         let input = Input::singleton();
         let captured = input.get_mouse_mode() == MouseMode::CAPTURED;
-        let watched = [Key::W, Key::A, Key::S, Key::D, Key::SPACE, Key::SHIFT, Key::CTRL, Key::X, Key::Q, Key::E, Key::F, Key::H, Key::R, Key::C, Key::T, Key::L, Key::V];
+        let watched = [Key::W, Key::A, Key::S, Key::D, Key::SPACE, Key::SHIFT, Key::CTRL, Key::X, Key::Q, Key::E, Key::F, Key::H, Key::R, Key::C, Key::T, Key::L, Key::V, Key::F3];
         let now: HashSet<Key> = if captured { watched.iter().cloned().filter(|k| input.is_physical_key_pressed(*k)).collect() } else { HashSet::new() };
         self.edges = now.difference(&self.prev_keys).cloned().collect();
         self.prev_keys = now;
@@ -205,6 +212,9 @@ impl HyperWorld {
         f.respawn = self.key_edge(Key::R);
         f.toggle_headlamp = self.key_edge(Key::T);
         f.toggle_lamp = self.key_edge(Key::L);
+        if self.key_edge(Key::F3) {
+            self.world.debug_collision = !self.world.debug_collision;
+        }
         if self.key_edge(Key::V) {
             self.world.third_person = !self.world.third_person;
         }
@@ -227,7 +237,8 @@ impl HyperWorld {
         f
     }
 
-    fn make_mesh(&self, data: &MeshData) -> Rid {
+    /// Upload a mesh; with `lines`, its triangles' edges are drawn instead (debug).
+    fn make_mesh(&self, data: &MeshData, lines: bool) -> Rid {
         let n = data.pos.len();
         let s = KLEIN_SCALE;
         let mut verts = PackedVector3Array::new();
@@ -255,7 +266,21 @@ impl HyperWorld {
                 c[i * 4..i * 4 + 4].copy_from_slice(&data.ex[i]);
             }
         }
-        let idx = PackedInt32Array::from(data.idx.as_slice());
+        let idx = if lines {
+            let mut seen: HashSet<(i32, i32)> = HashSet::new();
+            let mut l = vec![];
+            for t in data.idx.chunks(3) {
+                for e in 0..3 {
+                    let (a, b) = (t[e], t[(e + 1) % 3]);
+                    if seen.insert((a.min(b), a.max(b))) {
+                        l.extend_from_slice(&[a, b]);
+                    }
+                }
+            }
+            PackedInt32Array::from(l.as_slice())
+        } else {
+            PackedInt32Array::from(data.idx.as_slice())
+        };
         let mut arrays = VarArray::new();
         arrays.resize(13, &Variant::nil());
         arrays.set(0, &verts.to_variant());
@@ -268,7 +293,8 @@ impl HyperWorld {
         let fmt = ArrayFormat::from_ord((RGBA_FLOAT << 13) | (RGBA_FLOAT << 16) | (RGBA_FLOAT << 19));
         let mut rs = RenderingServer::singleton();
         let mesh = rs.mesh_create();
-        rs.mesh_add_surface_from_arrays_ex(mesh, PrimitiveType::TRIANGLES, &arrays.upcast_any_array()).compress_format(fmt).done();
+        let prim = if lines { PrimitiveType::LINES } else { PrimitiveType::TRIANGLES };
+        rs.mesh_add_surface_from_arrays_ex(mesh, prim, &arrays.upcast_any_array()).compress_format(fmt).done();
         mesh
     }
 
@@ -283,7 +309,7 @@ impl HyperWorld {
                 rs.free_rid(inst);
                 rs.free_rid(mesh);
             }
-            let mesh = self.make_mesh(&h3core::mesh::avatar_mesh(r));
+            let mesh = self.make_mesh(&h3core::mesh::avatar_mesh(r), false);
             let inst = rs.instance_create2(mesh, scenario);
             let big = 1.0e7;
             rs.instance_set_custom_aabb(inst, Aabb::new(Vector3::splat(-big), Vector3::splat(2.0 * big)));
@@ -295,6 +321,31 @@ impl HyperWorld {
                 rs.instance_geometry_set_material_override(inst, mat.get_rid());
             }
             self.avatar = Some((mesh, inst, r));
+        }
+        // the collision sphere, as a wireframe around the body
+        let want_sphere = frame.is_some() && self.world.debug_collision;
+        if want_sphere && self.sphere.map(|a| a.2 != r).unwrap_or(true) {
+            if let Some(scenario) = self.base().get_world_3d().map(|w| w.get_scenario()) {
+                let mut rs = RenderingServer::singleton();
+                if let Some((mesh, inst, _)) = self.sphere.take() {
+                    rs.free_rid(inst);
+                    rs.free_rid(mesh);
+                }
+                let mut m = MeshData::default();
+                m.ball_n(&h3core::lorentz::ORIGIN, h3core::player::tuning::BODY_RADIUS / r, h3core::debugview::COLOR, h3core::mesh::MAT_GLOW, false, 0.0, 16);
+                let mesh = self.make_mesh(&m, true);
+                let inst = rs.instance_create2(mesh, scenario);
+                let big = 1.0e7;
+                rs.instance_set_custom_aabb(inst, Aabb::new(Vector3::splat(-big), Vector3::splat(2.0 * big)));
+                rs.instance_geometry_set_cast_shadows_setting(inst, ShadowCastingSetting::OFF);
+                if let Some(mat) = &self.avatar_mat {
+                    rs.instance_geometry_set_material_override(inst, mat.get_rid());
+                }
+                self.sphere = Some((mesh, inst, r));
+            }
+        }
+        if let Some((_, inst, _)) = self.sphere {
+            RenderingServer::singleton().instance_set_visible(inst, want_sphere);
         }
         let Some((_, inst, _)) = self.avatar else { return };
         let mut rs = RenderingServer::singleton();
@@ -328,8 +379,8 @@ impl HyperWorld {
         let mut added = false;
         for e in std::mem::take(&mut self.world.events) {
             match e {
-                MeshEvent::Add { id, data, priority, .. } => {
-                    self.uploads.push((priority, id, data));
+                MeshEvent::Add { id, data, priority, kind } => {
+                    self.uploads.push((priority, id, data, matches!(kind, MeshKind::Debug)));
                     added = true;
                 }
                 MeshEvent::Remove { id } => {
@@ -338,7 +389,7 @@ impl HyperWorld {
                         rs.free_rid(i.instance);
                         rs.free_rid(i.mesh);
                     } else {
-                        self.uploads.retain(|(_, u, _)| *u != id);
+                        self.uploads.retain(|(_, u, _, _)| *u != id);
                     }
                 }
             }
@@ -355,9 +406,9 @@ impl HyperWorld {
         };
         let t0 = std::time::Instant::now();
         let mut done = vec![];
-        while let Some((_, id, data)) = self.uploads.pop() {
+        while let Some((_, id, data, lines)) = self.uploads.pop() {
             done.push(id);
-            let mesh = self.make_mesh(&data);
+            let mesh = self.make_mesh(&data, lines);
             let mut rs = RenderingServer::singleton();
             let instance = rs.instance_create2(mesh, scenario);
             let big = 1.0e7;
@@ -504,6 +555,7 @@ impl HyperWorld {
         d.set("fuel", pl.fuel);
         d.set("gravity", pl.gravity_ms2);
         d.set("headlamp", self.world.headlamp);
+        d.set("collision_view", self.world.debug_collision);
         d.set("lamps", self.world.lamps().count() as i64);
         d.set("uploads_pending", self.uploads.len() as i64);
         d.set("cell", format!("{},{},{}", pl.cell.i, pl.cell.j, pl.cell.k));
@@ -634,6 +686,7 @@ impl HyperWorld {
         i.brush_scale = f("brush");
         i.toggle_headlamp = b("headlamp");
         i.toggle_lamp = b("lamp");
+        i.toggle_collision_view = b("collision_view");
         self.injected.push_back(i);
     }
     /// How many injected inputs are still waiting.

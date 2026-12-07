@@ -62,6 +62,12 @@ func _run() -> void:
 	print("lamps: ", w.hud()["lamps"])
 	assert(w.hud()["lamps"] == 1, "L should place a lamp")
 	await _shot("dig_lamp")
+	# collision view: the surface physics feels, as a green wireframe
+	await _hold({"collision_view": true}, 1)
+	await _frames(30)
+	assert(w.hud()["collision_view"], "F3 should turn the collision view on")
+	await _shot("dig_collision_view")
+	await _hold({"collision_view": true}, 1)
 	# dig while flying
 	await _hold({"toggle_fly": true}, 1)
 	var e2: int = w.hud()["edits"]
