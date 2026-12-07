@@ -215,6 +215,8 @@ pub struct Baker {
     by_cell: HashMap<Cell, Vec<u32>>,
     cells: HashMap<Cell, Arc<CellEdits>>,
     stale: HashSet<Cell>,
+    /// Grid points updated so far (a measure of baking work).
+    pub points: usize,
 }
 
 impl Baker {
@@ -256,7 +258,7 @@ impl Baker {
                 Some(b) if !self.stale.contains(&c) => {
                     let f = b(c);
                     let e = self.cells.entry(c).or_insert_with(|| Arc::new(CellEdits::new(self.level)));
-                    Arc::make_mut(e).bake_op(&f, c, &op, self.band);
+                    self.points += Arc::make_mut(e).bake_op(&f, c, &op, self.band);
                 }
                 _ => {
                     self.stale.insert(c);
@@ -285,7 +287,7 @@ impl Baker {
         if self.stale.remove(&c) {
             let mut e = CellEdits::new(self.level);
             for &id in self.by_cell.get(&c).map(|v| v.as_slice()).unwrap_or(&[]) {
-                e.bake_op(base, c, &self.ops[id as usize], self.band);
+                self.points += e.bake_op(base, c, &self.ops[id as usize], self.band);
             }
             self.cells.insert(c, Arc::new(e));
         }
@@ -381,7 +383,7 @@ mod tests {
     }
 
     #[test]
-    fn edits_and_meshing_cost_the_same_however_much_was_dug_there() {
+    fn an_edit_updates_the_same_number_of_points_however_much_was_dug_there() {
         use crate::voxel::{mesh_node, owner_cells, NodeJob, NodeKey};
         use std::time::{Duration, Instant};
         let (params, trees, mut index, cap) = setup();
@@ -397,31 +399,34 @@ mod tests {
         let key = NodeKey { cell, level: l, x: (ph[0] * s) as u32, y: (ph[1] * s) as u32, z: (ph[2].log2() * s) as u32 };
         let mut rng = Rng::new(5);
         // scoops wandering within 2 m of one spot, like holding the dig button
-        let mut scoop = |index: &mut FieldIndex| -> Duration {
+        // work is counted in grid points updated, not timed: tests run in
+        // parallel, so wall-clock times depend on what else is running
+        let mut scoop = |index: &mut FieldIndex| -> usize {
             let d = [rng.next() - 0.5, rng.next() - 0.5, rng.next() - 0.5, 0.0];
             let p = exp_map(&q, &snorm(&tangent_at(&q, &d)), 2.0 * rng.next() / r_m);
-            let t0 = Instant::now();
+            let before = index.baked_points();
             index.push_edit(&trees, EditOp::ball(cell, p, 1.0 / r_m, EditMode::Dig));
-            t0.elapsed()
+            index.baked_points() - before
         };
-        let mesh = |index: &mut FieldIndex| -> Duration {
+        let mesh = |index: &mut FieldIndex| -> (Duration, usize) {
             let fields = Arc::new(owner_cells(cell).into_iter().map(|c| (c, index.cell_field(&trees, c))).collect());
             let job = NodeJob { key, fields, n: CHUNK_N, skirt: 2.0, color: [1.0; 3], cave: (2.0 / r_m, 14.0 / r_m) };
-            (0..3).map(|_| {
-                let t0 = Instant::now();
-                std::hint::black_box(mesh_node(&job));
-                t0.elapsed()
-            }).min().unwrap()
+            let t0 = Instant::now();
+            let m = mesh_node(&job);
+            (t0.elapsed(), m.tris())
         };
-        let early: Duration = (0..20).map(|_| scoop(&mut index)).sum();
-        let mesh_early = mesh(&mut index);
+        let early: usize = (0..20).map(|_| scoop(&mut index)).sum();
+        let (mesh_early, _) = mesh(&mut index);
         for _ in 0..2000 {
             scoop(&mut index);
         }
-        let late: Duration = (0..20).map(|_| scoop(&mut index)).sum();
-        let mesh_late = mesh(&mut index);
-        eprintln!("20 edits: {early:?} early, {late:?} after 2000; chunk mesh: {mesh_early:?}, then {mesh_late:?}");
-        assert!(late < early * 2 + Duration::from_millis(5), "edits got slower: {early:?} -> {late:?}");
-        assert!(mesh_late < mesh_early * 2 + Duration::from_millis(5), "meshing got slower: {mesh_early:?} -> {mesh_late:?}");
+        let late: usize = (0..20).map(|_| scoop(&mut index)).sum();
+        let (mesh_late, tris) = mesh(&mut index);
+        // meshing reads one stored value per sample and never the edit list, so
+        // its cost can't grow with it; the times are only for information
+        eprintln!("20 edits: {early} points early, {late} after 2000; chunk mesh: {mesh_early:?}, then {mesh_late:?}");
+        assert!(early > 1000, "few points baked: {early}");
+        assert!(late * 2 < early * 3, "edits did more work: {early} -> {late} points");
+        assert!(tris > 0, "the dug chunk meshes");
     }
 }

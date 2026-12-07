@@ -214,6 +214,10 @@ impl FieldIndex {
         self.bake.clear();
         self.cache.clear();
     }
+    /// Grid points baked so far (a measure of edit work, for tests).
+    pub fn baked_points(&self) -> usize {
+        self.bake.points
+    }
     pub fn edit_count(&self) -> usize {
         self.bake.len()
     }
