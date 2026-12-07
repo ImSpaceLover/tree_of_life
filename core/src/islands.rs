@@ -212,7 +212,19 @@ impl IslandJob {
         }
         let half_m = (op.radius * r_meters + MARGIN_M).min(40.0);
         let reach = half_m * 3f64.sqrt() / r_meters + 0.002;
-        let fields = crate::field::cells_near(op.cell, &op.center, reach).into_iter().map(|c| (c, index.cell_field(trees, edits, c))).collect();
+        // only what can reach the sampled cube: with many small sculpting edits a
+        // cell's op list gets long
+        let fields = crate::field::cells_near(op.cell, &op.center, reach)
+            .into_iter()
+            .map(|c| {
+                let f = index.cell_field(trees, edits, c);
+                let ctr = hnorm(&chart_map(op.cell, c).apply(&op.center));
+                let near = reach + 0.002;
+                let caps = f.caps.iter().filter(|cap| cap.sdf(&ctr) < near + crate::field::BLEND).cloned().collect();
+                let ops = f.ops.iter().filter(|lo| hdist(&ctr, &lo.center) < near + lo.radius).cloned().collect();
+                (c, Arc::new(CellField { cell: c, caps, ops }))
+            })
+            .collect();
         Some(IslandJob { fields, op: *op, r_meters, max_m3 })
     }
     pub fn run(&self) -> Vec<EditOp> {

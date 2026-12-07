@@ -830,6 +830,28 @@ mod edit_probe {
         };
         let (f, a, secs) = settle(&mut s, &mut front, &mut acks, 60 * 60);
         eprintln!("initial load: {f} frames, {a} meshes, {secs:.2}s");
+        // hold-to-dig: a scoop every 5 frames (12 a second) for 4 s
+        let mut worst_step: f64 = 0.0;
+        let mut lag_frames = 0;
+        let t_hold = Instant::now();
+        for n in 0..240 {
+            if n % 5 == 0 {
+                let surf = exp_map(&mid, &cap.n0, cap.r0 - (n / 5) as f64 * 0.3 / r_m);
+                let (ec, em) = locate(spawn_slot(), &surf);
+                s.handle(Cmd::Edit(EditOp::ball(ec, em.apply(&surf), 3.0 / r_m, EditMode::Dig)));
+            }
+            s.handle(Cmd::Pos { cell, p, speed_m_s: 0.0 });
+            s.handle(Cmd::Uploaded(std::mem::take(&mut acks)));
+            let t0 = Instant::now();
+            let out = s.step();
+            worst_step = worst_step.max(t0.elapsed().as_secs_f64());
+            acks = front.frame(out.events);
+            if s.terrain.editing() {
+                lag_frames += 1;
+            }
+            std::thread::sleep(Duration::from_millis(16));
+        }
+        eprintln!("hold dig: {:.1}s, worst streamer step {:.0} ms, frames with a dig pending {lag_frames}/240", t_hold.elapsed().as_secs_f64(), worst_step * 1000.0);
         for n in 0..4 {
             let surf = exp_map(&mid, &cap.n0, cap.r0 - n as f64 * 1.5 / r_m);
             let (ec, em) = locate(spawn_slot(), &surf);

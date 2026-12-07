@@ -50,10 +50,14 @@ const DEBUG_HALF_M: f64 = 14.0;
 const DEBUG_STEP_M: f64 = 0.4;
 const DEBUG_MOVE_M: f64 = 3.0;
 
-/// How far in front of the surface a dug box starts (m).
-const DIG_PAD_M: f64 = 0.5;
-/// Time between edits while the button is held (s).
-const EDIT_COOLDOWN_S: f64 = 0.25;
+/// Digging and filling work like Astroneer's terrain tool: while the button is
+/// held it takes (or adds) a shallow round scoop at the reticle this often (s)...
+const SCULPT_TICK_S: f64 = 0.08;
+/// ...each one cutting this deep (m) at the center of the brush, so the surface
+/// gives way gradually and smoothly where you aim (~4 m/s).
+const SCULPT_BITE_M: f64 = 0.35;
+/// The scoop is the cap of a ball this many times the brush radius.
+const SCULPT_BALL: f64 = 1.0;
 /// Third-person camera: how far behind you it sits (m), how far above your center
 /// it pivots (m), and how fast (1/s) its "up" catches up with gravity's turns.
 pub const CAM_DISTANCE_M: f64 = 5.0;
@@ -604,15 +608,15 @@ impl World {
         // edits, in either mode; they apply to physics at once and stream to the terrain
         self.edit_cooldown -= dt;
         if (input.dig || input.fill) && self.edit_cooldown <= 0.0 {
-            self.edit_cooldown = EDIT_COOLDOWN_S;
+            self.edit_cooldown = SCULPT_TICK_S;
             let brush = self.brush_m * input.brush_scale.max(0.1);
             let hit = {
                 let mut f = self.field();
                 self.player.trace(&mut f, 40.0 / r_m, 0.05 / r_m, 0.1 / r_m)
             };
-            if let Some((q, s)) = hit {
+            if let Some((_, s)) = hit {
                 let b = brush / r_m;
-                let op = if input.dig { self.dig_box(s, b) } else { EditOp::ball(self.player.cell, q, b, EditMode::Fill) };
+                let op = self.sculpt(s, b, input.dig);
                 self.edits.push(op);
                 let _ = self.tx.send(Cmd::Edit(op));
             }
@@ -753,21 +757,23 @@ impl World {
         (self.third_person && self.boom * self.params.r_meters > AVATAR_HIDE_M).then(|| self.player.frame.to_f32())
     }
 
-    /// The box digging removes: `2b` wide, high and deep, lined up with the view, its
-    /// front face a little in front of where the look ray meets the surface (`s`
-    /// along the ray). Were the face exactly on the surface, the next look ray would
-    /// stop on that face again and dig the same box over and over; this way each dig
-    /// goes `2b - pad` deeper.
-    fn dig_box(&self, s: f64, b: f64) -> EditOp {
+    /// One scoop: a ball of the brush radius `b` that just reaches `SCULPT_BITE_M`
+    /// past the surface where the look ray meets it (`s` along the ray) when digging,
+    /// or bulges that far out of it when filling. Its cap is a smooth, shallow dish;
+    /// holding the button keeps shaving (or building up) where you aim, like
+    /// Astroneer's terrain tool.
+    fn sculpt(&self, s: f64, b: f64, dig: bool) -> EditOp {
+        let r_m = self.params.r_meters;
         let cam = self.player.camera();
         let (p, dir) = (cam.col(3), scale(&cam.col(2), -1.0));
-        let pad = (DIG_PAD_M / self.params.r_meters).min(0.5 * b).min(0.5 * s);
-        let t = s - pad + b;
-        let center = exp_map(&p, &dir, t);
-        // right and up are orthogonal to the ray's plane, so they stay parallel along it
-        let fwd = snorm(&lin(&p, t.sinh(), &dir, t.cosh()));
-        EditOp::cuboid(self.player.cell, center, [cam.col(0), cam.col(1), fwd], [b; 3], EditMode::Dig)
+        let rad = SCULPT_BALL * b;
+        let bite = (SCULPT_BITE_M / r_m).min(0.5 * b);
+        // digging: the ball sits in front of the surface; filling: behind it
+        let t = if dig { s + bite - rad } else { s + rad - bite };
+        let center = if t >= 0.0 { exp_map(&p, &dir, t) } else { exp_map(&p, &scale(&dir, -1.0), -t) };
+        EditOp::ball(self.player.cell, center, rad, if dig { EditMode::Dig } else { EditMode::Fill })
     }
+
 
     /// Tell the streamer which meshes the front end has uploaded. A voxel mesh is
     /// only drawn (and the mesh it replaces only removed) once it is uploaded, so
@@ -919,16 +925,16 @@ mod tests {
         let mut d = f;
         d.dig = true;
         let before = w.stats.edits;
+        let (aim, cell) = {
+            let mut fq = w.field();
+            (w.player.trace(&mut fq, 0.04, 0.05 / 1000.0, 0.1 / 1000.0).expect("ground below").0, w.player.cell)
+        };
         run(&mut w, 5, d);
         assert!(w.stats.edits > before, "digging while walking");
-        // digging removes a box lined up with the view: its center is now open air,
-        // and the point just in front of its far face, straight ahead, is open too
+        // each scoop is a ball whose cap takes the surface where you aim
         let op = *w.edits().ops.last().unwrap();
-        let crate::edits::Shape::Box { axes, half } = op.shape else { panic!("dig should make a box: {op:?}") };
-        let fwd = w.player.to_local(&chart_map(op.cell, w.player.cell).apply(&axes[2]));
-        assert!(fwd[1] < -0.99, "box depth axis should follow the view (looking down): {fwd:?}");
-        let inner = exp_map(&op.center, &axes[2], half[2] * 0.9);
-        assert!(w.field().at(op.cell, &op.center) > 0.0 && w.field().at(op.cell, &inner) > 0.0);
+        assert!(matches!(op.shape, crate::edits::Shape::Ball) && op.mode == EditMode::Dig, "{op:?}");
+        assert!(w.field().at(cell, &aim) > 0.0, "the aimed-at surface should be dug away");
         let mut fly = f;
         fly.player.toggle_fly = true;
         run(&mut w, 1, fly);
@@ -956,12 +962,15 @@ mod tests {
         w.player.pitch = -1.5;
         let mut d = f;
         d.dig = true;
-        run(&mut w, 40, d); // 1.3 s: several digs
-        let cam = w.player.camera().col(3);
-        let depths: Vec<f64> = w.edits().ops.iter().map(|op| hdist(&chart_map(op.cell, w.player.cell).apply(&op.center), &cam) * w.params.r_meters).collect();
-        assert!(depths.len() >= 3, "{depths:?}");
+        // the surface below keeps giving way while the button is held
+        let mut depths = vec![];
+        for _ in 0..8 {
+            run(&mut w, 5, d);
+            let mut fq = w.field();
+            depths.push(w.player.trace(&mut fq, 0.05, 0.05 / 1000.0, 0.1 / 1000.0).map(|h| h.1 * 1000.0).unwrap_or(f64::INFINITY));
+        }
         for pair in depths.windows(2) {
-            assert!(pair[1] > pair[0] + 0.5, "each dig should reach deeper than the last: {depths:?}");
+            assert!(pair[1] > pair[0] + 0.1, "each moment of digging should reach deeper: {depths:?}");
         }
     }
 
