@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["core", "gd", "crates/h3-space", "crates/h3-terrain"]
+members = ["core", "gd", "crates/h3-space", "crates/h3-terrain", "crates/h3-cli"]
 
 [profile.release]
 opt-level = 3

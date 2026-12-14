@@ -31,6 +31,18 @@ const SNAP_FIELD_RADIUS: f64 = 0.3;
 /// both exist and tubes only show where voxels are missing.
 const TUBE_SCALE: f64 = 0.97;
 
+/// Size the rayon pool from `H3_WORKERS` once, if it is set (`h3-cli --workers`).
+/// Without it, rayon uses every core, as before.
+pub fn init_workers() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let Ok(v) = std::env::var("H3_WORKERS") else { return };
+        let Ok(n) = v.parse::<usize>() else { return };
+        // Another library may have built the global pool first; that is fine.
+        let _ = rayon::ThreadPoolBuilder::new().num_threads(n.max(1)).build_global();
+    });
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MeshKind {
     Tube,
@@ -169,6 +181,7 @@ pub struct Streamer {
 
 impl Streamer {
     pub fn new(params: WorldParams) -> Streamer {
+        init_workers();
         let (islands_tx, islands_rx) = channel();
         let index = Self::new_index(&params, &EditLayer::default());
         Streamer {
@@ -625,6 +638,60 @@ impl Streamer {
     }
 }
 
+/// A stand-in for the Godot front end: meshes become drawable only after an
+/// upload, only `budget` uploads happen per frame (like the 3 ms budget), and
+/// the nearest (smallest priority) go first.
+pub struct FakeFront {
+    pub queue: Vec<(f32, u64)>,
+    uploaded: HashSet<u64>,
+    budget: usize,
+}
+
+impl FakeFront {
+    pub fn new(budget: usize) -> FakeFront {
+        FakeFront { queue: Default::default(), uploaded: HashSet::new(), budget }
+    }
+    /// Apply one frame's events; returns the ids uploaded this frame.
+    pub fn frame(&mut self, events: Vec<MeshEvent>) -> Vec<u64> {
+        for e in events {
+            match e {
+                MeshEvent::Add { id, priority, .. } => self.queue.push((priority, id)),
+                MeshEvent::Remove { id } => {
+                    self.uploaded.remove(&id);
+                    self.queue.retain(|q| q.1 != id);
+                }
+            }
+        }
+        self.queue.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let mut done = vec![];
+        for _ in 0..self.budget {
+            let Some((_, id)) = self.queue.pop() else { break };
+            self.uploaded.insert(id);
+            done.push(id);
+        }
+        done
+    }
+}
+
+/// Voxel nodes the streamer shows inside the "complete" radius (where tube bark is
+/// hidden) whose mesh the front end does not have: visible holes.
+#[cfg(test)]
+fn holes(s: &Streamer, front: &FakeFront) -> usize {
+    let covered = s.stats.covered_at(s.cell, &s.p);
+    s.terrain
+        .shown
+        .iter()
+        .filter(|k| {
+            let Some(b) = s.terrain.built.get(k) else { return false };
+            if b.tris == 0 || front.uploaded.contains(&b.id) {
+                return false;
+            }
+            let ph = to_half(&chart_map(s.cell, k.cell).apply(&s.p));
+            k.dist(ph) < covered
+        })
+        .count()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -669,58 +736,6 @@ mod tests {
         let (slot, pi) = *s.edited.keys().next().unwrap();
         let mesh = mesh_piece(&s.trees[&slot], &s.trees[&slot].pieces[pi], false, true, TUBE_SCALE);
         assert!(mesh.ex.iter().all(|e| e[2] > 0.25), "edited pieces must not draw bark");
-    }
-
-    /// A stand-in for the Godot front end: meshes become drawable only after an
-    /// upload, only `budget` uploads happen per frame (like the 3 ms budget), and
-    /// the nearest (smallest priority) go first.
-    pub(super) struct FakeFront {
-        pub(super) queue: Vec<(f32, u64)>,
-        uploaded: HashSet<u64>,
-        budget: usize,
-    }
-    impl FakeFront {
-        pub(super) fn new(budget: usize) -> FakeFront {
-            FakeFront { queue: Default::default(), uploaded: HashSet::new(), budget }
-        }
-        /// Apply one frame's events; returns the ids uploaded this frame.
-        pub(super) fn frame(&mut self, events: Vec<MeshEvent>) -> Vec<u64> {
-            for e in events {
-                match e {
-                    MeshEvent::Add { id, priority, .. } => self.queue.push((priority, id)),
-                    MeshEvent::Remove { id } => {
-                        self.uploaded.remove(&id);
-                        self.queue.retain(|q| q.1 != id);
-                    }
-                }
-            }
-            self.queue.sort_by(|a, b| b.0.total_cmp(&a.0));
-            let mut done = vec![];
-            for _ in 0..self.budget {
-                let Some((_, id)) = self.queue.pop() else { break };
-                self.uploaded.insert(id);
-                done.push(id);
-            }
-            done
-        }
-    }
-
-    /// Voxel nodes the streamer shows inside the "complete" radius (where tube bark is
-    /// hidden) whose mesh the front end does not have: visible holes.
-    fn holes(s: &Streamer, front: &FakeFront) -> usize {
-        let covered = s.stats.covered_at(s.cell, &s.p);
-        s.terrain
-            .shown
-            .iter()
-            .filter(|k| {
-                let Some(b) = s.terrain.built.get(k) else { return false };
-                if b.tris == 0 || front.uploaded.contains(&b.id) {
-                    return false;
-                }
-                let ph = to_half(&chart_map(s.cell, k.cell).apply(&s.p));
-                k.dist(ph) < covered
-            })
-            .count()
     }
 
     #[test]
@@ -769,13 +784,21 @@ mod tests {
         assert_eq!(bad_frames, 0, "frames with holes: {bad_frames}, worst {worst} nodes missing");
     }
 }
-#[cfg(test)]
-mod load_probe {
+/// Headless probes. Each returns named numbers for `h3-cli probe`; set
+/// `H3_PROBE_VERBOSE=1` to also get the per-frame log the old ignored tests printed.
+pub mod probes {
     use super::*;
-    use super::tests::FakeFront;
-    #[test]
-    #[ignore]
-    fn probe_loading_default_settings() {
+    use crate::edits::EditMode;
+
+    fn say(args: std::fmt::Arguments<'_>) {
+        if std::env::var_os("H3_PROBE_VERBOSE").is_some() {
+            eprintln!("{args}");
+        }
+    }
+
+    /// Cold start, then a 15 s walk at 30 m/s with default settings: how much of
+    /// the view is covered and how much is still being built.
+    pub fn loading_default_settings() -> Vec<(String, f64)> {
         let params = WorldParams::default();
         let mut s = Streamer::new(params);
         let t = generate(&s.params, spawn_slot());
@@ -787,6 +810,9 @@ mod load_probe {
         let mut front = FakeFront::new(8);
         let mut acks = vec![];
         let t0 = Instant::now();
+        let (mut stand_min, mut stand_end) = (f64::INFINITY, 0.0);
+        let (mut move_min, mut move_end) = (f64::INFINITY, 0.0);
+        let mut frames = 0;
         for frame in 0..(60 * 30) {
             let moving = frame >= 60 * 15;
             if moving {
@@ -802,23 +828,45 @@ mod load_probe {
             s.handle(Cmd::Uploaded(std::mem::take(&mut acks)));
             let out = s.step();
             acks = front.frame(out.events);
+            let covered = s.stats.covered_at(cell, &p) * 1000.0;
+            if moving {
+                move_min = move_min.min(covered);
+                move_end = covered;
+            } else {
+                stand_min = stand_min.min(covered);
+                stand_end = covered;
+            }
+            frames += 1;
             if frame % 30 == 0 {
-                eprintln!("{:5.1}s {} covered {:6.1} m, targets {}, built {}, shown {}, pending {}, incoming {}, trees {}, upload queue {}",
-                    t0.elapsed().as_secs_f64(), if moving {"move"} else {"stand"}, s.stats.covered_at(cell, &p) * 1000.0, s.terrain.targets.len(), s.terrain.built.len(), s.terrain.shown.len(), s.terrain.pending.len(), s.terrain.incoming.len(), s.stats.trees, front.queue.len());
+                say(format_args!(
+                    "{:5.1}s {} covered {:6.1} m, targets {}, built {}, shown {}, pending {}, incoming {}, trees {}, upload queue {}",
+                    t0.elapsed().as_secs_f64(),
+                    if moving { "move" } else { "stand" },
+                    covered,
+                    s.terrain.targets.len(),
+                    s.terrain.built.len(),
+                    s.terrain.shown.len(),
+                    s.terrain.pending.len(),
+                    s.terrain.incoming.len(),
+                    s.stats.trees,
+                    front.queue.len()
+                ));
             }
             std::thread::sleep(Duration::from_millis(16));
         }
+        vec![
+            ("frames".into(), frames as f64),
+            ("seconds".into(), t0.elapsed().as_secs_f64()),
+            ("stand_covered_min_m".into(), stand_min),
+            ("stand_covered_end_m".into(), stand_end),
+            ("move_covered_min_m".into(), move_min),
+            ("move_covered_end_m".into(), move_end),
+            ("trees".into(), s.stats.trees as f64),
+        ]
     }
-}
-#[cfg(test)]
-mod edit_probe {
-    use super::*;
-    use super::tests::FakeFront;
-    use crate::edits::EditMode;
-    /// How long a dig takes to show, with default settings.
-    #[test]
-    #[ignore]
-    fn probe_edit_latency() {
+
+    /// How long the initial load and then digs take to show, with default settings.
+    pub fn edit_latency() -> Vec<(String, f64)> {
         let params = WorldParams::default();
         let r_m = params.r_meters;
         let mut s = Streamer::new(params);
@@ -848,8 +896,12 @@ mod edit_probe {
             }
             (max, adds, t0.elapsed().as_secs_f64())
         };
+        let mut out = vec![];
         let (f, a, secs) = settle(&mut s, &mut front, &mut acks, 60 * 60);
-        eprintln!("initial load: {f} frames, {a} meshes, {secs:.2}s");
+        say(format_args!("initial load: {f} frames, {a} meshes, {secs:.2}s"));
+        out.push(("initial_frames".into(), f as f64));
+        out.push(("initial_meshes".into(), a as f64));
+        out.push(("initial_seconds".into(), secs));
         // hold-to-dig in one spot: a scoop every 5 frames (12 a second) for a while,
         // reporting how long each batch of 100 scoops takes to show
         let scoops: usize = std::env::var("PROBE_SCOOPS").ok().and_then(|v| v.parse().ok()).unwrap_or(48);
@@ -861,7 +913,13 @@ mod edit_probe {
             if n % 5 == 0 {
                 let k = n / 5;
                 if k > 0 && k % 100 == 0 {
-                    eprintln!("scoops {}..{}: {:.1}s, worst step {:.0} ms", k - 100, k, t_block.elapsed().as_secs_f64(), worst_step * 1000.0);
+                    say(format_args!(
+                        "scoops {}..{}: {:.1}s, worst step {:.0} ms",
+                        k - 100,
+                        k,
+                        t_block.elapsed().as_secs_f64(),
+                        worst_step * 1000.0
+                    ));
                     t_block = Instant::now();
                     worst_step = 0.0;
                 }
@@ -883,7 +941,17 @@ mod edit_probe {
             }
             std::thread::sleep(Duration::from_millis(16));
         }
-        eprintln!("hold dig: {} scoops in {:.1}s, frames with a dig pending {lag_frames}/{}", scoops, t_hold.elapsed().as_secs_f64(), scoops * 5);
+        say(format_args!(
+            "hold dig: {} scoops in {:.1}s, frames with a dig pending {lag_frames}/{}",
+            scoops,
+            t_hold.elapsed().as_secs_f64(),
+            scoops * 5
+        ));
+        out.push(("hold_scoops".into(), scoops as f64));
+        out.push(("hold_seconds".into(), t_hold.elapsed().as_secs_f64()));
+        out.push(("hold_frames".into(), (scoops * 5) as f64));
+        out.push(("hold_worst_step_ms".into(), worst_step * 1000.0));
+        out.push(("hold_lag_frames".into(), lag_frames as f64));
         for n in 0..4 {
             let surf = exp_map(&mid, &cap.n0, cap.r0 - n as f64 * 1.5 / r_m);
             let (ec, em) = locate(spawn_slot(), &surf);
@@ -891,7 +959,26 @@ mod edit_probe {
             s.handle(Cmd::Edit(EditOp::ball(ec, em.apply(&surf), 2.0 / r_m, EditMode::Dig)));
             let handle = t0.elapsed().as_secs_f64();
             let (f, a, secs) = settle(&mut s, &mut front, &mut acks, 60 * 30);
-            eprintln!("dig {n}: handle {:.0} ms, shown after {f} frames ({secs:.2}s), {a} meshes", handle * 1000.0);
+            say(format_args!("dig {n}: handle {:.0} ms, shown after {f} frames ({secs:.2}s), {a} meshes", handle * 1000.0));
+            out.push((format!("dig{n}.handle_ms"), handle * 1000.0));
+            out.push((format!("dig{n}.shown_frames"), f as f64));
+            out.push((format!("dig{n}.shown_seconds"), secs));
+            out.push((format!("dig{n}.meshes"), a as f64));
         }
+        out
+    }
+}
+
+#[cfg(test)]
+mod ignored_probes {
+    #[test]
+    #[ignore]
+    fn probe_loading_default_settings() {
+        super::probes::loading_default_settings();
+    }
+    #[test]
+    #[ignore]
+    fn probe_edit_latency() {
+        super::probes::edit_latency();
     }
 }

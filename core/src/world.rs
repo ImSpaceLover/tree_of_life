@@ -902,6 +902,12 @@ impl World {
     }
 }
 
+/// Stand in for the front end: take the mesh events and report every new mesh uploaded.
+pub(crate) fn upload_all(w: &mut World) {
+    let ids = w.events.drain(..).filter_map(|e| if let MeshEvent::Add { id, .. } = e { Some(id) } else { None }).collect();
+    w.mark_uploaded(ids);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -953,12 +959,6 @@ mod tests {
             worst = worst.max(grid.at(cell, &v).abs() * r_m);
         }
         assert!(worst < 0.05, "collision is {worst:.3} m off the drawn surface");
-    }
-
-    /// Stand in for the front end: take the mesh events and report every new mesh uploaded.
-    pub(crate) fn upload_all(w: &mut World) {
-        let ids = w.events.drain(..).filter_map(|e| if let MeshEvent::Add { id, .. } = e { Some(id) } else { None }).collect();
-        w.mark_uploaded(ids);
     }
 
     fn run(w: &mut World, frames: usize, input: FrameInput) {
@@ -1112,13 +1112,11 @@ mod tests {
     }
 }
 
-#[cfg(test)]
-mod probe {
+/// Headless probe: fly fast through the world and report the main thread's frame time.
+pub mod probes {
     use super::*;
-    /// Fly fast through the world and report the main thread's frame time.
-    #[test]
-    #[ignore]
-    fn probe_fast_flight_main_thread() {
+
+    pub fn fast_flight_main_thread() -> Vec<(String, f64)> {
         let mut w = World::new(WorldParams::default());
         let mut f = FrameInput { brush_scale: 1.0, ..Default::default() };
         f.player.toggle_fly = true;
@@ -1132,16 +1130,33 @@ mod probe {
         while t.elapsed().as_secs() < 20 {
             let a = Instant::now();
             w.update(1.0 / 60.0, &f);
-            super::tests::upload_all(&mut w);
+            upload_all(&mut w);
             let ms = a.elapsed().as_secs_f64() * 1000.0;
             worst = worst.max(ms);
             total += ms;
             n += 1;
-            if n % 300 == 0 {
+            if n % 300 == 0 && std::env::var_os("H3_PROBE_VERBOSE").is_some() {
                 eprintln!("{:>5.1}s home {:.0} m {:?}", t.elapsed().as_secs_f64(), w.player.home_distance() * 1000.0, w.stats);
             }
             std::thread::sleep(Duration::from_millis(16));
         }
-        eprintln!("main thread: mean {:.2} ms, worst {:.2} ms over {n} frames", total / n as f64, worst);
+        let mean = total / n as f64;
+        eprintln!("main thread: mean {mean:.2} ms, worst {worst:.2} ms over {n} frames");
+        vec![
+            ("mean_ms".into(), mean),
+            ("worst_ms".into(), worst),
+            ("frames".into(), n as f64),
+            ("seconds".into(), t.elapsed().as_secs_f64()),
+            ("home_m".into(), w.player.home_distance() * 1000.0),
+        ]
+    }
+}
+
+#[cfg(test)]
+mod ignored_probes {
+    #[test]
+    #[ignore]
+    fn probe_fast_flight_main_thread() {
+        super::probes::fast_flight_main_thread();
     }
 }

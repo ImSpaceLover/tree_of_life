@@ -1,0 +1,8 @@
+[package]
+name = "h3-cli"
+version = "0.1.0"
+edition = "2021"
+description = "Headless runner for Tree of Life probes"
+
+[dependencies]
+h3core = { path = "../../core" }

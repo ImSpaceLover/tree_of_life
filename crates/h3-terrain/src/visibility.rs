@@ -136,19 +136,33 @@ mod tests {
         assert!(!prev.is_empty());
     }
 }
-#[cfg(test)]
-mod probe {
+/// Headless probe: candidate slot counts for two view ranges, and how long the
+/// gather takes.
+pub mod probes {
     use super::*;
-    #[test]
-    #[ignore]
-    fn probe_counts() {
+
+    pub fn counts() -> Vec<(String, f64)> {
         let params = WorldParams::default();
         let cell = Cell::new(55, 58, 0);
         let p = to_h(0.6, 0.45, 1.03);
+        let mut out = vec![];
         for range in [2.9, 4.0] {
             let t = std::time::Instant::now();
             let c = candidate_slots(&params, cell, &p, range + VISIBLE_REACH, 200_000);
+            let us = t.elapsed().as_secs_f64() * 1e6;
             eprintln!("range {range}: {} cands in {:?}", c.len(), t.elapsed());
+            out.push((format!("cands_{range}"), c.len() as f64));
+            out.push((format!("us_{range}"), us));
         }
+        out
+    }
+}
+
+#[cfg(test)]
+mod ignored_probes {
+    #[test]
+    #[ignore]
+    fn probe_counts() {
+        super::probes::counts();
     }
 }
