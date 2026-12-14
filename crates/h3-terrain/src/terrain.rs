@@ -26,7 +26,7 @@ use crate::voxel::{self, NodeJob, NodeKey, CHUNK_N};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// Built chunk meshes kept for reuse after they leave the wanted set.
 const CHUNK_CACHE: usize = 1500;
@@ -130,6 +130,15 @@ impl Drop for Terrain {
     }
 }
 
+/// Temporary diagnostic (H3_SLOW_MESH_MS): artificial cost per meshing job, to
+/// reproduce a loaded machine without one. Read per job so probes can set it.
+fn slow_mesh_ms() -> Option<f64> {
+    std::env::var("H3_SLOW_MESH_MS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .filter(|ms| *ms > 0.0)
+}
+
 fn worker(queue: Arc<Queue>, done: Sender<(NodeKey, u64, MeshData)>) {
     loop {
         let job = {
@@ -145,6 +154,9 @@ fn worker(queue: Arc<Queue>, done: Sender<(NodeKey, u64, MeshData)>) {
             }
         };
         let m = voxel::mesh_node(&job.job);
+        if let Some(ms) = slow_mesh_ms() {
+            std::thread::sleep(Duration::from_secs_f64(ms / 1000.0));
+        }
         if done.send((job.key, job.version, m)).is_err() {
             return;
         }
@@ -476,7 +488,7 @@ impl Terrain {
             }
         }
         self.try_finish_batch(ctx.events, ctx.tick);
-        self.schedule(ctx, r_meters);
+        self.schedule(ctx, cell, p, r_meters);
         if self.shown_dirty {
             self.shown_dirty = false;
             self.update_shown(ctx);
@@ -544,7 +556,7 @@ impl Terrain {
     }
 
     /// Refill the job queue with the nearest chunks that need a (new) mesh.
-    fn schedule(&mut self, ctx: &mut Ctx, r_meters: f64) {
+    fn schedule(&mut self, ctx: &mut Ctx, cell: Cell, p: &V4, r_meters: f64) {
         let cap = self.workers.len() * QUEUE_PER_WORKER;
         let mut st = self.queue.state.lock().unwrap();
         // take back what no worker has started, and re-sort everything
@@ -553,19 +565,38 @@ impl Terrain {
                 self.pending.remove(&j.key);
             }
         }
+        // A batch waits for every chunk in `need`, but movement can take those
+        // chunks out of `targets`, and only `targets` ever get queued: without
+        // this the batch stalls on its timeout with the old mesh still shown.
+        // Drop the entries nobody will show again; the rest go first below.
+        for b in self.batches.iter_mut() {
+            b.need.retain(|k, v| {
+                let met = [self.held.get(k), self.built.get(k)]
+                    .iter()
+                    .flatten()
+                    .any(|x| x.version >= *v);
+                met || self.targets.contains(k) || self.shown.contains(k)
+            });
+        }
         let mut jobs = Vec::with_capacity(cap);
         // an edit's chunks first, nearest first among them; then everything else
-        let first: Vec<NodeKey> = if self.batches.is_empty() {
-            vec![]
-        } else {
-            self.targets
-                .iter()
-                .filter(|k| self.batched(k))
-                .cloned()
-                .collect()
-        };
+        let mut first: Vec<(NodeKey, f64)> = vec![];
+        if let Some(b) = self.batches.front() {
+            for (k, v) in &b.need {
+                let met = [self.held.get(k), self.built.get(k)]
+                    .iter()
+                    .flatten()
+                    .any(|x| x.version >= *v);
+                if met {
+                    continue;
+                }
+                let ph = to_half(&chart_map(cell, k.cell).apply(p));
+                first.push((*k, k.dist(ph)));
+            }
+        }
+        first.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap());
         let mut queued: HashSet<NodeKey> = HashSet::new();
-        for key in first.iter().chain(self.targets.iter()) {
+        for key in first.iter().map(|(k, _)| k).chain(self.targets.iter()) {
             if jobs.len() >= cap {
                 break;
             }
@@ -713,5 +744,18 @@ impl Terrain {
     /// Whether an edit's chunks are still being rebuilt.
     pub fn editing(&self) -> bool {
         !self.batches.is_empty()
+    }
+
+    /// How many edit batches wait, the oldest one's age (s), and its chunk
+    /// count. For probes and tests.
+    pub(crate) fn batch_wait(&self) -> (usize, f64, usize) {
+        match self.batches.front() {
+            Some(b) => (
+                self.batches.len(),
+                b.since.elapsed().as_secs_f64(),
+                b.need.len(),
+            ),
+            None => (0, 0.0, 0),
+        }
     }
 }

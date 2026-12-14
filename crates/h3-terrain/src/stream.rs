@@ -759,6 +759,9 @@ pub struct FakeFront {
     pub queue: Vec<(f32, u64)>,
     uploaded: HashSet<u64>,
     budget: usize,
+    /// Temporary diagnostic: simulated upload cost per mesh (ms), like Godot's
+    /// mesh creation inside its per-frame budget. 0 keeps uploads free.
+    pub cost_ms: f64,
 }
 
 impl FakeFront {
@@ -767,6 +770,7 @@ impl FakeFront {
             queue: Default::default(),
             uploaded: HashSet::new(),
             budget,
+            cost_ms: 0.0,
         }
     }
     /// Apply one frame's events; returns the ids uploaded this frame.
@@ -788,6 +792,9 @@ impl FakeFront {
             };
             self.uploaded.insert(id);
             done.push(id);
+            if self.cost_ms > 0.0 {
+                std::thread::sleep(Duration::from_secs_f64(self.cost_ms / 1000.0));
+            }
         }
         done
     }
@@ -959,6 +966,100 @@ mod tests {
         assert_eq!(
             bad_frames, 0,
             "frames with holes: {bad_frames}, worst {worst} nodes missing"
+        );
+    }
+
+    /// The "dug terrain still shows" bug: a batch waits for every chunk it
+    /// recorded, but the scheduler used to queue only chunks still in
+    /// `targets`, and it reclaims queued jobs of chunks that left them.
+    /// Walking changes the targets, so a dug chunk could lose its mesh mid
+    /// flight and never get it back: the batch then sat on its ~1 s timeout
+    /// with the old mesh on screen. Slow the mesh workers, fly along a limb
+    /// while digging, and no batch may wait that long, nor survive the
+    /// digging stopping.
+    #[test]
+    fn digging_while_moving_never_stalls_a_batch() {
+        struct SlowMesh;
+        impl Drop for SlowMesh {
+            fn drop(&mut self) {
+                std::env::remove_var("H3_SLOW_MESH_MS");
+            }
+        }
+        std::env::set_var("H3_SLOW_MESH_MS", "50");
+        let _slow = SlowMesh;
+        let r_m = WorldParams::default().r_meters;
+        let mut s = Streamer::new(WorldParams::default());
+        let t = generate(&s.params, spawn_slot());
+        let cap = *t
+            .caps
+            .iter()
+            .max_by(|a, b| a.r0.partial_cmp(&b.r0).unwrap())
+            .unwrap();
+        let p0 = exp_map(&cap.a, &cap.n0, cap.r0 + 0.03);
+        let (mut cell, m) = locate(spawn_slot(), &p0);
+        let mut p = m.apply(&p0);
+        let mut front = FakeFront::new(8);
+        let mut acks: Vec<u64> = vec![];
+        // settle at full speed first, so the slow phase isolates digging
+        let mut f = 0;
+        loop {
+            s.handle(Cmd::Pos {
+                cell,
+                p,
+                speed_m_s: 0.0,
+            });
+            s.handle(Cmd::Uploaded(std::mem::take(&mut acks)));
+            let out = s.step();
+            acks = front.frame(out.events);
+            f += 1;
+            if (s.terrain.in_flight() == 0 && s.terrain.settled() && f > 2) || f >= 60 * 30 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(16));
+        }
+        assert!(s.terrain.settled(), "the world should settle within 30 s");
+        // now the loaded machine: 20 Hz frames, slow mesh jobs; fly along the
+        // limb at 60 m/s while digging, and watch the oldest batch's age
+        let mut dir = chart_map(spawn_slot(), cell).apply(&cap.t0);
+        let stop_dig_at = 160;
+        let mut worst_age = 0.0f64;
+        let mut scoops = 0;
+        for frame in 0..(stop_dig_at + 30) {
+            if frame < stop_dig_at {
+                let step = 0.06 / 20.0;
+                let q = exp_map(&p, &dir, step);
+                let d2 = tangent_at(&q, &lin(&p, step.sinh(), &dir, step.cosh()));
+                let (c2, m2) = locate(cell, &q);
+                p = m2.apply(&q);
+                dir = snorm(&tangent_at(&p, &m2.apply(&d2)));
+                cell = c2;
+                s.handle(Cmd::Pos {
+                    cell,
+                    p,
+                    speed_m_s: 60.0,
+                });
+                if frame % 2 == 0 {
+                    s.handle(Cmd::Edit(EditOp::ball(cell, p, 3.0 / r_m, EditMode::Dig)));
+                    scoops += 1;
+                }
+            }
+            s.handle(Cmd::Uploaded(std::mem::take(&mut acks)));
+            let out = s.step();
+            acks = front.frame(out.events);
+            let (_batches, age, _need) = s.terrain.batch_wait();
+            worst_age = worst_age.max(age);
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(scoops >= 60, "only {scoops} scoops landed");
+        assert_eq!(
+            s.terrain.batch_wait().0,
+            0,
+            "batches should all finish after the digging stops"
+        );
+        assert!(
+            worst_age < 0.9,
+            "a batch waited {worst_age:.2}s: dug chunks left the targets and \
+             nothing re-queued them (the timeout is 1 s)"
         );
     }
 }
@@ -1198,6 +1299,128 @@ pub mod probes {
             out.push((format!("dig{n}.shown_seconds"), secs));
             out.push((format!("dig{n}.meshes"), a as f64));
         }
+        out
+    }
+
+    /// The "dug terrain still shows" bug on a loaded machine: the player flies
+    /// along a limb while digging, and the engine is artificially slowed — 20 Hz
+    /// frames, slow mesh workers, and a 3 ms-per-frame upload budget like
+    /// Godot's. Movement keeps changing which chunks are targets, which the
+    /// stationary probe never does. A batch that waits past `BATCH_WAIT_S`
+    /// installs on timeout: everything it covers stays stale that long. Reports
+    /// the worst batch age and how long the dig backlog takes to drain after
+    /// digging stops.
+    pub fn edit_walk_slow() -> Vec<(String, f64)> {
+        std::env::set_var("H3_SLOW_MESH_MS", "20");
+        let params = WorldParams::default();
+        let r_m = params.r_meters;
+        let mut s = Streamer::new(params);
+        let t = generate(&s.params, spawn_slot());
+        let cap = *t
+            .caps
+            .iter()
+            .max_by(|a, b| a.r0.partial_cmp(&b.r0).unwrap())
+            .unwrap();
+        let p0 = exp_map(&cap.a, &cap.n0, cap.r0 + 0.03);
+        let (mut cell, m) = locate(spawn_slot(), &p0);
+        let mut p = m.apply(&p0);
+        let mut dir = chart_map(spawn_slot(), cell).apply(&cap.t0);
+        let mut front = FakeFront::new(8);
+        let mut acks = vec![];
+        let mut out = vec![];
+        // initial load at full speed, so the slow phase isolates digging
+        let t0 = Instant::now();
+        let mut f = 0;
+        loop {
+            s.handle(Cmd::Pos {
+                cell,
+                p,
+                speed_m_s: 0.0,
+            });
+            s.handle(Cmd::Uploaded(std::mem::take(&mut acks)));
+            let o = s.step();
+            acks = front.frame(o.events);
+            f += 1;
+            if (s.terrain.in_flight() == 0 && s.terrain.settled() && f > 2) || f >= 60 * 30 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(16));
+        }
+        say(format_args!(
+            "initial load: {f} frames in {:.1}s",
+            t0.elapsed().as_secs_f64()
+        ));
+        out.push(("initial_frames".into(), f as f64));
+        // now the loaded machine: 20 Hz frames, three 1 ms uploads per frame
+        front.budget = 3;
+        front.cost_ms = 1.0;
+        let stop_dig_at = 12 * 20;
+        let max_frames = 20 * 20;
+        let mut frame = 0;
+        let mut scoops = 0usize;
+        let mut worst_step = 0.0f64;
+        let mut worst_age = 0.0f64;
+        let mut stale_frames = 0usize;
+        let mut drain_frames = usize::MAX;
+        let t1 = Instant::now();
+        loop {
+            // one geodesic step along the limb, like the holes test
+            let step = 0.06 / 20.0;
+            let q = exp_map(&p, &dir, step);
+            let d2 = tangent_at(&q, &lin(&p, step.sinh(), &dir, step.cosh()));
+            let (c2, m2) = locate(cell, &q);
+            p = m2.apply(&q);
+            dir = snorm(&tangent_at(&p, &m2.apply(&d2)));
+            cell = c2;
+            s.handle(Cmd::Pos {
+                cell,
+                p,
+                speed_m_s: 60.0,
+            });
+            if frame < stop_dig_at && frame % 2 == 0 {
+                s.handle(Cmd::Edit(EditOp::ball(cell, p, 3.0 / r_m, EditMode::Dig)));
+                scoops += 1;
+            }
+            s.handle(Cmd::Uploaded(std::mem::take(&mut acks)));
+            let tw = Instant::now();
+            let o = s.step();
+            worst_step = worst_step.max(tw.elapsed().as_secs_f64());
+            acks = front.frame(o.events);
+            let (batches, age, _need) = s.terrain.batch_wait();
+            worst_age = worst_age.max(age);
+            if batches > 0 && age > 0.5 {
+                stale_frames += 1;
+            }
+            frame += 1;
+            if frame >= stop_dig_at && batches == 0 {
+                drain_frames = frame - stop_dig_at;
+                break;
+            }
+            if frame >= max_frames {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        std::env::remove_var("H3_SLOW_MESH_MS");
+        let secs = t1.elapsed().as_secs_f64();
+        say(format_args!(
+            "walk+dig: {scoops} scoops in {frame} frames ({secs:.1}s), \
+             worst batch age {worst_age:.2}s, {stale_frames} stale frames, \
+             drain {} frames, worst step {:.0} ms",
+            if drain_frames == usize::MAX {
+                "no".into()
+            } else {
+                drain_frames.to_string()
+            },
+            worst_step * 1000.0
+        ));
+        out.push(("frames".into(), frame as f64));
+        out.push(("seconds".into(), secs));
+        out.push(("scoops".into(), scoops as f64));
+        out.push(("worst_batch_age_s".into(), worst_age));
+        out.push(("stale_frames".into(), stale_frames as f64));
+        out.push(("drain_frames".into(), drain_frames as f64));
+        out.push(("worst_step_ms".into(), worst_step * 1000.0));
         out
     }
 }

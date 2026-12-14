@@ -22,11 +22,12 @@ fn main() {
     let probes: Vec<Probe> = vec![
         ("loading", h3core::stream::probes::loading_default_settings),
         ("edit", h3core::stream::probes::edit_latency),
+        ("editslow", h3core::stream::probes::edit_walk_slow),
         ("visibility", h3core::visibility::probes::counts),
         ("flight", h3core::world::probes::fast_flight_main_thread),
     ];
     if which != "all" && !probes.iter().any(|(n, _)| *n == which) {
-        eprintln!("unknown probe {which}; known: loading, edit, visibility, flight, all");
+        eprintln!("unknown probe {which}; known: loading, edit, editslow, visibility, flight, all");
         std::process::exit(2);
     }
     for (name, f) in probes {
