@@ -127,6 +127,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "h3-engine"
+version = "0.1.0"
+dependencies = [
+ "h3-space",
+]
+
+[[package]]
 name = "h3-space"
 version = "0.1.0"
 

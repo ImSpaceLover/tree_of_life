@@ -1,0 +1,8 @@
+[package]
+name = "h3-engine"
+version = "0.1.0"
+edition = "2021"
+description = "The game kernel: tick, entities, spatial hash, commands, events, queries, saves, replay"
+
+[dependencies]
+h3-space = { path = "../h3-space" }
