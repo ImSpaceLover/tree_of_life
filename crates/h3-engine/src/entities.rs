@@ -1,4 +1,263 @@
-//! Entity handles. Low 32 bits: slot index; high 32: generation, so a
-//! recycled slot never answers to a stale handle.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+//! Entities: stable handles and a generation-checked store.
+//!
+//! An [`Entity`] is a slot index plus a generation. A freed slot's generation
+//! increments on reuse, so a stale handle reads `alive == false` and every
+//! accessor returns `None` — never a wrong entity ("no lost entities").
+//!
+//! The store is the only place entity data lives; [`super::spatial::SpatialHash`]
+//! only indexes handles by cell and always exact-tests through the store.
+
+use h3_space::frame::Position;
+use h3_space::lorentz::V4;
+use h3_space::tiling::Cell;
+
+/// Low 32 bits: slot index; high 32: generation.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct Entity(pub u64);
+
+impl Entity {
+    pub const fn new(slot: u32, gen: u32) -> Entity {
+        Entity(((gen as u64) << 32) | slot as u64)
+    }
+    pub const fn slot(self) -> u32 {
+        self.0 as u32
+    }
+    pub const fn gen(self) -> u32 {
+        (self.0 >> 32) as u32
+    }
+    /// True if this handle is stale: its generation is no longer the slot's
+    /// live one (`live_gen`, from the store).
+    pub const fn dead(self, live_gen: u32) -> bool {
+        self.gen() != live_gen
+    }
+}
+
+/// A velocity: a tangent vector in the chart of `cell`.
+#[derive(Clone, Copy, Debug)]
+pub struct Vel {
+    pub cell: Cell,
+    pub v: V4,
+}
+
+/// Health a spawned entity starts with. [`Store::damage`] drives it to <= 0;
+/// the death is reported once, by the call that crosses zero.
+pub const SPAWN_HEALTH: f64 = 100.0;
+
+#[derive(Default)]
+pub struct Store {
+    gen: Vec<u32>,
+    alive: Vec<bool>,
+    free: Vec<u32>,
+    pos: Vec<Option<Position>>,
+    vel: Vec<Option<Vel>>,
+    health: Vec<Option<f64>>,
+    kind: Vec<Option<u32>>,
+}
+
+impl Store {
+    /// A new entity of `kind` at `at`. Reuses a freed slot when there is one;
+    /// the handle's generation makes it distinct from every stale handle.
+    pub fn spawn(&mut self, kind: u32, at: Position) -> Entity {
+        let slot = match self.free.pop() {
+            Some(s) => s as usize,
+            None => {
+                self.gen.push(1);
+                self.alive.push(false);
+                self.pos.push(None);
+                self.vel.push(None);
+                self.health.push(None);
+                self.kind.push(None);
+                self.gen.len() - 1
+            }
+        };
+        self.alive[slot] = true;
+        self.pos[slot] = Some(at);
+        self.vel[slot] = None;
+        self.health[slot] = Some(SPAWN_HEALTH);
+        self.kind[slot] = Some(kind);
+        Entity::new(slot as u32, self.gen[slot])
+    }
+
+    /// Frees the entity. `false` if the handle is stale (already dead or from
+    /// a recycled slot's earlier generation).
+    pub fn despawn(&mut self, e: Entity) -> bool {
+        let s = e.slot() as usize;
+        if !self.alive(e) || s >= self.gen.len() || self.gen[s] != e.gen() {
+            return false;
+        }
+        self.kill(s);
+        true
+    }
+
+    pub fn alive(&self, e: Entity) -> bool {
+        let s = e.slot() as usize;
+        s < self.gen.len() && self.alive[s] && self.gen[s] == e.gen()
+    }
+
+    pub fn set_pos(&mut self, e: Entity, at: Position) {
+        if self.alive(e) {
+            self.pos[e.slot() as usize] = Some(at);
+        }
+    }
+    pub fn pos(&self, e: Entity) -> Option<Position> {
+        if self.alive(e) {
+            self.pos[e.slot() as usize]
+        } else {
+            None
+        }
+    }
+
+    /// Removes `amount` health. `true` if this call killed the entity (health
+    /// reached 0 or below); a second damage on the stale handle is a no-op.
+    pub fn damage(&mut self, e: Entity, amount: f64) -> bool {
+        if !self.alive(e) {
+            return false;
+        }
+        let s = e.slot() as usize;
+        let h = self.health[s].unwrap_or(0.0) - amount;
+        self.health[s] = Some(h);
+        if h <= 0.0 {
+            self.kill(s);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn health(&self, e: Entity) -> Option<f64> {
+        if self.alive(e) {
+            self.health[e.slot() as usize]
+        } else {
+            None
+        }
+    }
+
+    pub fn kind(&self, e: Entity) -> Option<u32> {
+        if self.alive(e) {
+            self.kind[e.slot() as usize]
+        } else {
+            None
+        }
+    }
+
+    pub fn set_vel(&mut self, e: Entity, v: Vel) {
+        if self.alive(e) {
+            self.vel[e.slot() as usize] = Some(v);
+        }
+    }
+    pub fn vel(&self, e: Entity) -> Option<Vel> {
+        if self.alive(e) {
+            self.vel[e.slot() as usize]
+        } else {
+            None
+        }
+    }
+
+    /// Every alive entity, in slot order.
+    pub fn each(&self, f: &mut dyn FnMut(Entity)) {
+        for s in 0..self.gen.len() {
+            if self.alive[s] {
+                f(Entity::new(s as u32, self.gen[s]));
+            }
+        }
+    }
+
+    pub fn count(&self) -> usize {
+        self.alive.iter().filter(|a| **a).count()
+    }
+
+    /// The slot's live generation, for [`Entity::dead`]. Unallocated slots
+    /// read 0, which no fresh handle matches (generations start at 1).
+    pub fn gen_of_slot(&self, slot: u32) -> u32 {
+        self.gen.get(slot as usize).copied().unwrap_or(0)
+    }
+
+    fn kill(&mut self, s: usize) {
+        self.alive[s] = false;
+        self.pos[s] = None;
+        self.vel[s] = None;
+        self.health[s] = None;
+        self.kind[s] = None;
+        // Bump on reuse, so stale handles never match the new occupant.
+        // (Wraps only after 2^32 reuses of one slot.)
+        self.gen[s] = self.gen[s].wrapping_add(1);
+        self.free.push(s as u32);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use h3_space::tiling::Cell;
+
+    fn at(i: i64, j: i64, k: i64) -> Position {
+        Position::new(Cell::new(i, j, k), h3_space::lorentz::to_h(0.5, 0.5, 1.5))
+    }
+
+    #[test]
+    fn stale_handles_read_dead_and_generations_bump() {
+        let mut store = Store::default();
+        let a = store.spawn(1, at(0, 0, 0));
+        assert!(store.alive(a));
+        assert_eq!(store.kind(a), Some(1));
+        assert!(store.despawn(a));
+        assert!(!store.alive(a));
+        assert!(store.pos(a).is_none());
+        assert!(a.dead(store.gen_of_slot(0)));
+        // The slot is reused with a bumped generation: the stale handle must
+        // not answer to the new occupant.
+        let b = store.spawn(2, at(1, 1, 1));
+        assert_ne!(a, b);
+        assert!(store.alive(b));
+        assert!(!store.alive(a));
+        assert!(store.pos(a).is_none());
+        assert!(!store.despawn(a)); // stale: no-op
+        assert_eq!(store.kind(b), Some(2));
+        assert_eq!(store.count(), 1);
+    }
+
+    #[test]
+    fn damage_reports_death_once() {
+        let mut store = Store::default();
+        let e = store.spawn(0, at(0, 0, 0));
+        assert!(!store.damage(e, 99.0));
+        assert_eq!(store.health(e), Some(1.0));
+        assert!(store.damage(e, 1.0)); // health hits 0: death, reported once
+        assert!(!store.alive(e));
+        assert!(store.health(e).is_none());
+        assert!(!store.damage(e, 100.0)); // stale: no-op
+        assert!(!store.despawn(e));
+    }
+
+    #[test]
+    fn each_and_count_track_alive_entities() {
+        let mut store = Store::default();
+        let a = store.spawn(1, at(0, 0, 0));
+        let b = store.spawn(2, at(1, 0, 0));
+        let _c = store.spawn(3, at(2, 0, 0));
+        assert_eq!(store.count(), 3);
+        assert!(store.despawn(b));
+        assert_eq!(store.count(), 2);
+        let mut seen = vec![];
+        store.each(&mut |e| seen.push(e));
+        assert_eq!(seen, vec![a, _c]); // slot order, dead slot skipped
+    }
+
+    #[test]
+    fn writes_on_stale_handles_are_noops() {
+        let mut store = Store::default();
+        let e = store.spawn(0, at(0, 0, 0));
+        store.despawn(e);
+        let p2 = at(9, 9, 9);
+        store.set_pos(e, p2);
+        store.set_vel(
+            e,
+            Vel {
+                cell: Cell::new(0, 0, 0),
+                v: [0.0, 0.0, 1.0, 0.0],
+            },
+        );
+        assert!(store.pos(e).is_none());
+        assert!(store.vel(e).is_none());
+    }
+}
