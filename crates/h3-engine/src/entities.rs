@@ -11,8 +11,10 @@ use h3_space::frame::Position;
 use h3_space::lorentz::V4;
 use h3_space::tiling::Cell;
 
-/// Low 32 bits: slot index; high 32: generation.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+/// Low 32 bits: slot index; high 32: generation. The default is slot 0 at
+/// generation 0 — a handle no fresh spawn can ever produce (generations
+/// start at 1), so it reads dead everywhere until assigned.
+#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct Entity(pub u64);
 
 impl Entity {

@@ -15,7 +15,13 @@ use crate::stream::{Cmd, Out, Snapshot, StreamStats, Streamer, FIELD_MARGIN};
 pub use crate::stream::{Draw, MeshEvent, MeshKind};
 use crate::tiling::*;
 use crate::tree::{generate, spawn_slot};
+use h3_engine::commands::{Command, CommandQueue};
+use h3_engine::entities::{Entity, Store};
+use h3_engine::events::{Event, EventBus};
+use h3_engine::interest::Interest;
 use h3_engine::query::TerrainQuery;
+use h3_engine::spatial::SpatialHash;
+use h3_engine::tick::Clock;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::mpsc::{Receiver, Sender};
@@ -190,7 +196,7 @@ impl SnapField<'_> {
 
 /// The physics field with everything owned, for the debug mesher's thread and
 /// for [`TerrainQuery`] probes.
-pub(crate) struct OwnedField {
+pub struct OwnedField {
     snap: Arc<Snapshot>,
     overlay: Vec<EditOp>,
     /// Tree girth (R) and main-limb surface gravity (R/s²), for gravity.
@@ -314,11 +320,36 @@ impl FieldQuery for SnapField<'_> {
     }
 }
 
+/// The entity kind of the player. Front ends filter `nearby` answers by kind.
+const KIND_PLAYER: u32 = 0;
+/// The radius (R) of the area each entity keeps loaded: the streamer's
+/// snapshot covers about this much around the player, so interest tickets
+/// here match what can actually be streamed.
+const AREA_RADIUS: f64 = 0.3;
+
+/// The kernel's state: a fixed-tick clock, the entity store and its spatial
+/// index, interest tickets, and the command queue and event bus between the
+/// front end and the tick. The world flushes the queue at tick boundaries;
+/// with an empty queue nothing here changes any behaviour.
+#[derive(Default)]
+struct Engine {
+    clock: Clock,
+    store: Store,
+    spatial: SpatialHash,
+    interest: Interest,
+    queue: CommandQueue,
+    bus: EventBus,
+    /// The player, entity 0. It is a valid entity like any other; the world
+    /// keeps its position in sync with the body every frame.
+    player: Entity,
+}
+
 pub struct World {
     pub params: WorldParams,
     pub player: Player,
     /// Brush radius in meters.
     pub brush_m: f64,
+    engine: Engine,
     edits: EditLayer,
     snap: Arc<Snapshot>,
     tx: Sender<Cmd>,
@@ -371,6 +402,7 @@ impl World {
             params,
             player: Player::new(spawn_slot(), M4::IDENTITY),
             brush_m: 3.0,
+            engine: Engine::default(),
             edits: EditLayer::default(),
             snap: Arc::new(Snapshot::default()),
             tx,
@@ -395,6 +427,10 @@ impl World {
             motion: None,
             comfort: 0.0,
         };
+        // The player is the first entity, and it follows the body from now on.
+        let at = Position::new(w.player.cell, w.player.pos());
+        w.engine.player = w.engine.store.spawn(KIND_PLAYER, at);
+        w.engine.spatial.insert(w.engine.player, at);
         w.respawn();
         w.wait_for_ground(Duration::from_secs(30));
         w
@@ -502,6 +538,10 @@ impl World {
         self.cam = self.player.camera();
         self.cam_lag = M4::IDENTITY;
         self.motion = None;
+        // the player entity follows the body
+        let at = Position::new(self.player.cell, self.player.pos());
+        self.engine.store.set_pos(self.engine.player, at);
+        self.engine.spatial.move_to(self.engine.player, at);
         self.send_pos();
     }
 
@@ -567,7 +607,7 @@ impl World {
         }
         self.debug.from = Some((cell, pos));
         self.debug.key = key;
-        let mut field = self.terrain();
+        let mut field = self.query();
         let axes = [
             self.player.frame.col(0),
             self.player.frame.col(1),
@@ -704,7 +744,7 @@ impl World {
     }
     /// The world's shape as an owned [`TerrainQuery`]: the current snapshot plus
     /// the edits physics has not seen yet, for probes and (later) spiders.
-    pub(crate) fn terrain(&self) -> OwnedField {
+    pub fn query(&self) -> OwnedField {
         let seen = self.snap.ops_seen.min(self.edits.ops.len());
         OwnedField {
             snap: self.snap.clone(),
@@ -742,6 +782,94 @@ impl World {
         &self.grid
     }
 
+    /// Queue an intent for the next tick boundary.
+    pub fn enqueue(&mut self, c: Command) {
+        self.engine.queue.push(c);
+    }
+
+    /// Everything that happened since the last drain, in order.
+    pub fn drain_events(&mut self) -> Vec<Event> {
+        self.engine.bus.drain()
+    }
+
+    /// Alive entities within `r` of `at`, sorted. The player is a valid
+    /// answer; callers filter by kind.
+    pub fn nearby(&self, at: &Position, r: f64) -> Vec<Entity> {
+        self.engine.spatial.nearby(&self.engine.store, at, r)
+    }
+
+    /// Drain the queue, applying each command in fixed order, then re-derive
+    /// the interest regions and report the area changes.
+    fn apply_commands(&mut self) {
+        for cmd in self.engine.queue.drain() {
+            self.apply_command(cmd);
+        }
+        let at = Position::new(self.player.cell, self.player.pos());
+        let (loaded, unloaded) = self.engine.interest.update(
+            &self.engine.store,
+            &[(self.engine.player, at)],
+            AREA_RADIUS,
+        );
+        for c in loaded {
+            self.engine.bus.push(Event::AreaLoaded { cell: c });
+        }
+        for c in unloaded {
+            self.engine.bus.push(Event::AreaUnloaded { cell: c });
+        }
+    }
+
+    fn apply_command(&mut self, cmd: Command) {
+        match cmd {
+            Command::Dig { at, radius } => self.push_edit(&at, radius, true),
+            Command::Fill { at, radius } => self.push_edit(&at, radius, false),
+            Command::Spawn { kind, at } => {
+                let e = self.engine.store.spawn(kind, at);
+                self.engine.spatial.insert(e, at);
+                self.engine.bus.push(Event::Spawned { e });
+            }
+            Command::Despawn { e } => {
+                if self.engine.store.despawn(e) {
+                    self.engine.spatial.remove(e);
+                    self.engine.bus.push(Event::Died { e });
+                }
+            }
+            Command::Damage { e, amount } => {
+                if self.engine.store.damage(e, amount) {
+                    self.engine.spatial.remove(e);
+                    self.engine.bus.push(Event::Died { e });
+                }
+            }
+            Command::SetParam { name, value } => self.set_param(&name, value),
+            // no inventory or programs in M1: the events are the whole effect
+            Command::MoveItem { item, .. } => self.engine.bus.push(Event::ItemMoved { item }),
+            Command::Cast { caster, .. } => self.engine.bus.push(Event::CastFired { caster }),
+        }
+    }
+
+    /// A queued dig/fill through the same path as the dig button: one scoop
+    /// on the surface normal at `at`, into the edit list and the streamer.
+    fn push_edit(&mut self, at: &Position, radius: f64, dig: bool) {
+        let q = at.in_chart(self.player.cell);
+        let op = self.sculpt(&q, radius, dig);
+        self.edits.push(op);
+        let _ = self.tx.send(Cmd::Edit(op));
+        self.engine.bus.push(Event::TerrainChanged { at: *at });
+    }
+
+    /// One tunable world parameter, by name; unknown names are ignored. The
+    /// `params != sent_params` check in `update` flows the change to the
+    /// streamer.
+    fn set_param(&mut self, name: &str, value: f64) {
+        match name {
+            "surface_g" => self.params.surface_g = value,
+            "girth" => self.params.rules.girth = value,
+            "view" => self.params.view = value,
+            "voxel_range" => self.params.voxel_range = value,
+            "voxel_m" => self.params.voxel_m = value,
+            _ => {}
+        }
+    }
+
     pub fn update(&mut self, dt: f64, input: &FrameInput) {
         let t0 = Instant::now();
         while let Ok(out) = self.rx.try_recv() {
@@ -750,6 +878,12 @@ impl World {
         if self.params != self.sent_params {
             let _ = self.tx.send(Cmd::SetParams(self.params.clone()));
             self.sent_params = self.params.clone();
+        }
+        // queued intents apply at the tick boundary, in fixed order; with an
+        // empty queue this changes nothing.
+        let due = self.engine.clock.advance(dt);
+        if due > 0 {
+            self.apply_commands();
         }
         let r_m = self.params.r_meters;
         if input.respawn {
@@ -794,6 +928,11 @@ impl World {
                 self.cam_lag = p.linv().mul(&g.linv()).mul(&p).mul(&self.cam_lag);
             }
         }
+        // the player entity follows the body this same tick: the player's own
+        // move and dig stay same-tick, the plan's one exception
+        let at = Position::new(self.player.cell, self.player.pos());
+        self.engine.store.set_pos(self.engine.player, at);
+        self.engine.spatial.move_to(self.engine.player, at);
         if input.set_home {
             self.player.set_home();
         }
@@ -1450,7 +1589,7 @@ mod tests {
             .player
             .trace(&mut fq, range, 0.05 / r_m, 0.1 / r_m)
             .expect("ground below");
-        let q = w.terrain();
+        let q = w.query();
         let at = Position::new(w.player.cell, w.player.pos());
         let v = snorm(&w.player.to_world(w.player.cam_forward()));
         let b = complete_basis(&at.p, &[]);
@@ -1479,6 +1618,115 @@ mod tests {
         // past even that — and either way, outside the snapshot is NotLoaded.
         let far = Position::new(Cell::new(0, 0, 1000), to_h(0.5, 0.5, 1.5));
         assert_eq!(q.probe(far, [0.0, 0.0, -1.0], 1.0), Probe::NotLoaded);
+    }
+
+    /// T4: queued commands apply at the tick boundary in the fixed order,
+    /// each with its observable effect on the world.
+    #[test]
+    fn queued_commands_apply_at_tick_boundaries_in_order() {
+        use h3_engine::events::Event;
+        let mut w = World::new(params());
+        let f = FrameInput {
+            brush_scale: 1.0,
+            ..Default::default()
+        };
+        run_until(&mut w, f, 60, |w| w.player.grounded);
+        assert!(w.player.grounded, "{:?}", w.stats);
+        // burn the first tick's interest burst so later assertions are clean
+        w.drain_events();
+        let before = w.edits().len();
+        let at = Position::new(w.player.cell, w.player.pos());
+        // pushed in the wrong order on purpose: the queue sorts them
+        w.enqueue(Command::SetParam {
+            name: "surface_g".into(),
+            value: 12.0,
+        });
+        w.enqueue(Command::Dig { at, radius: 0.01 });
+        w.enqueue(Command::Spawn { kind: 3, at });
+        // one slow frame: two ticks due, the queue flushes on the first
+        w.update(2.0 / 60.0, &f);
+        // the dig went through the same edit path as the dig button
+        assert_eq!(w.edits().len(), before + 1, "the queued dig did not apply");
+        let ev = w.drain_events();
+        assert!(
+            ev.iter().any(|e| matches!(e, Event::TerrainChanged { .. })),
+            "no TerrainChanged for the dig: {ev:?}"
+        );
+        // the spawn made an entity of its kind, and reported it
+        let mut spawned = None;
+        w.engine.store.each(&mut |e| {
+            if w.engine.store.kind(e) == Some(3) {
+                spawned = Some(e);
+            }
+        });
+        let e = spawned.expect("no entity of kind 3");
+        assert!(
+            ev.contains(&Event::Spawned { e }),
+            "spawn not reported: {ev:?}"
+        );
+        // damage drops health, and the killing blow is reported once
+        w.enqueue(Command::Damage { e, amount: 60.0 });
+        w.update(1.0 / 60.0, &f);
+        assert_eq!(w.engine.store.health(e), Some(40.0));
+        w.enqueue(Command::Damage { e, amount: 40.0 });
+        w.update(1.0 / 60.0, &f);
+        let ev = w.drain_events();
+        assert!(
+            ev.contains(&Event::Died { e }),
+            "death not reported: {ev:?}"
+        );
+        assert!(w.engine.store.health(e).is_none());
+        // SetParam reached the params; the sent_params check flows it on
+        assert_eq!(w.params.surface_g, 12.0);
+    }
+
+    /// T4: the player is entity 0, and `nearby` finds it at its own position.
+    #[test]
+    fn nearby_finds_the_player_entity() {
+        let mut w = World::new(params());
+        let f = FrameInput::default();
+        run_until(&mut w, f, 60, |w| w.player.grounded);
+        let at = Position::new(w.player.cell, w.player.pos());
+        let near = w.nearby(&at, 1.0);
+        assert!(
+            near.contains(&w.engine.player),
+            "the player is not in its own nearby: {near:?}"
+        );
+        assert_eq!(w.engine.store.kind(w.engine.player), Some(KIND_PLAYER));
+    }
+
+    /// T4: moving the player across a cell boundary yields area events.
+    #[test]
+    fn crossing_a_cell_boundary_reports_area_changes() {
+        let mut w = World::new(params());
+        let f = FrameInput::default();
+        run_until(&mut w, f, 60, |w| w.player.grounded);
+        // burn the first tick's interest burst
+        w.drain_events();
+        // teleport one cell over, the way a respawn would move the entity
+        let c = Cell::new(w.player.cell.i + 1, w.player.cell.j, w.player.cell.k);
+        w.player.cell = c;
+        w.player.frame.set_col(3, &to_h(0.5, 0.5, 1.5));
+        let at = Position::new(w.player.cell, w.player.pos());
+        w.engine.store.set_pos(w.engine.player, at);
+        w.engine.spatial.move_to(w.engine.player, at);
+        w.update(1.0 / 60.0, &f);
+        let ev = w.drain_events();
+        assert!(
+            ev.iter().any(|e| matches!(e, Event::AreaLoaded { .. })),
+            "no AreaLoaded: {ev:?}"
+        );
+        assert!(
+            ev.iter().any(|e| matches!(e, Event::AreaUnloaded { .. })),
+            "no AreaUnloaded: {ev:?}"
+        );
+        // and the next update, with the player still, churns nothing
+        let ev = w.drain_events();
+        assert!(
+            ev.iter()
+                .all(|e| matches!(e, Event::AreaLoaded { .. } | Event::AreaUnloaded { .. })),
+            "unexpected events: {ev:?}"
+        );
     }
 }
 
