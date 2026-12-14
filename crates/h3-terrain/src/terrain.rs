@@ -159,13 +159,23 @@ impl Default for Terrain {
 
 impl Terrain {
     pub fn new() -> Terrain {
-        let n = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).saturating_sub(1).clamp(1, 12);
-        let queue = Arc::new(Queue { state: Mutex::new(QueueState::default()), cv: Condvar::new() });
+        let n = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(4)
+            .saturating_sub(1)
+            .clamp(1, 12);
+        let queue = Arc::new(Queue {
+            state: Mutex::new(QueueState::default()),
+            cv: Condvar::new(),
+        });
         let (tx, done) = channel();
         let workers = (0..n)
             .map(|i| {
                 let (q, tx) = (queue.clone(), tx.clone());
-                std::thread::Builder::new().name(format!("terrain-{i}")).spawn(move || worker(q, tx)).expect("spawn terrain worker")
+                std::thread::Builder::new()
+                    .name(format!("terrain-{i}"))
+                    .spawn(move || worker(q, tx))
+                    .expect("spawn terrain worker")
             })
             .collect();
         Terrain {
@@ -200,7 +210,12 @@ impl Terrain {
     /// Forget everything (rules or seed changed); the meshes leave the screen.
     pub fn clear(&mut self, events: &mut Vec<MeshEvent>) {
         self.queue.state.lock().unwrap().jobs.clear();
-        for b in self.built.values().chain(self.incoming.values()).chain(self.held.values()) {
+        for b in self
+            .built
+            .values()
+            .chain(self.incoming.values())
+            .chain(self.held.values())
+        {
             events.push(MeshEvent::Remove { id: b.id });
         }
         self.built.clear();
@@ -255,13 +270,28 @@ impl Terrain {
         keys.extend(self.pending.keys().cloned());
         keys.extend(self.held.keys().cloned());
         let mut centers: HashMap<Cell, V4> = HashMap::new();
-        let wanted: HashSet<NodeKey> = self.targets.iter().chain(self.shown.iter()).cloned().collect();
+        let wanted: HashSet<NodeKey> = self
+            .targets
+            .iter()
+            .chain(self.shown.iter())
+            .cloned()
+            .collect();
         if self.batches.len() < 2 {
-            self.batches.push_back(Batch { need: HashMap::new(), regions: vec![], since: Instant::now() });
+            self.batches.push_back(Batch {
+                need: HashMap::new(),
+                regions: vec![],
+                since: Instant::now(),
+            });
         }
         let mut bumped = vec![];
         for k in keys {
-            let c = *centers.entry(k.cell).or_insert_with(|| if k.cell == cell { *center } else { hnorm(&chart_map(cell, k.cell).apply(center)) });
+            let c = *centers.entry(k.cell).or_insert_with(|| {
+                if k.cell == cell {
+                    *center
+                } else {
+                    hnorm(&chart_map(cell, k.cell).apply(center))
+                }
+            });
             if hdist(&c, &k.center()) < k.radius() + radius + EDIT_MARGIN {
                 *self.key_versions.entry(k).or_default() += 1;
                 if wanted.contains(&k) {
@@ -282,9 +312,15 @@ impl Terrain {
 
     /// Whether `key` lies within any region of the newest batch.
     fn in_batch_region(&self, key: &NodeKey) -> bool {
-        let Some(b) = self.batches.back() else { return false };
+        let Some(b) = self.batches.back() else {
+            return false;
+        };
         b.regions.iter().any(|(cell, center, radius)| {
-            let c = if key.cell == *cell { *center } else { hnorm(&chart_map(*cell, key.cell).apply(center)) };
+            let c = if key.cell == *cell {
+                *center
+            } else {
+                hnorm(&chart_map(*cell, key.cell).apply(center))
+            };
             hdist(&c, &key.center()) < key.radius() + radius + EDIT_MARGIN
         })
     }
@@ -293,7 +329,12 @@ impl Terrain {
     /// long enough); then the next.
     fn try_finish_batch(&mut self, events: &mut Vec<MeshEvent>, tick: u64) {
         while let Some(b) = self.batches.front() {
-            let ready = b.need.iter().all(|(k, v)| [self.held.get(k), self.built.get(k)].iter().flatten().any(|x| x.version >= *v));
+            let ready = b.need.iter().all(|(k, v)| {
+                [self.held.get(k), self.built.get(k)]
+                    .iter()
+                    .flatten()
+                    .any(|x| x.version >= *v)
+            });
             if !(ready || b.since.elapsed().as_secs_f64() > BATCH_WAIT_S) {
                 return;
             }
@@ -315,8 +356,12 @@ impl Terrain {
     /// The front end uploaded these meshes: they can replace what was there.
     pub fn uploaded(&mut self, ids: &[u64], events: &mut Vec<MeshEvent>, tick: u64) {
         for id in ids {
-            let Some(key) = self.incoming_ids.remove(id) else { continue };
-            let Some(b) = self.incoming.remove(&key) else { continue };
+            let Some(key) = self.incoming_ids.remove(id) else {
+                continue;
+            };
+            let Some(b) = self.incoming.remove(&key) else {
+                continue;
+            };
             self.hold_or_install(key, b, events, tick);
         }
         self.try_finish_batch(events, tick);
@@ -354,7 +399,16 @@ impl Terrain {
     /// range) that get chunks beyond the voxel range: edited branches.
     #[allow(clippy::too_many_arguments)]
     /// Returns whether what is on screen changed.
-    pub fn update(&mut self, ctx: &mut Ctx, cell: Cell, p: &V4, range: f64, lmax: u8, forced: &[(Cell, f64)], r_meters: f64) -> bool {
+    pub fn update(
+        &mut self,
+        ctx: &mut Ctx,
+        cell: Cell,
+        p: &V4,
+        range: f64,
+        lmax: u8,
+        forced: &[(Cell, f64)],
+        r_meters: f64,
+    ) -> bool {
         while let Ok((key, version, m)) = self.done.try_recv() {
             if self.pending.get(&key) == Some(&version) {
                 self.pending.remove(&key);
@@ -370,7 +424,12 @@ impl Terrain {
             }
             let id = *ctx.next_id;
             *ctx.next_id += 1;
-            let b = Built { id, version, tris: m.tris(), last_used: ctx.tick };
+            let b = Built {
+                id,
+                version,
+                tris: m.tris(),
+                last_used: ctx.tick,
+            };
             if m.is_empty() {
                 self.hold_or_install(key, b, ctx.events, ctx.tick);
             } else {
@@ -378,7 +437,12 @@ impl Terrain {
                 let ph = to_half(&chart_map(cell, key.cell).apply(p));
                 let edited = self.batched(&key);
                 let priority = if edited { -1.0 } else { key.dist(ph) as f32 };
-                ctx.events.push(MeshEvent::Add { id, kind: MeshKind::Voxel, data: m, priority });
+                ctx.events.push(MeshEvent::Add {
+                    id,
+                    kind: MeshKind::Voxel,
+                    data: m,
+                    priority,
+                });
                 self.incoming_ids.insert(id, key);
                 self.incoming.insert(key, b);
             }
@@ -396,7 +460,17 @@ impl Terrain {
             self.select(ctx, cell, p, range, lmax, forced);
             self.shown_dirty = true;
             // chunks an edit gave surface to (dug into solid wood) join its batch
-            let new: Vec<(NodeKey, u64)> = if self.batches.is_empty() { vec![] } else { self.targets.iter().filter(|k| !self.built.contains_key(k) && !self.batched(k) && self.in_batch_region(k)).map(|k| (*k, self.version(k))).collect() };
+            let new: Vec<(NodeKey, u64)> = if self.batches.is_empty() {
+                vec![]
+            } else {
+                self.targets
+                    .iter()
+                    .filter(|k| {
+                        !self.built.contains_key(k) && !self.batched(k) && self.in_batch_region(k)
+                    })
+                    .map(|k| (*k, self.version(k)))
+                    .collect()
+            };
             if let Some(b) = self.batches.back_mut() {
                 b.need.extend(new);
             }
@@ -413,9 +487,20 @@ impl Terrain {
 
     /// Choose the chunks to show: split near the player (with hysteresis so chunks
     /// don't flip at a boundary), skip chunks with no surface.
-    fn select(&mut self, ctx: &mut Ctx, cell: Cell, p: &V4, range: f64, lmax: u8, forced: &[(Cell, f64)]) {
+    fn select(
+        &mut self,
+        ctx: &mut Ctx,
+        cell: Cell,
+        p: &V4,
+        range: f64,
+        lmax: u8,
+        forced: &[(Cell, f64)],
+    ) {
         let ph0 = to_half(p);
-        let mut cells: Vec<(Cell, f64)> = crate::field::cells_near(cell, p, range).into_iter().map(|c| (c, range)).collect();
+        let mut cells: Vec<(Cell, f64)> = crate::field::cells_near(cell, p, range)
+            .into_iter()
+            .map(|c| (c, range))
+            .collect();
         let mut seen: HashSet<Cell> = cells.iter().map(|c| c.0).collect();
         for &(c, r) in forced {
             if !seen.contains(&c) && cell_dist(ph0, cell, c) < r {
@@ -440,7 +525,11 @@ impl Terrain {
                 }
                 let d = n.dist(ph);
                 let size = 2.0 * n.radius();
-                let k = if was_split.contains(&n) { SPLIT * 1.25 } else { SPLIT };
+                let k = if was_split.contains(&n) {
+                    SPLIT * 1.25
+                } else {
+                    SPLIT
+                };
                 if n.level < lmax && d < k * size {
                     stack.extend(n.children());
                 } else if d < range {
@@ -466,7 +555,15 @@ impl Terrain {
         }
         let mut jobs = Vec::with_capacity(cap);
         // an edit's chunks first, nearest first among them; then everything else
-        let first: Vec<NodeKey> = if self.batches.is_empty() { vec![] } else { self.targets.iter().filter(|k| self.batched(k)).cloned().collect() };
+        let first: Vec<NodeKey> = if self.batches.is_empty() {
+            vec![]
+        } else {
+            self.targets
+                .iter()
+                .filter(|k| self.batched(k))
+                .cloned()
+                .collect()
+        };
         let mut queued: HashSet<NodeKey> = HashSet::new();
         for key in first.iter().chain(self.targets.iter()) {
             if jobs.len() >= cap {
@@ -476,7 +573,14 @@ impl Terrain {
                 continue;
             }
             let v = self.version(key);
-            let fresh = [self.built.get(key), self.incoming.get(key), self.held.get(key)].iter().flatten().any(|b| b.version == v);
+            let fresh = [
+                self.built.get(key),
+                self.incoming.get(key),
+                self.held.get(key),
+            ]
+            .iter()
+            .flatten()
+            .any(|b| b.version == v);
             if fresh || self.pending.get(key) == Some(&v) {
                 continue;
             }
@@ -485,9 +589,20 @@ impl Terrain {
                 let f: Arc<CellField> = ctx.index.cell_field(ctx.trees, c);
                 map.insert(c, f);
             }
-            let job = NodeJob { key: *key, fields: Arc::new(map), n: CHUNK_N, skirt: 2.0, color: crate::mesh::BARK, cave: (2.0 / r_meters, 14.0 / r_meters) };
+            let job = NodeJob {
+                key: *key,
+                fields: Arc::new(map),
+                n: CHUNK_N,
+                skirt: 2.0,
+                color: crate::mesh::BARK,
+                cave: (2.0 / r_meters, 14.0 / r_meters),
+            };
             self.pending.insert(*key, v);
-            jobs.push(Job { key: *key, version: v, job });
+            jobs.push(Job {
+                key: *key,
+                version: v,
+                job,
+            });
         }
         jobs.reverse(); // farthest first: workers pop the nearest
         let any = !jobs.is_empty();
@@ -524,7 +639,10 @@ impl Terrain {
             }
             if !found {
                 if let Some(list) = prev_by_cell.get(&t.cell) {
-                    for d in list.iter().filter(|d| t.contains(d) && self.built.contains_key(d)) {
+                    for d in list
+                        .iter()
+                        .filter(|d| t.contains(d) && self.built.contains_key(d))
+                    {
                         shown.insert(*d);
                     }
                 }
@@ -538,7 +656,12 @@ impl Terrain {
         }
         // keep a cache of built meshes; free the least recently used beyond it
         if self.built.len() > CHUNK_CACHE {
-            let mut old: Vec<(u64, NodeKey)> = self.built.iter().filter(|(k, _)| !shown.contains(k) && !target_set.contains(k)).map(|(k, b)| (b.last_used, *k)).collect();
+            let mut old: Vec<(u64, NodeKey)> = self
+                .built
+                .iter()
+                .filter(|(k, _)| !shown.contains(k) && !target_set.contains(k))
+                .map(|(k, b)| (b.last_used, *k))
+                .collect();
             old.sort();
             for (_, k) in old.into_iter().take(self.built.len() - CHUNK_CACHE) {
                 if let Some(b) = self.built.remove(&k) {
@@ -547,7 +670,10 @@ impl Terrain {
             }
         }
         self.shown = shown;
-        let first_missing = self.targets.iter().position(|t| !self.built.contains_key(t));
+        let first_missing = self
+            .targets
+            .iter()
+            .position(|t| !self.built.contains_key(t));
         self.covered = match first_missing {
             Some(i) => self.target_d[i],
             // everything wanted is there: the terrain is complete out to the range
@@ -572,7 +698,11 @@ impl Terrain {
 
     /// Whether every wanted chunk is built at its current version.
     pub fn settled(&self) -> bool {
-        self.targets.iter().all(|k| self.built.get(k).is_some_and(|b| b.version == self.version(k)))
+        self.targets.iter().all(|k| {
+            self.built
+                .get(k)
+                .is_some_and(|b| b.version == self.version(k))
+        })
     }
 
     /// Chunks wanted and not on screen yet (queued, meshing or uploading).

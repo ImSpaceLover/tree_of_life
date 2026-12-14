@@ -19,7 +19,12 @@ pub fn mdot(a: &V4, b: &V4) -> f64 {
 }
 #[inline]
 pub fn lin(a: &V4, sa: f64, b: &V4, sb: f64) -> V4 {
-    [a[0] * sa + b[0] * sb, a[1] * sa + b[1] * sb, a[2] * sa + b[2] * sb, a[3] * sa + b[3] * sb]
+    [
+        a[0] * sa + b[0] * sb,
+        a[1] * sa + b[1] * sb,
+        a[2] * sa + b[2] * sb,
+        a[3] * sa + b[3] * sb,
+    ]
 }
 #[inline]
 pub fn scale(a: &V4, s: f64) -> V4 {
@@ -92,7 +97,12 @@ pub fn to_half(p: &V4) -> [f64; 3] {
 /// from the given orthonormal tangent vectors. Returns exactly three vectors.
 pub fn complete_basis(p: &V4, given: &[V4]) -> [V4; 3] {
     let mut out: Vec<V4> = given.to_vec();
-    let cands: [V4; 4] = [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]];
+    let cands: [V4; 4] = [
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, 1.0, 0.0],
+        [0.0, 0.0, 0.0, 1.0],
+    ];
     while out.len() < 3 {
         let mut best = [0.0; 4];
         let mut bn = 0.0;
@@ -117,7 +127,9 @@ pub fn complete_basis(p: &V4, given: &[V4]) -> [V4; 3] {
 pub struct M4(pub [f64; 16]);
 
 impl M4 {
-    pub const IDENTITY: M4 = M4([1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0]);
+    pub const IDENTITY: M4 = M4([
+        1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+    ]);
 
     pub fn from_rows(r: [[f64; 4]; 4]) -> M4 {
         let mut m = [0.0; 16];
@@ -137,7 +149,12 @@ impl M4 {
     }
     #[inline]
     pub fn col(&self, c: usize) -> V4 {
-        [self.0[c * 4], self.0[c * 4 + 1], self.0[c * 4 + 2], self.0[c * 4 + 3]]
+        [
+            self.0[c * 4],
+            self.0[c * 4 + 1],
+            self.0[c * 4 + 2],
+            self.0[c * 4 + 3],
+        ]
     }
     #[inline]
     pub fn set_col(&mut self, c: usize, v: &V4) {
@@ -149,7 +166,10 @@ impl M4 {
         let mut c = [0.0; 16];
         for col in 0..4 {
             for r in 0..4 {
-                c[col * 4 + r] = a[r] * b[col * 4] + a[4 + r] * b[col * 4 + 1] + a[8 + r] * b[col * 4 + 2] + a[12 + r] * b[col * 4 + 3];
+                c[col * 4 + r] = a[r] * b[col * 4]
+                    + a[4 + r] * b[col * 4 + 1]
+                    + a[8 + r] * b[col * 4 + 2]
+                    + a[12 + r] * b[col * 4 + 3];
             }
         }
         M4(c)
@@ -178,7 +198,8 @@ impl M4 {
         let m = |r: usize, c: usize| self.0[c * 4 + r];
         let sub = |rows: [usize; 3], cols: [usize; 3]| {
             let g = |i: usize, j: usize| m(rows[i], cols[j]);
-            g(0, 0) * (g(1, 1) * g(2, 2) - g(1, 2) * g(2, 1)) - g(0, 1) * (g(1, 0) * g(2, 2) - g(1, 2) * g(2, 0))
+            g(0, 0) * (g(1, 1) * g(2, 2) - g(1, 2) * g(2, 1))
+                - g(0, 1) * (g(1, 0) * g(2, 2) - g(1, 2) * g(2, 0))
                 + g(0, 2) * (g(1, 0) * g(2, 1) - g(1, 1) * g(2, 0))
         };
         let mut d = 0.0;
@@ -203,8 +224,18 @@ pub fn sim_mat(lam: f64, tx: f64, ty: f64) -> M4 {
     let ch = (lam + 1.0 / lam) / 2.0;
     let sh = (lam - 1.0 / lam) / 2.0;
     let h = (tx * tx + ty * ty) / 2.0;
-    let t = M4::from_rows([[1.0, 0.0, -tx, tx], [0.0, 1.0, -ty, ty], [tx, ty, 1.0 - h, h], [tx, ty, -h, 1.0 + h]]);
-    let d = M4::from_rows([[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0], [0.0, 0.0, ch, sh], [0.0, 0.0, sh, ch]]);
+    let t = M4::from_rows([
+        [1.0, 0.0, -tx, tx],
+        [0.0, 1.0, -ty, ty],
+        [tx, ty, 1.0 - h, h],
+        [tx, ty, -h, 1.0 + h],
+    ]);
+    let d = M4::from_rows([
+        [1.0, 0.0, 0.0, 0.0],
+        [0.0, 1.0, 0.0, 0.0],
+        [0.0, 0.0, ch, sh],
+        [0.0, 0.0, sh, ch],
+    ]);
     t.mul(&d)
 }
 
@@ -258,7 +289,10 @@ pub fn rot_axis_angle(m: &M4) -> ([f64; 3], f64) {
     let ax = [r(2, 1) - r(1, 2), r(0, 2) - r(2, 0), r(1, 0) - r(0, 1)];
     let l = (ax[0] * ax[0] + ax[1] * ax[1] + ax[2] * ax[2]).sqrt();
     if l < 1e-12 {
-        return ([0.0, 1.0, 0.0], if c > 0.0 { 0.0 } else { std::f64::consts::PI });
+        return (
+            [0.0, 1.0, 0.0],
+            if c > 0.0 { 0.0 } else { std::f64::consts::PI },
+        );
     }
     ([ax[0] / l, ax[1] / l, ax[2] / l], l.atan2(2.0 * c))
 }
@@ -291,7 +325,11 @@ mod tests {
             let p = to_h(x, y, z);
             assert!((mdot(&p, &p) + 1.0).abs() < 1e-9);
             let h = to_half(&p);
-            assert!((h[0] - x).abs() < 1e-9 && (h[1] - y).abs() < 1e-9 && (h[2] - z).abs() < 1e-9 * z.max(1.0));
+            assert!(
+                (h[0] - x).abs() < 1e-9
+                    && (h[1] - y).abs() < 1e-9
+                    && (h[2] - z).abs() < 1e-9 * z.max(1.0)
+            );
         }
     }
     #[test]

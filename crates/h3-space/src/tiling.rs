@@ -157,12 +157,12 @@ mod tests {
         let bc = chart_map(b, c);
         let ac = chart_map(a, c);
         let comp = bc.mul(&ab);
-        for k in 0..16 {
-            assert!((comp.0[k] - ac.0[k]).abs() < 1e-9 * (1.0 + ac.0[k].abs()));
+        for (c, a) in comp.0.iter().zip(ac.0.iter()) {
+            assert!((c - a).abs() < 1e-9 * (1.0 + a.abs()));
         }
         let back = chart_map(b, a).mul(&ab);
-        for k in 0..16 {
-            assert!((back.0[k] - M4::IDENTITY.0[k]).abs() < 1e-9);
+        for (b, i) in back.0.iter().zip(M4::IDENTITY.0.iter()) {
+            assert!((b - i).abs() < 1e-9);
         }
     }
     #[test]
@@ -183,7 +183,11 @@ mod tests {
     }
     #[test]
     fn blocks_contain_their_cells() {
-        for &c in &[Cell::new(5, 9, 0), Cell::new(-3, 2, 6), Cell::new(100, -7, -9)] {
+        for &c in &[
+            Cell::new(5, 9, 0),
+            Cell::new(-3, 2, 6),
+            Cell::new(100, -7, -9),
+        ] {
             let b = block_of(c, 7);
             assert_eq!(b.k.rem_euclid(7), 6);
             assert!(b.k >= c.k && b.k - c.k < 7);

@@ -38,7 +38,13 @@ pub struct NodeKey {
 
 impl NodeKey {
     pub fn root(cell: Cell) -> NodeKey {
-        NodeKey { cell, level: 0, x: 0, y: 0, z: 0 }
+        NodeKey {
+            cell,
+            level: 0,
+            x: 0,
+            y: 0,
+            z: 0,
+        }
     }
     pub fn children(&self) -> [NodeKey; 8] {
         let mut out = [*self; 8];
@@ -54,7 +60,13 @@ impl NodeKey {
         if self.level == 0 {
             return None;
         }
-        Some(NodeKey { cell: self.cell, level: self.level - 1, x: self.x / 2, y: self.y / 2, z: self.z / 2 })
+        Some(NodeKey {
+            cell: self.cell,
+            level: self.level - 1,
+            x: self.x / 2,
+            y: self.y / 2,
+            z: self.z / 2,
+        })
     }
     /// Whether `other` lies inside this node (or is it).
     pub fn contains(&self, other: &NodeKey) -> bool {
@@ -80,7 +92,11 @@ impl NodeKey {
         let c = self.center();
         let mut r: f64 = 0.0;
         for n in 0..8 {
-            let p = to_h(u0 + s * (n & 1) as f64, v0 + s * ((n >> 1) & 1) as f64, 2f64.powf(t0 + s * ((n >> 2) & 1) as f64));
+            let p = to_h(
+                u0 + s * (n & 1) as f64,
+                v0 + s * ((n >> 1) & 1) as f64,
+                2f64.powf(t0 + s * ((n >> 2) & 1) as f64),
+            );
             r = r.max(hdist(&c, &p));
         }
         r
@@ -94,7 +110,16 @@ impl NodeKey {
 /// The cells whose fields a node of `cell` may read (canonical owners of its samples).
 pub fn owner_cells(cell: Cell) -> Vec<Cell> {
     let p = cell.parent();
-    vec![cell, cell.offset(1, 0), cell.offset(0, 1), cell.offset(1, 1), p, p.offset(1, 0), p.offset(0, 1), p.offset(1, 1)]
+    vec![
+        cell,
+        cell.offset(1, 0),
+        cell.offset(0, 1),
+        cell.offset(1, 1),
+        p,
+        p.offset(1, 0),
+        p.offset(0, 1),
+        p.offset(1, 1),
+    ]
 }
 
 /// Move chart coordinates `(u, v, τ)` of `cell` into the owner cell, where all three lie
@@ -141,12 +166,35 @@ pub struct NodeJob {
 }
 
 // Cube corner n has offset (n&1, (n>>1)&1, (n>>2)&1). Edges as corner pairs.
-pub const EDGES: [(usize, usize); 12] = [(0, 1), (2, 3), (4, 5), (6, 7), (0, 2), (1, 3), (4, 6), (5, 7), (0, 4), (1, 5), (2, 6), (3, 7)];
+pub const EDGES: [(usize, usize); 12] = [
+    (0, 1),
+    (2, 3),
+    (4, 5),
+    (6, 7),
+    (0, 2),
+    (1, 3),
+    (4, 6),
+    (5, 7),
+    (0, 4),
+    (1, 5),
+    (2, 6),
+    (3, 7),
+];
 // Faces as corner cycles (in order around the face).
-const FACES: [[usize; 4]; 6] = [[0, 2, 6, 4], [1, 3, 7, 5], [0, 1, 5, 4], [2, 3, 7, 6], [0, 1, 3, 2], [4, 5, 7, 6]];
+const FACES: [[usize; 4]; 6] = [
+    [0, 2, 6, 4],
+    [1, 3, 7, 5],
+    [0, 1, 5, 4],
+    [2, 3, 7, 6],
+    [0, 1, 3, 2],
+    [4, 5, 7, 6],
+];
 
 fn edge_of(a: usize, b: usize) -> usize {
-    EDGES.iter().position(|&(x, y)| (x == a && y == b) || (x == b && y == a)).unwrap()
+    EDGES
+        .iter()
+        .position(|&(x, y)| (x == a && y == b) || (x == b && y == a))
+        .unwrap()
 }
 
 /// For each of the 256 sign cases, polygons as cycles of edge indices.
@@ -159,7 +207,9 @@ pub fn case_table() -> &'static Vec<Vec<Vec<usize>>> {
             let mut segs: Vec<(usize, usize)> = vec![];
             for f in FACES.iter() {
                 let e: Vec<usize> = (0..4).map(|i| edge_of(f[i], f[(i + 1) % 4])).collect();
-                let crossed: Vec<usize> = (0..4).filter(|&i| inside(f[i]) != inside(f[(i + 1) % 4])).collect();
+                let crossed: Vec<usize> = (0..4)
+                    .filter(|&i| inside(f[i]) != inside(f[(i + 1) % 4]))
+                    .collect();
                 match crossed.len() {
                     2 => segs.push((e[crossed[0]], e[crossed[1]])),
                     4 => {
@@ -188,11 +238,16 @@ pub fn case_table() -> &'static Vec<Vec<Vec<usize>>> {
                 let mut cur = segs[s0].1;
                 while cur != poly[0] {
                     poly.push(cur);
-                    let next = (0..segs.len()).find(|&k| !used[k] && (segs[k].0 == cur || segs[k].1 == cur));
+                    let next = (0..segs.len())
+                        .find(|&k| !used[k] && (segs[k].0 == cur || segs[k].1 == cur));
                     match next {
                         Some(k) => {
                             used[k] = true;
-                            cur = if segs[k].0 == cur { segs[k].1 } else { segs[k].0 };
+                            cur = if segs[k].0 == cur {
+                                segs[k].1
+                            } else {
+                                segs[k].0
+                            };
                         }
                         None => break,
                     }
@@ -220,20 +275,33 @@ fn grad_to_normal(u: f64, v: f64, t: f64, g: [f64; 3]) -> V4 {
     let s = u * u + v * v + z * z;
     let dx = [1.0 / z, 0.0, u / z, u / z];
     let dy = [0.0, 1.0 / z, v / z, v / z];
-    let dz = [-u / (z * z), -v / (z * z), (2.0 * z * z - s + 1.0) / (2.0 * z * z), (2.0 * z * z - s - 1.0) / (2.0 * z * z)];
+    let dz = [
+        -u / (z * z),
+        -v / (z * z),
+        (2.0 * z * z - s + 1.0) / (2.0 * z * z),
+        (2.0 * z * z - s - 1.0) / (2.0 * z * z),
+    ];
     let dt = scale(&dz, z * l2);
-    let w = add(&add(&scale(&dx, n[0]), &scale(&dy, n[1])), &scale(&dt, n[2]));
+    let w = add(
+        &add(&scale(&dx, n[0]), &scale(&dy, n[1])),
+        &scale(&dt, n[2]),
+    );
     let p = point(u, v, t);
     snorm(&tangent_at(&p, &w))
 }
 
 /// Whether a node can contain surface (cheap test against capsules and edits).
 pub fn node_may_have_surface(fields: &HashMap<Cell, Arc<CellField>>, key: &NodeKey) -> bool {
-    let Some(f) = fields.get(&key.cell) else { return false };
+    let Some(f) = fields.get(&key.cell) else {
+        return false;
+    };
     let c = key.center();
     let r = key.radius() + BLEND + 0.002;
     let rough = f.rough(&c);
-    if f.edits.as_ref().is_some_and(|e| e.touches_node(key.level, key.x, key.y, key.z)) {
+    if f.edits
+        .as_ref()
+        .is_some_and(|e| e.touches_node(key.level, key.x, key.y, key.z))
+    {
         return true;
     }
     rough.abs() < r + 0.05 * r.max(0.2)
@@ -253,17 +321,37 @@ pub fn mesh_node(job: &NodeJob) -> MeshData {
         .fields
         .iter()
         .map(|(c, f)| {
-            let ctr = if *c == key.cell { center } else { chart_map(key.cell, *c).apply(&center) };
-            let caps = f.caps.iter().filter(|cap| cap.sdf(&ctr) < reach + 0.02 * cap.r0.max(cap.r1)).cloned().collect();
-            (*c, CellField { cell: *c, caps, edits: f.edits.clone() })
+            let ctr = if *c == key.cell {
+                center
+            } else {
+                chart_map(key.cell, *c).apply(&center)
+            };
+            let caps = f
+                .caps
+                .iter()
+                .filter(|cap| cap.sdf(&ctr) < reach + 0.02 * cap.r0.max(cap.r1))
+                .cloned()
+                .collect();
+            (
+                *c,
+                CellField {
+                    cell: *c,
+                    caps,
+                    edits: f.edits.clone(),
+                },
+            )
         })
         .collect();
     // Baked edits of the node's own cell, if its samples are points of their grid:
     // sample i is grid point (origin + i)·step.
-    let baked = fields.get(&key.cell).and_then(|f| f.edits.as_ref()).and_then(|e| {
-        let per = (1u64 << key.level) * n as u64;
-        (e.n as u64 >= per && (e.n as u64).is_multiple_of(per)).then(|| (e, (e.n as u64 / per) as u32))
-    });
+    let baked = fields
+        .get(&key.cell)
+        .and_then(|f| f.edits.as_ref())
+        .and_then(|e| {
+            let per = (1u64 << key.level) * n as u64;
+            (e.n as u64 >= per && (e.n as u64).is_multiple_of(per))
+                .then(|| (e, (e.n as u64 / per) as u32))
+        });
     // samples: edited values from the own cell's grid, the rest evaluated in the
     // chart of their canonical owner cell
     let mut val = vec![0f64; n1 * n1 * n1];
@@ -273,12 +361,21 @@ pub fn mesh_node(job: &NodeJob) -> MeshData {
         for j in 0..n1 {
             for i in 0..n1 {
                 if let Some((e, step)) = baked {
-                    if let Some(x) = e.get((origin[0] + i as u32) * step, (origin[1] + j as u32) * step, (origin[2] + k as u32) * step) {
+                    if let Some(x) = e.get(
+                        (origin[0] + i as u32) * step,
+                        (origin[1] + j as u32) * step,
+                        (origin[2] + k as u32) * step,
+                    ) {
                         val[at(i, j, k)] = x;
                         continue;
                     }
                 }
-                let (c, u, v, t) = canonical(key.cell, u0 + h * i as f64, v0 + h * j as f64, t0 + h * k as f64);
+                let (c, u, v, t) = canonical(
+                    key.cell,
+                    u0 + h * i as f64,
+                    v0 + h * j as f64,
+                    t0 + h * k as f64,
+                );
                 val[at(i, j, k)] = match fields.get(&c) {
                     Some(f) if baked.is_some() => f.eval_base(&point(u, v, t)),
                     Some(f) => f.eval(&point(u, v, t)),
@@ -289,16 +386,36 @@ pub fn mesh_node(job: &NodeJob) -> MeshData {
     }
     let grad = |i: usize, j: usize, k: usize| -> [f64; 3] {
         let d = |a: usize, b: usize, step: f64| (val[a] - val[b]) / step;
-        let gx = if i == 0 { d(at(1, j, k), at(0, j, k), h) } else if i == n { d(at(n, j, k), at(n - 1, j, k), h) } else { d(at(i + 1, j, k), at(i - 1, j, k), 2.0 * h) };
-        let gy = if j == 0 { d(at(i, 1, k), at(i, 0, k), h) } else if j == n { d(at(i, n, k), at(i, n - 1, k), h) } else { d(at(i, j + 1, k), at(i, j - 1, k), 2.0 * h) };
-        let gz = if k == 0 { d(at(i, j, 1), at(i, j, 0), h) } else if k == n { d(at(i, j, n), at(i, j, n - 1), h) } else { d(at(i, j, k + 1), at(i, j, k - 1), 2.0 * h) };
+        let gx = if i == 0 {
+            d(at(1, j, k), at(0, j, k), h)
+        } else if i == n {
+            d(at(n, j, k), at(n - 1, j, k), h)
+        } else {
+            d(at(i + 1, j, k), at(i - 1, j, k), 2.0 * h)
+        };
+        let gy = if j == 0 {
+            d(at(i, 1, k), at(i, 0, k), h)
+        } else if j == n {
+            d(at(i, n, k), at(i, n - 1, k), h)
+        } else {
+            d(at(i, j + 1, k), at(i, j - 1, k), 2.0 * h)
+        };
+        let gz = if k == 0 {
+            d(at(i, j, 1), at(i, j, 0), h)
+        } else if k == n {
+            d(at(i, j, n), at(i, j, n - 1), h)
+        } else {
+            d(at(i, j, k + 1), at(i, j, k - 1), 2.0 * h)
+        };
         [gx, gy, gz]
     };
     let table = case_table();
     let mut m = MeshData::default();
     // vertex per crossed grid edge, shared between cubes; plus which node faces it lies on
     let mut vmap: HashMap<(usize, usize), (i32, u8)> = HashMap::new();
-    let corner = |c: usize, i: usize, j: usize, k: usize| (i + (c & 1), j + ((c >> 1) & 1), k + ((c >> 2) & 1));
+    let corner = |c: usize, i: usize, j: usize, k: usize| {
+        (i + (c & 1), j + ((c >> 1) & 1), k + ((c >> 2) & 1))
+    };
     let mut tris: Vec<[(i32, u8); 3]> = vec![];
     for k in 0..n {
         for j in 0..n {
@@ -330,7 +447,11 @@ pub fn mesh_node(job: &NodeJob) -> MeshData {
                             let (u, v, tt) = (u0 + h * gi.0, v0 + h * gi.1, t0 + h * gi.2);
                             let ga = grad(pa.0, pa.1, pa.2);
                             let gb = grad(pb.0, pb.1, pb.2);
-                            let g = [ga[0] + (gb[0] - ga[0]) * t, ga[1] + (gb[1] - ga[1]) * t, ga[2] + (gb[2] - ga[2]) * t];
+                            let g = [
+                                ga[0] + (gb[0] - ga[0]) * t,
+                                ga[1] + (gb[1] - ga[1]) * t,
+                                ga[2] + (gb[2] - ga[2]) * t,
+                            ];
                             let p = point(u, v, tt);
                             let nrm = grad_to_normal(u, v, tt, g);
                             // node faces this vertex lies on: both edge ends on the same boundary plane
@@ -354,7 +475,8 @@ pub fn mesh_node(job: &NodeJob) -> MeshData {
                             let vi = m.vert(&p, &nrm, color, ex);
                             if job.cave.1 > 0.0 {
                                 let depth = owner.map(|f| -f.eval_base(&cp)).unwrap_or(0.0);
-                                let x = ((depth - job.cave.0) / (job.cave.1 - job.cave.0)).clamp(0.0, 1.0);
+                                let x = ((depth - job.cave.0) / (job.cave.1 - job.cave.0))
+                                    .clamp(0.0, 1.0);
                                 m.col[vi as usize][3] = (1.0 - x * x * (3.0 - 2.0 * x)) as f32;
                             }
                             (vi, mask)
@@ -413,7 +535,10 @@ mod tests {
     fn ball_fields(cell: Cell, center: V4, r: f64) -> Arc<HashMap<Cell, Arc<CellField>>> {
         // a "fill" op in empty space makes a ball; every owner cell bakes it
         let op = EditOp::ball(cell, center, r, EditMode::Fill);
-        let map = owner_cells(cell).into_iter().map(|c| (c, Arc::new(CellField::baked(c, vec![], &[op], 0, 0.05)))).collect();
+        let map = owner_cells(cell)
+            .into_iter()
+            .map(|c| (c, Arc::new(CellField::baked(c, vec![], &[op], 0, 0.05))))
+            .collect();
         Arc::new(map)
     }
 
@@ -423,7 +548,10 @@ mod tests {
         assert_eq!(t.len(), 256);
         assert!(t[0].is_empty() && t[255].is_empty());
         for (case, polys) in t.iter().enumerate() {
-            let crossed = EDGES.iter().filter(|&&(a, b)| ((case >> a) & 1) != ((case >> b) & 1)).count();
+            let crossed = EDGES
+                .iter()
+                .filter(|&&(a, b)| ((case >> a) & 1) != ((case >> b) & 1))
+                .count();
             let used: usize = polys.iter().map(|p| p.len()).sum();
             assert_eq!(used, crossed, "case {case}");
             assert!(polys.iter().all(|p| p.len() >= 3));
@@ -435,7 +563,14 @@ mod tests {
         let cell = Cell::new(0, 0, 0);
         let key = NodeKey::root(cell);
         let fields = ball_fields(cell, point(0.5, 0.5, 0.5), 0.15);
-        let m = mesh_node(&NodeJob { n: N, key, fields, skirt: 0.0, color: [1.0; 3], cave: (0.0, 0.0) });
+        let m = mesh_node(&NodeJob {
+            n: N,
+            key,
+            fields,
+            skirt: 0.0,
+            color: [1.0; 3],
+            cave: (0.0, 0.0),
+        });
         assert!(m.tris() > 100);
         let mut edges: HashMap<(i32, i32), u32> = HashMap::new();
         for t in m.idx.chunks(3) {
@@ -444,7 +579,10 @@ mod tests {
                 *edges.entry((a.min(b), a.max(b))).or_default() += 1;
             }
         }
-        assert!(edges.values().all(|&n| n == 2), "open or non-manifold edges found");
+        assert!(
+            edges.values().all(|&n| n == 2),
+            "open or non-manifold edges found"
+        );
         // vertices lie on the sphere
         let c = point(0.5, 0.5, 0.5);
         for p in &m.pos {
@@ -460,17 +598,49 @@ mod tests {
         let b = a.offset(1, 0);
         let center = point(1.0, 0.5, 0.5);
         let op = EditOp::ball(a, center, 0.1, EditMode::Fill);
-        let map: HashMap<Cell, Arc<CellField>> = owner_cells(a).into_iter().chain(owner_cells(b)).map(|c| (c, Arc::new(CellField::baked(c, vec![], &[op], 0, 0.05)))).collect();
+        let map: HashMap<Cell, Arc<CellField>> = owner_cells(a)
+            .into_iter()
+            .chain(owner_cells(b))
+            .map(|c| (c, Arc::new(CellField::baked(c, vec![], &[op], 0, 0.05))))
+            .collect();
         let fields = Arc::new(map);
-        let ma = mesh_node(&NodeJob { n: N, key: NodeKey::root(a), fields: fields.clone(), skirt: 0.0, color: [1.0; 3], cave: (0.0, 0.0) });
-        let mb = mesh_node(&NodeJob { n: N, key: NodeKey::root(b), fields, skirt: 0.0, color: [1.0; 3], cave: (0.0, 0.0) });
+        let ma = mesh_node(&NodeJob {
+            n: N,
+            key: NodeKey::root(a),
+            fields: fields.clone(),
+            skirt: 0.0,
+            color: [1.0; 3],
+            cave: (0.0, 0.0),
+        });
+        let mb = mesh_node(&NodeJob {
+            n: N,
+            key: NodeKey::root(b),
+            fields,
+            skirt: 0.0,
+            color: [1.0; 3],
+            cave: (0.0, 0.0),
+        });
         let to_a = chart_map(b, a);
-        let on_face = |p: &[f32; 4]| (to_half(&[p[0] as f64, p[1] as f64, p[2] as f64, p[3] as f64])[0] - 1.0).abs() < 1e-6;
-        let va: Vec<V4> = ma.pos.iter().filter(|p| on_face(p)).map(|p| [p[0] as f64, p[1] as f64, p[2] as f64, p[3] as f64]).collect();
-        let vb: Vec<V4> = mb.pos.iter().map(|p| to_a.apply(&[p[0] as f64, p[1] as f64, p[2] as f64, p[3] as f64])).collect();
+        let on_face = |p: &[f32; 4]| {
+            (to_half(&[p[0] as f64, p[1] as f64, p[2] as f64, p[3] as f64])[0] - 1.0).abs() < 1e-6
+        };
+        let va: Vec<V4> = ma
+            .pos
+            .iter()
+            .filter(|p| on_face(p))
+            .map(|p| [p[0] as f64, p[1] as f64, p[2] as f64, p[3] as f64])
+            .collect();
+        let vb: Vec<V4> = mb
+            .pos
+            .iter()
+            .map(|p| to_a.apply(&[p[0] as f64, p[1] as f64, p[2] as f64, p[3] as f64]))
+            .collect();
         assert!(va.len() > 5);
         for p in &va {
-            let best = vb.iter().map(|q| hdist(&hnorm(p), &hnorm(q))).fold(f64::MAX, f64::min);
+            let best = vb
+                .iter()
+                .map(|q| hdist(&hnorm(p), &hnorm(q)))
+                .fold(f64::MAX, f64::min);
             assert!(best < 1e-5, "unmatched boundary vertex, off by {best}");
         }
     }
@@ -517,13 +687,34 @@ mod cave_tests {
             let mut cc = cap;
             cc = cc.transformed(&m);
             // the node is at level 3 with N = 16 samples: a level 2 grid (128) matches
-            map.insert(c, Arc::new(CellField::baked(c, vec![cc], &ops, 2, 4.0 / r_m)));
+            map.insert(
+                c,
+                Arc::new(CellField::baked(c, vec![cc], &ops, 2, 4.0 / r_m)),
+            );
         }
-        let key = NodeKey { cell, level: 3, x: 4, y: 4, z: 0 };
+        let key = NodeKey {
+            cell,
+            level: 3,
+            x: 4,
+            y: 4,
+            z: 0,
+        };
         // pick the node containing the middle of the shaft
         let ph = to_half(&exp_map(&top, &toward(&top, &mid), 30.0 / r_m));
-        let key = NodeKey { x: (ph[0] * 8.0) as u32, y: (ph[1] * 8.0) as u32, z: (ph[2].log2() * 8.0) as u32, ..key };
-        let m = mesh_node(&NodeJob { n: N, key, fields: Arc::new(map), skirt: 0.0, color: [1.0; 3], cave: (2.0 / r_m, 14.0 / r_m) });
+        let key = NodeKey {
+            x: (ph[0] * 8.0) as u32,
+            y: (ph[1] * 8.0) as u32,
+            z: (ph[2].log2() * 8.0) as u32,
+            ..key
+        };
+        let m = mesh_node(&NodeJob {
+            n: N,
+            key,
+            fields: Arc::new(map),
+            skirt: 0.0,
+            color: [1.0; 3],
+            cave: (2.0 / r_m, 14.0 / r_m),
+        });
         assert!(m.tris() > 50, "no surface meshed");
         let mut deep_dark = 0;
         let mut deep = 0;
@@ -546,6 +737,9 @@ mod cave_tests {
         }
         assert!(deep > 0 && outside > 0, "deep {deep}, outside {outside}");
         assert_eq!(deep_dark, deep, "every deep tunnel vertex is dark");
-        assert_eq!(outside_open, outside, "the outer surface is open to the sky");
+        assert_eq!(
+            outside_open, outside,
+            "the outer surface is open to the sky"
+        );
     }
 }

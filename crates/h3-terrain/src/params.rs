@@ -102,6 +102,14 @@ pub struct WorldParams {
 
 impl Default for WorldParams {
     fn default() -> Self {
-        WorldParams { r_meters: 1000.0, seed: 7, rules: RulesA::default(), view: 4.0, surface_g: 9.8, voxel_range: 1.0, voxel_m: 1.0 }
+        WorldParams {
+            r_meters: 1000.0,
+            seed: 7,
+            rules: RulesA::default(),
+            view: 4.0,
+            surface_g: 9.8,
+            voxel_range: 1.0,
+            voxel_m: 1.0,
+        }
     }
 }

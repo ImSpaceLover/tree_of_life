@@ -127,17 +127,40 @@ fn norm3(v: [f64; 3]) -> [f64; 3] {
 impl Player {
     pub fn new(cell: Cell, frame: M4) -> Player {
         let home = (cell, frame.col(3));
-        Player { cell, frame, pitch: 0.0, vel: [0.0; 3], mode: Mode::Walk, fuel: 1.0, fly_speed: tuning::FLY_SPEED, fly_vel: [0.0; 3], grapple: None, home, grounded: false, surface: None, gravity_ms2: 0.0, up_turn: M4::IDENTITY }
+        Player {
+            cell,
+            frame,
+            pitch: 0.0,
+            vel: [0.0; 3],
+            mode: Mode::Walk,
+            fuel: 1.0,
+            fly_speed: tuning::FLY_SPEED,
+            fly_vel: [0.0; 3],
+            grapple: None,
+            home,
+            grounded: false,
+            surface: None,
+            gravity_ms2: 0.0,
+            up_turn: M4::IDENTITY,
+        }
     }
     /// Current speed in m/s, in either mode.
     pub fn speed_m_s(&self, r_m: f64) -> f64 {
-        len3(if self.mode == Mode::Fly { self.fly_vel } else { self.vel }) * r_m
+        len3(if self.mode == Mode::Fly {
+            self.fly_vel
+        } else {
+            self.vel
+        }) * r_m
     }
     pub fn pos(&self) -> V4 {
         self.frame.col(3)
     }
     pub fn to_local(&self, w: &V4) -> [f64; 3] {
-        [mdot(w, &self.frame.col(0)), mdot(w, &self.frame.col(1)), mdot(w, &self.frame.col(2))]
+        [
+            mdot(w, &self.frame.col(0)),
+            mdot(w, &self.frame.col(1)),
+            mdot(w, &self.frame.col(2)),
+        ]
     }
     pub fn to_world(&self, v: [f64; 3]) -> V4 {
         self.frame.apply(&[v[0], v[1], v[2], 0.0])
@@ -181,7 +204,10 @@ impl Player {
         self.home = (self.cell, self.pos());
     }
     pub fn home_distance(&self) -> f64 {
-        hdist(&self.pos(), &chart_map(self.home.0, self.cell).apply(&self.home.1))
+        hdist(
+            &self.pos(),
+            &chart_map(self.home.0, self.cell).apply(&self.home.1),
+        )
     }
 
     /// Surface distance and outward normal (body-local), by central differences.
@@ -199,7 +225,13 @@ impl Player {
     }
 
     /// Sphere-trace the field along the look direction. Returns (point, distance).
-    pub fn trace(&self, f: &mut dyn FieldQuery, range: f64, eps: f64, min_step: f64) -> Option<(V4, f64)> {
+    pub fn trace(
+        &self,
+        f: &mut dyn FieldQuery,
+        range: f64,
+        eps: f64,
+        min_step: f64,
+    ) -> Option<(V4, f64)> {
         let p = self.pos();
         let dir = snorm(&self.to_world(self.cam_forward()));
         let mut s = 0.0;
@@ -240,15 +272,27 @@ impl Player {
         let fwd = self.cam_forward();
         let up = self.cam_up();
         let right = [1.0, 0.0, 0.0];
-        let wish = add3(add3(add3([0.0; 3], right, input.right), fwd, input.forward), up, input.up);
+        let wish = add3(
+            add3(add3([0.0; 3], right, input.right), fwd, input.forward),
+            up,
+            input.up,
+        );
 
         if self.mode == Mode::Fly {
             // ease toward the wished velocity instead of jumping to it
-            let target = if len3(wish) > 0.0 { scale3(norm3(wish), m(self.fly_speed)) } else { [0.0; 3] };
+            let target = if len3(wish) > 0.0 {
+                scale3(norm3(wish), m(self.fly_speed))
+            } else {
+                [0.0; 3]
+            };
             let accel = m((self.fly_speed / FLY_RAMP).max(FLY_ACCEL_MIN));
             let dv = add3(target, self.fly_vel, -1.0);
             let l = len3(dv);
-            self.fly_vel = add3(self.fly_vel, dv, if l > accel * dt { accel * dt / l } else { 1.0 });
+            self.fly_vel = add3(
+                self.fly_vel,
+                dv,
+                if l > accel * dt { accel * dt / l } else { 1.0 },
+            );
             let sp = len3(self.fly_vel);
             if sp > 0.0 {
                 self.move_local(norm3(self.fly_vel), sp * dt);
@@ -273,13 +317,25 @@ impl Player {
         if felt {
             // turn "up" smoothly against gravity; slower when gravity is weak, so the
             // view never snaps, and independent of the surface's local shape
-            let target = [-g_local[0] / g_mag, -g_local[1] / g_mag, -g_local[2] / g_mag];
+            let target = [
+                -g_local[0] / g_mag,
+                -g_local[1] / g_mag,
+                -g_local[2] / g_mag,
+            ];
             let upb = [0.0, 1.0, 0.0];
-            let ax = [upb[1] * target[2] - upb[2] * target[1], upb[2] * target[0] - upb[0] * target[2], upb[0] * target[1] - upb[1] * target[0]];
+            let ax = [
+                upb[1] * target[2] - upb[2] * target[1],
+                upb[2] * target[0] - upb[0] * target[2],
+                upb[0] * target[1] - upb[1] * target[0],
+            ];
             let sa = len3(ax);
             let ang = sa.atan2(dot3(upb, target));
             if ang > 1e-5 {
-                let axis = if sa > 1e-9 { [ax[0] / sa, ax[1] / sa, ax[2] / sa] } else { [1.0, 0.0, 0.0] };
+                let axis = if sa > 1e-9 {
+                    [ax[0] / sa, ax[1] / sa, ax[2] / sa]
+                } else {
+                    [1.0, 0.0, 0.0]
+                };
                 let strength = (self.gravity_ms2 / 2.0).min(1.0);
                 let rate = if self.grounded { 6.0 } else { 3.0 } * strength;
                 let turn = ang * (1.0 - (-dt * rate).exp());
@@ -288,12 +344,28 @@ impl Player {
             }
         }
         // walking happens in the plane of the ground under you
-        let up_g = if felt { norm3(self.to_local(&scale(&g_world, -1.0))) } else { [0.0, 1.0, 0.0] };
-        let ground = if self.grounded && dot3(nl, up_g) > 0.2 { nl } else { up_g };
+        let up_g = if felt {
+            norm3(self.to_local(&scale(&g_world, -1.0)))
+        } else {
+            [0.0, 1.0, 0.0]
+        };
+        let ground = if self.grounded && dot3(nl, up_g) > 0.2 {
+            nl
+        } else {
+            up_g
+        };
 
         if self.grounded {
-            let f3 = norm3(add3([0.0, 0.0, -1.0], ground, -dot3([0.0, 0.0, -1.0], ground)));
-            let r3 = norm3(add3([1.0, 0.0, 0.0], ground, -dot3([1.0, 0.0, 0.0], ground)));
+            let f3 = norm3(add3(
+                [0.0, 0.0, -1.0],
+                ground,
+                -dot3([0.0, 0.0, -1.0], ground),
+            ));
+            let r3 = norm3(add3(
+                [1.0, 0.0, 0.0],
+                ground,
+                -dot3([1.0, 0.0, 0.0], ground),
+            ));
             let speed = m(WALK) * if input.sprint { SPRINT } else { 1.0 };
             let mut want = add3(add3([0.0; 3], f3, input.forward), r3, input.right);
             if len3(want) > 0.0 {
@@ -366,7 +438,8 @@ impl Player {
                 }
                 let a = m(REEL_ACCEL);
                 let left = (g.len.min(dist) - m(HOOK_RELEASE) - pr).max(0.0);
-                let want = m(if input.reel_fast { REEL_FAST } else { REEL }).min((2.0 * a * left).sqrt());
+                let want =
+                    m(if input.reel_fast { REEL_FAST } else { REEL }).min((2.0 * a * left).sqrt());
                 let vr = dot3(self.vel, ul);
                 self.vel = add3(self.vel, ul, (want - vr).clamp(-a * dt, a * dt));
                 if let Some(g) = &mut self.grapple {
@@ -426,7 +499,11 @@ mod tests {
 
     fn start(dist_from_surface_m: f64, g: f64) -> (Player, Ball) {
         let center = to_h(0.5, 0.5, 1.4);
-        let ball = Ball { c: center, r: 0.3, g };
+        let ball = Ball {
+            c: center,
+            r: 0.3,
+            g,
+        };
         let [e0, e1, e2] = complete_basis(&center, &[]);
         let d = 0.3 + dist_from_surface_m / 1000.0;
         let p = exp_map(&center, &e1, d);
@@ -448,7 +525,11 @@ mod tests {
         let d = pl.surface.unwrap() * 1000.0;
         assert!(pl.grounded, "not grounded, {d} m from surface");
         assert!((d - tuning::BODY_RADIUS).abs() < 0.2, "rests at {d} m");
-        assert!((pl.gravity_ms2 - 9.8).abs() < 0.3, "surface gravity {}", pl.gravity_ms2);
+        assert!(
+            (pl.gravity_ms2 - 9.8).abs() < 0.3,
+            "surface gravity {}",
+            pl.gravity_ms2
+        );
     }
 
     #[test]
@@ -459,8 +540,16 @@ mod tests {
             pl.step(1.0 / 60.0, &Input::default(), &mut ball, 1000.0);
             pl.rechart();
         }
-        assert!(pl.gravity_ms2 < tuning::FELT_G, "gravity {}", pl.gravity_ms2);
-        assert!((pl.vel[2] + 0.01).abs() < 1e-9, "velocity changed: {:?}", pl.vel);
+        assert!(
+            pl.gravity_ms2 < tuning::FELT_G,
+            "gravity {}",
+            pl.gravity_ms2
+        );
+        assert!(
+            (pl.vel[2] + 0.01).abs() < 1e-9,
+            "velocity changed: {:?}",
+            pl.vel
+        );
     }
 
     #[test]
@@ -468,23 +557,38 @@ mod tests {
         let (mut pl, mut ball) = start(500.0, 0.0);
         pl.mode = Mode::Fly;
         let dt = 1.0 / 60.0;
-        let fwd = Input { forward: 1.0, ..Default::default() };
+        let fwd = Input {
+            forward: 1.0,
+            ..Default::default()
+        };
         let max_dv = (tuning::FLY_SPEED / tuning::FLY_RAMP).max(tuning::FLY_ACCEL_MIN) * dt + 1e-9;
         let mut last = 0.0;
         for i in 0..240 {
             let inp = if i < 180 { fwd } else { Input::default() };
             pl.step(dt, &inp, &mut ball, 1000.0);
             let v = pl.speed_m_s(1000.0);
-            assert!((v - last).abs() <= max_dv, "speed jumped from {last} to {v} m/s");
+            assert!(
+                (v - last).abs() <= max_dv,
+                "speed jumped from {last} to {v} m/s"
+            );
             if i == 5 {
-                assert!(v < 0.2 * tuning::FLY_SPEED, "flight should start gently: {v} m/s");
+                assert!(
+                    v < 0.2 * tuning::FLY_SPEED,
+                    "flight should start gently: {v} m/s"
+                );
             }
             if i == 179 {
-                assert!((v - tuning::FLY_SPEED).abs() < 1e-6, "reaches the set speed: {v}");
+                assert!(
+                    (v - tuning::FLY_SPEED).abs() < 1e-6,
+                    "reaches the set speed: {v}"
+                );
             }
             last = v;
         }
-        assert!(last < 0.5 * tuning::FLY_SPEED, "and slows down gently when you let go: {last}");
+        assert!(
+            last < 0.5 * tuning::FLY_SPEED,
+            "and slows down gently when you let go: {last}"
+        );
     }
 
     #[test]
@@ -492,7 +596,15 @@ mod tests {
         let (mut pl, mut ball) = start(150.0, 0.2);
         pl.pitch = -1.55;
         let dt = 1.0 / 60.0;
-        pl.step(dt, &Input { hook: true, ..Default::default() }, &mut ball, 1000.0);
+        pl.step(
+            dt,
+            &Input {
+                hook: true,
+                ..Default::default()
+            },
+            &mut ball,
+            1000.0,
+        );
         assert!(pl.grapple.is_some());
         let mut last = pl.speed_m_s(1000.0);
         let mut top: f64 = 0.0;
@@ -501,7 +613,10 @@ mod tests {
             pl.rechart();
             let v = pl.speed_m_s(1000.0);
             // the reel's own change, plus a little from the weak gravity
-            assert!((v - last).abs() < (tuning::REEL_ACCEL + 1.0) * dt, "speed jumped from {last} to {v} m/s");
+            assert!(
+                (v - last).abs() < (tuning::REEL_ACCEL + 1.0) * dt,
+                "speed jumped from {last} to {v} m/s"
+            );
             top = top.max(v);
             last = v;
         }
@@ -514,7 +629,10 @@ mod tests {
         // weak gravity, so only the grapple can bring you back in time
         let (mut pl, mut ball) = start(150.0, 0.2);
         pl.pitch = -1.55; // look straight down at the ball
-        let mut inp = Input { hook: true, ..Default::default() };
+        let mut inp = Input {
+            hook: true,
+            ..Default::default()
+        };
         pl.step(1.0 / 60.0, &inp, &mut ball, 1000.0);
         assert!(pl.grapple.is_some(), "hook missed");
         inp.hook = false;

@@ -62,10 +62,27 @@ impl Capsule {
         let a = hnorm(&a);
         let b = hnorm(&b);
         let len = hdist(&a, &b);
-        let t0 = if len > 1e-12 { lin(&b, 1.0 / len.sinh(), &a, -len.cosh() / len.sinh()) } else { complete_basis(&a, &[])[0] };
+        let t0 = if len > 1e-12 {
+            lin(&b, 1.0 / len.sinh(), &a, -len.cosh() / len.sinh())
+        } else {
+            complete_basis(&a, &[])[0]
+        };
         let n0 = snorm(&orth_to(&tangent_at(&a, &n0), &t0));
         let m0 = complete_basis(&a, &[t0, n0])[2];
-        Capsule { a, b, r0, r1, len, t0, n0, m0, s0, rref, chain: 0, tint: 1.0 }
+        Capsule {
+            a,
+            b,
+            r0,
+            r1,
+            len,
+            t0,
+            n0,
+            m0,
+            s0,
+            rref,
+            chain: 0,
+            tint: 1.0,
+        }
     }
     pub fn transformed(&self, m: &M4) -> Capsule {
         let a = hnorm(&m.apply(&self.a));
@@ -84,7 +101,10 @@ impl Capsule {
     pub fn closest(&self, p: &V4) -> (f64, f64, V4) {
         let al = -mdot(p, &self.a);
         let be = mdot(p, &self.t0);
-        let t = (be / al).clamp(-0.999_999_9, 0.999_999_9).atanh().clamp(0.0, self.len);
+        let t = (be / al)
+            .clamp(-0.999_999_9, 0.999_999_9)
+            .atanh()
+            .clamp(0.0, self.len);
         let q = lin(&self.a, t.cosh(), &self.t0, t.sinh());
         (hdist(p, &q), t, q)
     }
@@ -137,7 +157,10 @@ pub struct Tree {
 /// Where a slot's tree is rooted and whether it has one. Cheap: used to reject slots
 /// before generating them.
 pub fn seed_of(params: &WorldParams, slot: Cell) -> (V4, bool) {
-    let mut r = Rng::new(hash_n(params.seed, &[slot.i, slot.j, slot.k, 991, GEN_VERSION]));
+    let mut r = Rng::new(hash_n(
+        params.seed,
+        &[slot.i, slot.j, slot.k, 991, GEN_VERSION],
+    ));
     let root = root_point(&mut r);
     let spawn = slot == spawn_slot();
     (root, spawn || r.next() < params.rules.density)
@@ -146,10 +169,17 @@ pub fn spawn_slot() -> Cell {
     block_of(Cell::new(0, 0, 0), SLOT)
 }
 fn root_point(r: &mut Rng) -> V4 {
-    to_h(0.25 + 0.5 * r.next(), 0.25 + 0.5 * r.next(), (1.0 / 32.0) * 6f64.powf(r.next()))
+    to_h(
+        0.25 + 0.5 * r.next(),
+        0.25 + 0.5 * r.next(),
+        (1.0 / 32.0) * 6f64.powf(r.next()),
+    )
 }
 fn rand_tan(p: &V4, r: &mut Rng) -> V4 {
-    snorm(&tangent_at(p, &[r.next() - 0.5, r.next() - 0.5, r.next() - 0.5, 0.0]))
+    snorm(&tangent_at(
+        p,
+        &[r.next() - 0.5, r.next() - 0.5, r.next() - 0.5, 0.0],
+    ))
 }
 /// Distance (R) a point may still go before leaving the tree's allowed region.
 fn budget(root: &V4, p: &V4) -> f64 {
@@ -174,7 +204,11 @@ impl<'a> Grow<'a> {
         for _ in 0..n {
             let dir = rand_tan(p, &mut self.rng);
             let c = exp_map(p, &dir, size * (0.3 + 0.9 * self.rng.next()));
-            let kind = if self.rng.next() < 0.04 { BallKind::Spore } else { BallKind::Leaf };
+            let kind = if self.rng.next() < 0.04 {
+                BallKind::Spore
+            } else {
+                BallKind::Leaf
+            };
             let r = size * (0.45 + 0.55 * self.rng.next());
             let hue = self.rng.next();
             self.balls.push(Ball { c, r, kind, hue });
@@ -182,14 +216,29 @@ impl<'a> Grow<'a> {
     }
 
     /// Grow one branch from `p` along `t`. Side branches are queued.
-    fn grow(&mut self, mut p: V4, mut t: V4, mut r: f64, depth: u32, len: f64, flare: f64) -> (Vec<V4>, Vec<f64>) {
+    fn grow(
+        &mut self,
+        mut p: V4,
+        mut t: V4,
+        mut r: f64,
+        depth: u32,
+        len: f64,
+        flare: f64,
+    ) -> (Vec<V4>, Vec<f64>) {
         let ru = self.rules;
         let ds = ru.step;
         let mut pts = vec![p];
         let mut rs = vec![r * flare];
         let [_, mut n1, mut n2] = complete_basis(&p, &[t]);
-        let ph: Vec<f64> = (0..4).map(|_| self.rng.next() * std::f64::consts::TAU).collect();
-        let f = [self.rng.range(0.5, 1.2), self.rng.range(1.6, 3.0), self.rng.range(0.5, 1.2), self.rng.range(1.6, 3.0)];
+        let ph: Vec<f64> = (0..4)
+            .map(|_| self.rng.next() * std::f64::consts::TAU)
+            .collect();
+        let f = [
+            self.rng.range(0.5, 1.2),
+            self.rng.range(1.6, 3.0),
+            self.rng.range(0.5, 1.2),
+            self.rng.range(1.6, 3.0),
+        ];
         let curv = self.rng.range(ru.curvature.0, ru.curvature.1);
         let spacing = ru.fork_spacing.0 + (ru.fork_spacing.1 - ru.fork_spacing.0) * ru.branching;
         let decay = ru.taper.powf(ds / len);
@@ -243,7 +292,9 @@ impl<'a> Grow<'a> {
                 let a = self.rng.range(ru.fork_angle.0, ru.fork_angle.1);
                 let radial = lin(&n1, az.cos(), &n2, az.sin());
                 let side = snorm(&lin(&t, a.cos(), &radial, a.sin()));
-                let side_len = ((len - s) * 0.6 + self.rng.range(1.5, 3.5) * (r_side / ru.girth).sqrt()).max(1.0);
+                let side_len = ((len - s) * 0.6
+                    + self.rng.range(1.5, 3.5) * (r_side / ru.girth).sqrt())
+                .max(1.0);
                 self.queue.push_back((p, side, r_side, depth + 1, side_len));
                 t = snorm(&tangent_at(&p, &lin(&t, 1.0, &radial, -0.18)));
                 n1 = snorm(&orth_to(&tangent_at(&p, &n1), &t));
@@ -270,14 +321,33 @@ impl<'a> Grow<'a> {
 /// Generate the tree of a slot (empty if the slot has none). Deterministic.
 pub fn generate(params: &WorldParams, slot: Cell) -> Tree {
     let (root, exists) = seed_of(params, slot);
-    let mut rng = Rng::new(hash_n(params.seed, &[slot.i, slot.j, slot.k, 65, GEN_VERSION]));
+    let mut rng = Rng::new(hash_n(
+        params.seed,
+        &[slot.i, slot.j, slot.k, 65, GEN_VERSION],
+    ));
     let tint = rng.range(0.9, 1.1);
-    let mut tree = Tree { slot, chains: vec![], balls: vec![], caps: vec![], pieces: vec![], tint, root };
+    let mut tree = Tree {
+        slot,
+        chains: vec![],
+        balls: vec![],
+        caps: vec![],
+        pieces: vec![],
+        tint,
+        root,
+    };
     if !exists {
         return tree;
     }
     let ru = &params.rules;
-    let mut g = Grow { rules: ru, rng, root, chains: vec![], balls: vec![], nodes: 0, queue: Default::default() };
+    let mut g = Grow {
+        rules: ru,
+        rng,
+        root,
+        chains: vec![],
+        balls: vec![],
+        nodes: 0,
+        queue: Default::default(),
+    };
     let axis = rand_tan(&root, &mut g.rng);
     let l1 = g.rng.range(ru.limb_length.0, ru.limb_length.1);
     let l2 = g.rng.range(ru.limb_length.0, ru.limb_length.1);
@@ -319,7 +389,11 @@ fn make_chain(pts: Vec<V4>, rs: Vec<f64>) -> Option<Chain> {
         return None;
     }
     let n = p2.len();
-    let mut ch = Chain { pts: p2, rs: r2, ..Default::default() };
+    let mut ch = Chain {
+        pts: p2,
+        rs: r2,
+        ..Default::default()
+    };
     for k in 0..n {
         let p = ch.pts[k];
         let t = if k == 0 {
@@ -327,9 +401,21 @@ fn make_chain(pts: Vec<V4>, rs: Vec<f64>) -> Option<Chain> {
         } else if k == n - 1 {
             scale(&toward(&p, &ch.pts[k - 1]), -1.0)
         } else {
-            snorm(&tangent_at(&p, &lin(&toward(&p, &ch.pts[k + 1]), 1.0, &toward(&p, &ch.pts[k - 1]), -1.0)))
+            snorm(&tangent_at(
+                &p,
+                &lin(
+                    &toward(&p, &ch.pts[k + 1]),
+                    1.0,
+                    &toward(&p, &ch.pts[k - 1]),
+                    -1.0,
+                ),
+            ))
         };
-        let s = if k == 0 { 0.0 } else { ch.s[k - 1] + hdist(&ch.pts[k - 1], &p) };
+        let s = if k == 0 {
+            0.0
+        } else {
+            ch.s[k - 1] + hdist(&ch.pts[k - 1], &p)
+        };
         ch.s.push(s);
         let (e1, e2) = if k == 0 {
             let [_, a, b] = complete_basis(&p, &[t]);
@@ -352,7 +438,15 @@ fn build_caps(tree: &mut Tree) {
     for (ci, ch) in tree.chains.iter().enumerate() {
         let rref = ch.rs[0].max(0.02);
         for k in 0..ch.pts.len() - 1 {
-            let mut c = Capsule::new(ch.pts[k], ch.pts[k + 1], ch.rs[k], ch.rs[k + 1], ch.e1[k], ch.s[k], rref);
+            let mut c = Capsule::new(
+                ch.pts[k],
+                ch.pts[k + 1],
+                ch.rs[k],
+                ch.rs[k + 1],
+                ch.e1[k],
+                ch.s[k],
+                rref,
+            );
             c.chain = (base << 20) ^ ci as u64;
             c.tint = tree.tint;
             tree.caps.push(c);
@@ -374,7 +468,13 @@ fn build_pieces(tree: &mut Tree) {
     let mut piece_at = |p: &V4, pieces: &mut Vec<Piece>| -> usize {
         let c = chunk_of(slot, p);
         *index.entry(c).or_insert_with(|| {
-            pieces.push(Piece { chunk: c, map: chart_map(slot, c), runs: vec![], balls: vec![], margin: 0.1 });
+            pieces.push(Piece {
+                chunk: c,
+                map: chart_map(slot, c),
+                runs: vec![],
+                balls: vec![],
+                margin: 0.1,
+            });
             pieces.len() - 1
         })
     };
@@ -451,14 +551,27 @@ mod tests {
     #[test]
     fn pieces_cover_every_chain_segment() {
         let t = generate(&WorldParams::default(), spawn_slot());
-        let total: usize = t.pieces.iter().flat_map(|p| p.runs.iter()).map(|r| r.2 - r.1).sum();
+        let total: usize = t
+            .pieces
+            .iter()
+            .flat_map(|p| p.runs.iter())
+            .map(|r| r.2 - r.1)
+            .sum();
         let segs: usize = t.chains.iter().map(|c| c.pts.len() - 1).sum();
         assert_eq!(total, segs);
     }
 
     #[test]
     fn capsule_closest_point_matches_brute_force() {
-        let c = Capsule::new(to_h(0.2, 0.3, 0.5), to_h(0.8, 0.6, 0.3), 0.1, 0.05, [1.0, 0.0, 0.0, 0.0], 0.0, 0.1);
+        let c = Capsule::new(
+            to_h(0.2, 0.3, 0.5),
+            to_h(0.8, 0.6, 0.3),
+            0.1,
+            0.05,
+            [1.0, 0.0, 0.0, 0.0],
+            0.0,
+            0.1,
+        );
         let mut r = Rng::new(3);
         for _ in 0..30 {
             let q = to_h(r.next(), r.next(), 0.2 + r.next());

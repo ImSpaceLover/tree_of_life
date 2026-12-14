@@ -48,12 +48,19 @@ pub struct CellEdits {
 
 impl CellEdits {
     pub fn new(level: u8) -> CellEdits {
-        CellEdits { level, n: (1u32 << level) * CHUNK_N as u32, bricks: HashMap::new(), nodes: HashSet::new() }
+        CellEdits {
+            level,
+            n: (1u32 << level) * CHUNK_N as u32,
+            bricks: HashMap::new(),
+            nodes: HashSet::new(),
+        }
     }
     /// The stored value at grid point (i, j, k), if an edit set it.
     #[inline]
     pub fn get(&self, i: u32, j: u32, k: u32) -> Option<f64> {
-        let b = self.bricks.get(&[i / B as u32, j / B as u32, k / B as u32])?;
+        let b = self
+            .bricks
+            .get(&[i / B as u32, j / B as u32, k / B as u32])?;
         let v = b[slot(i, j, k)];
         if v.is_nan() {
             None
@@ -88,7 +95,11 @@ impl CellEdits {
         let mut vals = [None; 8];
         let mut any = false;
         for (c, v) in vals.iter_mut().enumerate() {
-            *v = self.get(i[0] + (c & 1) as u32, i[1] + ((c >> 1) & 1) as u32, i[2] + ((c >> 2) & 1) as u32);
+            *v = self.get(
+                i[0] + (c & 1) as u32,
+                i[1] + ((c >> 1) & 1) as u32,
+                i[2] + ((c >> 2) & 1) as u32,
+            );
             any |= v.is_some();
         }
         if !any {
@@ -97,11 +108,15 @@ impl CellEdits {
         let mut f = 0.0;
         for (c, v) in vals.iter().enumerate() {
             let (a, b, d) = (c & 1, (c >> 1) & 1, (c >> 2) & 1);
-            let wt = (if a == 1 { w[0] } else { 1.0 - w[0] }) * (if b == 1 { w[1] } else { 1.0 - w[1] }) * (if d == 1 { w[2] } else { 1.0 - w[2] });
+            let wt = (if a == 1 { w[0] } else { 1.0 - w[0] })
+                * (if b == 1 { w[1] } else { 1.0 - w[1] })
+                * (if d == 1 { w[2] } else { 1.0 - w[2] });
             if wt == 0.0 {
                 continue;
             }
-            let x = v.unwrap_or_else(|| base(&self.point(i[0] + a as u32, i[1] + b as u32, i[2] + d as u32)));
+            let x = v.unwrap_or_else(|| {
+                base(&self.point(i[0] + a as u32, i[1] + b as u32, i[2] + d as u32))
+            });
             f += wt * x;
         }
         Some(f)
@@ -221,7 +236,11 @@ pub struct Baker {
 
 impl Baker {
     pub fn new(level: u8, band: f64) -> Baker {
-        Baker { level, band, ..Default::default() }
+        Baker {
+            level,
+            band,
+            ..Default::default()
+        }
     }
     /// Change the grid or band: everything is rebaked as it is read.
     pub fn set_grid(&mut self, level: u8, band: f64) {
@@ -248,7 +267,11 @@ impl Baker {
     /// Record `op` and return the cells whose values it reaches. With `base`, those
     /// cells are baked now (`base(cell)` gives a cell's generated field); without,
     /// they are baked when next read.
-    pub fn push(&mut self, op: EditOp, mut base: Option<&mut dyn FnMut(Cell) -> CellField>) -> Vec<Cell> {
+    pub fn push(
+        &mut self,
+        op: EditOp,
+        mut base: Option<&mut dyn FnMut(Cell) -> CellField>,
+    ) -> Vec<Cell> {
         let id = self.ops.len() as u32;
         self.ops.push(op);
         let cells = crate::field::cells_near(op.cell, &op.center, op.radius + self.band + 0.002);
@@ -257,7 +280,10 @@ impl Baker {
             match base.as_mut() {
                 Some(b) if !self.stale.contains(&c) => {
                     let f = b(c);
-                    let e = self.cells.entry(c).or_insert_with(|| Arc::new(CellEdits::new(self.level)));
+                    let e = self
+                        .cells
+                        .entry(c)
+                        .or_insert_with(|| Arc::new(CellEdits::new(self.level)));
                     self.points += Arc::make_mut(e).bake_op(&f, c, &op, self.band);
                 }
                 _ => {
@@ -298,7 +324,8 @@ impl Baker {
 /// The baking grid level and band (R) for these settings: the finest chunks' grid
 /// (as physics uses), at most ~1 m spacing.
 pub fn bake_grid(params: &crate::params::WorldParams) -> (u8, f64) {
-    let level = crate::terrain::Terrain::finest_level(params.r_meters, params.voxel_m.min(1.0), 0.0);
+    let level =
+        crate::terrain::Terrain::finest_level(params.r_meters, params.voxel_m.min(1.0), 0.0);
     (level, BAKE_BAND_M / params.r_meters)
 }
 
@@ -318,7 +345,11 @@ mod tests {
         trees.insert(t.slot, t.clone());
         let mut index = FieldIndex::new(crate::stream::FIELD_MARGIN);
         index.add_tree(&t);
-        let cap = *t.caps.iter().max_by(|a, b| a.r0.partial_cmp(&b.r0).unwrap()).unwrap();
+        let cap = *t
+            .caps
+            .iter()
+            .max_by(|a, b| a.r0.partial_cmp(&b.r0).unwrap())
+            .unwrap();
         (params, trees, index, cap)
     }
     use crate::tree::Capsule;
@@ -339,9 +370,17 @@ mod tests {
                 d = lin(&d, 1.0, e, (rng.next() - 0.5) * 12.0 / r_m);
             }
             let len = mdot(&d, &d).sqrt();
-            let p = if len > 0.0 { exp_map(&surf, &scale(&d, 1.0 / len), len) } else { surf };
+            let p = if len > 0.0 {
+                exp_map(&surf, &scale(&d, 1.0 / len), len)
+            } else {
+                surf
+            };
             let (c, m) = locate(slot, &p);
-            let mode = if n % 4 == 3 { EditMode::Fill } else { EditMode::Dig };
+            let mode = if n % 4 == 3 {
+                EditMode::Fill
+            } else {
+                EditMode::Dig
+            };
             let op = EditOp::ball(c, m.apply(&p), (0.5 + 1.5 * rng.next()) / r_m, mode);
             index.push_edit(&trees, op);
             ops.push(op);
@@ -351,7 +390,11 @@ mod tests {
         let q = m.apply(&surf);
         let f = index.cell_field(&trees, cell);
         let e = f.edits.clone().expect("the cell holds edits");
-        let base = CellField { cell, caps: f.caps.clone(), edits: None };
+        let base = CellField {
+            cell,
+            caps: f.caps.clone(),
+            edits: None,
+        };
         let ph = to_half(&q);
         let n = e.n as f64;
         let g = [ph[0] * n, ph[1] * n, ph[2].log2() * n].map(|x| x.round() as i64);
@@ -371,15 +414,25 @@ mod tests {
                     }
                     let got = e.get(a, b, c).unwrap_or_else(|| base.eval_base(&p));
                     checked += 1;
-                    assert_eq!(got < 0.0, exact < 0.0, "sign differs at {idx:?}: {got} vs {exact}");
+                    assert_eq!(
+                        got < 0.0,
+                        exact < 0.0,
+                        "sign differs at {idx:?}: {got} vs {exact}"
+                    );
                     if exact.abs() < band {
                         near += 1;
-                        assert!((got - exact).abs() < 1e-6 * exact.abs().max(1e-3), "{got} vs {exact} at {idx:?}");
+                        assert!(
+                            (got - exact).abs() < 1e-6 * exact.abs().max(1e-3),
+                            "{got} vs {exact} at {idx:?}"
+                        );
                     }
                 }
             }
         }
-        assert!(near > 1000, "few points near the surface: {near} of {checked}");
+        assert!(
+            near > 1000,
+            "few points near the surface: {near} of {checked}"
+        );
     }
 
     #[test]
@@ -396,7 +449,13 @@ mod tests {
         let l = index.bake_level();
         let ph = to_half(&q);
         let s = (1u64 << l) as f64;
-        let key = NodeKey { cell, level: l, x: (ph[0] * s) as u32, y: (ph[1] * s) as u32, z: (ph[2].log2() * s) as u32 };
+        let key = NodeKey {
+            cell,
+            level: l,
+            x: (ph[0] * s) as u32,
+            y: (ph[1] * s) as u32,
+            z: (ph[2].log2() * s) as u32,
+        };
         let mut rng = Rng::new(5);
         // scoops wandering within 2 m of one spot, like holding the dig button
         // work is counted in grid points updated, not timed: tests run in
@@ -409,8 +468,20 @@ mod tests {
             index.baked_points() - before
         };
         let mesh = |index: &mut FieldIndex| -> (Duration, usize) {
-            let fields = Arc::new(owner_cells(cell).into_iter().map(|c| (c, index.cell_field(&trees, c))).collect());
-            let job = NodeJob { key, fields, n: CHUNK_N, skirt: 2.0, color: [1.0; 3], cave: (2.0 / r_m, 14.0 / r_m) };
+            let fields = Arc::new(
+                owner_cells(cell)
+                    .into_iter()
+                    .map(|c| (c, index.cell_field(&trees, c)))
+                    .collect(),
+            );
+            let job = NodeJob {
+                key,
+                fields,
+                n: CHUNK_N,
+                skirt: 2.0,
+                color: [1.0; 3],
+                cave: (2.0 / r_m, 14.0 / r_m),
+            };
             let t0 = Instant::now();
             let m = mesh_node(&job);
             (t0.elapsed(), m.tris())
@@ -426,7 +497,10 @@ mod tests {
         // its cost can't grow with it; the times are only for information
         eprintln!("20 edits: {early} points early, {late} after 2000; chunk mesh: {mesh_early:?}, then {mesh_late:?}");
         assert!(early > 1000, "few points baked: {early}");
-        assert!(late * 2 < early * 3, "edits did more work: {early} -> {late} points");
+        assert!(
+            late * 2 < early * 3,
+            "edits did more work: {early} -> {late} points"
+        );
         assert!(tris > 0, "the dug chunk meshes");
     }
 }

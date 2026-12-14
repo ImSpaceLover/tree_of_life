@@ -72,7 +72,10 @@ mod tests {
         let r = 0.22;
         assert!(profile(0.0, r).abs() < 1e-12);
         assert!((profile(r, r) - 1.0).abs() < 1e-9);
-        assert!((profile(r + 1e-9, r) - 1.0).abs() < 1e-6, "continuous at the surface");
+        assert!(
+            (profile(r + 1e-9, r) - 1.0).abs() < 1e-6,
+            "continuous at the surface"
+        );
         let mut prev = 1.0;
         for k in 1..20 {
             let g = profile(r + 0.1 * k as f64, r);

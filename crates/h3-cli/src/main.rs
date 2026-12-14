@@ -1,6 +1,9 @@
 //! Headless runner: `h3-cli probe <name|all> [--workers N] [--verbose]` prints
 //! `name.key value` lines. Set `--verbose` for the per-frame log the old ignored
 //! tests printed.
+
+type Probe = (&'static str, fn() -> Vec<(String, f64)>);
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if let Some(i) = args.iter().position(|a| a == "--workers") {
@@ -16,7 +19,7 @@ fn main() {
         std::process::exit(2);
     }
     let which = args.get(2).map(String::as_str).unwrap_or("all");
-    let probes: Vec<(&str, fn() -> Vec<(String, f64)>)> = vec![
+    let probes: Vec<Probe> = vec![
         ("loading", h3core::stream::probes::loading_default_settings),
         ("edit", h3core::stream::probes::edit_latency),
         ("visibility", h3core::visibility::probes::counts),

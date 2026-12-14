@@ -29,6 +29,7 @@ impl Rng {
         Rng(seed)
     }
     #[inline]
+    #[allow(clippy::should_implement_trait)] // a small deterministic RNG, not an iterator
     pub fn next(&mut self) -> f64 {
         self.0 = self.0.wrapping_add(0x6d2b_79f5);
         let mut t = self.0;

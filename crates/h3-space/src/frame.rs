@@ -39,14 +39,21 @@ pub struct Frame {
 
 impl Frame {
     pub fn pos(&self) -> Position {
-        Position { cell: self.cell, p: self.m.col(3) }
+        Position {
+            cell: self.cell,
+            p: self.m.col(3),
+        }
     }
     /// A point given in this frame's local tangent coordinates (units of R).
     pub fn exp(&self, v: [f64; 3]) -> Position {
         let t = self.m.apply(&[v[0], v[1], v[2], 0.0]);
         let n = mdot(&t, &t).max(0.0).sqrt();
         let o = self.m.col(3);
-        let p = if n < 1e-15 { o } else { exp_map(&o, &scale(&t, 1.0 / n), n) };
+        let p = if n < 1e-15 {
+            o
+        } else {
+            exp_map(&o, &scale(&t, 1.0 / n), n)
+        };
         let mut q = Position { cell: self.cell, p };
         q.rechart();
         q

@@ -41,7 +41,13 @@ pub const VISIBLE_REACH: f64 = 2.5;
 
 /// Slots whose tree root lies within `root_lim` of the viewer at chart point `p` of
 /// `cell`, sorted by that distance.
-pub fn candidate_slots(params: &WorldParams, cell: Cell, p: &V4, root_lim: f64, max_visits: usize) -> Vec<SlotCand> {
+pub fn candidate_slots(
+    params: &WorldParams,
+    cell: Cell,
+    p: &V4,
+    root_lim: f64,
+    max_visits: usize,
+) -> Vec<SlotCand> {
     let ph = to_half(p);
     // a slot's box contains its root, so the box is at least as close
     let dlim = root_lim;
@@ -105,7 +111,10 @@ pub fn candidate_slots(params: &WorldParams, cell: Cell, p: &V4, root_lim: f64, 
         let b1 = idx(ph[1] + h, s.j, cell.j);
         for a in a0..=a1 {
             for b in b0..=b1 {
-                visit(Cell::new(SLOT_N * s.i + a, SLOT_N * s.j + b, s.k - SLOT), &mut heap);
+                visit(
+                    Cell::new(SLOT_N * s.i + a, SLOT_N * s.j + b, s.k - SLOT),
+                    &mut heap,
+                );
             }
         }
     }

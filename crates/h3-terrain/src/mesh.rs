@@ -49,13 +49,32 @@ impl MeshData {
         }
     }
     /// A sphere of geodesic radius `r` around `cen`, optionally lumpy (foliage).
-    pub fn ball(&mut self, cen: &V4, r: f64, c: [f32; 3], mat: f32, lumpy: bool, seed: f64, max_lon: usize) {
+    #[allow(clippy::too_many_arguments)]
+    pub fn ball(
+        &mut self,
+        cen: &V4,
+        r: f64,
+        c: [f32; 3],
+        mat: f32,
+        lumpy: bool,
+        seed: f64,
+        max_lon: usize,
+    ) {
         let n_lon = ((std::f64::consts::TAU * r.sinh() / 0.04).ceil() as usize).clamp(8, max_lon);
         self.ball_n(cen, r, c, mat, lumpy, seed, n_lon);
     }
     /// A sphere with `n_lon` segments around (for small things seen up close).
     #[allow(clippy::too_many_arguments)]
-    pub fn ball_n(&mut self, cen: &V4, r: f64, c: [f32; 3], mat: f32, lumpy: bool, seed: f64, n_lon: usize) {
+    pub fn ball_n(
+        &mut self,
+        cen: &V4,
+        r: f64,
+        c: [f32; 3],
+        mat: f32,
+        lumpy: bool,
+        seed: f64,
+        n_lon: usize,
+    ) {
         let [f1, f2, f3] = complete_basis(cen, &[]);
         let n_lat = (n_lon / 2).max(4);
         let base = self.pos.len() as i32;
@@ -65,13 +84,20 @@ impl MeshData {
             for lo in 0..=n_lon {
                 let th = std::f64::consts::TAU * lo as f64 / n_lon as f64;
                 let rr = if lumpy {
-                    r * (1.0 + 0.22 * (3.0 * th + seed).sin() * (2.0 * ph + seed * 1.7).sin() + 0.1 * (5.0 * th + 2.0 * ph + seed * 3.1).sin() * sp)
+                    r * (1.0
+                        + 0.22 * (3.0 * th + seed).sin() * (2.0 * ph + seed * 1.7).sin()
+                        + 0.1 * (5.0 * th + 2.0 * ph + seed * 3.1).sin() * sp)
                 } else {
                     r
                 };
                 let (cs, sn) = (rr.cosh(), rr.sinh());
                 let u = lin(&lin(&f1, sp * th.cos(), &f2, sp * th.sin()), 1.0, &f3, cp);
-                self.vert(&lin(cen, cs, &u, sn), &lin(cen, sn, &u, cs), c, [(ph * 3.0) as f32, (lo as f64 / n_lon as f64) as f32, mat]);
+                self.vert(
+                    &lin(cen, cs, &u, sn),
+                    &lin(cen, sn, &u, cs),
+                    c,
+                    [(ph * 3.0) as f32, (lo as f64 / n_lon as f64) as f32, mat],
+                );
             }
         }
         self.grid(base, n_lat, n_lon);
@@ -86,8 +112,24 @@ pub fn avatar_mesh(r_m: f64) -> MeshData {
     let suit = [0.86, 0.84, 0.78];
     m.ball_n(&at(0.0, -0.25, 0.0), 0.5 / r_m, suit, 0.3, false, 0.0, 20);
     m.ball_n(&at(0.0, 0.45, 0.0), 0.3 / r_m, suit, 0.3, false, 0.0, 18);
-    m.ball_n(&at(0.0, 0.47, -0.2), 0.14 / r_m, [0.45, 0.9, 1.0], MAT_GLOW, false, 0.0, 12);
-    m.ball_n(&at(0.0, -0.05, 0.42), 0.26 / r_m, [0.5, 0.42, 0.36], 0.3, false, 0.0, 14);
+    m.ball_n(
+        &at(0.0, 0.47, -0.2),
+        0.14 / r_m,
+        [0.45, 0.9, 1.0],
+        MAT_GLOW,
+        false,
+        0.0,
+        12,
+    );
+    m.ball_n(
+        &at(0.0, -0.05, 0.42),
+        0.26 / r_m,
+        [0.5, 0.42, 0.36],
+        0.3,
+        false,
+        0.0,
+        14,
+    );
     m
 }
 
@@ -123,7 +165,16 @@ pub fn mesh_piece(tree: &Tree, piece: &Piece, bark: bool, leaves: bool, rscale: 
                     let u = lin(&ch.e1[k], th.cos(), &ch.e2[k], th.sin());
                     let pos = map.apply(&lin(&p, c, &u, s));
                     let nor = map.apply(&lin(&p, s, &u, c));
-                    let vi = m.vert(&pos, &nor, col, [(ch.s[k] / r0 * 1.5) as f32, (ai as f64 / sides as f64) as f32, MAT_BARK]);
+                    let vi = m.vert(
+                        &pos,
+                        &nor,
+                        col,
+                        [
+                            (ch.s[k] / r0 * 1.5) as f32,
+                            (ai as f64 / sides as f64) as f32,
+                            MAT_BARK,
+                        ],
+                    );
                     m.ex[vi as usize][3] = r as f32;
                 }
             }
@@ -131,7 +182,15 @@ pub fn mesh_piece(tree: &Tree, piece: &Piece, bark: bool, leaves: bool, rscale: 
             // round off the ends of the chain
             if i1 == ch.pts.len() - 1 {
                 let v0 = m.pos.len();
-                m.ball(&map.apply(&ch.pts[i1]), ch.rs[i1] * rscale, bark_color(ch.rs[i1], tree.tint), MAT_BARK, false, 0.0, 16);
+                m.ball(
+                    &map.apply(&ch.pts[i1]),
+                    ch.rs[i1] * rscale,
+                    bark_color(ch.rs[i1], tree.tint),
+                    MAT_BARK,
+                    false,
+                    0.0,
+                    16,
+                );
                 for e in &mut m.ex[v0..] {
                     e[3] = (ch.rs[i1] * rscale) as f32;
                 }
@@ -145,7 +204,11 @@ pub fn mesh_piece(tree: &Tree, piece: &Piece, bark: bool, leaves: bool, rscale: 
             match b.kind {
                 BallKind::Leaf => {
                     let h = b.hue as f32;
-                    let col = [LEAF[0] * (0.85 + 0.3 * h) * (0.95 + 0.1 * h), LEAF[1] * (0.85 + 0.3 * h), LEAF[2] * (0.85 + 0.3 * h) * (0.95 + 0.1 * h)];
+                    let col = [
+                        LEAF[0] * (0.85 + 0.3 * h) * (0.95 + 0.1 * h),
+                        LEAF[1] * (0.85 + 0.3 * h),
+                        LEAF[2] * (0.85 + 0.3 * h) * (0.95 + 0.1 * h),
+                    ];
                     m.ball(&c, b.r, col, MAT_LEAF, true, b.hue * 20.0, 14);
                 }
                 BallKind::Spore => m.ball(&c, b.r * 0.5, SPORE, MAT_GLOW, false, 0.0, 10),

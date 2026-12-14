@@ -47,8 +47,18 @@ impl CellField {
         self.eval_base(p)
     }
     /// A field with `ops` baked on a grid of `level` (for tests and tools).
-    pub fn baked(cell: Cell, caps: Vec<Capsule>, ops: &[EditOp], level: u8, band: f64) -> CellField {
-        let mut f = CellField { cell, caps, edits: None };
+    pub fn baked(
+        cell: Cell,
+        caps: Vec<Capsule>,
+        ops: &[EditOp],
+        level: u8,
+        band: f64,
+    ) -> CellField {
+        let mut f = CellField {
+            cell,
+            caps,
+            edits: None,
+        };
         let mut e = CellEdits::new(level);
         for op in ops {
             e.bake_op(&f, cell, op, band);
@@ -111,7 +121,8 @@ impl CellField {
 fn bark(c: &Capsule, p: &V4, t: f64) -> f64 {
     let a = (c.s0 + t) / c.rref * 1.5;
     let th = mdot(p, &c.m0).atan2(mdot(p, &c.n0));
-    let plates = (a * 2.1 + 2.4 * (th * 7.0 + a * 0.6).sin()).sin() * (th * 13.0 + 1.7 * (a * 1.3).sin()).sin();
+    let plates = (a * 2.1 + 2.4 * (th * 7.0 + a * 0.6).sin()).sin()
+        * (th * 13.0 + 1.7 * (a * 1.3).sin()).sin();
     let fine = (a * 11.0 + th * 3.0).sin() * (th * 41.0 + a * 2.0).sin();
     0.012 * plates.clamp(-0.6, 0.6) / 0.6 + 0.003 * fine
 }
@@ -154,7 +165,11 @@ pub fn cells_near(c0: Cell, p: &V4, radius: f64) -> Vec<Cell> {
 }
 
 /// The capsules indexed for `cell`, in its chart.
-fn caps_of(by_cell: &HashMap<Cell, Vec<(Cell, u32)>>, trees: &HashMap<Cell, Arc<Tree>>, cell: Cell) -> Vec<Capsule> {
+fn caps_of(
+    by_cell: &HashMap<Cell, Vec<(Cell, u32)>>,
+    trees: &HashMap<Cell, Arc<Tree>>,
+    cell: Cell,
+) -> Vec<Capsule> {
     let mut caps = vec![];
     if let Some(list) = by_cell.get(&cell) {
         let mut maps: HashMap<Cell, M4> = HashMap::new();
@@ -185,7 +200,11 @@ pub struct FieldIndex {
 impl FieldIndex {
     pub fn new(margin: f64) -> FieldIndex {
         let (level, band) = crate::bake::bake_grid(&crate::params::WorldParams::default());
-        FieldIndex { margin, bake: Baker::new(level, band), ..Default::default() }
+        FieldIndex {
+            margin,
+            bake: Baker::new(level, band),
+            ..Default::default()
+        }
     }
     /// Set the baking grid (see `bake::bake_grid`).
     pub fn set_bake_grid(&mut self, level: u8, band: f64) {
@@ -200,7 +219,11 @@ impl FieldIndex {
     /// Add an edit, baked now. Returns the cells whose field changed.
     pub fn push_edit(&mut self, trees: &HashMap<Cell, Arc<Tree>>, op: EditOp) -> Vec<Cell> {
         let by_cell = &self.by_cell;
-        let mut base = |c: Cell| CellField { cell: c, caps: caps_of(by_cell, trees, c), edits: None };
+        let mut base = |c: Cell| CellField {
+            cell: c,
+            caps: caps_of(by_cell, trees, c),
+            edits: None,
+        };
         let cells = self.bake.push(op, Some(&mut base));
         self.invalidate(&cells);
         cells
@@ -233,7 +256,10 @@ impl FieldIndex {
         for (ci, c) in tree.caps.iter().enumerate() {
             let (mid, rb) = c.bound();
             for cell in cells_near(tree.slot, &mid, rb + self.margin) {
-                self.by_cell.entry(cell).or_default().push((tree.slot, ci as u32));
+                self.by_cell
+                    .entry(cell)
+                    .or_default()
+                    .push((tree.slot, ci as u32));
                 touched.insert(cell);
             }
         }
@@ -268,7 +294,11 @@ impl FieldIndex {
         if let Some(f) = self.cache.get(&cell) {
             return f.clone();
         }
-        let mut f = CellField { cell, caps: caps_of(&self.by_cell, trees, cell), edits: None };
+        let mut f = CellField {
+            cell,
+            caps: caps_of(&self.by_cell, trees, cell),
+            edits: None,
+        };
         f.edits = self.bake.get(cell, &f).filter(|e| e.bricks() > 0);
         let f = Arc::new(f);
         self.cache.insert(cell, f.clone());

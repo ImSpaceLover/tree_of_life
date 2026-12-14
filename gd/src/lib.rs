@@ -14,18 +14,18 @@ use godot::classes::file_access::ModeFlags;
 use godot::classes::input::MouseMode;
 use godot::classes::rendering_server::{ArrayFormat, PrimitiveType, ShadowCastingSetting};
 use godot::classes::{
-    Camera3D, FileAccess, INode3D, Input, InputEvent, InputEventKey, InputEventMouseButton, InputEventMouseMotion, Node3D, RenderingServer, Shader,
-    ShaderMaterial,
+    Camera3D, FileAccess, INode3D, Input, InputEvent, InputEventKey, InputEventMouseButton,
+    InputEventMouseMotion, Node3D, RenderingServer, Shader, ShaderMaterial,
 };
 use godot::global::{Key, MouseButton};
 use godot::obj::EngineBitfield;
 use godot::prelude::*;
 use h3core::lorentz::V4;
 use h3core::mesh::MeshData;
-use h3core::world::MeshKind;
 use h3core::params::WorldParams;
-use h3core::player::Mode;
+use h3core::player::{Input as PlayerInput, Mode};
 use h3core::tiling::Cell;
+use h3core::world::MeshKind;
 use h3core::world::{FrameInput, MeshEvent, World};
 use std::collections::{HashMap, HashSet};
 
@@ -168,7 +168,10 @@ impl INode3D for HyperWorld {
             rs.free_rid(i.instance);
             rs.free_rid(i.mesh);
         }
-        for (mesh, inst, _) in [self.avatar.take(), self.sphere.take()].into_iter().flatten() {
+        for (mesh, inst, _) in [self.avatar.take(), self.sphere.take()]
+            .into_iter()
+            .flatten()
+        {
             rs.free_rid(inst);
             rs.free_rid(mesh);
         }
@@ -190,8 +193,35 @@ impl HyperWorld {
     fn read_input(&mut self) -> FrameInput {
         let input = Input::singleton();
         let captured = input.get_mouse_mode() == MouseMode::CAPTURED;
-        let watched = [Key::W, Key::A, Key::S, Key::D, Key::SPACE, Key::SHIFT, Key::CTRL, Key::X, Key::Q, Key::E, Key::F, Key::H, Key::R, Key::C, Key::T, Key::L, Key::V, Key::F3];
-        let now: HashSet<Key> = if captured { watched.iter().cloned().filter(|k| input.is_physical_key_pressed(*k)).collect() } else { HashSet::new() };
+        let watched = [
+            Key::W,
+            Key::A,
+            Key::S,
+            Key::D,
+            Key::SPACE,
+            Key::SHIFT,
+            Key::CTRL,
+            Key::X,
+            Key::Q,
+            Key::E,
+            Key::F,
+            Key::H,
+            Key::R,
+            Key::C,
+            Key::T,
+            Key::L,
+            Key::V,
+            Key::F3,
+        ];
+        let now: HashSet<Key> = if captured {
+            watched
+                .iter()
+                .cloned()
+                .filter(|k| input.is_physical_key_pressed(*k))
+                .collect()
+        } else {
+            HashSet::new()
+        };
         self.edges = now.difference(&self.prev_keys).cloned().collect();
         self.prev_keys = now;
         let axis = |a: bool, b: bool| (a as i32 - b as i32) as f64;
@@ -199,7 +229,10 @@ impl HyperWorld {
         let p = &mut f.player;
         p.right = axis(self.key_down(Key::D), self.key_down(Key::A));
         p.forward = axis(self.key_down(Key::W), self.key_down(Key::S));
-        p.up = axis(self.key_down(Key::SPACE), self.key_down(Key::SHIFT) || self.key_down(Key::C));
+        p.up = axis(
+            self.key_down(Key::SPACE),
+            self.key_down(Key::SHIFT) || self.key_down(Key::C),
+        );
         p.yaw = -(self.mouse.x as f64) * self.sensitivity;
         p.pitch = -(self.mouse.y as f64) * self.sensitivity;
         p.jump = self.key_edge(Key::SPACE);
@@ -226,7 +259,8 @@ impl HyperWorld {
             // Ctrl + wheel: brush size in any mode; wheel alone: flight speed when flying
             let ctrl = input.is_key_pressed(Key::CTRL);
             if self.world.player.mode == Mode::Fly && !ctrl {
-                self.world.player.fly_speed = (self.world.player.fly_speed * (1.15f64).powf(self.wheel)).clamp(3.0, 20000.0);
+                self.world.player.fly_speed =
+                    (self.world.player.fly_speed * (1.15f64).powf(self.wheel)).clamp(3.0, 20000.0);
             } else {
                 self.brush_scale = (self.brush_scale * (1.15f64).powf(self.wheel)).clamp(0.2, 8.0);
             }
@@ -290,11 +324,18 @@ impl HyperWorld {
         arrays.set(8, &c2.to_variant());
         arrays.set(12, &idx.to_variant());
         const RGBA_FLOAT: u64 = 7;
-        let fmt = ArrayFormat::from_ord((RGBA_FLOAT << 13) | (RGBA_FLOAT << 16) | (RGBA_FLOAT << 19));
+        let fmt =
+            ArrayFormat::from_ord((RGBA_FLOAT << 13) | (RGBA_FLOAT << 16) | (RGBA_FLOAT << 19));
         let mut rs = RenderingServer::singleton();
         let mesh = rs.mesh_create();
-        let prim = if lines { PrimitiveType::LINES } else { PrimitiveType::TRIANGLES };
-        rs.mesh_add_surface_from_arrays_ex(mesh, prim, &arrays.upcast_any_array()).compress_format(fmt).done();
+        let prim = if lines {
+            PrimitiveType::LINES
+        } else {
+            PrimitiveType::TRIANGLES
+        };
+        rs.mesh_add_surface_from_arrays_ex(mesh, prim, &arrays.upcast_any_array())
+            .compress_format(fmt)
+            .done();
         mesh
     }
 
@@ -303,7 +344,9 @@ impl HyperWorld {
         let frame = self.world.avatar();
         let r = self.world.params.r_meters;
         if frame.is_some() && self.avatar.map(|a| a.2 != r).unwrap_or(true) {
-            let Some(scenario) = self.base().get_world_3d().map(|w| w.get_scenario()) else { return };
+            let Some(scenario) = self.base().get_world_3d().map(|w| w.get_scenario()) else {
+                return;
+            };
             let mut rs = RenderingServer::singleton();
             if let Some((mesh, inst, _)) = self.avatar.take() {
                 rs.free_rid(inst);
@@ -312,7 +355,10 @@ impl HyperWorld {
             let mesh = self.make_mesh(&h3core::mesh::avatar_mesh(r), false);
             let inst = rs.instance_create2(mesh, scenario);
             let big = 1.0e7;
-            rs.instance_set_custom_aabb(inst, Aabb::new(Vector3::splat(-big), Vector3::splat(2.0 * big)));
+            rs.instance_set_custom_aabb(
+                inst,
+                Aabb::new(Vector3::splat(-big), Vector3::splat(2.0 * big)),
+            );
             rs.instance_geometry_set_cast_shadows_setting(inst, ShadowCastingSetting::OFF);
             if self.avatar_mat.is_none() {
                 self.avatar_mat = self.new_material();
@@ -332,11 +378,22 @@ impl HyperWorld {
                     rs.free_rid(mesh);
                 }
                 let mut m = MeshData::default();
-                m.ball_n(&h3core::lorentz::ORIGIN, h3core::player::tuning::BODY_RADIUS / r, h3core::debugview::COLOR, h3core::mesh::MAT_GLOW, false, 0.0, 16);
+                m.ball_n(
+                    &h3core::lorentz::ORIGIN,
+                    h3core::player::tuning::BODY_RADIUS / r,
+                    h3core::debugview::COLOR,
+                    h3core::mesh::MAT_GLOW,
+                    false,
+                    0.0,
+                    16,
+                );
                 let mesh = self.make_mesh(&m, true);
                 let inst = rs.instance_create2(mesh, scenario);
                 let big = 1.0e7;
-                rs.instance_set_custom_aabb(inst, Aabb::new(Vector3::splat(-big), Vector3::splat(2.0 * big)));
+                rs.instance_set_custom_aabb(
+                    inst,
+                    Aabb::new(Vector3::splat(-big), Vector3::splat(2.0 * big)),
+                );
                 rs.instance_geometry_set_cast_shadows_setting(inst, ShadowCastingSetting::OFF);
                 if let Some(mat) = &self.avatar_mat {
                     rs.instance_geometry_set_material_override(inst, mat.get_rid());
@@ -347,7 +404,9 @@ impl HyperWorld {
         if let Some((_, inst, _)) = self.sphere {
             RenderingServer::singleton().instance_set_visible(inst, want_sphere);
         }
-        let Some((_, inst, _)) = self.avatar else { return };
+        let Some((_, inst, _)) = self.avatar else {
+            return;
+        };
         let mut rs = RenderingServer::singleton();
         rs.instance_set_visible(inst, frame.is_some());
         if let (Some(m), Some(mat)) = (frame, &mut self.avatar_mat) {
@@ -379,8 +438,14 @@ impl HyperWorld {
         let mut added = false;
         for e in std::mem::take(&mut self.world.events) {
             match e {
-                MeshEvent::Add { id, data, priority, kind } => {
-                    self.uploads.push((priority, id, data, matches!(kind, MeshKind::Debug)));
+                MeshEvent::Add {
+                    id,
+                    data,
+                    priority,
+                    kind,
+                } => {
+                    self.uploads
+                        .push((priority, id, data, matches!(kind, MeshKind::Debug)));
                     added = true;
                 }
                 MeshEvent::Remove { id } => {
@@ -412,11 +477,22 @@ impl HyperWorld {
             let mut rs = RenderingServer::singleton();
             let instance = rs.instance_create2(mesh, scenario);
             let big = 1.0e7;
-            rs.instance_set_custom_aabb(instance, Aabb::new(Vector3::splat(-big), Vector3::splat(2.0 * big)));
+            rs.instance_set_custom_aabb(
+                instance,
+                Aabb::new(Vector3::splat(-big), Vector3::splat(2.0 * big)),
+            );
             rs.instance_geometry_set_cast_shadows_setting(instance, ShadowCastingSetting::OFF);
             rs.instance_set_visible(instance, false);
             // its chart matrix is set when it is first drawn
-            self.insts.insert(id, Inst { mesh, instance, cell: Cell::new(i64::MIN, 0, 0), visible: false });
+            self.insts.insert(
+                id,
+                Inst {
+                    mesh,
+                    instance,
+                    cell: Cell::new(i64::MIN, 0, 0),
+                    visible: false,
+                },
+            );
             if t0.elapsed().as_secs_f64() * 1000.0 > self.upload_budget_ms {
                 break;
             }
@@ -442,7 +518,12 @@ impl HyperWorld {
         if rechart {
             // cells no longer drawn lose their material; the rest follow the new chart
             let used: HashSet<Cell> = draws.iter().map(|d| d.cell).collect();
-            let gone: Vec<Cell> = self.cell_mats.keys().filter(|c| !used.contains(c)).cloned().collect();
+            let gone: Vec<Cell> = self
+                .cell_mats
+                .keys()
+                .filter(|c| !used.contains(c))
+                .cloned()
+                .collect();
             if !gone.is_empty() {
                 let gone_set: HashSet<Cell> = gone.iter().cloned().collect();
                 for i in self.insts.values_mut() {
@@ -492,13 +573,24 @@ impl HyperWorld {
         rs.global_shader_parameter_set("hyp_sky_dir", &sky_v.to_variant());
         rs.global_shader_parameter_set("hyp_view_dist", &view.to_variant());
         rs.global_shader_parameter_set("hyp_tube_hide", &hide.to_variant());
-        rs.global_shader_parameter_set("hyp_r_meters", &(self.world.params.r_meters as f32).to_variant());
-        rs.global_shader_parameter_set("hyp_headlamp", &(if self.world.headlamp { 1.0f32 } else { 0.0 }).to_variant());
+        rs.global_shader_parameter_set(
+            "hyp_r_meters",
+            &(self.world.params.r_meters as f32).to_variant(),
+        );
+        rs.global_shader_parameter_set(
+            "hyp_headlamp",
+            &(if self.world.headlamp { 1.0f32 } else { 0.0 }).to_variant(),
+        );
         let lights = self.world.lights_camera(15);
         for i in 0..15 {
             let (p, c) = match lights.get(i) {
                 Some(l) => (
-                    Vector4::new(l.pos[0] as f32, l.pos[1] as f32, l.pos[2] as f32, l.pos[3] as f32),
+                    Vector4::new(
+                        l.pos[0] as f32,
+                        l.pos[1] as f32,
+                        l.pos[2] as f32,
+                        l.pos[3] as f32,
+                    ),
                     Vector4::new(l.color[0], l.color[1], l.color[2], l.range as f32),
                 ),
                 None => (Vector4::ZERO, Vector4::ZERO),
@@ -509,14 +601,21 @@ impl HyperWorld {
         rs.global_shader_parameter_set("hyp_light_count", &(lights.len() as i32).to_variant());
         // brush outline: what the next scoop takes
         let (bp, br) = match self.world.brush_camera(self.brush_scale) {
-            Some((c, r)) => (Vector4::new(c[0] as f32, c[1] as f32, c[2] as f32, c[3] as f32), r as f32),
+            Some((c, r)) => (
+                Vector4::new(c[0] as f32, c[1] as f32, c[2] as f32, c[3] as f32),
+                r as f32,
+            ),
             None => (Vector4::new(0.0, 0.0, 0.0, 1.0), 0.0),
         };
         let input = Input::singleton();
-        let filling = input.get_mouse_mode() == MouseMode::CAPTURED && input.is_mouse_button_pressed(MouseButton::RIGHT);
+        let filling = input.get_mouse_mode() == MouseMode::CAPTURED
+            && input.is_mouse_button_pressed(MouseButton::RIGHT);
         rs.global_shader_parameter_set("hyp_brush", &bp.to_variant());
         rs.global_shader_parameter_set("hyp_brush_r", &br.to_variant());
-        rs.global_shader_parameter_set("hyp_brush_fill", &(if filling { 1.0f32 } else { 0.0 }).to_variant());
+        rs.global_shader_parameter_set(
+            "hyp_brush_fill",
+            &(if filling { 1.0f32 } else { 0.0 }).to_variant(),
+        );
         if let Some(s) = &mut self.sky {
             s.set_shader_parameter("sky_dir", &sky_v.to_variant());
         }
@@ -530,7 +629,11 @@ impl HyperWorld {
     /// Camera-space hyperboloid point → Godot world position (camera at origin).
     fn to_scene(q: &V4) -> Vector3 {
         let w = q[3].max(1e-9);
-        Vector3::new((q[0] / w) as f32 * KLEIN_SCALE, (q[1] / w) as f32 * KLEIN_SCALE, (q[2] / w) as f32 * KLEIN_SCALE)
+        Vector3::new(
+            (q[0] / w) as f32 * KLEIN_SCALE,
+            (q[1] / w) as f32 * KLEIN_SCALE,
+            (q[2] / w) as f32 * KLEIN_SCALE,
+        )
     }
 }
 
@@ -590,7 +693,10 @@ impl HyperWorld {
         // gravity pulls on screen (for the horizon ring)
         d.set("comfort", self.world.comfort_motion());
         let (g, gm) = self.world.gravity_camera();
-        d.set("gravity_dir", Vector3::new(g[0] as f32, g[1] as f32, g[2] as f32));
+        d.set(
+            "gravity_dir",
+            Vector3::new(g[0] as f32, g[1] as f32, g[2] as f32),
+        );
         d.set("gravity_felt", gm);
         d.set("third_person", self.world.third_person);
         d
@@ -682,21 +788,36 @@ impl HyperWorld {
     /// brush (float).
     #[func]
     fn inject_input(&mut self, input: VarDictionary) {
-        let b = |k: &str| input.get(k).map(|v| v.try_to::<bool>().unwrap_or(false)).unwrap_or(false);
-        let f = |k: &str| input.get(k).map(|v| v.try_to::<f64>().unwrap_or(0.0)).unwrap_or(0.0);
-        let mut i = FrameInput::default();
-        i.dig = b("dig");
-        i.fill = b("fill");
-        i.player.hook = b("hook");
-        i.player.toggle_fly = b("toggle_fly");
-        i.player.forward = f("forward");
-        i.player.up = f("up");
-        i.player.pitch = f("pitch");
-        i.player.yaw = f("yaw");
-        i.brush_scale = f("brush");
-        i.toggle_headlamp = b("headlamp");
-        i.toggle_lamp = b("lamp");
-        i.toggle_collision_view = b("collision_view");
+        let b = |k: &str| {
+            input
+                .get(k)
+                .map(|v| v.try_to::<bool>().unwrap_or(false))
+                .unwrap_or(false)
+        };
+        let f = |k: &str| {
+            input
+                .get(k)
+                .map(|v| v.try_to::<f64>().unwrap_or(0.0))
+                .unwrap_or(0.0)
+        };
+        let i = FrameInput {
+            dig: b("dig"),
+            fill: b("fill"),
+            brush_scale: f("brush"),
+            toggle_headlamp: b("headlamp"),
+            toggle_lamp: b("lamp"),
+            toggle_collision_view: b("collision_view"),
+            player: PlayerInput {
+                hook: b("hook"),
+                toggle_fly: b("toggle_fly"),
+                forward: f("forward"),
+                up: f("up"),
+                pitch: f("pitch"),
+                yaw: f("yaw"),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
         self.injected.push_back(i);
     }
     /// How many injected inputs are still waiting.
@@ -711,7 +832,10 @@ impl HyperWorld {
         let mut out = VarDictionary::new();
         out.set("pitch", self.world.player.pitch);
         out.set("surface_m", d * self.world.params.r_meters);
-        out.set("normal_body", Vector3::new(n[0] as f32, n[1] as f32, n[2] as f32));
+        out.set(
+            "normal_body",
+            Vector3::new(n[0] as f32, n[1] as f32, n[2] as f32),
+        );
         out
     }
     /// Set the main limbs' surface gravity (m/s²) (for tests and settings).

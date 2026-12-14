@@ -4,10 +4,10 @@
 //! frame never waits on terrain work.
 
 use crate::edits::{self, EditLayer, EditMode, EditOp, Lamp};
-use crate::mesh::MeshData;
 use crate::field::FAR;
 use crate::gravity::axis_gravity;
 use crate::lorentz::*;
+use crate::mesh::MeshData;
 use crate::params::*;
 use crate::player::{FieldQuery, Input, Player};
 use crate::stream::{Cmd, Out, Snapshot, StreamStats, Streamer, FIELD_MARGIN};
@@ -146,14 +146,22 @@ impl SnapField<'_> {
         let nf = n as f64;
         let (u, v, t) = (i as f64 / nf, j as f64 / nf, k as f64 / nf);
         let own = self.snap.fields.get(&c);
-        let baked = own.and_then(|f| f.edits.as_ref()).map(|e| (e.n, e.get(i, j, k)));
+        let baked = own
+            .and_then(|f| f.edits.as_ref())
+            .map(|e| (e.n, e.get(i, j, k)));
         let x = match baked {
             Some((en, Some(x))) if en == n => x,
             // edits on another grid (settings just changed): blend them
-            Some((en, _)) if en != n => own.map(|f| f.eval(&to_h(u, v, 2f64.powf(t)))).unwrap_or(FAR),
+            Some((en, _)) if en != n => own
+                .map(|f| f.eval(&to_h(u, v, 2f64.powf(t))))
+                .unwrap_or(FAR),
             _ => {
                 let (o, u, v, t) = crate::voxel::canonical(c, u, v, t);
-                self.snap.fields.get(&o).map(|f| f.eval_base(&to_h(u, v, 2f64.powf(t)))).unwrap_or(FAR)
+                self.snap
+                    .fields
+                    .get(&o)
+                    .map(|f| f.eval_base(&to_h(u, v, 2f64.powf(t))))
+                    .unwrap_or(FAR)
             }
         };
         let x = self.with_overlay(c, &to_h(u, v, 2f64.powf(t)), x);
@@ -168,7 +176,12 @@ impl SnapField<'_> {
             return f;
         }
         let ph = to_half(q);
-        let near = self.snap.edited.iter().map(|e| cell_dist(ph, c, *e)).fold(f64::INFINITY, f64::min);
+        let near = self
+            .snap
+            .edited
+            .iter()
+            .map(|e| cell_dist(ph, c, *e))
+            .fold(f64::INFINITY, f64::min);
         f.min(near.max(self.safe))
     }
 }
@@ -184,7 +197,14 @@ struct OwnedField {
 
 impl FieldQuery for OwnedField {
     fn at(&mut self, cell: Cell, p: &V4) -> f64 {
-        let mut f = SnapField { snap: &self.snap, overlay: &self.overlay, girth: 0.0, g_main: 0.0, grid: Some((self.h, &self.cache)), safe: self.safe };
+        let mut f = SnapField {
+            snap: &self.snap,
+            overlay: &self.overlay,
+            girth: 0.0,
+            g_main: 0.0,
+            grid: Some((self.h, &self.cache)),
+            safe: self.safe,
+        };
         f.at(cell, p)
     }
 }
@@ -211,7 +231,9 @@ impl FieldQuery for SnapField<'_> {
     fn at(&mut self, cell: Cell, p: &V4) -> f64 {
         let (c, m) = locate(cell, p);
         let q = if c == cell { *p } else { m.apply(p) };
-        let Some((h, cache)) = self.grid else { return self.capped(c, &q, self.exact(c, &q)) };
+        let Some((h, cache)) = self.grid else {
+            return self.capped(c, &q, self.exact(c, &q));
+        };
         let n = (1.0 / h).round() as u32;
         let ph = to_half(&q);
         let nf = n as f64;
@@ -225,7 +247,9 @@ impl FieldQuery for SnapField<'_> {
         let mut f = 0.0;
         for c8 in 0..8u32 {
             let (a, b, d) = (c8 & 1, (c8 >> 1) & 1, (c8 >> 2) & 1);
-            let wt = (if a > 0 { w[0] } else { 1.0 - w[0] }) * (if b > 0 { w[1] } else { 1.0 - w[1] }) * (if d > 0 { w[2] } else { 1.0 - w[2] });
+            let wt = (if a > 0 { w[0] } else { 1.0 - w[0] })
+                * (if b > 0 { w[1] } else { 1.0 - w[1] })
+                * (if d > 0 { w[2] } else { 1.0 - w[2] });
             if wt > 0.0 {
                 f += wt * self.corner(&mut cache, c, n, i[0] + a, i[1] + b, i[2] + d);
             }
@@ -380,20 +404,38 @@ impl World {
 
     fn send_pos(&self) {
         let speed = self.player.speed_m_s(self.params.r_meters);
-        let _ = self.tx.send(Cmd::Pos { cell: self.player.cell, p: self.player.pos(), speed_m_s: speed });
+        let _ = self.tx.send(Cmd::Pos {
+            cell: self.player.cell,
+            p: self.player.pos(),
+            speed_m_s: speed,
+        });
     }
 
     /// Put the player on the sunlit side of the spawn tree's main limb.
     pub fn respawn(&mut self) {
         let slot = spawn_slot();
         let t = generate(&self.params, slot);
-        let ch = t.chains.iter().max_by(|a, b| a.rs[0].partial_cmp(&b.rs[0]).unwrap()).unwrap();
+        let ch = t
+            .chains
+            .iter()
+            .max_by(|a, b| a.rs[0].partial_cmp(&b.rs[0]).unwrap())
+            .unwrap();
         // the thickest point of the main limb (near the root), away from its ends
         let n = ch.pts.len();
-        let k = (n / 8..n - n / 8).max_by(|&a, &b| ch.rs[a].partial_cmp(&ch.rs[b]).unwrap()).unwrap_or(n / 2);
+        let k = (n / 8..n - n / 8)
+            .max_by(|&a, &b| ch.rs[a].partial_cmp(&ch.rs[b]).unwrap())
+            .unwrap_or(n / 2);
         let p0 = ch.pts[k];
         let r = ch.rs[k];
-        let tdir = snorm(&tangent_at(&p0, &lin(&toward(&p0, &ch.pts[(k + 1).min(ch.pts.len() - 1)]), 1.0, &toward(&p0, &ch.pts[k.saturating_sub(1)]), -1.0)));
+        let tdir = snorm(&tangent_at(
+            &p0,
+            &lin(
+                &toward(&p0, &ch.pts[(k + 1).min(ch.pts.len() - 1)]),
+                1.0,
+                &toward(&p0, &ch.pts[k.saturating_sub(1)]),
+                -1.0,
+            ),
+        ));
         let u = snorm(&orth_to(&tangent_at(&p0, &LIGHT), &tdir));
         let d = r + 25.0 / self.params.r_meters;
         let p = lin(&p0, d.cosh(), &u, d.sinh());
@@ -456,7 +498,12 @@ impl World {
                     }
                     let id = DEBUG_ID_BASE + self.debug.next_id;
                     self.debug.next_id += 1;
-                    self.events.push(MeshEvent::Add { id, kind: MeshKind::Debug, data, priority: -2.0 });
+                    self.events.push(MeshEvent::Add {
+                        id,
+                        kind: MeshKind::Debug,
+                        data,
+                        priority: -2.0,
+                    });
                     self.debug.shown = Some((id, cell));
                     self.debug.making = None;
                 }
@@ -477,11 +524,29 @@ impl World {
         self.debug.from = Some((cell, pos));
         self.debug.key = key;
         let seen = self.snap.ops_seen.min(self.edits.ops.len());
-        let mut field = OwnedField { snap: self.snap.clone(), overlay: self.edits.ops[seen..].to_vec(), h: self.grid_step(), safe: self.safe_step(), cache: RefCell::new(GridCache::default()) };
-        let axes = [self.player.frame.col(0), self.player.frame.col(1), self.player.frame.col(2)];
+        let mut field = OwnedField {
+            snap: self.snap.clone(),
+            overlay: self.edits.ops[seen..].to_vec(),
+            h: self.grid_step(),
+            safe: self.safe_step(),
+            cache: RefCell::new(GridCache::default()),
+        };
+        let axes = [
+            self.player.frame.col(0),
+            self.player.frame.col(1),
+            self.player.frame.col(2),
+        ];
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            let m = crate::debugview::collision_mesh(&mut field, cell, &pos, axes, DEBUG_HALF_M, DEBUG_STEP_M, r_m);
+            let m = crate::debugview::collision_mesh(
+                &mut field,
+                cell,
+                &pos,
+                axes,
+                DEBUG_HALF_M,
+                DEBUG_STEP_M,
+                r_m,
+            );
             let _ = tx.send((cell, m));
         });
         self.debug.making = Some(rx);
@@ -491,8 +556,21 @@ impl World {
         let id = self.next_lamp_id;
         self.next_lamp_id += 1;
         let mut m = MeshData::default();
-        m.ball(&lamp.pos, 0.3 / self.params.r_meters, LAMP_COLOR, crate::mesh::MAT_GLOW, false, 0.0, 12);
-        self.events.push(MeshEvent::Add { id, kind: MeshKind::Tube, data: m, priority: 0.0 });
+        m.ball(
+            &lamp.pos,
+            0.3 / self.params.r_meters,
+            LAMP_COLOR,
+            crate::mesh::MAT_GLOW,
+            false,
+            0.0,
+            12,
+        );
+        self.events.push(MeshEvent::Add {
+            id,
+            kind: MeshKind::Tube,
+            data: m,
+            priority: 0.0,
+        });
         self.lamps.push((lamp, id));
     }
     fn clear_lamps(&mut self) {
@@ -509,7 +587,10 @@ impl World {
         };
         let Some((q, _)) = hit else { return };
         let cell = self.player.cell;
-        let near = self.lamps.iter().position(|(l, _)| hdist(&chart_map(l.cell, cell).apply(&l.pos), &q) < 3.0 / r_m);
+        let near = self
+            .lamps
+            .iter()
+            .position(|(l, _)| hdist(&chart_map(l.cell, cell).apply(&l.pos), &q) < 3.0 / r_m);
         if let Some(i) = near {
             let (_, id) = self.lamps.remove(i);
             self.events.push(MeshEvent::Remove { id });
@@ -533,7 +614,14 @@ impl World {
             .filter(|(d, _)| *d < range + 0.1)
             .collect();
         ls.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
-        ls.into_iter().take(max).map(|(_, q)| Light { pos: view.apply(&q), color: LAMP_COLOR, range }).collect()
+        ls.into_iter()
+            .take(max)
+            .map(|(_, q)| Light {
+                pos: view.apply(&q),
+                color: LAMP_COLOR,
+                range,
+            })
+            .collect()
     }
     /// Load a save: its seed, scale and rules replace the current ones. Returns
     /// whether the save was made with the current generation rules.
@@ -583,12 +671,23 @@ impl World {
     /// The finest chunks' grid spacing in chart coordinates (at most ~1 m cubes, so
     /// coarse terrain settings still let you feel what you dig).
     fn grid_step(&self) -> f64 {
-        let l = crate::terrain::Terrain::finest_level(self.params.r_meters, self.params.voxel_m.min(1.0), 0.0);
+        let l = crate::terrain::Terrain::finest_level(
+            self.params.r_meters,
+            self.params.voxel_m.min(1.0),
+            0.0,
+        );
         1.0 / ((1u64 << l) as f64 * crate::voxel::CHUNK_N as f64)
     }
     /// The grid sample cache, emptied when the field changed.
     fn grid_cache(&self) -> &RefCell<GridCache> {
-        refresh_grid(&self.grid, (Arc::as_ptr(&self.snap) as usize, self.edits.len(), self.grid_step().to_bits()));
+        refresh_grid(
+            &self.grid,
+            (
+                Arc::as_ptr(&self.snap) as usize,
+                self.edits.len(),
+                self.grid_step().to_bits(),
+            ),
+        );
         &self.grid
     }
 
@@ -621,9 +720,19 @@ impl World {
             let snap = self.snap.clone();
             let seen = snap.ops_seen.min(self.edits.ops.len());
             let h = self.grid_step();
-            refresh_grid(&self.grid, (Arc::as_ptr(&snap) as usize, self.edits.len(), h.to_bits()));
+            refresh_grid(
+                &self.grid,
+                (Arc::as_ptr(&snap) as usize, self.edits.len(), h.to_bits()),
+            );
             let grid = Some((h, &self.grid));
-            let mut f = SnapField { snap: &snap, overlay: &self.edits.ops[seen..], girth: self.params.rules.girth, g_main: self.params.surface_g / r_m, grid, safe: self.safe_step() };
+            let mut f = SnapField {
+                snap: &snap,
+                overlay: &self.edits.ops[seen..],
+                girth: self.params.rules.girth,
+                g_main: self.params.surface_g / r_m,
+                grid,
+                safe: self.safe_step(),
+            };
             self.player.step(dt / sub as f64, &pin, &mut f, r_m);
             self.player.rechart();
             // the camera does not take gravity's turn of "up" yet (third person)
@@ -664,14 +773,19 @@ impl World {
         self.draws.clear();
         self.draws.extend_from_slice(&self.stream_draws);
         for (l, id) in &self.lamps {
-            self.draws.push(Draw { id: *id, cell: l.cell });
+            self.draws.push(Draw {
+                id: *id,
+                cell: l.cell,
+            });
         }
         self.update_debug_view();
         if let Some((id, cell)) = self.debug.shown {
             self.draws.push(Draw { id, cell });
         }
         self.stats.edits = self.edits.len();
-        self.stats.covered = self.stream_stats.covered_at(self.player.cell, &self.player.pos());
+        self.stats.covered = self
+            .stream_stats
+            .covered_at(self.player.cell, &self.player.pos());
         self.stats.phase_ms[0] = t0.elapsed().as_secs_f64() * 1000.0;
         self.stats.frame_ms = self.stats.phase_ms[0];
     }
@@ -692,8 +806,13 @@ impl World {
             let keep = (-dt * CAM_FOLLOW).exp();
             unfelt_turn = ang * (1.0 - keep);
             self.cam_lag = rot(ax, ang * keep);
-            let pivot = self.player.frame.mul(&boost([0.0, 1.0, 0.0], CAM_PIVOT_M / r_m));
-            let c0 = pivot.mul(&rot([1.0, 0.0, 0.0], self.player.pitch)).mul(&self.cam_lag);
+            let pivot = self
+                .player
+                .frame
+                .mul(&boost([0.0, 1.0, 0.0], CAM_PIVOT_M / r_m));
+            let c0 = pivot
+                .mul(&rot([1.0, 0.0, 0.0], self.player.pitch))
+                .mul(&self.cam_lag);
             // behind you and a little above the line of sight
             let l = (1.0f64 + 0.25 * 0.25).sqrt();
             let back = [0.0, 0.25 / l, 1.0 / l];
@@ -702,7 +821,11 @@ impl World {
             let clear = self.clear_distance(c0.col(3), dir, want);
             let target = clear.clamp(CAM_MIN_M / r_m, want);
             // pull in at once in front of a wall; move back out gently
-            self.boom = if target < self.boom { target } else { self.boom + (target - self.boom) * (1.0 - (-dt * 3.0).exp()) };
+            self.boom = if target < self.boom {
+                target
+            } else {
+                self.boom + (target - self.boom) * (1.0 - (-dt * 3.0).exp())
+            };
             let mut c = c0.mul(&boost(back, self.boom));
             reorth(&mut c);
             self.cam = c;
@@ -751,7 +874,11 @@ impl World {
             let d = hdist(&p, &q);
             if d / dt < 5000.0 / r_m {
                 // not a teleport (respawn, load)
-                let v = if d > 1e-12 { scale(&toward(&p, &q), -d / dt) } else { [0.0; 4] };
+                let v = if d > 1e-12 {
+                    scale(&toward(&p, &q), -d / dt)
+                } else {
+                    [0.0; 4]
+                };
                 let pv = tangent_at(&p, &m.apply(&pv));
                 let k = 1.0 - (-dt / 0.1).exp();
                 vel = lin(&pv, 1.0 - k, &v, k);
@@ -792,7 +919,8 @@ impl World {
     /// Third person: your body, its frame (body coordinates → player chart), and
     /// whether to draw it (not when the camera is pressed up against you).
     pub fn avatar(&self) -> Option<[f32; 16]> {
-        (self.third_person && self.boom * self.params.r_meters > AVATAR_HIDE_M).then(|| self.player.frame.to_f32())
+        (self.third_person && self.boom * self.params.r_meters > AVATAR_HIDE_M)
+            .then(|| self.player.frame.to_f32())
     }
 
     /// One scoop: a ball of the brush radius `b` set on the surface normal at the
@@ -802,7 +930,12 @@ impl World {
     /// button keeps shaving (or building up) where you aim, like Astroneer's tool.
     fn sculpt(&self, q: &V4, b: f64, dig: bool) -> EditOp {
         let (center, rad) = self.scoop(q, b, dig);
-        EditOp::ball(self.player.cell, center, rad, if dig { EditMode::Dig } else { EditMode::Fill })
+        EditOp::ball(
+            self.player.cell,
+            center,
+            rad,
+            if dig { EditMode::Dig } else { EditMode::Fill },
+        )
     }
 
     /// The ball of one scoop at `q` (center in the player's chart, radius).
@@ -810,10 +943,16 @@ impl World {
         let r_m = self.params.r_meters;
         let rad = SCULPT_BALL * b;
         let bite = (SCULPT_BITE_M / r_m).min(0.5 * b);
-        let n = self.normal_at(q).unwrap_or_else(|| snorm(&toward(q, &self.player.camera().col(3))));
+        let n = self
+            .normal_at(q)
+            .unwrap_or_else(|| snorm(&toward(q, &self.player.camera().col(3))));
         // digging: the ball sits outside the surface; filling: inside it
         let off = rad - bite;
-        let center = if dig { exp_map(q, &n, off) } else { exp_map(q, &scale(&n, -1.0), off) };
+        let center = if dig {
+            exp_map(q, &n, off)
+        } else {
+            exp_map(q, &scale(&n, -1.0), off)
+        };
         (center, rad)
     }
 
@@ -839,13 +978,13 @@ impl World {
         let r_m = self.params.r_meters;
         let (q, _) = {
             let mut f = self.field();
-            self.player.trace(&mut f, 40.0 / r_m, 0.05 / r_m, 0.1 / r_m)?
+            self.player
+                .trace(&mut f, 40.0 / r_m, 0.05 / r_m, 0.1 / r_m)?
         };
         let b = self.brush_m * brush_scale.max(0.1) / r_m;
         let (c, rad) = self.scoop(&q, b, true);
         Some((self.view().apply(&c), rad))
     }
-
 
     /// Tell the streamer which meshes the front end has uploaded. A voxel mesh is
     /// only drawn (and the mesh it replaces only removed) once it is uploaded, so
@@ -869,13 +1008,19 @@ impl World {
     /// so tubes would only show through dug tunnels. Beyond it, and while terrain is
     /// loading, tubes stay visible as a fallback so nothing is ever missing.
     pub fn tube_hide_distance(&self) -> f64 {
-        (self.stream_stats.covered_at(self.player.cell, &self.player.pos()) - 0.005).max(0.0)
+        (self
+            .stream_stats
+            .covered_at(self.player.cell, &self.player.pos())
+            - 0.005)
+            .max(0.0)
     }
     /// Brush target in camera coordinates, if the cursor is on a surface in reach.
     pub fn brush_target(&mut self) -> Option<V4> {
         let r_m = self.params.r_meters;
         let mut f = self.field();
-        let (q, _) = self.player.trace(&mut f, 40.0 / r_m, 0.05 / r_m, 0.1 / r_m)?;
+        let (q, _) = self
+            .player
+            .trace(&mut f, 40.0 / r_m, 0.05 / r_m, 0.1 / r_m)?;
         Some(self.view().apply(&q))
     }
     /// Surface distance (R) and outward normal in body coordinates, for debugging.
@@ -904,7 +1049,17 @@ impl World {
 
 /// Stand in for the front end: take the mesh events and report every new mesh uploaded.
 pub(crate) fn upload_all(w: &mut World) {
-    let ids = w.events.drain(..).filter_map(|e| if let MeshEvent::Add { id, .. } = e { Some(id) } else { None }).collect();
+    let ids = w
+        .events
+        .drain(..)
+        .filter_map(|e| {
+            if let MeshEvent::Add { id, .. } = e {
+                Some(id)
+            } else {
+                None
+            }
+        })
+        .collect();
     w.mark_uploaded(ids);
 }
 
@@ -921,44 +1076,84 @@ mod tests {
         let params = WorldParams::default();
         let r_m = params.r_meters;
         let t = generate(&params, spawn_slot());
-        let cap = *t.caps.iter().max_by(|a, b| a.r0.partial_cmp(&b.r0).unwrap()).unwrap();
+        let cap = *t
+            .caps
+            .iter()
+            .max_by(|a, b| a.r0.partial_cmp(&b.r0).unwrap())
+            .unwrap();
         let mid = hnorm(&add(&cap.a, &cap.b));
         let surf = exp_map(&mid, &cap.n0, cap.r0);
         let (cell, m) = locate(spawn_slot(), &surf);
         let q = m.apply(&surf);
-        let n = snorm(&tangent_at(&q, &chart_map(spawn_slot(), cell).apply(&cap.n0)));
-        let side = snorm(&tangent_at(&q, &chart_map(spawn_slot(), cell).apply(&cap.t0)));
+        let n = snorm(&tangent_at(
+            &q,
+            &chart_map(spawn_slot(), cell).apply(&cap.n0),
+        ));
+        let side = snorm(&tangent_at(
+            &q,
+            &chart_map(spawn_slot(), cell).apply(&cap.t0),
+        ));
         let third = {
             let b = crate::lorentz::complete_basis(&q, &[n, side]);
             b[2]
         };
         let mut index = FieldIndex::new(FIELD_MARGIN);
         index.add_tree(&t);
-        let trees: HashMap<Cell, Arc<crate::tree::Tree>> = [(t.slot, Arc::new(t.clone()))].into_iter().collect();
-        index.push_edit(&trees, EditOp::cuboid(cell, q, [side, third, n], [2.0 / r_m; 3], EditMode::Dig));
+        let trees: HashMap<Cell, Arc<crate::tree::Tree>> =
+            [(t.slot, Arc::new(t.clone()))].into_iter().collect();
+        index.push_edit(
+            &trees,
+            EditOp::cuboid(cell, q, [side, third, n], [2.0 / r_m; 3], EditMode::Dig),
+        );
         let l = crate::terrain::Terrain::finest_level(r_m, 1.0, 0.0);
         let h = 1.0 / ((1u64 << l) as f64 * CHUNK_N as f64);
         let ph = to_half(&q);
         let s = (1u64 << l) as f64;
-        let key = NodeKey { cell, level: l, x: (ph[0] * s) as u32, y: (ph[1] * s) as u32, z: (ph[2].log2() * s) as u32 };
+        let key = NodeKey {
+            cell,
+            level: l,
+            x: (ph[0] * s) as u32,
+            y: (ph[1] * s) as u32,
+            z: (ph[2].log2() * s) as u32,
+        };
         let mut fields = HashMap::new();
         let mut snap = Snapshot::default();
-        for c in owner_cells(cell).into_iter().chain(crate::field::cells_near(cell, &q, 0.02)) {
+        for c in owner_cells(cell)
+            .into_iter()
+            .chain(crate::field::cells_near(cell, &q, 0.02))
+        {
             let f = index.cell_field(&trees, c);
             fields.insert(c, f.clone());
             snap.fields.insert(c, f);
         }
         snap.ops_seen = 1;
-        let mesh = mesh_node(&NodeJob { key, fields: Arc::new(fields), n: CHUNK_N, skirt: 0.0, color: [1.0; 3], cave: (0.0, 0.0) });
+        let mesh = mesh_node(&NodeJob {
+            key,
+            fields: Arc::new(fields),
+            n: CHUNK_N,
+            skirt: 0.0,
+            color: [1.0; 3],
+            cave: (0.0, 0.0),
+        });
         assert!(mesh.tris() > 50, "the chunk should hold the dug surface");
         let cache = RefCell::new(GridCache::default());
-        let mut grid = SnapField { snap: &snap, overlay: &[], girth: 0.0, g_main: 0.0, grid: Some((h, &cache)), safe: 2.0 / r_m };
+        let mut grid = SnapField {
+            snap: &snap,
+            overlay: &[],
+            girth: 0.0,
+            g_main: 0.0,
+            grid: Some((h, &cache)),
+            safe: 2.0 / r_m,
+        };
         let mut worst: f64 = 0.0;
         for p in &mesh.pos {
             let v = hnorm(&[p[0] as f64, p[1] as f64, p[2] as f64, p[3] as f64]);
             worst = worst.max(grid.at(cell, &v).abs() * r_m);
         }
-        assert!(worst < 0.05, "collision is {worst:.3} m off the drawn surface");
+        assert!(
+            worst < 0.05,
+            "collision is {worst:.3} m off the drawn surface"
+        );
     }
 
     fn run(w: &mut World, frames: usize, input: FrameInput) {
@@ -975,22 +1170,41 @@ mod tests {
         }
     }
     fn params() -> WorldParams {
-        let mut p = WorldParams::default();
-        p.view = 2.5;
-        p.voxel_range = 0.5;
-        p.voxel_m = 8.0; // coarse, to keep tests quick
-        p
+        // coarse, to keep tests quick
+        WorldParams {
+            view: 2.5,
+            voxel_range: 0.5,
+            voxel_m: 8.0,
+            ..WorldParams::default()
+        }
     }
 
     #[test]
     fn world_streams_lands_meshes_digs_and_saves() {
         let mut w = World::new(params());
-        let f = FrameInput { brush_scale: 1.0, ..Default::default() };
-        run_until(&mut w, f, 60, |w| w.player.grounded && w.stats.voxel_nodes > 0 && w.stats.jobs_in_flight == 0);
-        assert!(w.stats.trees > 0 && w.stats.tube_meshes > 0, "{:?}", w.stats);
+        let f = FrameInput {
+            brush_scale: 1.0,
+            ..Default::default()
+        };
+        run_until(&mut w, f, 60, |w| {
+            w.player.grounded && w.stats.voxel_nodes > 0 && w.stats.jobs_in_flight == 0
+        });
+        assert!(
+            w.stats.trees > 0 && w.stats.tube_meshes > 0,
+            "{:?}",
+            w.stats
+        );
         assert!(w.stats.voxel_nodes > 0, "{:?}", w.stats);
-        assert!(w.player.grounded, "player not grounded: {:?}", w.player.surface.map(|s| s * 1000.0));
-        assert!((w.player.gravity_ms2 - 9.8).abs() < 3.0, "gravity on a main limb: {}", w.player.gravity_ms2);
+        assert!(
+            w.player.grounded,
+            "player not grounded: {:?}",
+            w.player.surface.map(|s| s * 1000.0)
+        );
+        assert!(
+            (w.player.gravity_ms2 - 9.8).abs() < 3.0,
+            "gravity on a main limb: {}",
+            w.player.gravity_ms2
+        );
         // dig straight down, in fly mode too
         w.player.pitch = -1.5;
         let mut d = f;
@@ -998,14 +1212,26 @@ mod tests {
         let before = w.stats.edits;
         let (aim, cell) = {
             let mut fq = w.field();
-            (w.player.trace(&mut fq, 0.04, 0.05 / 1000.0, 0.1 / 1000.0).expect("ground below").0, w.player.cell)
+            (
+                w.player
+                    .trace(&mut fq, 0.04, 0.05 / 1000.0, 0.1 / 1000.0)
+                    .expect("ground below")
+                    .0,
+                w.player.cell,
+            )
         };
         run(&mut w, 5, d);
         assert!(w.stats.edits > before, "digging while walking");
         // each scoop is a ball whose cap takes the surface where you aim
         let op = *w.edits().ops.last().unwrap();
-        assert!(matches!(op.shape, crate::edits::Shape::Ball) && op.mode == EditMode::Dig, "{op:?}");
-        assert!(w.field().at(cell, &aim) > 0.0, "the aimed-at surface should be dug away");
+        assert!(
+            matches!(op.shape, crate::edits::Shape::Ball) && op.mode == EditMode::Dig,
+            "{op:?}"
+        );
+        assert!(
+            w.field().at(cell, &aim) > 0.0,
+            "the aimed-at surface should be dug away"
+        );
         let mut fly = f;
         fly.player.toggle_fly = true;
         run(&mut w, 1, fly);
@@ -1023,15 +1249,23 @@ mod tests {
     #[test]
     fn brush_outline_marks_the_next_scoop() {
         let mut w = World::new(params());
-        let f = FrameInput { brush_scale: 1.0, ..Default::default() };
-        run_until(&mut w, f, 60, |w| w.player.grounded && w.stats.voxel_nodes > 0);
+        let f = FrameInput {
+            brush_scale: 1.0,
+            ..Default::default()
+        };
+        run_until(&mut w, f, 60, |w| {
+            w.player.grounded && w.stats.voxel_nodes > 0
+        });
         w.player.pitch = -1.5;
         let r_m = w.params.r_meters;
         let (c, rad) = w.brush_camera(1.0).expect("ground in reach");
         assert!((rad * r_m - w.brush_m).abs() < 1e-6);
         // the aimed-at surface point is the scoop's bite inside its ball
         let mut fq = w.field();
-        let (q, _) = w.player.trace(&mut fq, 40.0 / r_m, 0.05 / r_m, 0.1 / r_m).unwrap();
+        let (q, _) = w
+            .player
+            .trace(&mut fq, 40.0 / r_m, 0.05 / r_m, 0.1 / r_m)
+            .unwrap();
         let qc = w.view().apply(&q);
         let inside = (rad - hdist(&hnorm(&c), &hnorm(&qc))) * r_m;
         assert!((inside - SCULPT_BITE_M).abs() < 0.1, "bite {inside} m");
@@ -1040,8 +1274,13 @@ mod tests {
     #[test]
     fn holding_dig_keeps_digging_deeper() {
         let mut w = World::new(params());
-        let f = FrameInput { brush_scale: 1.0, ..Default::default() };
-        run_until(&mut w, f, 60, |w| w.player.grounded && w.stats.voxel_nodes > 0);
+        let f = FrameInput {
+            brush_scale: 1.0,
+            ..Default::default()
+        };
+        run_until(&mut w, f, 60, |w| {
+            w.player.grounded && w.stats.voxel_nodes > 0
+        });
         assert!(w.player.grounded);
         // hover where you stand, looking straight down, and hold dig
         let mut fly = f;
@@ -1055,33 +1294,54 @@ mod tests {
         for _ in 0..8 {
             run(&mut w, 5, d);
             let mut fq = w.field();
-            depths.push(w.player.trace(&mut fq, 0.05, 0.05 / 1000.0, 0.1 / 1000.0).map(|h| h.1 * 1000.0).unwrap_or(f64::INFINITY));
+            depths.push(
+                w.player
+                    .trace(&mut fq, 0.05, 0.05 / 1000.0, 0.1 / 1000.0)
+                    .map(|h| h.1 * 1000.0)
+                    .unwrap_or(f64::INFINITY),
+            );
         }
         for pair in depths.windows(2) {
-            assert!(pair[1] > pair[0] + 0.1, "each moment of digging should reach deeper: {depths:?}");
+            assert!(
+                pair[1] > pair[0] + 0.1,
+                "each moment of digging should reach deeper: {depths:?}"
+            );
         }
     }
 
     #[test]
     fn third_person_camera_sits_behind_you_outside_the_terrain() {
         let mut w = World::new(params());
-        let f = FrameInput { brush_scale: 1.0, ..Default::default() };
+        let f = FrameInput {
+            brush_scale: 1.0,
+            ..Default::default()
+        };
         run_until(&mut w, f, 60, |w| w.player.grounded);
         run(&mut w, 120, f); // let the landing settle
-        // standing still: gravity is down on screen and nothing calls for the vignette
+                             // standing still: gravity is down on screen and nothing calls for the vignette
         let (g, gm) = w.gravity_camera();
         assert!(gm > 1.0 && g[1] < -0.8, "gravity in camera: {g:?} {gm}");
-        assert!(w.comfort_motion() < 0.05, "vignette while standing: {}", w.comfort_motion());
+        assert!(
+            w.comfort_motion() < 0.05,
+            "vignette while standing: {}",
+            w.comfort_motion()
+        );
         w.third_person = true;
         run(&mut w, 120, f);
         let r_m = w.params.r_meters;
         let cam = w.view().linv().col(3);
         let d = hdist(&cam, &w.player.pos()) * r_m;
-        assert!(d > CAM_MIN_M && d < CAM_DISTANCE_M + CAM_PIVOT_M + 0.1, "camera {d} m from you");
+        assert!(
+            d > CAM_MIN_M && d < CAM_DISTANCE_M + CAM_PIVOT_M + 0.1,
+            "camera {d} m from you"
+        );
         let back = w.player.to_local(&toward(&w.player.pos(), &cam));
         assert!(back[2] > 0.5, "camera should be behind you: {back:?}");
         let clearance = w.field().at(w.player.cell, &cam) * r_m;
-        assert!(clearance > CAM_PAD_M * 0.5, "camera {clearance} m from terrain");
+        assert!(
+            clearance > CAM_PAD_M * 0.5,
+            "camera {clearance} m from terrain"
+        );
         assert_eq!(w.avatar().is_some(), d > AVATAR_HIDE_M);
         // back to first person: the camera is at your eyes again
         w.third_person = false;
@@ -1092,7 +1352,10 @@ mod tests {
     #[test]
     fn standing_player_up_follows_gravity_while_looking_down() {
         let mut w = World::new(params());
-        let f = FrameInput { brush_scale: 1.0, ..Default::default() };
+        let f = FrameInput {
+            brush_scale: 1.0,
+            ..Default::default()
+        };
         run_until(&mut w, f, 60, |w| w.player.grounded);
         assert!(w.player.grounded);
         let mut look = f;
@@ -1108,7 +1371,11 @@ mod tests {
         let r_m = w.params.r_meters;
         let mut fr = w.field();
         let hit = w.player.trace(&mut fr, 50.0 / r_m, 0.05 / r_m, 0.1 / r_m);
-        assert!(hit.map(|h| h.1 * r_m < 5.0).unwrap_or(false), "looking down should hit the ground within a few meters: {:?}", hit.map(|h| h.1 * r_m));
+        assert!(
+            hit.map(|h| h.1 * r_m < 5.0).unwrap_or(false),
+            "looking down should hit the ground within a few meters: {:?}",
+            hit.map(|h| h.1 * r_m)
+        );
     }
 }
 
@@ -1118,7 +1385,10 @@ pub mod probes {
 
     pub fn fast_flight_main_thread() -> Vec<(String, f64)> {
         let mut w = World::new(WorldParams::default());
-        let mut f = FrameInput { brush_scale: 1.0, ..Default::default() };
+        let mut f = FrameInput {
+            brush_scale: 1.0,
+            ..Default::default()
+        };
         f.player.toggle_fly = true;
         w.update(1.0 / 60.0, &f);
         f.player.toggle_fly = false;
@@ -1136,7 +1406,12 @@ pub mod probes {
             total += ms;
             n += 1;
             if n % 300 == 0 && std::env::var_os("H3_PROBE_VERBOSE").is_some() {
-                eprintln!("{:>5.1}s home {:.0} m {:?}", t.elapsed().as_secs_f64(), w.player.home_distance() * 1000.0, w.stats);
+                eprintln!(
+                    "{:>5.1}s home {:.0} m {:?}",
+                    t.elapsed().as_secs_f64(),
+                    w.player.home_distance() * 1000.0,
+                    w.stats
+                );
             }
             std::thread::sleep(Duration::from_millis(16));
         }

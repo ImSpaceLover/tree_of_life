@@ -17,7 +17,10 @@ fn fnv(h: &mut u64, x: f64) {
 }
 
 fn fingerprint(seed: u32) -> (u64, u64) {
-    let params = WorldParams { seed, ..WorldParams::default() };
+    let params = WorldParams {
+        seed,
+        ..WorldParams::default()
+    };
     let slot = spawn_slot();
     let tree: Tree = generate(&params, slot);
     let mut hs = 0xcbf29ce484222325u64;

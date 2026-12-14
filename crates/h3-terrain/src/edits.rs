@@ -31,7 +31,10 @@ impl Shape {
     pub fn transformed(&self, m: &M4) -> Shape {
         match self {
             Shape::Ball => Shape::Ball,
-            Shape::Box { axes, half } => Shape::Box { axes: axes.map(|a| m.apply(&a)), half: *half },
+            Shape::Box { axes, half } => Shape::Box {
+                axes: axes.map(|a| m.apply(&a)),
+                half: *half,
+            },
         }
     }
 }
@@ -40,7 +43,11 @@ impl Shape {
 /// planes `x = ±tanh a` (and so on), so its corners are at Klein radius
 /// `|(tanh a, tanh b, tanh c)|`.
 pub fn box_radius(half: [f64; 3]) -> f64 {
-    let k2: f64 = half.iter().map(|h| h.tanh().powi(2)).sum::<f64>().min(0.999);
+    let k2: f64 = half
+        .iter()
+        .map(|h| h.tanh().powi(2))
+        .sum::<f64>()
+        .min(0.999);
     (1.0 / (1.0 - k2).sqrt()).acosh()
 }
 
@@ -58,7 +65,9 @@ pub fn solid_sdf(center: &V4, radius: f64, shape: &Shape, p: &V4) -> f64 {
                 let (sh, ch) = (half[i].sinh(), half[i].cosh());
                 let pe = mdot(p, &axes[i]);
                 // the face's unit normal is center·sinh a ± axis·cosh a
-                f = f.max((sh * pc + ch * pe).asinh()).max((sh * pc - ch * pe).asinh());
+                f = f
+                    .max((sh * pc + ch * pe).asinh())
+                    .max((sh * pc - ch * pe).asinh());
             }
             f
         }
@@ -87,11 +96,23 @@ pub struct EditOp {
 
 impl EditOp {
     pub fn ball(cell: Cell, center: V4, radius: f64, mode: EditMode) -> EditOp {
-        EditOp { cell, center, radius, mode, shape: Shape::Ball }
+        EditOp {
+            cell,
+            center,
+            radius,
+            mode,
+            shape: Shape::Ball,
+        }
     }
     /// A box with half-sizes `half` along `axes` (unit tangents at `center`).
     pub fn cuboid(cell: Cell, center: V4, axes: [V4; 3], half: [f64; 3], mode: EditMode) -> EditOp {
-        EditOp { cell, center, radius: box_radius(half), mode, shape: Shape::Box { axes, half } }
+        EditOp {
+            cell,
+            center,
+            radius: box_radius(half),
+            mode,
+            shape: Shape::Box { axes, half },
+        }
     }
     /// Signed distance from `p` (in the chart of `cell`) to this edit's solid.
     pub fn sdf_in(&self, cell: Cell, p: &V4) -> f64 {
@@ -99,7 +120,12 @@ impl EditOp {
             solid_sdf(&self.center, self.radius, &self.shape, p)
         } else {
             let m = chart_map(self.cell, cell);
-            solid_sdf(&hnorm(&m.apply(&self.center)), self.radius, &self.shape.transformed(&m), p)
+            solid_sdf(
+                &hnorm(&m.apply(&self.center)),
+                self.radius,
+                &self.shape.transformed(&m),
+                p,
+            )
         }
     }
 }
@@ -227,13 +253,16 @@ pub fn load(data: &[u8]) -> Result<Loaded, LoadError> {
     }
     let gen_version = i64::from_le_bytes(take(8)?.try_into().unwrap());
     let seed = u32::from_le_bytes(take(4)?.try_into().unwrap());
-    let mut f = || -> Result<f64, LoadError> { Ok(f64::from_le_bytes(take(8)?.try_into().unwrap())) };
+    let mut f =
+        || -> Result<f64, LoadError> { Ok(f64::from_le_bytes(take(8)?.try_into().unwrap())) };
     let r_meters = f()?;
-    let mut rules = RulesA::default();
-    rules.girth = f()?;
-    rules.branching = f()?;
-    rules.foliage = f()?;
-    rules.density = f()?;
+    let rules = RulesA {
+        girth: f()?,
+        branching: f()?,
+        foliage: f()?,
+        density: f()?,
+        ..Default::default()
+    };
     drop(f);
     let n = u32::from_le_bytes(take(4)?.try_into().unwrap());
     let mut edits = EditLayer::default();
@@ -246,17 +275,34 @@ pub fn load(data: &[u8]) -> Result<Loaded, LoadError> {
         for v in c.iter_mut() {
             *v = f64::from_le_bytes(take(8)?.try_into().unwrap());
         }
-        let mode = if take(1)?[0] == 0 { EditMode::Dig } else { EditMode::Fill };
+        let mode = if take(1)?[0] == 0 {
+            EditMode::Dig
+        } else {
+            EditMode::Fill
+        };
         let shape = if fmt >= 3 && take(1)?[0] == 1 {
             let mut v = [0f64; 15];
             for x in v.iter_mut() {
                 *x = f64::from_le_bytes(take(8)?.try_into().unwrap());
             }
-            Shape::Box { axes: [[v[0], v[1], v[2], v[3]], [v[4], v[5], v[6], v[7]], [v[8], v[9], v[10], v[11]]], half: [v[12], v[13], v[14]] }
+            Shape::Box {
+                axes: [
+                    [v[0], v[1], v[2], v[3]],
+                    [v[4], v[5], v[6], v[7]],
+                    [v[8], v[9], v[10], v[11]],
+                ],
+                half: [v[12], v[13], v[14]],
+            }
         } else {
             Shape::Ball
         };
-        edits.push(EditOp { cell: Cell::new(i[0], i[1], i[2]), center: [c[0], c[1], c[2], c[3]], radius: c[4], mode, shape });
+        edits.push(EditOp {
+            cell: Cell::new(i[0], i[1], i[2]),
+            center: [c[0], c[1], c[2], c[3]],
+            radius: c[4],
+            mode,
+            shape,
+        });
     }
     let mut lamps = vec![];
     if fmt >= 2 {
@@ -270,10 +316,20 @@ pub fn load(data: &[u8]) -> Result<Loaded, LoadError> {
             for v in p.iter_mut() {
                 *v = f64::from_le_bytes(take(8)?.try_into().unwrap());
             }
-            lamps.push(Lamp { cell: Cell::new(i[0], i[1], i[2]), pos: p });
+            lamps.push(Lamp {
+                cell: Cell::new(i[0], i[1], i[2]),
+                pos: p,
+            });
         }
     }
-    Ok(Loaded { gen_version, seed, r_meters, rules, edits, lamps })
+    Ok(Loaded {
+        gen_version,
+        seed,
+        r_meters,
+        rules,
+        edits,
+        lamps,
+    })
 }
 
 #[cfg(test)]
@@ -291,24 +347,45 @@ mod tests {
     fn save_roundtrip() {
         let params = WorldParams::default();
         let mut e = EditLayer::default();
-        e.push(EditOp::ball(Cell::new(3, -4, 2), to_h(0.3, 0.4, 1.5), 0.004, EditMode::Dig));
-        e.push(EditOp::ball(Cell::new(1 << 40, 7, -9), to_h(0.9, 0.1, 1.1), 0.01, EditMode::Fill));
+        e.push(EditOp::ball(
+            Cell::new(3, -4, 2),
+            to_h(0.3, 0.4, 1.5),
+            0.004,
+            EditMode::Dig,
+        ));
+        e.push(EditOp::ball(
+            Cell::new(1 << 40, 7, -9),
+            to_h(0.9, 0.1, 1.1),
+            0.01,
+            EditMode::Fill,
+        ));
         e.push(test_box(EditMode::Dig));
-        let lamps = vec![Lamp { cell: Cell::new(2, 3, -1), pos: to_h(0.5, 0.5, 1.5) }];
+        let lamps = vec![Lamp {
+            cell: Cell::new(2, 3, -1),
+            pos: to_h(0.5, 0.5, 1.5),
+        }];
         let bytes = save(&params, &e, &lamps);
         let l = load(&bytes).unwrap();
         assert_eq!(l.seed, params.seed);
         assert_eq!(l.gen_version, GEN_VERSION);
         assert_eq!(l.edits.ops, e.ops);
         assert_eq!(l.lamps, lamps);
-        assert_eq!(load(&bytes[..bytes.len() - 3]).err(), Some(LoadError::Truncated));
+        assert_eq!(
+            load(&bytes[..bytes.len() - 3]).err(),
+            Some(LoadError::Truncated)
+        );
         assert_eq!(load(b"nope").err(), Some(LoadError::NotASave));
     }
 
     #[test]
     fn older_saves_still_load_as_balls() {
         let params = WorldParams::default();
-        let op = EditOp::ball(Cell::new(3, -4, 2), to_h(0.3, 0.4, 1.5), 0.004, EditMode::Dig);
+        let op = EditOp::ball(
+            Cell::new(3, -4, 2),
+            to_h(0.3, 0.4, 1.5),
+            0.004,
+            EditMode::Dig,
+        );
         let mut e = EditLayer::default();
         e.push(op);
         // format 3 writes one shape byte after each op (0 = ball); drop it for format 2
@@ -329,9 +406,14 @@ mod tests {
     #[test]
     fn box_sdf_is_negative_inside_and_matches_face_distances() {
         let op = test_box(EditMode::Dig);
-        let Shape::Box { axes, half } = op.shape else { unreachable!() };
+        let Shape::Box { axes, half } = op.shape else {
+            unreachable!()
+        };
         let c = op.center;
-        assert!((op.sdf_in(op.cell, &c) + half[1]).abs() < 1e-9, "center is half[1] from the nearest face");
+        assert!(
+            (op.sdf_in(op.cell, &c) + half[1]).abs() < 1e-9,
+            "center is half[1] from the nearest face"
+        );
         for i in 0..3 {
             for s in [-1.0, 1.0] {
                 // just inside and just outside each face, and farther out along the axis
@@ -340,14 +422,25 @@ mod tests {
                 let far = exp_map(&c, &scale(&axes[i], s), half[i] + 0.01);
                 assert!(op.sdf_in(op.cell, &inside) < 0.0);
                 assert!(op.sdf_in(op.cell, &outside) > 0.0);
-                assert!((op.sdf_in(op.cell, &far) - 0.01).abs() < 1e-6, "distance beyond face {i}");
+                assert!(
+                    (op.sdf_in(op.cell, &far) - 0.01).abs() < 1e-6,
+                    "distance beyond face {i}"
+                );
             }
         }
         // a corner is inside the bounding radius, and a point past it is outside the box
         let k = [half[0].tanh(), half[1].tanh(), half[2].tanh()];
-        let corner = hnorm(&lin(&lin(&c, 1.0, &axes[0], k[0]), 1.0, &lin(&axes[1], k[1], &axes[2], k[2]), 1.0));
+        let corner = hnorm(&lin(
+            &lin(&c, 1.0, &axes[0], k[0]),
+            1.0,
+            &lin(&axes[1], k[1], &axes[2], k[2]),
+            1.0,
+        ));
         assert!(hdist(&corner, &c) <= op.radius + 1e-9);
-        assert!(op.sdf_in(op.cell, &corner).abs() < 1e-9, "a corner lies on the surface");
+        assert!(
+            op.sdf_in(op.cell, &corner).abs() < 1e-9,
+            "a corner lies on the surface"
+        );
         // the same box seen from a neighboring cell's chart
         let n = Cell::new(1, 0, 0);
         let p = exp_map(&c, &axes[0], half[0] * 0.5);
@@ -359,7 +452,12 @@ mod tests {
     fn ops_reach_every_cell_they_touch() {
         let mut e = EditLayer::default();
         // a ball straddling the corner of four cells and the face to the parent
-        let cells = e.push(EditOp::ball(Cell::new(5, 5, 0), to_h(1.0, 1.0, 1.98), 0.05, EditMode::Dig));
+        let cells = e.push(EditOp::ball(
+            Cell::new(5, 5, 0),
+            to_h(1.0, 1.0, 1.98),
+            0.05,
+            EditMode::Dig,
+        ));
         assert!(cells.contains(&Cell::new(5, 5, 0)) && cells.contains(&Cell::new(6, 6, 0)));
         assert!(cells.contains(&Cell::new(5, 5, 0).parent()));
         assert!(cells.contains(&Cell::new(6, 5, 0)));
