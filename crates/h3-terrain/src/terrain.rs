@@ -171,10 +171,18 @@ impl Default for Terrain {
 
 impl Terrain {
     pub fn new() -> Terrain {
-        let n = std::thread::available_parallelism()
-            .map(|n| n.get())
-            .unwrap_or(4)
-            .saturating_sub(1)
+        // H3_MESH_WORKERS overrides the worker count (a small machine's worth
+        // of meshing on a big one, for tests and probes); default: one less
+        // than the CPU count, clamped.
+        let n = std::env::var("H3_MESH_WORKERS")
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok())
+            .unwrap_or_else(|| {
+                std::thread::available_parallelism()
+                    .map(|n| n.get())
+                    .unwrap_or(4)
+                    .saturating_sub(1)
+            })
             .clamp(1, 12);
         let queue = Arc::new(Queue {
             state: Mutex::new(QueueState::default()),

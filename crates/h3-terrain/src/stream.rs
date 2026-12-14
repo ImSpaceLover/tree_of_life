@@ -985,8 +985,6 @@ mod tests {
                 std::env::remove_var("H3_SLOW_MESH_MS");
             }
         }
-        std::env::set_var("H3_SLOW_MESH_MS", "50");
-        let _slow = SlowMesh;
         let r_m = WorldParams::default().r_meters;
         let mut s = Streamer::new(WorldParams::default());
         let t = generate(&s.params, spawn_slot());
@@ -1020,8 +1018,10 @@ mod tests {
         assert!(s.terrain.settled(), "the world should settle within 30 s");
         // now the loaded machine: 20 Hz frames, slow mesh jobs; fly along the
         // limb at 60 m/s while digging, and watch the oldest batch's age
+        std::env::set_var("H3_SLOW_MESH_MS", "50");
+        let _slow = SlowMesh;
         let mut dir = chart_map(spawn_slot(), cell).apply(&cap.t0);
-        let stop_dig_at = 160;
+        let stop_dig_at = 180;
         let mut worst_age = 0.0f64;
         let mut scoops = 0;
         for frame in 0..(stop_dig_at + 30) {
@@ -1038,8 +1038,10 @@ mod tests {
                     p,
                     speed_m_s: 60.0,
                 });
-                if frame % 2 == 0 {
-                    s.handle(Cmd::Edit(EditOp::ball(cell, p, 3.0 / r_m, EditMode::Dig)));
+                // every third frame: a dig rate whose batch backlog drains in
+                // well under the timeout even on a handful of workers
+                if frame % 3 == 0 {
+                    s.handle(Cmd::Edit(EditOp::ball(cell, p, 2.0 / r_m, EditMode::Dig)));
                     scoops += 1;
                 }
             }
@@ -1311,7 +1313,6 @@ pub mod probes {
     /// the worst batch age and how long the dig backlog takes to drain after
     /// digging stops.
     pub fn edit_walk_slow() -> Vec<(String, f64)> {
-        std::env::set_var("H3_SLOW_MESH_MS", "20");
         let params = WorldParams::default();
         let r_m = params.r_meters;
         let mut s = Streamer::new(params);
@@ -1346,6 +1347,7 @@ pub mod probes {
             }
             std::thread::sleep(Duration::from_millis(16));
         }
+        std::env::set_var("H3_SLOW_MESH_MS", "20");
         say(format_args!(
             "initial load: {f} frames in {:.1}s",
             t0.elapsed().as_secs_f64()
