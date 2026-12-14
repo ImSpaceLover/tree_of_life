@@ -7,6 +7,7 @@ description = "Hyperbolic 3-space world core: Lorentz math, binary tiling, tree 
 [dependencies]
 h3-space = { path = "../crates/h3-space" }
 h3-terrain = { path = "../crates/h3-terrain" }
+h3-engine = { path = "../crates/h3-engine" }
 rayon = "1"
 
 [dev-dependencies]

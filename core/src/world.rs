@@ -5,6 +5,7 @@
 
 use crate::edits::{self, EditLayer, EditMode, EditOp, Lamp};
 use crate::field::FAR;
+use crate::frame::Position;
 use crate::gravity::axis_gravity;
 use crate::lorentz::*;
 use crate::mesh::MeshData;
@@ -14,6 +15,7 @@ use crate::stream::{Cmd, Out, Snapshot, StreamStats, Streamer, FIELD_MARGIN};
 pub use crate::stream::{Draw, MeshEvent, MeshKind};
 use crate::tiling::*;
 use crate::tree::{generate, spawn_slot};
+use h3_engine::query::TerrainQuery;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::mpsc::{Receiver, Sender};
@@ -186,26 +188,68 @@ impl SnapField<'_> {
     }
 }
 
-/// The physics field with everything owned, for the debug mesher's thread.
-struct OwnedField {
+/// The physics field with everything owned, for the debug mesher's thread and
+/// for [`TerrainQuery`] probes.
+pub(crate) struct OwnedField {
     snap: Arc<Snapshot>,
     overlay: Vec<EditOp>,
+    /// Tree girth (R) and main-limb surface gravity (R/s²), for gravity.
+    girth: f64,
+    g_main: f64,
     h: f64,
     safe: f64,
     cache: RefCell<GridCache>,
 }
 
-impl FieldQuery for OwnedField {
-    fn at(&mut self, cell: Cell, p: &V4) -> f64 {
-        let mut f = SnapField {
+impl OwnedField {
+    /// The snapshot field with the settings and grid it was made with.
+    fn snap_field(&self) -> SnapField<'_> {
+        SnapField {
             snap: &self.snap,
             overlay: &self.overlay,
-            girth: 0.0,
-            g_main: 0.0,
+            girth: self.girth,
+            g_main: self.g_main,
             grid: Some((self.h, &self.cache)),
             safe: self.safe,
-        };
+        }
+    }
+}
+
+impl FieldQuery for OwnedField {
+    fn at(&mut self, cell: Cell, p: &V4) -> f64 {
+        let mut f = self.snap_field();
         f.at(cell, p)
+    }
+}
+
+impl TerrainQuery for OwnedField {
+    fn sample(&self, at: &Position) -> Option<f64> {
+        // The cell that really contains the point (a Position can be stale).
+        let (c, m) = locate(at.cell, &at.p);
+        let q = if c == at.cell { at.p } else { m.apply(&at.p) };
+        // Unknown is never empty: a cell the streamer has not sent is the
+        // "no terrain" case `SnapField` answers with FAR — here `None`, so
+        // probes answer NotLoaded instead of guessing.
+        if !self.snap.fields.contains_key(&c) {
+            return None;
+        }
+        Some(self.snap_field().at(c, &q))
+    }
+    fn gravity(&self, at: &Position) -> V4 {
+        if self.snap.gravity.is_empty() {
+            return [0.0; 4];
+        }
+        let to = chart_map(at.cell, self.snap.center);
+        let g = axis_gravity(
+            &self.snap.gravity,
+            &to.apply(&at.p),
+            self.girth,
+            self.g_main,
+        );
+        to.linv().apply(&g)
+    }
+    fn max_step(&self) -> f64 {
+        FIELD_MARGIN
     }
 }
 
@@ -523,14 +567,7 @@ impl World {
         }
         self.debug.from = Some((cell, pos));
         self.debug.key = key;
-        let seen = self.snap.ops_seen.min(self.edits.ops.len());
-        let mut field = OwnedField {
-            snap: self.snap.clone(),
-            overlay: self.edits.ops[seen..].to_vec(),
-            h: self.grid_step(),
-            safe: self.safe_step(),
-            cache: RefCell::new(GridCache::default()),
-        };
+        let mut field = self.terrain();
         let axes = [
             self.player.frame.col(0),
             self.player.frame.col(1),
@@ -663,6 +700,20 @@ impl World {
             g_main: self.params.surface_g / self.params.r_meters,
             grid: Some((self.grid_step(), self.grid_cache())),
             safe: self.safe_step(),
+        }
+    }
+    /// The world's shape as an owned [`TerrainQuery`]: the current snapshot plus
+    /// the edits physics has not seen yet, for probes and (later) spiders.
+    pub(crate) fn terrain(&self) -> OwnedField {
+        let seen = self.snap.ops_seen.min(self.edits.ops.len());
+        OwnedField {
+            snap: self.snap.clone(),
+            overlay: self.edits.ops[seen..].to_vec(),
+            girth: self.params.rules.girth,
+            g_main: self.params.surface_g / self.params.r_meters,
+            h: self.grid_step(),
+            safe: self.safe_step(),
+            cache: RefCell::new(GridCache::default()),
         }
     }
     fn safe_step(&self) -> f64 {
@@ -1376,6 +1427,58 @@ mod tests {
             "looking down should hit the ground within a few meters: {:?}",
             hit.map(|h| h.1 * r_m)
         );
+    }
+
+    /// T3: a probe over the generated world agrees with `Player::trace`, and
+    /// terrain the streamer has not sent answers `NotLoaded`, never `Miss`.
+    #[test]
+    fn probes_agree_with_player_trace_and_unknown_is_not_loaded() {
+        use h3_engine::query::Probe;
+        let mut w = World::new(params());
+        let f = FrameInput {
+            brush_scale: 1.0,
+            ..Default::default()
+        };
+        run_until(&mut w, f, 60, |w| w.player.grounded);
+        assert!(w.player.grounded, "{:?}", w.stats);
+        // look straight down, as the dig probe does
+        w.player.pitch = -1.5;
+        let r_m = w.params.r_meters;
+        let range = 40.0 / r_m;
+        let mut fq = w.field();
+        let (tp, td) = w
+            .player
+            .trace(&mut fq, range, 0.05 / r_m, 0.1 / r_m)
+            .expect("ground below");
+        let q = w.terrain();
+        let at = Position::new(w.player.cell, w.player.pos());
+        let v = snorm(&w.player.to_world(w.player.cam_forward()));
+        let b = complete_basis(&at.p, &[]);
+        let dir = [mdot(&v, &b[0]), mdot(&v, &b[1]), mdot(&v, &b[2])];
+        match q.probe(at, dir, range) {
+            Probe::Hit {
+                point,
+                dist,
+                material,
+                ..
+            } => {
+                assert_eq!(material, 0);
+                // the trace stops at its epsilon contour and steps no finer
+                // than 0.1 m; the probe bisects the crossing. The two agree
+                // to well under half a metre.
+                assert!((dist - td).abs() < 0.5 / r_m, "probe {dist} vs trace {td}");
+                assert!(
+                    point.dist(&Position::new(w.player.cell, tp)) < 0.5 / r_m,
+                    "hit points drifted apart: {point:?} vs {tp:?}"
+                );
+            }
+            other => panic!("expected a hit below the player, got {other:?}"),
+        }
+        // Beyond every streamed field: unknown, not empty. Chart coordinates
+        // are f64, so ~700 R is as far as they reach — the plan's 10 000 R is
+        // past even that — and either way, outside the snapshot is NotLoaded.
+        let far = Position::new(Cell::new(0, 0, 1000), to_h(0.5, 0.5, 1.5));
+        assert_eq!(q.probe(far, [0.0, 0.0, -1.0], 1.0), Probe::NotLoaded);
     }
 }
 

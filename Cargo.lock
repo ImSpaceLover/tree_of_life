@@ -149,6 +149,7 @@ dependencies = [
 name = "h3core"
 version = "0.1.0"
 dependencies = [
+ "h3-engine",
  "h3-space",
  "h3-terrain",
  "rayon",
