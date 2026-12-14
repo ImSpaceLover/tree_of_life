@@ -35,7 +35,7 @@ impl Entity {
 }
 
 /// A velocity: a tangent vector in the chart of `cell`.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Vel {
     pub cell: Cell,
     pub v: V4,
@@ -172,6 +172,40 @@ impl Store {
     /// read 0, which no fresh handle matches (generations start at 1).
     pub fn gen_of_slot(&self, slot: u32) -> u32 {
         self.gen.get(slot as usize).copied().unwrap_or(0)
+    }
+
+    /// A store holding exactly these entities, each at its saved handle:
+    /// `(entity, kind, pos, vel, health)`. Used to restore a save. Slots may
+    /// be sparse; slots below the highest that no entity claims read dead at
+    /// generation 0, so every stale handle from before the save stays dead,
+    /// and they go on the free list for future spawns to reuse.
+    pub fn restore(&mut self, ents: &[(Entity, u32, Position, Option<Vel>, f64)]) {
+        let n = ents
+            .iter()
+            .map(|&(e, ..)| e.slot())
+            .max()
+            .map_or(0, |s| s as usize + 1);
+        self.gen.resize(n, 0);
+        self.alive.resize(n, false);
+        self.pos.resize(n, None);
+        self.vel.resize(n, None);
+        self.health.resize(n, None);
+        self.kind.resize(n, None);
+        self.free.clear();
+        for &(e, kind, pos, vel, health) in ents {
+            let s = e.slot() as usize;
+            self.gen[s] = e.gen();
+            self.alive[s] = true;
+            self.pos[s] = Some(pos);
+            self.vel[s] = vel;
+            self.health[s] = Some(health);
+            self.kind[s] = Some(kind);
+        }
+        for s in 0..n {
+            if !self.alive[s] {
+                self.free.push(s as u32);
+            }
+        }
     }
 
     fn kill(&mut self, s: usize) {
