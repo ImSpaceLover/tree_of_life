@@ -33,7 +33,7 @@ jobs:
 
       - run: cargo build --release -p tree_of_life_gd
 
-      - name: Probe numbers (Deck-like: 3 workers)
+      - name: "Probe numbers (Deck-like: 3 workers)"
         run: cargo run --release -p h3-cli -- probe all --workers 3 | tee probes.txt
 
       - uses: actions/upload-artifact@v4
