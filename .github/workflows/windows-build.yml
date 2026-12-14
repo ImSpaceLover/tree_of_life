@@ -30,8 +30,8 @@ jobs:
       - name: Cache Rust build
         uses: Swatinem/rust-cache@v2
 
-      - name: Test the core library
-        run: cargo test --release -p h3core
+      - name: Test the workspace
+        run: cargo test --release --workspace
 
       - name: Build the GDExtension
         run: cargo build --release -p tree_of_life_gd
