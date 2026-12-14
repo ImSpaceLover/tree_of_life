@@ -1,0 +1,9 @@
+[package]
+name = "h3-terrain"
+version = "0.1.0"
+edition = "2021"
+description = "World generation, distance field, edits and baking, streaming, meshing, gravity"
+
+[dependencies]
+h3-space = { path = "../h3-space" }
+rayon = "1"

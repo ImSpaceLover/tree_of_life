@@ -124,10 +124,19 @@ name = "h3-space"
 version = "0.1.0"
 
 [[package]]
+name = "h3-terrain"
+version = "0.1.0"
+dependencies = [
+ "h3-space",
+ "rayon",
+]
+
+[[package]]
 name = "h3core"
 version = "0.1.0"
 dependencies = [
  "h3-space",
+ "h3-terrain",
  "rayon",
 ]
 
