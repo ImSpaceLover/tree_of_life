@@ -1,0 +1,400 @@
+//! Drawing: mesh uploads and instances, per-cell chart materials, per-frame shader
+//! uniforms and the third-person body.
+
+use crate::{HyperWorld, KLEIN_SCALE};
+use godot::classes::input::MouseMode;
+use godot::classes::rendering_server::{ArrayFormat, PrimitiveType, ShadowCastingSetting};
+use godot::classes::{Input, RenderingServer, ShaderMaterial};
+use godot::global::MouseButton;
+use godot::obj::EngineBitfield;
+use godot::prelude::*;
+use h3core::lorentz::V4;
+use h3core::mesh::MeshData;
+use h3core::tiling::Cell;
+use h3core::world::{MeshEvent, MeshKind};
+use std::collections::HashSet;
+
+pub(crate) struct Inst {
+    pub(crate) mesh: Rid,
+    pub(crate) instance: Rid,
+    pub(crate) cell: Cell,
+    pub(crate) visible: bool,
+}
+
+fn v4(m: &[f32; 16], c: usize) -> Vector4 {
+    Vector4::new(m[c * 4], m[c * 4 + 1], m[c * 4 + 2], m[c * 4 + 3])
+}
+
+/// Put a chart → player-chart matrix (column-major) into a material's c0..c3.
+fn set_matrix(mat: &mut Gd<ShaderMaterial>, m: &[f32; 16]) {
+    for (c, name) in ["c0", "c1", "c2", "c3"].iter().enumerate() {
+        mat.set_shader_parameter(*name, &v4(m, c).to_variant());
+    }
+}
+
+impl HyperWorld {
+    /// Upload a mesh; with `lines`, its triangles' edges are drawn instead (debug).
+    fn make_mesh(&self, data: &MeshData, lines: bool) -> Rid {
+        let n = data.pos.len();
+        let s = KLEIN_SCALE;
+        let mut verts = PackedVector3Array::new();
+        let mut cols = PackedColorArray::new();
+        let mut c0 = PackedFloat32Array::new();
+        let mut c1 = PackedFloat32Array::new();
+        let mut c2 = PackedFloat32Array::new();
+        verts.resize(n);
+        cols.resize(n);
+        c0.resize(n * 4);
+        c1.resize(n * 4);
+        c2.resize(n * 4);
+        {
+            let vs = verts.as_mut_slice();
+            let cs = cols.as_mut_slice();
+            let (a, b, c) = (c0.as_mut_slice(), c1.as_mut_slice(), c2.as_mut_slice());
+            for i in 0..n {
+                let p = data.pos[i];
+                let w = p[3].max(1e-6);
+                vs[i] = Vector3::new(p[0] / w * s, p[1] / w * s, p[2] / w * s);
+                let col = data.col[i];
+                cs[i] = Color::from_rgba(col[0], col[1], col[2], col[3]);
+                a[i * 4..i * 4 + 4].copy_from_slice(&p);
+                b[i * 4..i * 4 + 4].copy_from_slice(&data.nor[i]);
+                c[i * 4..i * 4 + 4].copy_from_slice(&data.ex[i]);
+            }
+        }
+        let idx = if lines {
+            let mut seen: HashSet<(i32, i32)> = HashSet::new();
+            let mut l = vec![];
+            for t in data.idx.chunks(3) {
+                for e in 0..3 {
+                    let (a, b) = (t[e], t[(e + 1) % 3]);
+                    if seen.insert((a.min(b), a.max(b))) {
+                        l.extend_from_slice(&[a, b]);
+                    }
+                }
+            }
+            PackedInt32Array::from(l.as_slice())
+        } else {
+            PackedInt32Array::from(data.idx.as_slice())
+        };
+        let mut arrays = VarArray::new();
+        arrays.resize(13, &Variant::nil());
+        arrays.set(0, &verts.to_variant());
+        arrays.set(3, &cols.to_variant());
+        arrays.set(6, &c0.to_variant());
+        arrays.set(7, &c1.to_variant());
+        arrays.set(8, &c2.to_variant());
+        arrays.set(12, &idx.to_variant());
+        const RGBA_FLOAT: u64 = 7;
+        let fmt =
+            ArrayFormat::from_ord((RGBA_FLOAT << 13) | (RGBA_FLOAT << 16) | (RGBA_FLOAT << 19));
+        let mut rs = RenderingServer::singleton();
+        let mesh = rs.mesh_create();
+        let prim = if lines {
+            PrimitiveType::LINES
+        } else {
+            PrimitiveType::TRIANGLES
+        };
+        rs.mesh_add_surface_from_arrays_ex(mesh, prim, &arrays.upcast_any_array())
+            .compress_format(fmt)
+            .done();
+        mesh
+    }
+
+    /// Third person: draw your body at your position (its chart matrix is your frame).
+    pub(crate) fn update_avatar(&mut self) {
+        let frame = self.world.avatar();
+        let r = self.world.params.r_meters;
+        if frame.is_some() && self.avatar.map(|a| a.2 != r).unwrap_or(true) {
+            let Some(scenario) = self.base().get_world_3d().map(|w| w.get_scenario()) else {
+                return;
+            };
+            let mut rs = RenderingServer::singleton();
+            if let Some((mesh, inst, _)) = self.avatar.take() {
+                rs.free_rid(inst);
+                rs.free_rid(mesh);
+            }
+            let mesh = self.make_mesh(&h3core::mesh::avatar_mesh(r), false);
+            let inst = rs.instance_create2(mesh, scenario);
+            let big = 1.0e7;
+            rs.instance_set_custom_aabb(
+                inst,
+                Aabb::new(Vector3::splat(-big), Vector3::splat(2.0 * big)),
+            );
+            rs.instance_geometry_set_cast_shadows_setting(inst, ShadowCastingSetting::OFF);
+            if self.avatar_mat.is_none() {
+                self.avatar_mat = self.new_material();
+            }
+            if let Some(mat) = &self.avatar_mat {
+                rs.instance_geometry_set_material_override(inst, mat.get_rid());
+            }
+            self.avatar = Some((mesh, inst, r));
+        }
+        // the collision sphere, as a wireframe around the body
+        let want_sphere = frame.is_some() && self.world.debug_collision;
+        if want_sphere && self.sphere.map(|a| a.2 != r).unwrap_or(true) {
+            if let Some(scenario) = self.base().get_world_3d().map(|w| w.get_scenario()) {
+                let mut rs = RenderingServer::singleton();
+                if let Some((mesh, inst, _)) = self.sphere.take() {
+                    rs.free_rid(inst);
+                    rs.free_rid(mesh);
+                }
+                let mut m = MeshData::default();
+                m.ball_n(
+                    &h3core::lorentz::ORIGIN,
+                    h3core::player::tuning::BODY_RADIUS / r,
+                    h3core::debugview::COLOR,
+                    h3core::mesh::MAT_GLOW,
+                    false,
+                    0.0,
+                    16,
+                );
+                let mesh = self.make_mesh(&m, true);
+                let inst = rs.instance_create2(mesh, scenario);
+                let big = 1.0e7;
+                rs.instance_set_custom_aabb(
+                    inst,
+                    Aabb::new(Vector3::splat(-big), Vector3::splat(2.0 * big)),
+                );
+                rs.instance_geometry_set_cast_shadows_setting(inst, ShadowCastingSetting::OFF);
+                if let Some(mat) = &self.avatar_mat {
+                    rs.instance_geometry_set_material_override(inst, mat.get_rid());
+                }
+                self.sphere = Some((mesh, inst, r));
+            }
+        }
+        if let Some((_, inst, _)) = self.sphere {
+            RenderingServer::singleton().instance_set_visible(inst, want_sphere);
+        }
+        let Some((_, inst, _)) = self.avatar else {
+            return;
+        };
+        let mut rs = RenderingServer::singleton();
+        rs.instance_set_visible(inst, frame.is_some());
+        if let (Some(m), Some(mat)) = (frame, &mut self.avatar_mat) {
+            set_matrix(mat, &m);
+        }
+    }
+
+    fn new_material(&self) -> Option<Gd<ShaderMaterial>> {
+        let shader = self.shader.as_ref()?;
+        let mut mat = ShaderMaterial::new_gd();
+        mat.set_shader(shader);
+        mat.set_shader_parameter("klein_scale", &KLEIN_SCALE.to_variant());
+        Some(mat)
+    }
+
+    /// The material of `cell`'s meshes, made on first use.
+    fn cell_material(&mut self, cell: Cell) -> Option<Rid> {
+        if !self.cell_mats.contains_key(&cell) {
+            let mut mat = self.new_material()?;
+            set_matrix(&mut mat, &self.world.chart_to_player(cell));
+            self.cell_mats.insert(cell, mat);
+        }
+        self.cell_mats.get(&cell).map(|m| m.get_rid())
+    }
+
+    /// Removals apply at once; new meshes are uploaded nearest first within a
+    /// per-frame time budget, so bursts never stall a frame.
+    pub(crate) fn apply_events(&mut self) {
+        let mut added = false;
+        for e in std::mem::take(&mut self.world.events) {
+            match e {
+                MeshEvent::Add {
+                    id,
+                    data,
+                    priority,
+                    kind,
+                } => {
+                    self.uploads
+                        .push((priority, id, data, matches!(kind, MeshKind::Debug)));
+                    added = true;
+                }
+                MeshEvent::Remove { id } => {
+                    if let Some(i) = self.insts.remove(&id) {
+                        let mut rs = RenderingServer::singleton();
+                        rs.free_rid(i.instance);
+                        rs.free_rid(i.mesh);
+                    } else {
+                        self.uploads.retain(|(_, u, _, _)| *u != id);
+                    }
+                }
+            }
+        }
+        if self.uploads.is_empty() {
+            return;
+        }
+        if added {
+            self.uploads.sort_by(|a, b| b.0.total_cmp(&a.0));
+        }
+        let scenario = match self.base().get_world_3d() {
+            Some(w) => w.get_scenario(),
+            None => return,
+        };
+        let t0 = std::time::Instant::now();
+        let mut done = vec![];
+        while let Some((_, id, data, lines)) = self.uploads.pop() {
+            done.push(id);
+            let mesh = self.make_mesh(&data, lines);
+            let mut rs = RenderingServer::singleton();
+            let instance = rs.instance_create2(mesh, scenario);
+            let big = 1.0e7;
+            rs.instance_set_custom_aabb(
+                instance,
+                Aabb::new(Vector3::splat(-big), Vector3::splat(2.0 * big)),
+            );
+            rs.instance_geometry_set_cast_shadows_setting(instance, ShadowCastingSetting::OFF);
+            rs.instance_set_visible(instance, false);
+            // its chart matrix is set when it is first drawn
+            self.insts.insert(
+                id,
+                Inst {
+                    mesh,
+                    instance,
+                    cell: Cell::new(i64::MIN, 0, 0),
+                    visible: false,
+                },
+            );
+            if t0.elapsed().as_secs_f64() * 1000.0 > self.upload_budget_ms {
+                break;
+            }
+        }
+        // the streamer shows a new voxel mesh (and drops the one it replaces) only now
+        self.world.mark_uploaded(done);
+    }
+
+    pub(crate) fn apply_draws(&mut self) {
+        let player_cell = self.world.player.cell;
+        let rechart = self.charts_of != Some(player_cell);
+        self.charts_of = Some(player_cell);
+        let draws = self.world.draws.clone();
+        let want: HashSet<u64> = draws.iter().map(|d| d.id).collect();
+        let mut rs = RenderingServer::singleton();
+        // hide what is no longer drawn
+        for (id, i) in self.insts.iter_mut() {
+            if i.visible && !want.contains(id) {
+                rs.instance_set_visible(i.instance, false);
+                i.visible = false;
+            }
+        }
+        if rechart {
+            // cells no longer drawn lose their material; the rest follow the new chart
+            let used: HashSet<Cell> = draws.iter().map(|d| d.cell).collect();
+            let gone: Vec<Cell> = self
+                .cell_mats
+                .keys()
+                .filter(|c| !used.contains(c))
+                .cloned()
+                .collect();
+            if !gone.is_empty() {
+                let gone_set: HashSet<Cell> = gone.iter().cloned().collect();
+                for i in self.insts.values_mut() {
+                    if gone_set.contains(&i.cell) {
+                        rs.instance_geometry_set_material_override(i.instance, Rid::Invalid);
+                        i.cell = Cell::new(i64::MIN, 0, 0);
+                    }
+                }
+                for c in gone {
+                    self.cell_mats.remove(&c);
+                }
+            }
+            for (c, mat) in self.cell_mats.iter_mut() {
+                set_matrix(mat, &self.world.chart_to_player(*c));
+            }
+        }
+        for d in draws {
+            let (instance, needs_mat) = match self.insts.get_mut(&d.id) {
+                Some(i) => {
+                    let needs = i.cell != d.cell;
+                    i.cell = d.cell;
+                    if !i.visible {
+                        rs.instance_set_visible(i.instance, true);
+                        i.visible = true;
+                    }
+                    (i.instance, needs)
+                }
+                None => continue,
+            };
+            if needs_mat {
+                if let Some(mat) = self.cell_material(d.cell) {
+                    rs.instance_geometry_set_material_override(instance, mat);
+                }
+            }
+        }
+    }
+
+    pub(crate) fn update_uniforms(&mut self) {
+        let v = self.world.view_f32();
+        let proj = Projection::from_cols(v4(&v, 0), v4(&v, 1), v4(&v, 2), v4(&v, 3));
+        let sky = self.world.sky_dir();
+        let sky_v = Vector3::new(sky[0] as f32, sky[1] as f32, sky[2] as f32);
+        let view = self.world.params.view as f32;
+        let hide = self.world.tube_hide_distance() as f32;
+        let mut rs = RenderingServer::singleton();
+        rs.global_shader_parameter_set("hyp_view_m", &proj.to_variant());
+        rs.global_shader_parameter_set("hyp_sky_dir", &sky_v.to_variant());
+        rs.global_shader_parameter_set("hyp_view_dist", &view.to_variant());
+        rs.global_shader_parameter_set("hyp_tube_hide", &hide.to_variant());
+        rs.global_shader_parameter_set(
+            "hyp_r_meters",
+            &(self.world.params.r_meters as f32).to_variant(),
+        );
+        rs.global_shader_parameter_set(
+            "hyp_headlamp",
+            &(if self.world.headlamp { 1.0f32 } else { 0.0 }).to_variant(),
+        );
+        let lights = self.world.lights_camera(15);
+        for i in 0..15 {
+            let (p, c) = match lights.get(i) {
+                Some(l) => (
+                    Vector4::new(
+                        l.pos[0] as f32,
+                        l.pos[1] as f32,
+                        l.pos[2] as f32,
+                        l.pos[3] as f32,
+                    ),
+                    Vector4::new(l.color[0], l.color[1], l.color[2], l.range as f32),
+                ),
+                None => (Vector4::ZERO, Vector4::ZERO),
+            };
+            rs.global_shader_parameter_set(&format!("hyp_lp{i}"), &p.to_variant());
+            rs.global_shader_parameter_set(&format!("hyp_lc{i}"), &c.to_variant());
+        }
+        rs.global_shader_parameter_set("hyp_light_count", &(lights.len() as i32).to_variant());
+        // brush outline: what the next scoop takes
+        let (bp, br) = match self.world.brush_camera(self.brush_scale) {
+            Some((c, r)) => (
+                Vector4::new(c[0] as f32, c[1] as f32, c[2] as f32, c[3] as f32),
+                r as f32,
+            ),
+            None => (Vector4::new(0.0, 0.0, 0.0, 1.0), 0.0),
+        };
+        let input = Input::singleton();
+        let filling = input.get_mouse_mode() == MouseMode::CAPTURED
+            && input.is_mouse_button_pressed(MouseButton::RIGHT);
+        rs.global_shader_parameter_set("hyp_brush", &bp.to_variant());
+        rs.global_shader_parameter_set("hyp_brush_r", &br.to_variant());
+        rs.global_shader_parameter_set(
+            "hyp_brush_fill",
+            &(if filling { 1.0f32 } else { 0.0 }).to_variant(),
+        );
+        if let Some(s) = &mut self.sky {
+            s.set_shader_parameter("sky_dir", &sky_v.to_variant());
+        }
+        if let Some(c) = &mut self.camera {
+            let r = self.world.params.r_meters;
+            c.set_near((KLEIN_SCALE as f64 * (0.2 / r).tanh()).max(0.0005) as f32);
+            c.set_far(KLEIN_SCALE * 1.01);
+        }
+    }
+
+    /// Camera-space hyperboloid point → Godot world position (camera at origin).
+    pub(crate) fn to_scene(q: &V4) -> Vector3 {
+        let w = q[3].max(1e-9);
+        Vector3::new(
+            (q[0] / w) as f32 * KLEIN_SCALE,
+            (q[1] / w) as f32 * KLEIN_SCALE,
+            (q[2] / w) as f32 * KLEIN_SCALE,
+        )
+    }
+}

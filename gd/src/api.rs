@@ -1,0 +1,170 @@
+//! The `HyperWorld` methods GDScript calls.
+
+use crate::HyperWorld;
+use godot::classes::file_access::ModeFlags;
+use godot::classes::{Camera3D, FileAccess, ShaderMaterial};
+use godot::prelude::*;
+use h3core::player::Input as PlayerInput;
+use h3core::world::FrameInput;
+
+pub(crate) fn attach(hw: &mut HyperWorld, camera: Gd<Camera3D>, sky: Gd<ShaderMaterial>) {
+    hw.camera = Some(camera);
+    hw.sky = Some(sky);
+}
+
+pub(crate) fn brush_target(hw: &mut HyperWorld) -> Variant {
+    match hw.world.brush_target() {
+        Some(q) => HyperWorld::to_scene(&q).to_variant(),
+        None => Variant::nil(),
+    }
+}
+
+pub(crate) fn get_setting(hw: &HyperWorld, name: GString) -> f64 {
+    let p = &hw.world.params;
+    match name.to_string().as_str() {
+        "r_meters" => p.r_meters,
+        "girth" => p.rules.girth,
+        "branching" => p.rules.branching,
+        "foliage" => p.rules.foliage,
+        "density" => p.rules.density,
+        "view" => p.view,
+        "surface_g" => p.surface_g,
+        "voxel_range" => p.voxel_range,
+        "voxel_m" => p.voxel_m,
+        "seed" => p.seed as f64,
+        "third_person" => hw.world.third_person as i32 as f64,
+        _ => 0.0,
+    }
+}
+
+pub(crate) fn set_setting(hw: &mut HyperWorld, name: GString, value: f64) -> bool {
+    let p = &mut hw.world.params;
+    match name.to_string().as_str() {
+        "r_meters" => {
+            p.r_meters = value;
+            true
+        }
+        "girth" => {
+            p.rules.girth = value;
+            true
+        }
+        "branching" => {
+            p.rules.branching = value;
+            true
+        }
+        "foliage" => {
+            p.rules.foliage = value;
+            true
+        }
+        "density" => {
+            p.rules.density = value;
+            true
+        }
+        "view" => {
+            p.view = value;
+            false
+        }
+        "surface_g" => {
+            p.surface_g = value;
+            false
+        }
+        "voxel_range" => {
+            p.voxel_range = value;
+            true
+        }
+        "voxel_m" => {
+            p.voxel_m = value;
+            true
+        }
+        "seed" => {
+            p.seed = value as u32;
+            true
+        }
+        "third_person" => {
+            hw.world.third_person = value > 0.5;
+            false
+        }
+        _ => false,
+    }
+}
+
+pub(crate) fn inject_input(hw: &mut HyperWorld, input: VarDictionary) {
+    let b = |k: &str| {
+        input
+            .get(k)
+            .map(|v| v.try_to::<bool>().unwrap_or(false))
+            .unwrap_or(false)
+    };
+    let f = |k: &str| {
+        input
+            .get(k)
+            .map(|v| v.try_to::<f64>().unwrap_or(0.0))
+            .unwrap_or(0.0)
+    };
+    let i = FrameInput {
+        dig: b("dig"),
+        fill: b("fill"),
+        brush_scale: f("brush"),
+        toggle_headlamp: b("headlamp"),
+        toggle_lamp: b("lamp"),
+        toggle_collision_view: b("collision_view"),
+        player: PlayerInput {
+            hook: b("hook"),
+            toggle_fly: b("toggle_fly"),
+            forward: f("forward"),
+            up: f("up"),
+            pitch: f("pitch"),
+            yaw: f("yaw"),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    hw.injected.push_back(i);
+}
+
+pub(crate) fn injected_pending(hw: &HyperWorld) -> i64 {
+    hw.injected.len() as i64
+}
+
+pub(crate) fn set_gravity_now(hw: &mut HyperWorld, g: f64) {
+    hw.world.params.surface_g = g;
+}
+
+pub(crate) fn regenerate(hw: &mut HyperWorld) {
+    hw.world.regenerate();
+}
+
+pub(crate) fn respawn(hw: &mut HyperWorld) {
+    hw.world.respawn();
+}
+
+pub(crate) fn clear_edits(hw: &mut HyperWorld) {
+    hw.world.clear_edits();
+}
+
+pub(crate) fn save_world(hw: &HyperWorld, path: GString) -> bool {
+    let bytes = hw.world.save();
+    match FileAccess::open(&path, ModeFlags::WRITE) {
+        Some(mut f) => f.store_buffer(&PackedByteArray::from(bytes.as_slice())),
+        None => false,
+    }
+}
+
+pub(crate) fn load_world(hw: &mut HyperWorld, path: GString) -> GString {
+    let Some(mut f) = FileAccess::open(&path, ModeFlags::READ) else {
+        return "No save file found.".into();
+    };
+    let len = f.get_length() as i64;
+    let bytes = f.get_buffer(len);
+    match hw.world.load(bytes.as_slice()) {
+        Ok(true) => {
+            hw.world.respawn();
+            "".into()
+        }
+        Ok(false) => {
+            hw.world.respawn();
+            "Loaded, but the save was made with older generation rules, so the terrain under your edits may differ.".into()
+        }
+        Err(e) => GString::from(format!("Could not read the save: {e:?}").as_str()),
+    }
+}
