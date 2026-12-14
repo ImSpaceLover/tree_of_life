@@ -4,4 +4,8 @@ version = "0.1.0"
 edition = "2021"
 description = "Hyperbolic space maths: Lorentz transforms, binary tiling, seeded random numbers"
 
+[features]
+# Turns on runtime invariant checks even in release builds.
+dev = []
+
 [dependencies]

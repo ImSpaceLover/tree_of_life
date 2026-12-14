@@ -297,7 +297,33 @@ pub fn rot_axis_angle(m: &M4) -> ([f64; 3], f64) {
     ([ax[0] / l, ax[1] / l, ax[2] / l], l.atan2(2.0 * c))
 }
 
-/// Lorentz Gram–Schmidt on a frame `[e0 e1 e2 p]`.
+/// Panics if `m` is not a Lorentz matrix (debug builds only).
+#[inline]
+pub fn check_lorentz(m: &M4) {
+    #[cfg(any(debug_assertions, feature = "dev"))]
+    {
+        // columns: 3 spacelike units, 1 timelike unit, mutually orthogonal
+        for i in 0..4 {
+            for j in 0..4 {
+                let want = if i != j {
+                    0.0
+                } else if i == 3 {
+                    -1.0
+                } else {
+                    1.0
+                };
+                let got = mdot(&m.col(i), &m.col(j));
+                assert!(
+                    (got - want).abs() < 1e-6,
+                    "not Lorentz: <c{i},c{j}> = {got}"
+                );
+            }
+        }
+    }
+    let _ = m;
+}
+
+/// Lorentz Gram-Schmidt on a frame `[e0 e1 e2 p]`.
 pub fn reorth(f: &mut M4) {
     let p = hnorm(&f.col(3));
     f.set_col(3, &p);
@@ -311,6 +337,7 @@ pub fn reorth(f: &mut M4) {
         es.push(e);
         f.set_col(i, &e);
     }
+    check_lorentz(f);
 }
 
 #[cfg(test)]

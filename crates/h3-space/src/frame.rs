@@ -71,6 +71,7 @@ impl Frame {
             reorth(&mut self.m);
             self.cell = c;
         }
+        check_lorentz(&self.m);
     }
 }
 
