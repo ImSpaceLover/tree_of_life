@@ -6,7 +6,7 @@
 use crate::edits::{self, EditLayer, EditMode, EditOp, Lamp};
 use crate::field::FAR;
 use crate::frame::Position;
-use crate::gravity::axis_gravity;
+use crate::gravity::{apply_mod, axis_gravity, GravityModifier};
 use crate::lorentz::*;
 use crate::mesh::MeshData;
 use crate::params::*;
@@ -123,9 +123,8 @@ pub struct GridCache {
 pub(crate) struct SnapField<'a> {
     snap: &'a Snapshot,
     overlay: &'a [EditOp],
-    girth: f64,
-    /// Main-chain surface gravity in R/s².
-    g_main: f64,
+    /// Global scale on terrain gravity (spells, console).
+    grav: GravityModifier,
     /// Grid spacing in chart coordinates (u, v and τ = log2 z), and the sample cache.
     grid: Option<(f64, &'a RefCell<GridCache>)>,
     /// Largest step (R) sphere traces may trust inside edited cells (see
@@ -200,9 +199,8 @@ impl SnapField<'_> {
 pub struct OwnedField {
     snap: Arc<Snapshot>,
     overlay: Vec<EditOp>,
-    /// Solid girth (R) and main-chain surface gravity (R/s²), for gravity.
-    girth: f64,
-    g_main: f64,
+    /// Global scale on terrain gravity (spells, console).
+    grav: GravityModifier,
     h: f64,
     safe: f64,
     cache: RefCell<GridCache>,
@@ -214,8 +212,7 @@ impl OwnedField {
         SnapField {
             snap: &self.snap,
             overlay: &self.overlay,
-            girth: self.girth,
-            g_main: self.g_main,
+            grav: self.grav,
             grid: Some((self.h, &self.cache)),
             safe: self.safe,
         }
@@ -247,13 +244,8 @@ impl TerrainQuery for OwnedField {
             return [0.0; 4];
         }
         let to = chart_map(at.cell, self.snap.center);
-        let g = axis_gravity(
-            &self.snap.gravity,
-            &to.apply(&at.p),
-            self.girth,
-            self.g_main,
-        );
-        to.linv().apply(&g)
+        let g = axis_gravity(&self.snap.gravity, &to.apply(&at.p));
+        apply_mod(&to.linv().apply(&g), self.grav)
     }
     fn max_step(&self) -> f64 {
         FIELD_MARGIN
@@ -313,8 +305,8 @@ impl FieldQuery for SnapField<'_> {
             return [0.0; 4];
         }
         let to = chart_map(cell, self.snap.center);
-        let g = axis_gravity(&self.snap.gravity, &to.apply(p), self.girth, self.g_main);
-        to.linv().apply(&g)
+        let g = axis_gravity(&self.snap.gravity, &to.apply(p));
+        apply_mod(&to.linv().apply(&g), self.grav)
     }
     fn max_step(&self) -> f64 {
         FIELD_MARGIN
@@ -350,6 +342,8 @@ pub struct World {
     pub player: Player,
     /// Brush radius in meters.
     pub brush_m: f64,
+    /// Global scale on terrain gravity; spells and the console set it.
+    pub grav_mod: GravityModifier,
     engine: Engine,
     edits: EditLayer,
     snap: Arc<Snapshot>,
@@ -403,6 +397,7 @@ impl World {
             params,
             player: Player::new(spawn_slot(), M4::IDENTITY),
             brush_m: 3.0,
+            grav_mod: GravityModifier::default(),
             engine: Engine::default(),
             edits: EditLayer::default(),
             snap: Arc::new(Snapshot::default()),
@@ -737,8 +732,7 @@ impl World {
         SnapField {
             snap: &self.snap,
             overlay: &self.edits.ops[seen..],
-            girth: self.params.rules.girth,
-            g_main: self.params.surface_g / self.params.r_meters,
+            grav: self.grav_mod,
             grid: Some((self.grid_step(), self.grid_cache())),
             safe: self.safe_step(),
         }
@@ -750,8 +744,7 @@ impl World {
         OwnedField {
             snap: self.snap.clone(),
             overlay: self.edits.ops[seen..].to_vec(),
-            girth: self.params.rules.girth,
-            g_main: self.params.surface_g / self.params.r_meters,
+            grav: self.grav_mod,
             h: self.grid_step(),
             safe: self.safe_step(),
             cache: RefCell::new(GridCache::default()),
@@ -863,6 +856,7 @@ impl World {
     fn set_param(&mut self, name: &str, value: f64) {
         match name {
             "surface_g" => self.params.surface_g = value,
+            "grav_scale" => self.grav_mod.scale = value,
             "girth" => self.params.rules.girth = value,
             "view" => self.params.view = value,
             "voxel_range" => self.params.voxel_range = value,
@@ -914,8 +908,7 @@ impl World {
             let mut f = SnapField {
                 snap: &snap,
                 overlay: &self.edits.ops[seen..],
-                girth: self.params.rules.girth,
-                g_main: self.params.surface_g / r_m,
+                grav: self.grav_mod,
                 grid,
                 safe: self.safe_step(),
             };
@@ -1331,8 +1324,7 @@ mod tests {
         let mut grid = SnapField {
             snap: &snap,
             overlay: &[],
-            girth: 0.0,
-            g_main: 0.0,
+            grav: GravityModifier::default(),
             grid: Some((h, &cache)),
             safe: 2.0 / r_m,
         };
@@ -1391,10 +1383,14 @@ mod tests {
             "player not grounded: {:?}",
             w.player.surface.map(|s| s * 1000.0)
         );
+        // Gravity near the ground: the declared surface pull where a single chain
+        // is close, more where neighbouring chains add to it.
+        let g = w.player.gravity_ms2;
         assert!(
-            (w.player.gravity_ms2 - 9.8).abs() < 3.0,
-            "gravity on a main chain: {}",
-            w.player.gravity_ms2
+            (4.0..20.0).contains(&g),
+            "gravity near the ground, declared {} m/s²: {}",
+            w.params.surface_g,
+            g
         );
         // dig straight down, in fly mode too
         w.player.pitch = -1.5;

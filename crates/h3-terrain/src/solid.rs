@@ -56,6 +56,9 @@ pub struct Capsule {
     pub rref: f64,
     /// Which chain this capsule belongs to (unique across solids), for gravity.
     pub chain: u64,
+    /// Surface gravity of the chain (R/s²): the solid's declared pull, the same for
+    /// every capsule of it. Zero means the chain does not pull.
+    pub g: f64,
     /// The solid's bark tint, so voxel terrain takes the same color as its tube.
     pub tint: f64,
 }
@@ -84,6 +87,7 @@ impl Capsule {
             s0,
             rref,
             chain: 0,
+            g: 0.0,
             tint: 1.0,
         }
     }
@@ -158,6 +162,9 @@ pub struct Solid {
     pub pieces: Vec<Piece>,
     pub tint: f64,
     pub root: V4,
+    /// Declared surface gravity of the solid (R/s²), copied to every capsule for
+    /// gravity. Rules take it from the world params; test worlds set their own.
+    pub g: f64,
 }
 
 /// The slot the player spawns in: the order-`SLOT` block around the origin.
@@ -247,6 +254,7 @@ pub(crate) fn build_caps(solid: &mut Solid) {
                 rref,
             );
             c.chain = (base << 20) ^ ci as u64;
+            c.g = solid.g;
             c.tint = solid.tint;
             solid.caps.push(c);
         }
