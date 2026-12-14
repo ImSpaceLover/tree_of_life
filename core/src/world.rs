@@ -1,5 +1,5 @@
 //! The running world, as the game's main thread sees it: the player, physics, edits
-//! and saves. Everything slower (trees, terrain meshes, level of detail) happens on
+//! and saves. Everything slower (solids, terrain meshes, level of detail) happens on
 //! the streamer thread (`stream.rs`); this side only exchanges messages with it, so a
 //! frame never waits on terrain work.
 
@@ -11,10 +11,11 @@ use crate::lorentz::*;
 use crate::mesh::MeshData;
 use crate::params::*;
 use crate::player::{FieldQuery, Input, Player};
+use crate::solid::spawn_slot;
 use crate::stream::{Cmd, Out, Snapshot, StreamStats, Streamer, FIELD_MARGIN};
 pub use crate::stream::{Draw, MeshEvent, MeshKind};
 use crate::tiling::*;
-use crate::tree::{generate, spawn_slot};
+use crate::tree::generate;
 use h3_engine::commands::{Command, CommandQueue};
 use h3_engine::entities::{Entity, Store};
 use h3_engine::events::{Event, EventBus};
@@ -88,7 +89,7 @@ pub struct Light {
 
 #[derive(Clone, Debug, Default)]
 pub struct Stats {
-    pub trees: usize,
+    pub solids: usize,
     pub candidates: usize,
     pub tube_meshes: usize,
     pub voxel_nodes: usize,
@@ -123,7 +124,7 @@ pub(crate) struct SnapField<'a> {
     snap: &'a Snapshot,
     overlay: &'a [EditOp],
     girth: f64,
-    /// Main-limb surface gravity in R/s².
+    /// Main-chain surface gravity in R/s².
     g_main: f64,
     /// Grid spacing in chart coordinates (u, v and τ = log2 z), and the sample cache.
     grid: Option<(f64, &'a RefCell<GridCache>)>,
@@ -199,7 +200,7 @@ impl SnapField<'_> {
 pub struct OwnedField {
     snap: Arc<Snapshot>,
     overlay: Vec<EditOp>,
-    /// Tree girth (R) and main-limb surface gravity (R/s²), for gravity.
+    /// Solid girth (R) and main-chain surface gravity (R/s²), for gravity.
     girth: f64,
     g_main: f64,
     h: f64,
@@ -470,7 +471,7 @@ impl World {
             self.snap = s;
         }
         let s = out.stats;
-        self.stats.trees = s.trees;
+        self.stats.solids = s.solids;
         self.stats.candidates = s.candidates;
         self.stats.tube_meshes = s.tube_meshes;
         self.stats.voxel_nodes = s.voxel_nodes;
@@ -491,7 +492,7 @@ impl World {
         });
     }
 
-    /// Put the player on the sunlit side of the spawn tree's main limb.
+    /// Put the player on the sunlit side of the spawn solid's main chain.
     pub fn respawn(&mut self) {
         let slot = spawn_slot();
         let t = generate(&self.params, slot);
@@ -500,7 +501,7 @@ impl World {
             .iter()
             .max_by(|a, b| a.rs[0].partial_cmp(&b.rs[0]).unwrap())
             .unwrap();
-        // the thickest point of the main limb (near the root), away from its ends
+        // the thickest point of the main chain (near the root), away from its ends
         let n = ch.pts.len();
         let k = (n / 8..n - n / 8)
             .max_by(|&a, &b| ch.rs[a].partial_cmp(&ch.rs[b]).unwrap())
@@ -1288,11 +1289,11 @@ mod tests {
             b[2]
         };
         let mut index = FieldIndex::new(FIELD_MARGIN);
-        index.add_tree(&t);
-        let trees: HashMap<Cell, Arc<crate::tree::Tree>> =
+        index.add_solid(&t);
+        let solids: HashMap<Cell, Arc<crate::solid::Solid>> =
             [(t.slot, Arc::new(t.clone()))].into_iter().collect();
         index.push_edit(
-            &trees,
+            &solids,
             EditOp::cuboid(cell, q, [side, third, n], [2.0 / r_m; 3], EditMode::Dig),
         );
         let l = crate::terrain::Terrain::finest_level(r_m, 1.0, 0.0);
@@ -1312,7 +1313,7 @@ mod tests {
             .into_iter()
             .chain(crate::field::cells_near(cell, &q, 0.02))
         {
-            let f = index.cell_field(&trees, c);
+            let f = index.cell_field(&solids, c);
             fields.insert(c, f.clone());
             snap.fields.insert(c, f);
         }
@@ -1380,7 +1381,7 @@ mod tests {
             w.player.grounded && w.stats.voxel_nodes > 0 && w.stats.jobs_in_flight == 0
         });
         assert!(
-            w.stats.trees > 0 && w.stats.tube_meshes > 0,
+            w.stats.solids > 0 && w.stats.tube_meshes > 0,
             "{:?}",
             w.stats
         );
@@ -1392,7 +1393,7 @@ mod tests {
         );
         assert!(
             (w.player.gravity_ms2 - 9.8).abs() < 3.0,
-            "gravity on a main limb: {}",
+            "gravity on a main chain: {}",
             w.player.gravity_ms2
         );
         // dig straight down, in fly mode too

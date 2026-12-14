@@ -32,8 +32,8 @@ func _run() -> void:
 	while Time.get_ticks_msec() - t0 < 60000:
 		await _frames(30)
 		var h: Dictionary = w.hud()
-		print("t=%5.1fs mode=%s surface=%.1fm trees=%d voxels=%d/%d jobs=%d tris=%d core=%.1fms phases=%s" % [
-			(Time.get_ticks_msec() - t0) / 1000.0, h["mode"], h["surface_m"], h["trees"], h["voxel_nodes"], h["voxel_targets"], h["jobs"], h["triangles"], h["core_ms"], str(h["phases"])])
+		print("t=%5.1fs mode=%s surface=%.1fm solids=%d voxels=%d/%d jobs=%d tris=%d core=%.1fms phases=%s" % [
+			(Time.get_ticks_msec() - t0) / 1000.0, h["mode"], h["surface_m"], h["solids"], h["voxel_nodes"], h["voxel_targets"], h["jobs"], h["triangles"], h["core_ms"], str(h["phases"])])
 		if h["mode"] == "walking" and h["jobs"] == 0 and h["voxel_nodes"] > 0 and h["voxel_nodes"] == h["voxel_targets"]:
 			break
 	await _shot("ground")

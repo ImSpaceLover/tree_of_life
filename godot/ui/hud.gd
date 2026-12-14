@@ -296,9 +296,9 @@ func _process(delta: float) -> void:
 	var speed_txt := "%8.1f m/s" % h["speed_m_s"]
 	if h["mode"] == "free flight":
 		speed_txt += " (set %.0f)" % h["fly_speed"]
-	_readout.text = "%s · gravity %.1f m/s²\nspeed     %s\nsurface   %s\nhome      %s\nfuel      %3d%%\nbrush     %6.1f m\ncell      %s\ntrees %d · voxel nodes %d/%d · jobs %d\n%.2fM tris · %d edits · core %.1f ms" % [
+	_readout.text = "%s · gravity %.1f m/s²\nspeed     %s\nsurface   %s\nhome      %s\nfuel      %3d%%\nbrush     %6.1f m\ncell      %s\nsolids %d · voxel nodes %d/%d · jobs %d\n%.2fM tris · %d edits · core %.1f ms" % [
 		h["mode"], h["gravity"], speed_txt, _dist(surf) if surf >= 0.0 else "—", _dist(h["home_m"]),
-		int(h["fuel"] * 100.0), h["brush_m"], h["cell"], h["trees"], h["voxel_nodes"], h["voxel_targets"],
+		int(h["fuel"] * 100.0), h["brush_m"], h["cell"], h["solids"], h["voxel_nodes"], h["voxel_targets"],
 		h["jobs"], h["triangles"] / 1.0e6, h["edits"], h["core_ms"]]
 	if _toast_t > 0.0:
 		_toast_t -= delta

@@ -312,7 +312,7 @@ impl HyperWorld {
         crate::hud_info::debug_orientation(self)
     }
 
-    /// Set the main limbs' surface gravity (m/s²) (for tests and settings).
+    /// Set the main chain's surface gravity (m/s²) (for tests and settings).
     #[func]
     fn set_gravity_now(&mut self, g: f64) {
         crate::api::set_gravity_now(self, g)

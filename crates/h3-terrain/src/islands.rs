@@ -14,8 +14,8 @@
 use crate::edits::{apply_edit, EditMode, EditOp};
 use crate::field::{CellField, FieldIndex};
 use crate::lorentz::*;
+use crate::solid::Solid;
 use crate::tiling::*;
-use crate::tree::Tree;
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 
@@ -211,11 +211,11 @@ fn cover(
 /// `index`) would cut loose. Empty if there are none.
 pub fn floating_islands(
     index: &mut FieldIndex,
-    trees: &HashMap<Cell, Arc<Tree>>,
+    solids: &HashMap<Cell, Arc<Solid>>,
     op: &EditOp,
     r_meters: f64,
 ) -> Vec<EditOp> {
-    islands_up_to(index, trees, op, r_meters, ISLAND_MAX_M3)
+    islands_up_to(index, solids, op, r_meters, ISLAND_MAX_M3)
 }
 
 /// The search for loose pieces, with the fields it reads gathered up front so it can
@@ -232,15 +232,15 @@ impl IslandJob {
     /// loose (it fills).
     pub fn prepare(
         index: &mut FieldIndex,
-        trees: &HashMap<Cell, Arc<Tree>>,
+        solids: &HashMap<Cell, Arc<Solid>>,
         op: &EditOp,
         r_meters: f64,
     ) -> Option<IslandJob> {
-        Self::prepare_up_to(index, trees, op, r_meters, ISLAND_MAX_M3)
+        Self::prepare_up_to(index, solids, op, r_meters, ISLAND_MAX_M3)
     }
     fn prepare_up_to(
         index: &mut FieldIndex,
-        trees: &HashMap<Cell, Arc<Tree>>,
+        solids: &HashMap<Cell, Arc<Solid>>,
         op: &EditOp,
         r_meters: f64,
         max_m3: f64,
@@ -254,7 +254,7 @@ impl IslandJob {
         let fields = crate::field::cells_near(op.cell, &op.center, reach)
             .into_iter()
             .map(|c| {
-                let f = index.cell_field(trees, c);
+                let f = index.cell_field(solids, c);
                 let ctr = hnorm(&chart_map(op.cell, c).apply(&op.center));
                 let near = reach + 0.002;
                 let caps = f
@@ -287,12 +287,12 @@ impl IslandJob {
 
 fn islands_up_to(
     index: &mut FieldIndex,
-    trees: &HashMap<Cell, Arc<Tree>>,
+    solids: &HashMap<Cell, Arc<Solid>>,
     op: &EditOp,
     r_meters: f64,
     max_m3: f64,
 ) -> Vec<EditOp> {
-    IslandJob::prepare_up_to(index, trees, op, r_meters, max_m3)
+    IslandJob::prepare_up_to(index, solids, op, r_meters, max_m3)
         .map(|j| j.run())
         .unwrap_or_default()
 }
@@ -394,27 +394,28 @@ fn islands_in(
 mod tests {
     use super::*;
     use crate::params::WorldParams;
-    use crate::tree::{generate, spawn_slot};
+    use crate::solid::spawn_slot;
+    use crate::tree::generate;
 
-    fn setup() -> (WorldParams, HashMap<Cell, Arc<Tree>>, FieldIndex) {
+    fn setup() -> (WorldParams, HashMap<Cell, Arc<Solid>>, FieldIndex) {
         let params = WorldParams::default();
         let t = Arc::new(generate(&params, spawn_slot()));
-        let mut trees = HashMap::new();
-        trees.insert(t.slot, t.clone());
+        let mut solids = HashMap::new();
+        solids.insert(t.slot, t.clone());
         let mut index = FieldIndex::new(crate::stream::FIELD_MARGIN);
-        index.add_tree(&t);
-        (params, trees, index)
+        index.add_solid(&t);
+        (params, solids, index)
     }
 
-    fn dig(index: &mut FieldIndex, trees: &HashMap<Cell, Arc<Tree>>, op: EditOp) {
-        index.push_edit(trees, op);
+    fn dig(index: &mut FieldIndex, solids: &HashMap<Cell, Arc<Solid>>, op: EditOp) {
+        index.push_edit(solids, op);
     }
 
-    /// Six slabs around a 2 m cube deep inside a limb: the first five are dug; the
+    /// Six slabs around a 2 m cube deep inside a chain: the first five are dug; the
     /// last, which cuts it loose, is returned undug.
     fn carve_shell(
         index: &mut FieldIndex,
-        trees: &HashMap<Cell, Arc<Tree>>,
+        solids: &HashMap<Cell, Arc<Solid>>,
         slot: Cell,
         c: &V4,
         r_m: f64,
@@ -436,7 +437,7 @@ mod tests {
                     EditMode::Dig,
                 );
                 if let Some(prev) = last {
-                    dig(index, trees, prev);
+                    dig(index, solids, prev);
                 }
                 last = Some(op);
             }
@@ -446,9 +447,9 @@ mod tests {
 
     #[test]
     fn a_piece_cut_loose_falls_away_but_the_rest_stays() {
-        let (params, trees, mut index) = setup();
+        let (params, solids, mut index) = setup();
         let r_m = params.r_meters;
-        let t = trees[&spawn_slot()].clone();
+        let t = solids[&spawn_slot()].clone();
         let cap = *t
             .caps
             .iter()
@@ -457,8 +458,8 @@ mod tests {
         let mid = hnorm(&add(&cap.a, &cap.b));
         let c = exp_map(&mid, &cap.n0, cap.r0.min(cap.r1) - 6.0 / r_m);
         assert!(
-            index.eval(&trees, t.slot, &c) < -4.0 / r_m,
-            "deep inside the limb"
+            index.eval(&solids, t.slot, &c) < -4.0 / r_m,
+            "deep inside the chain"
         );
         // a single slab leaves nothing floating
         let basis = tangent_basis(&c);
@@ -474,32 +475,32 @@ mod tests {
             )
         };
         assert!(
-            floating_islands(&mut index, &trees, &first, r_m).is_empty(),
+            floating_islands(&mut index, &solids, &first, r_m).is_empty(),
             "one dig cuts nothing loose"
         );
-        dig(&mut index, &trees, first);
-        let op = carve_shell(&mut index, &trees, t.slot, &c, r_m);
+        dig(&mut index, &solids, first);
+        let op = carve_shell(&mut index, &solids, t.slot, &c, r_m);
         let t0 = std::time::Instant::now();
-        let balls = floating_islands(&mut index, &trees, &op, r_m);
-        dig(&mut index, &trees, op);
+        let balls = floating_islands(&mut index, &solids, &op, r_m);
+        dig(&mut index, &solids, op);
         assert!(
-            index.eval(&trees, t.slot, &c) < 0.0,
+            index.eval(&solids, t.slot, &c) < 0.0,
             "the cube is still there"
         );
         eprintln!("{} balls in {:?}", balls.len(), t0.elapsed());
         assert!(!balls.is_empty(), "the loose cube should be removed");
         for b in &balls {
-            dig(&mut index, &trees, *b);
+            dig(&mut index, &solids, *b);
         }
         for e in &basis {
             for sign in [-1.0, 0.0, 1.0] {
                 let q = exp_map(&c, e, sign * 0.7 / r_m);
-                assert!(index.eval(&trees, t.slot, &q) > 0.0, "the cube is gone");
+                assert!(index.eval(&solids, t.slot, &q) > 0.0, "the cube is gone");
                 // the wood outside the shell stays
                 if sign != 0.0 {
                     let out = exp_map(&c, e, sign * 3.2 / r_m);
                     assert!(
-                        index.eval(&trees, t.slot, &out) < 0.0,
+                        index.eval(&solids, t.slot, &out) < 0.0,
                         "the wood around stays"
                     );
                 }
@@ -509,9 +510,9 @@ mod tests {
 
     #[test]
     fn big_loose_pieces_stay() {
-        let (params, trees, mut index) = setup();
+        let (params, solids, mut index) = setup();
         let r_m = params.r_meters;
-        let t = trees[&spawn_slot()].clone();
+        let t = solids[&spawn_slot()].clone();
         let cap = *t
             .caps
             .iter()
@@ -519,29 +520,29 @@ mod tests {
             .unwrap();
         let mid = hnorm(&add(&cap.a, &cap.b));
         let c = exp_map(&mid, &cap.n0, cap.r0.min(cap.r1) - 6.0 / r_m);
-        let op = carve_shell(&mut index, &trees, t.slot, &c, r_m);
+        let op = carve_shell(&mut index, &solids, t.slot, &c, r_m);
         // the same 8 m³ cube, judged against a 4 m³ limit, is too big to remove
-        assert!(islands_up_to(&mut index, &trees, &op, r_m, 4.0).is_empty());
-        assert!(!islands_up_to(&mut index, &trees, &op, r_m, 20.0).is_empty());
+        assert!(islands_up_to(&mut index, &solids, &op, r_m, 4.0).is_empty());
+        assert!(!islands_up_to(&mut index, &solids, &op, r_m, 20.0).is_empty());
     }
 
     #[test]
     fn player_built_floating_blobs_stay() {
-        let (params, trees, mut index) = setup();
+        let (params, solids, mut index) = setup();
         let r_m = params.r_meters;
-        let t = trees[&spawn_slot()].clone();
+        let t = solids[&spawn_slot()].clone();
         let cap = t.caps[t.caps.len() / 2];
-        // a fill blob 6 m out from a limb, attached to it by nothing; dig a notch in it
+        // a fill blob 6 m out from a chain, attached to it by nothing; dig a notch in it
         let blob = exp_map(&cap.a, &cap.n0, cap.r0 + 8.0 / r_m);
         let (c, m) = locate(t.slot, &blob);
         dig(
             &mut index,
-            &trees,
+            &solids,
             EditOp::ball(c, m.apply(&blob), 2.0 / r_m, EditMode::Fill),
         );
         let notch = exp_map(&blob, &cap.n0, 2.0 / r_m);
         let (c2, m2) = locate(t.slot, &notch);
         let op = EditOp::ball(c2, m2.apply(&notch), 0.8 / r_m, EditMode::Dig);
-        assert!(floating_islands(&mut index, &trees, &op, r_m).is_empty());
+        assert!(floating_islands(&mut index, &solids, &op, r_m).is_empty());
     }
 }

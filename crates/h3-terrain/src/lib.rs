@@ -9,6 +9,7 @@ pub mod gravity;
 pub mod islands;
 pub mod mesh;
 pub mod params;
+pub mod solid;
 pub mod stream;
 pub mod terrain;
 pub mod tree;

@@ -1,158 +1,12 @@
-//! Trees: generator A (turtle growth), branch chains with transported frames,
-//! the capsules the distance field is built from, and the split into chunk pieces.
+//! Generator A: the tree rules — turtle growth, branching and foliage. The
+//! general geometry those rules build on (chains, capsules, [`Solid`], chunk
+//! pieces) lives in [`crate::solid`].
 
 use crate::lorentz::*;
 use crate::params::*;
 use crate::rng::{hash_n, Rng};
+use crate::solid::{build_caps, build_pieces, make_chain, spawn_slot, Ball, BallKind, Solid};
 use crate::tiling::*;
-
-/// A branch: a polyline with a radius per point, swept into a tapered tube.
-#[derive(Clone, Debug, Default)]
-pub struct Chain {
-    pub pts: Vec<V4>,
-    pub rs: Vec<f64>,
-    /// Parallel-transported frame at each point, so tubes do not twist.
-    pub e1: Vec<V4>,
-    pub e2: Vec<V4>,
-    /// Arc length at each point.
-    pub s: Vec<f64>,
-    /// Number of sides of the tube.
-    pub sides: usize,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum BallKind {
-    Leaf,
-    Spore,
-}
-
-#[derive(Clone, Debug)]
-pub struct Ball {
-    pub c: V4,
-    pub r: f64,
-    pub kind: BallKind,
-    pub hue: f64,
-}
-
-/// A tapered capsule around a geodesic segment, in some cell's chart.
-#[derive(Clone, Copy, Debug)]
-pub struct Capsule {
-    pub a: V4,
-    pub b: V4,
-    pub r0: f64,
-    pub r1: f64,
-    pub len: f64,
-    /// Unit tangent at `a` toward `b`.
-    pub t0: V4,
-    /// Unit normals at `a`, orthogonal to the whole geodesic plane, so they stay
-    /// valid normals all along the axis (frame for bark detail around the branch).
-    pub n0: V4,
-    pub m0: V4,
-    /// Arc length of the chain at `a`, and the chain's first radius (bark pattern scale).
-    pub s0: f64,
-    pub rref: f64,
-    /// Which branch this capsule belongs to (unique across trees), for gravity.
-    pub chain: u64,
-    /// The tree's bark tint, so voxel terrain takes the same color as its tube.
-    pub tint: f64,
-}
-
-impl Capsule {
-    pub fn new(a: V4, b: V4, r0: f64, r1: f64, n0: V4, s0: f64, rref: f64) -> Capsule {
-        let a = hnorm(&a);
-        let b = hnorm(&b);
-        let len = hdist(&a, &b);
-        let t0 = if len > 1e-12 {
-            lin(&b, 1.0 / len.sinh(), &a, -len.cosh() / len.sinh())
-        } else {
-            complete_basis(&a, &[])[0]
-        };
-        let n0 = snorm(&orth_to(&tangent_at(&a, &n0), &t0));
-        let m0 = complete_basis(&a, &[t0, n0])[2];
-        Capsule {
-            a,
-            b,
-            r0,
-            r1,
-            len,
-            t0,
-            n0,
-            m0,
-            s0,
-            rref,
-            chain: 0,
-            tint: 1.0,
-        }
-    }
-    pub fn transformed(&self, m: &M4) -> Capsule {
-        let a = hnorm(&m.apply(&self.a));
-        let b = hnorm(&m.apply(&self.b));
-        let mut c = *self;
-        c.a = a;
-        c.b = b;
-        c.t0 = snorm(&m.apply(&self.t0));
-        c.n0 = snorm(&m.apply(&self.n0));
-        c.m0 = snorm(&m.apply(&self.m0));
-        c.len = hdist(&a, &b);
-        c
-    }
-    /// Closest point on the axis: (distance to axis, parameter t ∈ [0, len], closest point).
-    #[inline]
-    pub fn closest(&self, p: &V4) -> (f64, f64, V4) {
-        let al = -mdot(p, &self.a);
-        let be = mdot(p, &self.t0);
-        let t = (be / al)
-            .clamp(-0.999_999_9, 0.999_999_9)
-            .atanh()
-            .clamp(0.0, self.len);
-        let q = lin(&self.a, t.cosh(), &self.t0, t.sinh());
-        (hdist(p, &q), t, q)
-    }
-    #[inline]
-    pub fn radius_at(&self, t: f64) -> f64 {
-        if self.len > 0.0 {
-            self.r0 + (self.r1 - self.r0) * t / self.len
-        } else {
-            self.r0
-        }
-    }
-    /// Signed distance to the capsule surface (without bark detail).
-    #[inline]
-    pub fn sdf(&self, p: &V4) -> f64 {
-        let (d, t, _) = self.closest(p);
-        d - self.radius_at(t)
-    }
-    /// Bounding radius around the midpoint.
-    pub fn bound(&self) -> (V4, f64) {
-        let mid = hnorm(&add(&self.a, &self.b));
-        (mid, self.len * 0.5 + self.r0.max(self.r1))
-    }
-}
-
-/// A part of a tree that falls in one order-`CHUNK` block, kept in that block's chart.
-#[derive(Clone, Debug)]
-pub struct Piece {
-    pub chunk: Cell,
-    /// Map from the slot chart to the chunk chart.
-    pub map: M4,
-    /// (chain index, first point, last point).
-    pub runs: Vec<(usize, usize, usize)>,
-    pub balls: Vec<usize>,
-    /// Largest radius in the piece (for culling).
-    pub margin: f64,
-}
-
-#[derive(Clone, Debug)]
-pub struct Tree {
-    pub slot: Cell,
-    pub chains: Vec<Chain>,
-    pub balls: Vec<Ball>,
-    /// Capsules in the slot chart (the input to the distance field).
-    pub caps: Vec<Capsule>,
-    pub pieces: Vec<Piece>,
-    pub tint: f64,
-    pub root: V4,
-}
 
 /// Where a slot's tree is rooted and whether it has one. Cheap: used to reject slots
 /// before generating them.
@@ -164,9 +18,6 @@ pub fn seed_of(params: &WorldParams, slot: Cell) -> (V4, bool) {
     let root = root_point(&mut r);
     let spawn = slot == spawn_slot();
     (root, spawn || r.next() < params.rules.density)
-}
-pub fn spawn_slot() -> Cell {
-    block_of(Cell::new(0, 0, 0), SLOT)
 }
 fn root_point(r: &mut Rng) -> V4 {
     to_h(
@@ -184,7 +35,7 @@ fn rand_tan(p: &V4, r: &mut Rng) -> V4 {
 /// Distance (R) a point may still go before leaving the tree's allowed region.
 fn budget(root: &V4, p: &V4) -> f64 {
     let slot = SLOT_MARGIN - box_dist(to_half(p), 0.0, 0.0, 1.0, slot_bottom(), 2.0);
-    let reach = TREE_REACH - hdist(root, p);
+    let reach = SOLID_REACH - hdist(root, p);
     slot.min(reach)
 }
 
@@ -319,14 +170,14 @@ impl<'a> Grow<'a> {
 }
 
 /// Generate the tree of a slot (empty if the slot has none). Deterministic.
-pub fn generate(params: &WorldParams, slot: Cell) -> Tree {
+pub fn generate(params: &WorldParams, slot: Cell) -> Solid {
     let (root, exists) = seed_of(params, slot);
     let mut rng = Rng::new(hash_n(
         params.seed,
         &[slot.i, slot.j, slot.k, 65, GEN_VERSION],
     ));
     let tint = rng.range(0.9, 1.1);
-    let mut tree = Tree {
+    let mut tree = Solid {
         slot,
         chains: vec![],
         balls: vec![],
@@ -376,139 +227,12 @@ pub fn generate(params: &WorldParams, slot: Cell) -> Tree {
     tree
 }
 
-fn make_chain(pts: Vec<V4>, rs: Vec<f64>) -> Option<Chain> {
-    let mut p2 = vec![pts[0]];
-    let mut r2 = vec![rs[0]];
-    for k in 1..pts.len() {
-        if hdist(&pts[k], p2.last().unwrap()) > 1e-6 {
-            p2.push(pts[k]);
-            r2.push(rs[k]);
-        }
-    }
-    if p2.len() < 2 {
-        return None;
-    }
-    let n = p2.len();
-    let mut ch = Chain {
-        pts: p2,
-        rs: r2,
-        ..Default::default()
-    };
-    for k in 0..n {
-        let p = ch.pts[k];
-        let t = if k == 0 {
-            toward(&p, &ch.pts[1])
-        } else if k == n - 1 {
-            scale(&toward(&p, &ch.pts[k - 1]), -1.0)
-        } else {
-            snorm(&tangent_at(
-                &p,
-                &lin(
-                    &toward(&p, &ch.pts[k + 1]),
-                    1.0,
-                    &toward(&p, &ch.pts[k - 1]),
-                    -1.0,
-                ),
-            ))
-        };
-        let s = if k == 0 {
-            0.0
-        } else {
-            ch.s[k - 1] + hdist(&ch.pts[k - 1], &p)
-        };
-        ch.s.push(s);
-        let (e1, e2) = if k == 0 {
-            let [_, a, b] = complete_basis(&p, &[t]);
-            (a, b)
-        } else {
-            let e1 = snorm(&orth_to(&tangent_at(&p, &ch.e1[k - 1]), &t));
-            let e2 = snorm(&orth_to(&orth_to(&tangent_at(&p, &ch.e2[k - 1]), &t), &e1));
-            (e1, e2)
-        };
-        ch.e1.push(e1);
-        ch.e2.push(e2);
-    }
-    let rmax = ch.rs.iter().cloned().fold(0.0, f64::max);
-    ch.sides = ((6.0 + std::f64::consts::TAU * rmax.sinh() / 0.07).ceil() as usize).clamp(6, 36);
-    Some(ch)
-}
-
-fn build_caps(tree: &mut Tree) {
-    let base = crate::rng::hash_n(0, &[tree.slot.i, tree.slot.j, tree.slot.k]) as u64;
-    for (ci, ch) in tree.chains.iter().enumerate() {
-        let rref = ch.rs[0].max(0.02);
-        for k in 0..ch.pts.len() - 1 {
-            let mut c = Capsule::new(
-                ch.pts[k],
-                ch.pts[k + 1],
-                ch.rs[k],
-                ch.rs[k + 1],
-                ch.e1[k],
-                ch.s[k],
-                rref,
-            );
-            c.chain = (base << 20) ^ ci as u64;
-            c.tint = tree.tint;
-            tree.caps.push(c);
-        }
-    }
-}
-
-/// Which order-`CHUNK` block contains `p` (given in the chart of `slot`).
-pub fn chunk_of(slot: Cell, p: &V4) -> Cell {
-    let (c, _) = locate(slot, p);
-    block_of(c, CHUNK)
-}
-
-fn build_pieces(tree: &mut Tree) {
-    use std::collections::HashMap;
-    let slot = tree.slot;
-    let mut index: HashMap<Cell, usize> = HashMap::new();
-    let mut pieces: Vec<Piece> = vec![];
-    let mut piece_at = |p: &V4, pieces: &mut Vec<Piece>| -> usize {
-        let c = chunk_of(slot, p);
-        *index.entry(c).or_insert_with(|| {
-            pieces.push(Piece {
-                chunk: c,
-                map: chart_map(slot, c),
-                runs: vec![],
-                balls: vec![],
-                margin: 0.1,
-            });
-            pieces.len() - 1
-        })
-    };
-    for (ci, ch) in tree.chains.iter().enumerate() {
-        let n = ch.pts.len();
-        let mut cur = usize::MAX;
-        let mut start = 0;
-        for k in 0..n - 1 {
-            let mid = hnorm(&add(&ch.pts[k], &ch.pts[k + 1]));
-            let pi = piece_at(&mid, &mut pieces);
-            if pi != cur {
-                if cur != usize::MAX {
-                    pieces[cur].runs.push((ci, start, k));
-                }
-                cur = pi;
-                start = k;
-            }
-            pieces[pi].margin = pieces[pi].margin.max(ch.rs[k] + 0.05);
-        }
-        pieces[cur].runs.push((ci, start, n - 1));
-    }
-    for (bi, b) in tree.balls.iter().enumerate() {
-        let pi = piece_at(&b.c, &mut pieces);
-        pieces[pi].balls.push(bi);
-        pieces[pi].margin = pieces[pi].margin.max(b.r + 0.05);
-    }
-    tree.pieces = pieces;
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::solid::Capsule;
 
-    fn some_trees() -> Vec<Tree> {
+    fn some_trees() -> Vec<Solid> {
         let p = WorldParams::default();
         let s = spawn_slot();
         let mut v = vec![];
@@ -542,7 +266,7 @@ mod tests {
                 let r_end = *ch.rs.last().unwrap();
                 assert!(r_end < 0.07, "chain ends with radius {r_end}");
                 for p in &ch.pts {
-                    assert!(hdist(&t.root, p) < TREE_REACH + 0.3);
+                    assert!(hdist(&t.root, p) < SOLID_REACH + 0.3);
                 }
             }
         }

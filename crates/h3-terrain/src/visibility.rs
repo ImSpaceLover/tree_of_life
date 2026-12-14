@@ -1,4 +1,4 @@
-//! Which trees can reach the view: a best-first search over slots ordered by exact
+//! Which solids can reach the view: a best-first search over slots ordered by exact
 //! distance, so any cap only ever drops the farthest slots, and every child layer
 //! in range is visited.
 
@@ -12,7 +12,7 @@ use std::collections::{BinaryHeap, HashSet};
 #[derive(Clone, Copy, Debug)]
 pub struct SlotCand {
     pub slot: Cell,
-    /// Distance from the viewer to the tree's root (or to the slot, if unknown).
+    /// Distance from the viewer to the solid's root (or to the slot, if unknown).
     pub d: f64,
 }
 
@@ -34,12 +34,12 @@ impl Ord for Item {
     }
 }
 
-/// How far from its root a tree's parts can still be seen. Limbs taper and anything
-/// beyond about asinh(girth/0.01) ≈ 3.8R is under a pixel, so distant trees only
+/// How far from its root a solid's parts can still be seen. Chains taper and anything
+/// beyond about asinh(girth/0.01) ≈ 3.8R is under a pixel, so distant solids only
 /// matter near their roots.
 pub const VISIBLE_REACH: f64 = 2.5;
 
-/// Slots whose tree root lies within `root_lim` of the viewer at chart point `p` of
+/// Slots whose solid root lies within `root_lim` of the viewer at chart point `p` of
 /// `cell`, sorted by that distance.
 pub fn candidate_slots(
     params: &WorldParams,
@@ -125,10 +125,10 @@ pub fn candidate_slots(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tree::spawn_slot;
+    use crate::solid::spawn_slot;
 
     #[test]
-    fn larger_range_never_loses_trees() {
+    fn larger_range_never_loses_solids() {
         let params = WorldParams::default();
         let cell = Cell::new(55, 58, 0);
         let p = to_h(0.6, 0.45, 1.03);

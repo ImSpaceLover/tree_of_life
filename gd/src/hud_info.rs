@@ -30,7 +30,7 @@ pub(crate) fn hud(hw: &mut HyperWorld) -> VarDictionary {
     d.set("cell", format!("{},{},{}", pl.cell.i, pl.cell.j, pl.cell.k));
     d.set("grappled", pl.grapple.is_some());
     d.set("brush_m", hw.world.brush_m * hw.brush_scale);
-    d.set("trees", st.trees as i64);
+    d.set("solids", st.solids as i64);
     d.set("triangles", st.triangles as i64);
     d.set("voxel_nodes", st.voxel_nodes as i64);
     d.set("voxel_targets", st.voxel_targets as i64);

@@ -220,7 +220,7 @@ fn slot(i: u32, j: u32, k: u32) -> usize {
 }
 
 /// The edit list and every cell's baked values. Cells whose generated wood changed
-/// (trees streamed in or out) or whose grid changed are rebaked when next read.
+/// (solids streamed in or out) or whose grid changed are rebaked when next read.
 #[derive(Default)]
 pub struct Baker {
     pub level: u8,
@@ -336,27 +336,27 @@ mod tests {
     use crate::field::FieldIndex;
     use crate::params::WorldParams;
     use crate::rng::Rng;
-    use crate::tree::{generate, spawn_slot, Tree};
+    use crate::solid::{spawn_slot, Capsule, Solid};
+    use crate::tree::generate;
 
-    fn setup() -> (WorldParams, HashMap<Cell, Arc<Tree>>, FieldIndex, Capsule) {
+    fn setup() -> (WorldParams, HashMap<Cell, Arc<Solid>>, FieldIndex, Capsule) {
         let params = WorldParams::default();
         let t = Arc::new(generate(&params, spawn_slot()));
-        let mut trees = HashMap::new();
-        trees.insert(t.slot, t.clone());
+        let mut solids = HashMap::new();
+        solids.insert(t.slot, t.clone());
         let mut index = FieldIndex::new(crate::stream::FIELD_MARGIN);
-        index.add_tree(&t);
+        index.add_solid(&t);
         let cap = *t
             .caps
             .iter()
             .max_by(|a, b| a.r0.partial_cmp(&b.r0).unwrap())
             .unwrap();
-        (params, trees, index, cap)
+        (params, solids, index, cap)
     }
-    use crate::tree::Capsule;
 
     #[test]
     fn baked_field_matches_the_edits_applied_in_order() {
-        let (params, trees, mut index, cap) = setup();
+        let (params, solids, mut index, cap) = setup();
         let r_m = params.r_meters;
         let slot = spawn_slot();
         let mid = hnorm(&add(&cap.a, &cap.b));
@@ -382,13 +382,13 @@ mod tests {
                 EditMode::Dig
             };
             let op = EditOp::ball(c, m.apply(&p), (0.5 + 1.5 * rng.next()) / r_m, mode);
-            index.push_edit(&trees, op);
+            index.push_edit(&solids, op);
             ops.push(op);
         }
         let band = BAKE_BAND_M / r_m;
         let (cell, m) = locate(slot, &surf);
         let q = m.apply(&surf);
-        let f = index.cell_field(&trees, cell);
+        let f = index.cell_field(&solids, cell);
         let e = f.edits.clone().expect("the cell holds edits");
         let base = CellField {
             cell,
@@ -439,7 +439,7 @@ mod tests {
     fn an_edit_updates_the_same_number_of_points_however_much_was_dug_there() {
         use crate::voxel::{mesh_node, owner_cells, NodeJob, NodeKey};
         use std::time::{Duration, Instant};
-        let (params, trees, mut index, cap) = setup();
+        let (params, solids, mut index, cap) = setup();
         let r_m = params.r_meters;
         let slot = spawn_slot();
         let mid = hnorm(&add(&cap.a, &cap.b));
@@ -464,14 +464,14 @@ mod tests {
             let d = [rng.next() - 0.5, rng.next() - 0.5, rng.next() - 0.5, 0.0];
             let p = exp_map(&q, &snorm(&tangent_at(&q, &d)), 2.0 * rng.next() / r_m);
             let before = index.baked_points();
-            index.push_edit(&trees, EditOp::ball(cell, p, 1.0 / r_m, EditMode::Dig));
+            index.push_edit(&solids, EditOp::ball(cell, p, 1.0 / r_m, EditMode::Dig));
             index.baked_points() - before
         };
         let mesh = |index: &mut FieldIndex| -> (Duration, usize) {
             let fields = Arc::new(
                 owner_cells(cell)
                     .into_iter()
-                    .map(|c| (c, index.cell_field(&trees, c)))
+                    .map(|c| (c, index.cell_field(&solids, c)))
                     .collect(),
             );
             let job = NodeJob {

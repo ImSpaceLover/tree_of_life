@@ -1,26 +1,26 @@
-//! Axis gravity: every branch pulls toward its own axis, like a solid cylinder of
+//! Axis gravity: every chain pulls toward its own axis, like a solid cylinder of
 //! uniform density in H³.
 //!
 //! By Gauss's law on a tube of radius `d` around the axis (area per unit length
 //! `π·sinh 2d`, enclosed volume per unit length `π·sinh² d`):
 //!
-//! * inside the branch (`d < r`): `g = g_s · tanh d / tanh r` — zero on the axis,
+//! * inside the chain (`d < r`): `g = g_s · tanh d / tanh r` — zero on the axis,
 //!   strongest at the surface;
 //! * outside (`d > r`): `g = g_s · sinh 2r / sinh 2d` — fading over a distance that
-//!   grows with the branch's width.
+//!   grows with the chain's width.
 //!
 //! The surface gravity itself grows with width, `g_s ∝ tanh r` (a cylinder's mass
-//! per length over its perimeter), normalized so a main limb (radius `girth`) has the
+//! per length over its perimeter), normalized so a chain of radius `girth` has the
 //! configured surface gravity. Digging does not change it, so "down" stays steady in
-//! tunnels. Each branch (chain) contributes once, from its closest capsule.
+//! tunnels. Each chain contributes once, from its closest capsule.
 
 use crate::lorentz::*;
-use crate::tree::Capsule;
+use crate::solid::Capsule;
 
 /// Branches farther than this outside their surface (R) are ignored.
 pub const CUTOFF: f64 = 2.5;
 
-/// Strength of one branch at axis distance `d` (R), as a fraction of its surface gravity.
+/// Strength of one chain at axis distance `d` (R), as a fraction of its surface gravity.
 #[inline]
 pub fn profile(d: f64, r: f64) -> f64 {
     if d < r {
@@ -30,15 +30,15 @@ pub fn profile(d: f64, r: f64) -> f64 {
     }
 }
 
-/// Surface gravity of a branch of radius `r`, relative to a main limb of radius `girth`.
+/// Surface gravity of a chain of radius `r`, relative to a reference chain of radius `girth`.
 #[inline]
 pub fn surface_scale(r: f64, girth: f64) -> f64 {
     r.tanh() / girth.tanh().max(1e-12)
 }
 
 /// Gravitational acceleration at `p` (a tangent vector at `p`, in the same chart and
-/// units as `g_main`, the main limbs' surface gravity). `caps` must list each branch's
-/// capsules contiguously (as trees store them).
+/// units as `g_main`, the reference chain's surface gravity). `caps` must list each chain's
+/// capsules contiguously (as solids store them).
 pub fn axis_gravity(caps: &[Capsule], p: &V4, girth: f64, g_main: f64) -> V4 {
     let mut acc = [0.0; 4];
     let mut i = 0;
@@ -82,7 +82,7 @@ mod tests {
             assert!(g < prev);
             prev = g;
         }
-        // wider branches reach farther
+        // wider chains reach farther
         assert!(profile(0.6, 0.3) > profile(0.6 - 0.3 + 0.1, 0.1));
     }
 

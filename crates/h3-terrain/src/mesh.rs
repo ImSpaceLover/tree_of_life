@@ -1,10 +1,10 @@
-//! Engine-neutral mesh data and tube meshing of tree pieces.
+//! Engine-neutral mesh data and tube meshing of solid pieces.
 //!
 //! Vertices carry hyperboloid positions and 4D normals in some cell chart; the
 //! renderer applies a per-mesh Lorentz matrix (chart → camera) and projects.
 
 use crate::lorentz::*;
-use crate::tree::{BallKind, Piece, Tree};
+use crate::solid::{BallKind, Piece, Solid};
 
 /// Material ids stored in `ex[2]`.
 pub const MAT_BARK: f32 = 0.0;
@@ -18,7 +18,7 @@ pub struct MeshData {
     /// Unit tangent normal at the vertex.
     pub nor: Vec<[f32; 4]>,
     pub col: Vec<[f32; 4]>,
-    /// (pattern along, pattern around, material, branch radius in R for tube bark)
+    /// (pattern along, pattern around, material, chain radius in R for tube bark)
     pub ex: Vec<[f32; 4]>,
     pub idx: Vec<i32>,
 }
@@ -144,14 +144,14 @@ pub fn bark_color(r: f64, tint: f64) -> [f32; 3] {
     [0, 1, 2].map(|i| (BARK_THIN[i] + (BARK[i] - BARK_THIN[i]) * k) * t)
 }
 
-/// Mesh one piece of a tree in its chunk's chart. `bark` and `leaves` choose what to
+/// Mesh one piece of a solid in its chunk's chart. `bark` and `leaves` choose what to
 /// include; `rscale` shrinks the tubes slightly so voxel terrain wins where both exist.
-pub fn mesh_piece(tree: &Tree, piece: &Piece, bark: bool, leaves: bool, rscale: f64) -> MeshData {
+pub fn mesh_piece(solid: &Solid, piece: &Piece, bark: bool, leaves: bool, rscale: f64) -> MeshData {
     let mut m = MeshData::default();
     let map = &piece.map;
     if bark {
         for &(ci, i0, i1) in &piece.runs {
-            let ch = &tree.chains[ci];
+            let ch = &solid.chains[ci];
             let sides = ch.sides;
             let base = m.pos.len() as i32;
             let r0 = ch.rs[0].max(0.02);
@@ -159,7 +159,7 @@ pub fn mesh_piece(tree: &Tree, piece: &Piece, bark: bool, leaves: bool, rscale: 
                 let p = ch.pts[k];
                 let r = ch.rs[k] * rscale;
                 let (c, s) = (r.cosh(), r.sinh());
-                let col = bark_color(ch.rs[k], tree.tint);
+                let col = bark_color(ch.rs[k], solid.tint);
                 for ai in 0..=sides {
                     let th = std::f64::consts::TAU * ai as f64 / sides as f64;
                     let u = lin(&ch.e1[k], th.cos(), &ch.e2[k], th.sin());
@@ -185,7 +185,7 @@ pub fn mesh_piece(tree: &Tree, piece: &Piece, bark: bool, leaves: bool, rscale: 
                 m.ball(
                     &map.apply(&ch.pts[i1]),
                     ch.rs[i1] * rscale,
-                    bark_color(ch.rs[i1], tree.tint),
+                    bark_color(ch.rs[i1], solid.tint),
                     MAT_BARK,
                     false,
                     0.0,
@@ -199,7 +199,7 @@ pub fn mesh_piece(tree: &Tree, piece: &Piece, bark: bool, leaves: bool, rscale: 
     }
     if leaves {
         for &bi in &piece.balls {
-            let b = &tree.balls[bi];
+            let b = &solid.balls[bi];
             let c = map.apply(&b.c);
             match b.kind {
                 BallKind::Leaf => {
@@ -222,7 +222,8 @@ pub fn mesh_piece(tree: &Tree, piece: &Piece, bark: bool, leaves: bool, rscale: 
 mod tests {
     use super::*;
     use crate::params::WorldParams;
-    use crate::tree::{generate, spawn_slot};
+    use crate::solid::spawn_slot;
+    use crate::tree::generate;
 
     #[test]
     fn pieces_mesh_to_valid_hyperboloid_points() {

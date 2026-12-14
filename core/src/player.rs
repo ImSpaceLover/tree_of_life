@@ -1,6 +1,6 @@
 //! The player: a frame `[right, up, back, position]` in the chart of the cell that
 //! contains it, moved by boosts so drifting is true geodesic motion. Gravity pulls
-//! toward branch axes (see `gravity.rs`), "up" follows it smoothly, and collision,
+//! toward chain axes (see `gravity.rs`), "up" follows it smoothly, and collision,
 //! walking, digging and the reeling grappling hook use the edited terrain field.
 
 use crate::lorentz::*;
@@ -307,7 +307,7 @@ impl Player {
         let (d, nl) = self.surface_normal(f, m(0.3));
         self.surface = Some(d);
         self.grounded = d < pr + m(0.08);
-        // gravity toward branch axes, in body coordinates
+        // gravity toward chain axes, in body coordinates
         let g_world = f.gravity(self.cell, &self.pos());
         let g_local = self.to_local(&g_world);
         let g_mag = len3(g_local);
@@ -476,7 +476,7 @@ mod tests {
     use crate::gravity::profile;
 
     /// A test world: a big ball around a point of cell (0,0,0)'s chart, pulling toward
-    /// its center with the branch gravity profile (surface gravity `g` m/s²).
+    /// its center with the chain gravity profile (surface gravity `g` m/s²).
     struct Ball {
         c: V4,
         r: f64,

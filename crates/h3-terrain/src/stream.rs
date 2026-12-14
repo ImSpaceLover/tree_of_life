@@ -1,5 +1,5 @@
 //! The streamer: everything about the world that does not need to happen in the
-//! frame — tree generation, the field index, tube meshes, voxel level-of-detail and
+//! frame — solid generation, the field index, tube meshes, voxel level-of-detail and
 //! meshing jobs — running on its own thread, so the game's frame never waits for it.
 //!
 //! The main thread sends the player's position, edits and settings; the streamer
@@ -12,9 +12,10 @@ use crate::gravity::CUTOFF;
 use crate::lorentz::*;
 use crate::mesh::{mesh_piece, MeshData};
 use crate::params::*;
+use crate::solid::{spawn_slot, Capsule, Solid};
 use crate::terrain::{Ctx, Terrain};
 use crate::tiling::*;
-use crate::tree::{generate, spawn_slot, Capsule, Tree};
+use crate::tree::generate;
 use crate::visibility::{candidate_slots, SlotCand, VISIBLE_REACH};
 use rayon::prelude::*;
 use std::collections::{HashMap, HashSet};
@@ -77,7 +78,7 @@ pub struct Draw {
 
 #[derive(Clone, Debug, Default)]
 pub struct StreamStats {
-    pub trees: usize,
+    pub solids: usize,
     pub candidates: usize,
     pub tube_meshes: usize,
     pub voxel_nodes: usize,
@@ -114,7 +115,7 @@ pub struct Snapshot {
     /// The chart `gravity` is expressed in.
     pub center: Cell,
     pub fields: HashMap<Cell, Arc<CellField>>,
-    /// Gravity sources: capsules of nearby branches, each branch contiguous.
+    /// Gravity sources: capsules of nearby chaines, each chain contiguous.
     pub gravity: Vec<Capsule>,
     /// How many edits (from the start of the edit list) the fields include.
     pub ops_seen: usize,
@@ -166,7 +167,7 @@ pub struct Streamer {
     speed_m_s: f64,
     speed_at: Instant,
     have_pos: bool,
-    trees: HashMap<Cell, Arc<Tree>>,
+    solids: HashMap<Cell, Arc<Solid>>,
     cands: Vec<SlotCand>,
     cand_from: Option<(Cell, V4)>,
     cand_dirty: bool,
@@ -208,7 +209,7 @@ impl Streamer {
             speed_m_s: 0.0,
             speed_at: Instant::now(),
             have_pos: false,
-            trees: HashMap::new(),
+            solids: HashMap::new(),
             cands: vec![],
             cand_from: None,
             cand_dirty: true,
@@ -297,7 +298,7 @@ impl Streamer {
                 // dig, which the job applies itself): the dig shows meanwhile
                 let job = crate::islands::IslandJob::prepare(
                     &mut self.index,
-                    &self.trees,
+                    &self.solids,
                     &op,
                     self.params.r_meters,
                 );
@@ -342,20 +343,20 @@ impl Streamer {
     fn apply_edit(&mut self, op: EditOp) {
         self.edits.push(op);
         // bake it in: re-meshing reads values, never the edit list
-        self.index.push_edit(&self.trees, op);
+        self.index.push_edit(&self.solids, op);
         self.terrain
             .invalidate_region(op.cell, &op.center, op.radius);
         self.terrain.select_dirty = true;
         self.snap_dirty = true;
-        let slots: Vec<Cell> = self.trees.keys().cloned().collect();
+        let slots: Vec<Cell> = self.solids.keys().cloned().collect();
         for s in slots {
             self.mark_edited(s, std::slice::from_ref(&op));
         }
     }
 
-    /// Mark the pieces of tree `slot` that any of `ops` touches as edited.
+    /// Mark the pieces of solid `slot` that any of `ops` touches as edited.
     fn mark_edited(&mut self, slot: Cell, ops: &[EditOp]) {
-        let Some(t) = self.trees.get(&slot).cloned() else {
+        let Some(t) = self.solids.get(&slot).cloned() else {
             return;
         };
         if t.caps.is_empty() {
@@ -371,7 +372,7 @@ impl Streamer {
         let mut newly = false;
         for op in ops {
             let c = chart_map(op.cell, slot).apply(&op.center);
-            if hdist(&c, &t.root) > TREE_REACH + 0.6 + op.radius {
+            if hdist(&c, &t.root) > SOLID_REACH + 0.6 + op.radius {
                 continue;
             }
             for (pi, pc) in t.pieces.iter().enumerate() {
@@ -399,7 +400,7 @@ impl Streamer {
             }
         }
         if newly {
-            let cells = self.index.add_tree(&t);
+            let cells = self.index.add_solid(&t);
             self.terrain.invalidate(&cells);
             self.tube_dirty = true;
             self.terrain.select_dirty = true;
@@ -412,7 +413,7 @@ impl Streamer {
         }
         self.terrain.clear(&mut self.events);
         self.tubes.clear();
-        self.trees.clear();
+        self.solids.clear();
         self.cands.clear();
         self.tube_draw.clear();
         self.edited.clear();
@@ -434,7 +435,7 @@ impl Streamer {
                 self.auto_edits.extend(ops);
             }
         }
-        self.stream_trees();
+        self.stream_solids();
         self.update_tubes();
         self.update_voxels();
         let snapshot = self.make_snapshot();
@@ -465,28 +466,28 @@ impl Streamer {
         self.params.voxel_range * (1.0 - self.speed_m_s / 2000.0).clamp(0.5, 1.0)
     }
 
-    fn stream_trees(&mut self) {
+    fn stream_solids(&mut self) {
         let (cell, p) = (self.cell, self.p);
         if self.cand_dirty || Self::moved(&self.cand_from, cell, &p, 0.2) {
             self.cand_dirty = false;
             self.cand_from = Some((cell, p));
             let lim = (self.params.view + VISIBLE_REACH)
-                .max(self.params.voxel_range + TREE_REACH + FIELD_MARGIN + 0.3);
+                .max(self.params.voxel_range + SOLID_REACH + FIELD_MARGIN + 0.3);
             self.cands = candidate_slots(&self.params, cell, &p, lim, 200_000);
             self.tube_dirty = true;
             self.snap_dirty = true;
-            // forget trees that are no longer candidates (with some slack)
-            if self.trees.len() > self.cands.len() + 150 {
+            // forget solids that are no longer candidates (with some slack)
+            if self.solids.len() > self.cands.len() + 150 {
                 let keep: HashSet<Cell> = self.cands.iter().map(|c| c.slot).collect();
                 let drop: Vec<Cell> = self
-                    .trees
+                    .solids
                     .keys()
                     .filter(|s| !keep.contains(s) && **s != spawn_slot())
                     .cloned()
                     .collect();
                 for s in drop {
-                    self.trees.remove(&s);
-                    self.index.remove_tree(s);
+                    self.solids.remove(&s);
+                    self.index.remove_solid(s);
                     self.edited.retain(|(sl, _), _| *sl != s);
                     let ids: Vec<(Cell, usize)> = self
                         .tubes
@@ -507,7 +508,7 @@ impl Streamer {
             let missing: Vec<Cell> = self
                 .cands
                 .iter()
-                .filter(|c| !self.trees.contains_key(&c.slot))
+                .filter(|c| !self.solids.contains_key(&c.slot))
                 .take(16)
                 .map(|c| c.slot)
                 .collect();
@@ -515,10 +516,10 @@ impl Streamer {
                 break;
             }
             let params = &self.params;
-            let made: Vec<Tree> = missing.par_iter().map(|s| generate(params, *s)).collect();
+            let made: Vec<Solid> = missing.par_iter().map(|s| generate(params, *s)).collect();
             let new_slots: Vec<Cell> = made.iter().map(|t| t.slot).collect();
             for t in made {
-                self.trees.insert(t.slot, Arc::new(t));
+                self.solids.insert(t.slot, Arc::new(t));
             }
             if !self.edits.is_empty() {
                 let ops = self.edits.ops.clone();
@@ -532,19 +533,19 @@ impl Streamer {
                 break;
             }
         }
-        let lim = self.params.voxel_range + TREE_REACH + FIELD_MARGIN + 0.5;
+        let lim = self.params.voxel_range + SOLID_REACH + FIELD_MARGIN + 0.5;
         let todo: Vec<Cell> = self
             .cands
             .iter()
             .filter(|c| c.d < lim && !self.index.is_indexed(c.slot))
             .map(|c| c.slot)
             .collect();
-        // indexing is cheap (tens of ms for every tree in range), so do it all now:
-        // chunks are only meshed from complete fields, and a tree indexed later
+        // indexing is cheap (tens of ms for every solid in range), so do it all now:
+        // chunks are only meshed from complete fields, and a solid indexed later
         // re-meshes the chunks it touches
         for s in todo {
-            if let Some(t) = self.trees.get(&s).cloned() {
-                let cells = self.index.add_tree(&t);
+            if let Some(t) = self.solids.get(&s).cloned() {
+                let cells = self.index.add_solid(&t);
                 if !cells.is_empty() {
                     self.terrain.invalidate(&cells);
                     self.terrain.select_dirty = true;
@@ -552,7 +553,7 @@ impl Streamer {
                 }
             }
         }
-        self.stats.trees = self.trees.len();
+        self.stats.solids = self.solids.len();
         self.stats.candidates = self.cands.len();
     }
 
@@ -570,7 +571,7 @@ impl Streamer {
             .iter()
             .filter(|c| c.d < self.params.view + VISIBLE_REACH)
         {
-            let Some(t) = self.trees.get(&c.slot) else {
+            let Some(t) = self.solids.get(&c.slot) else {
                 continue;
             };
             for (pi, pc) in t.pieces.iter().enumerate() {
@@ -589,12 +590,12 @@ impl Streamer {
             .cloned()
             .collect();
         for batch in missing.chunks(32) {
-            let trees = &self.trees;
+            let solids = &self.solids;
             let edited = &self.edited;
             let meshes: Vec<((Cell, usize), f64, MeshData)> = batch
                 .par_iter()
                 .map(|&(s, pi, d)| {
-                    let t = &trees[&s];
+                    let t = &solids[&s];
                     let bark = !edited.contains_key(&(s, pi));
                     (
                         (s, pi),
@@ -640,7 +641,7 @@ impl Streamer {
                 self.tubes
                     .get(&(w.0, w.1))
                     .filter(|b| b.tris > 0)
-                    .map(|b| (b.id, self.trees[&w.0].pieces[w.1].chunk))
+                    .map(|b| (b.id, self.solids[&w.0].pieces[w.1].chunk))
             })
             .collect();
         self.stats.tube_meshes = self.tube_draw.len();
@@ -651,7 +652,7 @@ impl Streamer {
         let (cell, p) = (self.cell, self.p);
         let range = self.voxel_range();
         let lmax = Terrain::finest_level(self.params.r_meters, self.params.voxel_m, self.speed_m_s);
-        // cells of edited branches get chunks out to the view distance
+        // cells of edited chaines get chunks out to the view distance
         let ph0 = to_half(&p);
         let view = self.params.view;
         let mut forced: Vec<(Cell, f64)> = vec![];
@@ -665,7 +666,7 @@ impl Streamer {
         }
         let mut ctx = Ctx {
             index: &mut self.index,
-            trees: &self.trees,
+            solids: &self.solids,
             next_id: &mut self.next_id,
             events: &mut self.events,
             tick: self.tick,
@@ -699,17 +700,17 @@ impl Streamer {
         self.snap_from = Some((cell, p));
         let mut fields = HashMap::new();
         for c in crate::field::cells_near(cell, &p, SNAP_FIELD_RADIUS) {
-            fields.insert(c, self.index.cell_field(&self.trees, c));
+            fields.insert(c, self.index.cell_field(&self.solids, c));
         }
-        // gravity sources: every branch whose surface is within reach of gravity
+        // gravity sources: every chain whose surface is within reach of gravity
         let reach = CUTOFF.min(1.5);
         let mut gravity = vec![];
         for c in self
             .cands
             .iter()
-            .filter(|c| c.d < TREE_REACH + reach + self.params.rules.girth + 0.3)
+            .filter(|c| c.d < SOLID_REACH + reach + self.params.rules.girth + 0.3)
         {
-            let Some(t) = self.trees.get(&c.slot) else {
+            let Some(t) = self.solids.get(&c.slot) else {
                 continue;
             };
             let m = chart_map(t.slot, cell);
@@ -827,7 +828,7 @@ mod tests {
     use crate::edits::EditMode;
 
     #[test]
-    fn edited_branches_keep_voxels_far_away_and_lose_their_tube_bark() {
+    fn edited_chaines_keep_voxels_far_away_and_lose_their_tube_bark() {
         let params = WorldParams {
             view: 3.0,
             voxel_range: 0.4,
@@ -835,7 +836,7 @@ mod tests {
             ..WorldParams::default()
         };
         let mut s = Streamer::new(params);
-        // stand next to the spawn tree's main limb
+        // stand next to the spawn solid's main chain
         let t = generate(&s.params, spawn_slot());
         let cap = *t
             .caps
@@ -852,11 +853,11 @@ mod tests {
         });
         for _ in 0..200 {
             s.step();
-            if s.stats.covered > 0.0 && s.trees.contains_key(&spawn_slot()) {
+            if s.stats.covered > 0.0 && s.solids.contains_key(&spawn_slot()) {
                 break;
             }
         }
-        // dig into the limb
+        // dig into the chain
         let surf = exp_map(&mid, &cap.n0, cap.r0);
         let (ec, em) = locate(spawn_slot(), &surf);
         s.handle(Cmd::Edit(EditOp::ball(
@@ -894,8 +895,8 @@ mod tests {
         // the edited piece's tube mesh has no bark: only leaves (or nothing)
         let (slot, pi) = *s.edited.keys().next().unwrap();
         let mesh = mesh_piece(
-            &s.trees[&slot],
-            &s.trees[&slot].pieces[pi],
+            &s.solids[&slot],
+            &s.solids[&slot].pieces[pi],
             false,
             true,
             TUBE_SCALE,
@@ -927,7 +928,7 @@ mod tests {
         let mut dir = chart_map(spawn_slot(), cell).apply(&cap.t0);
         let mut front = FakeFront::new(6);
         let mut acks: Vec<u64> = vec![];
-        // settle, then fly along the limb at 60 m/s for 8 s of 60 Hz frames
+        // settle, then fly along the chain at 60 m/s for 8 s of 60 Hz frames
         let mut bad_frames = 0;
         let mut worst = 0;
         for frame in 0..(60 * 14) {
@@ -974,7 +975,7 @@ mod tests {
     /// `targets`, and it reclaims queued jobs of chunks that left them.
     /// Walking changes the targets, so a dug chunk could lose its mesh mid
     /// flight and never get it back: the batch then sat on its ~1 s timeout
-    /// with the old mesh on screen. Slow the mesh workers, fly along a limb
+    /// with the old mesh on screen. Slow the mesh workers, fly along a chain
     /// while digging, and no batch may wait that long, nor survive the
     /// digging stopping.
     #[test]
@@ -1017,7 +1018,7 @@ mod tests {
         }
         assert!(s.terrain.settled(), "the world should settle within 30 s");
         // now the loaded machine: 20 Hz frames, slow mesh jobs; fly along the
-        // limb at 60 m/s while digging, and watch the oldest batch's age
+        // chain at 60 m/s while digging, and watch the oldest batch's age
         std::env::set_var("H3_SLOW_MESH_MS", "50");
         let _slow = SlowMesh;
         let mut dir = chart_map(spawn_slot(), cell).apply(&cap.t0);
@@ -1128,7 +1129,7 @@ pub mod probes {
             frames += 1;
             if frame % 30 == 0 {
                 say(format_args!(
-                    "{:5.1}s {} covered {:6.1} m, targets {}, built {}, shown {}, pending {}, incoming {}, trees {}, upload queue {}",
+                    "{:5.1}s {} covered {:6.1} m, targets {}, built {}, shown {}, pending {}, incoming {}, solids {}, upload queue {}",
                     t0.elapsed().as_secs_f64(),
                     if moving { "move" } else { "stand" },
                     covered,
@@ -1137,7 +1138,7 @@ pub mod probes {
                     s.terrain.shown.len(),
                     s.terrain.pending.len(),
                     s.terrain.incoming.len(),
-                    s.stats.trees,
+                    s.stats.solids,
                     front.queue.len()
                 ));
             }
@@ -1150,7 +1151,7 @@ pub mod probes {
             ("stand_covered_end_m".into(), stand_end),
             ("move_covered_min_m".into(), move_min),
             ("move_covered_end_m".into(), move_end),
-            ("trees".into(), s.stats.trees as f64),
+            ("solids".into(), s.stats.solids as f64),
         ]
     }
 
@@ -1305,7 +1306,7 @@ pub mod probes {
     }
 
     /// The "dug terrain still shows" bug on a loaded machine: the player flies
-    /// along a limb while digging, and the engine is artificially slowed — 20 Hz
+    /// along a chain while digging, and the engine is artificially slowed — 20 Hz
     /// frames, slow mesh workers, and a 3 ms-per-frame upload budget like
     /// Godot's. Movement keeps changing which chunks are targets, which the
     /// stationary probe never does. A batch that waits past `BATCH_WAIT_S`
@@ -1366,7 +1367,7 @@ pub mod probes {
         let mut drain_frames = usize::MAX;
         let t1 = Instant::now();
         loop {
-            // one geodesic step along the limb, like the holes test
+            // one geodesic step along the chain, like the holes test
             let step = 0.06 / 20.0;
             let q = exp_map(&p, &dir, step);
             let d2 = tangent_at(&q, &lin(&p, step.sinh(), &dir, step.cosh()));

@@ -4,14 +4,14 @@
 /// built the ground under their edits. Mixed into every generation seed.
 pub const GEN_VERSION: i64 = 1;
 
-/// Trees live one per order-`SLOT` block ("slot", about 7R across).
+/// One generated solid lives per order-`SLOT` block ("slot", about 7R across).
 pub const SLOT: i64 = 7;
 /// Order of the blocks that tube pieces are split by (units of culling and float precision).
 pub const CHUNK: i64 = 4;
-/// How far outside its slot a tree may grow.
+/// How far outside its slot a solid may grow.
 pub const SLOT_MARGIN: f64 = 1.2;
-/// Trees stay within this distance of their root, so a root alone tells where a tree can be.
-pub const TREE_REACH: f64 = 4.0;
+/// Solids stay within this distance of their root, so a root alone tells where a solid can be.
+pub const SOLID_REACH: f64 = 4.0;
 /// Lowest `w` inside a slot, in the slot's top-cell chart.
 pub fn slot_bottom() -> f64 {
     (2.0f64).powi((1 - SLOT) as i32)
@@ -91,7 +91,7 @@ pub struct WorldParams {
     pub rules: RulesA,
     /// View distance (R).
     pub view: f64,
-    /// Surface gravity of a main limb (m/s²). Each branch pulls toward its own axis,
+    /// Surface gravity of a main chain (m/s²). Each chain pulls toward its own axis,
     /// strongest at its surface, zero on the axis, scaled by its width.
     pub surface_g: f64,
     /// Voxel terrain is used out to this distance (R); tubes beyond.
