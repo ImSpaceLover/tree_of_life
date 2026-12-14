@@ -5,6 +5,7 @@ edition = "2021"
 description = "Hyperbolic 3-space world core: Lorentz math, binary tiling, tree generation, voxel field, meshing, edits, physics"
 
 [dependencies]
+h3-space = { path = "../crates/h3-space" }
 rayon = "1"
 
 [dev-dependencies]

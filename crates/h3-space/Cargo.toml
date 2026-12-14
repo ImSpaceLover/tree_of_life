@@ -1,0 +1,7 @@
+[package]
+name = "h3-space"
+version = "0.1.0"
+edition = "2021"
+description = "Hyperbolic space maths: Lorentz transforms, binary tiling, seeded random numbers"
+
+[dependencies]

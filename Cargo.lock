@@ -120,9 +120,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "h3-space"
+version = "0.1.0"
+
+[[package]]
 name = "h3core"
 version = "0.1.0"
 dependencies = [
+ "h3-space",
  "rayon",
 ]
 
