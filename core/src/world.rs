@@ -21,6 +21,7 @@ use h3_engine::entities::{Entity, Store};
 use h3_engine::events::{Event, EventBus};
 use h3_engine::interest::Interest;
 use h3_engine::query::TerrainQuery;
+use h3_engine::replay::Replay;
 use h3_engine::spatial::SpatialHash;
 use h3_engine::tick::Clock;
 use std::cell::RefCell;
@@ -390,6 +391,20 @@ impl Drop for World {
 }
 
 impl World {
+    /// The engine's fixed-tick count: the scenario runner fingerprints against it.
+    pub fn engine_tick(&self) -> u64 {
+        self.engine.clock.tick()
+    }
+    /// Deterministic fingerprint of the entity store at the current tick: two
+    /// runs of the same scenario agree iff the worlds agreed all along.
+    pub fn fingerprint(&self) -> u64 {
+        Replay::fingerprint(self.engine.clock.tick(), &self.engine.store)
+    }
+    /// The player's entity handle; commands that target "the player" use it.
+    pub fn player_entity(&self) -> Entity {
+        self.engine.player
+    }
+
     pub fn new(params: WorldParams) -> World {
         let (tx, rx, thread) = Streamer::spawn(params.clone());
         let mut w = World {
@@ -447,6 +462,34 @@ impl World {
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
                 Err(_) => return,
             }
+        }
+    }
+
+    /// The scenario runner's per-tick barrier: the streamer processes everything
+    /// sent so far, runs one full step, and only then does this return. After
+    /// it, `self.snap` was built from the player's position as of the last
+    /// `update`, so two runs of the same script agree on the fingerprint.
+    pub fn sync_streamer(&mut self) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        if self.tx.send(Cmd::Sync(tx)).is_err() {
+            return;
+        }
+        // the streamer acks after sending its `Out`; a cap turns a dead or
+        // stuck streamer into a slow failure instead of a hang
+        let deadline = Instant::now() + Duration::from_secs(120);
+        loop {
+            match rx.recv_timeout(Duration::from_millis(50)) {
+                Ok(()) => break,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                    if Instant::now() >= deadline {
+                        break;
+                    }
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+        }
+        while let Ok(out) = self.rx.try_recv() {
+            self.absorb(out);
         }
     }
 

@@ -138,6 +138,12 @@ pub enum Cmd {
     Regenerate,
     /// Mesh ids the front end has uploaded since the last message.
     Uploaded(Vec<u64>),
+    /// The scenario runner's per-tick barrier: everything sent before it is
+    /// processed, then one full `step` runs, and only then the sender gets `()`.
+    /// Timeout steps between barriers are harmless — a step indexes every
+    /// candidate for its position, so an extra step never changes the field
+    /// state, only when the work happens.
+    Sync(std::sync::mpsc::Sender<()>),
     Shutdown,
 }
 
@@ -264,18 +270,27 @@ impl Streamer {
                     while let Ok(c) = crx.try_recv() {
                         cmds.push(c);
                     }
+                    let mut ack = None;
                     for c in cmds {
-                        if matches!(c, Cmd::Shutdown) {
-                            return;
+                        match c {
+                            Cmd::Shutdown => return,
+                            Cmd::Sync(tx) => ack = Some(tx),
+                            c => s.handle(c),
                         }
-                        s.handle(c);
                     }
                     if !s.have_pos {
+                        // ack anyway: the runner must not hang before the first pos
+                        if let Some(tx) = ack {
+                            let _ = tx.send(());
+                        }
                         continue;
                     }
                     let out = s.step();
                     if otx.send(out).is_err() {
                         return;
+                    }
+                    if let Some(tx) = ack {
+                        let _ = tx.send(());
                     }
                 }
             })
@@ -336,6 +351,9 @@ impl Streamer {
             }
             Cmd::Regenerate => self.regenerate(),
             Cmd::Uploaded(ids) => self.terrain.uploaded(&ids, &mut self.events, self.tick),
+            // the spawn loop acks a `Sync` after the round's step; it never
+            // reaches here, but the match must stay exhaustive
+            Cmd::Sync(_) => {}
             Cmd::Shutdown => {}
         }
     }

@@ -1,5 +1,7 @@
 //! World-wide constants and the tunable parameters of a world.
 
+use crate::testworld::TestWorld;
+
 /// Bumped whenever generation rules change, so saved worlds can tell which rules
 /// built the ground under their edits. Mixed into every generation seed.
 pub const GEN_VERSION: i64 = 1;
@@ -100,6 +102,9 @@ pub struct WorldParams {
     pub voxel_range: f64,
     /// Target size of the finest voxels (meters).
     pub voxel_m: f64,
+    /// Which synthetic world to build instead of the tree rules; scenarios set
+    /// it, the game leaves it at `Default`. Not saved with edits.
+    pub test: TestWorld,
 }
 
 impl Default for WorldParams {
@@ -112,6 +117,7 @@ impl Default for WorldParams {
             surface_g: 9.8,
             voxel_range: 1.0,
             voxel_m: 1.0,
+            test: TestWorld::default(),
         }
     }
 }

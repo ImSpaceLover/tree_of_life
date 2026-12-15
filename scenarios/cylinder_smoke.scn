@@ -1,0 +1,7 @@
+# M1 smoke test: the cylinder test world, one spawned entity, 600 ticks.
+# The player grounds on the cylinder and stays there; the fingerprint below
+# reproduces across runs, so this is the seed the M3 foot-sliding probe grows from.
+seed = 7
+world = cylinder
+ticks = 600
+spawn = 1 0.0 0.0 12.0

@@ -12,6 +12,7 @@ pub mod params;
 pub mod solid;
 pub mod stream;
 pub mod terrain;
+pub mod testworld;
 pub mod tree;
 pub mod visibility;
 pub mod voxel;

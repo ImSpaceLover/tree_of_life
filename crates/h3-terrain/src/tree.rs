@@ -6,6 +6,7 @@ use crate::lorentz::*;
 use crate::params::*;
 use crate::rng::{hash_n, Rng};
 use crate::solid::{build_caps, build_pieces, make_chain, spawn_slot, Ball, BallKind, Solid};
+use crate::testworld::TestWorld;
 use crate::tiling::*;
 
 /// Where a slot's tree is rooted and whether it has one. Cheap: used to reject slots
@@ -17,7 +18,12 @@ pub fn seed_of(params: &WorldParams, slot: Cell) -> (V4, bool) {
     ));
     let root = root_point(&mut r);
     let spawn = slot == spawn_slot();
-    (root, spawn || r.next() < params.rules.density)
+    // Test worlds put a solid in every slot: `candidate_slots` rejects slots
+    // through this, so there they must all exist.
+    (
+        root,
+        spawn || params.test != TestWorld::Default || r.next() < params.rules.density,
+    )
 }
 fn root_point(r: &mut Rng) -> V4 {
     to_h(
@@ -172,6 +178,11 @@ impl<'a> Grow<'a> {
 /// Generate the tree of a slot (empty if the slot has none). Deterministic.
 pub fn generate(params: &WorldParams, slot: Cell) -> Solid {
     let (root, exists) = seed_of(params, slot);
+    // Test worlds replace the tree rules entirely; the default path below is
+    // bit-identical to before (the branch is false there).
+    if params.test != TestWorld::Default {
+        return crate::testworld::synthetic(params, slot, root);
+    }
     let mut rng = Rng::new(hash_n(
         params.seed,
         &[slot.i, slot.j, slot.k, 65, GEN_VERSION],
