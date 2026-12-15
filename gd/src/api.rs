@@ -150,6 +150,11 @@ pub(crate) fn save_world(hw: &HyperWorld, path: GString) -> bool {
     }
 }
 
+/// Run one console line; the answer is exactly one line, errors included.
+pub(crate) fn console(hw: &mut HyperWorld, line: GString) -> GString {
+    GString::from(h3core::console::run(&mut hw.world, &line.to_string()).as_str())
+}
+
 pub(crate) fn load_world(hw: &mut HyperWorld, path: GString) -> GString {
     let Some(mut f) = FileAccess::open(&path, ModeFlags::READ) else {
         return "No save file found.".into();

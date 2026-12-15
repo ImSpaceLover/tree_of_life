@@ -1,7 +1,7 @@
 extends CanvasLayer
 ## HUD: readouts, crosshair and horizon ring, home beacon, grapple rope, brush
-## marker, the comfort vignette, and the settings panel (Tab). Everything is built in code so there is no scene to
-## keep in sync with the extension.
+## marker, the comfort vignette, the settings panel (Tab) and the console (F9).
+## Everything is built in code so there is no scene to keep in sync with the extension.
 
 const SAVE_PATH := "user://world.tol"
 const COMFORT_PATH := "user://comfort.cfg"
@@ -22,6 +22,11 @@ var _vignette: ColorRect
 # comfort settings, kept in COMFORT_PATH between runs
 var _comfort := {"fov": 100.0, "vignette": 0.6, "horizon": true, "third_person": false}
 var _comfort_ui := {}
+# the console (F9): a command line, its answers and the engine's event feed
+var _console: PanelContainer
+var _console_input: LineEdit
+var _console_feed: RichTextLabel
+var _console_open := false
 
 # name, label, min, max, step, log scale, unit
 const SETTINGS := [
@@ -94,7 +99,7 @@ func _ready() -> void:
 	add_child(box)
 
 	_hint = Label.new()
-	_hint.text = "Click to look · WASD move · Space jump/up · Shift down/sprint · F fly · V camera · E grapple (Q reel fast) · LMB dig · RMB fill · wheel speed/brush · Ctrl+wheel brush · T headlamp · L lamp · F3 collision view · H home · R respawn · Tab settings · F5 save · F9 load"
+	_hint.text = "Click to look · WASD move · Space jump/up · Shift down/sprint · F fly · V camera · E grapple (Q reel fast) · LMB dig · RMB fill · wheel speed/brush · Ctrl+wheel brush · T headlamp · L lamp · F3 collision view · H home · R respawn · Tab settings · F5 save · F9 console · F10 load"
 	_hint.add_theme_font_size_override("font_size", 12)
 	_hint.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
 	_hint.offset_top = -30
@@ -111,7 +116,9 @@ func _ready() -> void:
 
 	_load_comfort()
 	_build_panel()
+	_build_console()
 	_apply_comfort()
+	world.events.connect(_on_world_events)
 
 
 func _load_comfort() -> void:
@@ -195,7 +202,7 @@ func _build_panel() -> void:
 		["Apply and regenerate", _apply],
 		["Back to spawn", func(): world.respawn()],
 		["Save (F5)", _save],
-		["Load (F9)", _load],
+		["Load (F10)", _load],
 		["Remove all edits", func(): world.clear_edits(); _say("Edits removed.")],
 	]
 	for b in buttons:
@@ -269,6 +276,8 @@ func _input(event: InputEvent) -> void:
 			KEY_F5:
 				_save()
 			KEY_F9:
+				toggle_console()
+			KEY_F10:
 				_load()
 
 
@@ -281,6 +290,55 @@ func toggle_panel() -> void:
 
 func panel_open() -> bool:
 	return _panel.visible
+
+
+func _build_console() -> void:
+	_console = PanelContainer.new()
+	_console.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+	_console.offset_left = 12
+	_console.offset_right = -12
+	_console.offset_top = -200
+	_console.offset_bottom = -36  # above the hint bar
+	_console.visible = false
+	var v := VBoxContainer.new()
+	_console.add_child(v)
+	# answers and engine events, newest at the bottom, kept scrolled to the end
+	_console_feed = RichTextLabel.new()
+	_console_feed.scroll_following = true
+	_console_feed.focus_mode = Control.FOCUS_NONE
+	_console_feed.custom_minimum_size = Vector2(0, 130)
+	v.add_child(_console_feed)
+	_console_input = LineEdit.new()
+	_console_input.placeholder_text = "command — empty line for usage"
+	_console_input.text_submitted.connect(_on_console_submitted)
+	v.add_child(_console_input)
+	add_child(_console)
+
+
+func toggle_console() -> void:
+	_console_open = not _console_open
+	_console.visible = _console_open
+	# the extension stops feeding the world any keys while the console is open
+	world.set_console_open(_console_open)
+	if _console_open:
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+		_console_input.grab_focus()
+	else:
+		get_viewport().gui_release_focus()
+		_console_input.text = ""
+		if not _panel.visible:
+			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+
+func _on_console_submitted(text: String) -> void:
+	var answer: String = world.console(text)
+	_console_feed.add_text(answer + "\n")
+	_console_input.text = ""
+
+
+func _on_world_events(batch: PackedStringArray) -> void:
+	for line in batch:
+		_console_feed.add_text(line + "\n")
 
 
 func _process(delta: float) -> void:

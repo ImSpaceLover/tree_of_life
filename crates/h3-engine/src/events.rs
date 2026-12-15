@@ -3,6 +3,7 @@
 use crate::entities::Entity;
 use h3_space::frame::Position;
 use h3_space::tiling::Cell;
+use std::fmt;
 
 /// Something that happened during a tick, for whoever owns the front end.
 #[derive(Clone, Debug, PartialEq)]
@@ -16,6 +17,31 @@ pub enum Event {
     CastFired { caster: Entity },
 }
 
+impl fmt::Display for Event {
+    /// One machine-readable line per event, for the front end's event feed:
+    /// a snake_case name followed by the event's numbers.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Event::TerrainChanged { at } => {
+                let [u, v, w] = h3_space::lorentz::to_half(&at.p);
+                write!(
+                    f,
+                    "terrain_changed {} {} {} {u:.4} {v:.4} {w:.4}",
+                    at.cell.i, at.cell.j, at.cell.k
+                )
+            }
+            Event::Spawned { e } => write!(f, "spawned {}", e.0),
+            Event::Died { e } => write!(f, "died {}", e.0),
+            Event::AreaLoaded { cell } => write!(f, "area_loaded {} {} {}", cell.i, cell.j, cell.k),
+            Event::AreaUnloaded { cell } => {
+                write!(f, "area_unloaded {} {} {}", cell.i, cell.j, cell.k)
+            }
+            Event::ItemMoved { item } => write!(f, "item_moved {item}"),
+            Event::CastFired { caster } => write!(f, "cast_fired {}", caster.0),
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct EventBus {
     pending: Vec<Event>,
@@ -24,6 +50,15 @@ pub struct EventBus {
 impl EventBus {
     pub fn push(&mut self, e: Event) {
         self.pending.push(e);
+    }
+
+    /// How many events are waiting to be drained.
+    pub fn len(&self) -> usize {
+        self.pending.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.pending.is_empty()
     }
 
     /// Take everything, in push order.

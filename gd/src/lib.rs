@@ -54,6 +54,9 @@ pub struct HyperWorld {
     pub(crate) wheel: f64,
     pub(crate) prev_keys: HashSet<Key>,
     pub(crate) edges: HashSet<Key>,
+    /// The console is open: it owns the keyboard, so `read_input` sends the
+    /// world nothing but the brush size.
+    pub(crate) console_open: bool,
     /// Mouse look sensitivity (radians per pixel).
     #[export]
     pub(crate) sensitivity: f64,
@@ -88,6 +91,7 @@ impl INode3D for HyperWorld {
             wheel: 0.0,
             prev_keys: HashSet::new(),
             edges: HashSet::new(),
+            console_open: false,
             sensitivity: 0.0024,
             brush_scale: 1.0,
             uploads: Default::default(),
@@ -150,6 +154,16 @@ impl INode3D for HyperWorld {
         frame.player.yaw += inj.player.yaw;
         self.world.update(delta.min(0.05), &frame);
         self.apply_events();
+        // Engine events (spawns, deaths, terrain changes) go to the HUD as
+        // one batched signal per frame; the mesh stream above is separate.
+        let evs = self.world.drain_events();
+        if !evs.is_empty() {
+            let batch: PackedStringArray = evs
+                .iter()
+                .map(|e| GString::from(e.to_string().as_str()))
+                .collect();
+            self.signals().events().emit(&batch);
+        }
         self.apply_draws();
         self.update_avatar();
         self.update_uniforms();
@@ -181,6 +195,17 @@ impl HyperWorld {
 
     fn read_input(&mut self) -> FrameInput {
         let input = Input::singleton();
+        if self.console_open {
+            // The console owns the keyboard: no movement keys, no mouse look,
+            // no dig/fill. The brush size survives so wheel changes still apply.
+            let f = FrameInput {
+                brush_scale: self.brush_scale,
+                ..Default::default()
+            };
+            self.mouse = Vector2::ZERO;
+            self.wheel = 0.0;
+            return f;
+        }
         let captured = input.get_mouse_mode() == MouseMode::CAPTURED;
         let watched = [
             Key::W,
@@ -263,6 +288,24 @@ impl HyperWorld {
 
 #[godot_api]
 impl HyperWorld {
+    /// Engine events of one frame, batched: one line per event (see
+    /// `h3_engine::events::Event`'s Display). The HUD feeds them to its feed.
+    #[signal]
+    fn events(batch: PackedStringArray);
+
+    /// Run one console line against the world; the answer is one line.
+    #[func]
+    fn console(&mut self, line: GString) -> GString {
+        crate::api::console(self, line)
+    }
+
+    /// The HUD sets this while the console is open, so typing does not also
+    /// walk the player.
+    #[func]
+    fn set_console_open(&mut self, open: bool) {
+        self.console_open = open;
+    }
+
     /// Give the world its camera and the sky material whose `sky_dir` it should drive.
     #[func]
     fn attach(&mut self, camera: Gd<Camera3D>, sky: Gd<ShaderMaterial>) {

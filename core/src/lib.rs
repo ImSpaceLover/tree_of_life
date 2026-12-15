@@ -6,6 +6,7 @@ pub use h3_terrain::{
     visibility, voxel,
 };
 
+pub mod console;
 pub mod debugview;
 pub mod player;
 pub mod world;

@@ -345,6 +345,9 @@ pub struct World {
     pub brush_m: f64,
     /// Global scale on terrain gravity; spells and the console set it.
     pub grav_mod: GravityModifier,
+    /// Scales `dt` at the top of `update` (the console's `time` command);
+    /// 1.0 is normal speed, small values slow or freeze the world.
+    pub time_scale: f64,
     engine: Engine,
     edits: EditLayer,
     snap: Arc<Snapshot>,
@@ -413,6 +416,7 @@ impl World {
             player: Player::new(spawn_slot(), M4::IDENTITY),
             brush_m: 3.0,
             grav_mod: GravityModifier::default(),
+            time_scale: 1.0,
             engine: Engine::default(),
             edits: EditLayer::default(),
             snap: Arc::new(Snapshot::default()),
@@ -581,6 +585,35 @@ impl World {
         let at = Position::new(self.player.cell, self.player.pos());
         self.engine.store.set_pos(self.engine.player, at);
         self.engine.spatial.move_to(self.engine.player, at);
+        self.send_pos();
+    }
+
+    /// Put the player at `at` (the console's `teleport`): the body's position,
+    /// velocities, grapple, home, camera and its entity all follow, the way
+    /// `respawn` moves them. The body's axes are carried into `at`'s chart.
+    pub fn teleport_to(&mut self, at: Position) {
+        let old = self.player.cell;
+        self.player.cell = at.cell;
+        self.player.frame.set_col(3, &at.p);
+        if old != at.cell {
+            // re-express the body's axes in the new chart, as a rechart would
+            let m = chart_map(old, at.cell);
+            for i in 0..3 {
+                let e = m.apply(&self.player.frame.col(i));
+                self.player.frame.set_col(i, &e);
+            }
+            reorth(&mut self.player.frame);
+        }
+        self.player.vel = [0.0; 3];
+        self.player.fly_vel = [0.0; 3];
+        self.player.grapple = None;
+        self.player.set_home();
+        self.cam = self.player.camera();
+        self.cam_lag = M4::IDENTITY;
+        self.motion = None;
+        let pos = Position::new(self.player.cell, self.player.pos());
+        self.engine.store.set_pos(self.engine.player, pos);
+        self.engine.spatial.move_to(self.engine.player, pos);
         self.send_pos();
     }
 
@@ -829,6 +862,12 @@ impl World {
         self.engine.bus.drain()
     }
 
+    /// How many engine events are waiting to be drained (the console's
+    /// `events` command).
+    pub fn event_count(&self) -> usize {
+        self.engine.bus.len()
+    }
+
     /// Alive entities within `r` of `at`, sorted. The player is a valid
     /// answer; callers filter by kind.
     pub fn nearby(&self, at: &Position, r: f64) -> Vec<Entity> {
@@ -895,7 +934,8 @@ impl World {
 
     /// One tunable world parameter, by name; unknown names are ignored. The
     /// `params != sent_params` check in `update` flows the change to the
-    /// streamer.
+    /// streamer. The console's `param` command rejects unknown names before
+    /// queueing, so its `PARAM_NAMES` list must mirror this match.
     fn set_param(&mut self, name: &str, value: f64) {
         match name {
             "surface_g" => self.params.surface_g = value,
@@ -904,12 +944,17 @@ impl World {
             "view" => self.params.view = value,
             "voxel_range" => self.params.voxel_range = value,
             "voxel_m" => self.params.voxel_m = value,
+            "r_meters" => self.params.r_meters = value,
+            "time_scale" => self.time_scale = value.clamp(0.1, 8.0),
             _ => {}
         }
     }
 
     pub fn update(&mut self, dt: f64, input: &FrameInput) {
         let t0 = Instant::now();
+        // Time scale (the console's `time` command), scaled here ahead of
+        // everything below so streaming sees the scaled motion too; 0 freezes.
+        let dt = dt * self.time_scale;
         while let Ok(out) = self.rx.try_recv() {
             self.absorb(out);
         }

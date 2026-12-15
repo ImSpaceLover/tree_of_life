@@ -1,8 +1,10 @@
 //! Headless runner. `h3-cli probe <name|all> [--workers N] [--verbose]` prints
 //! `name.key value` lines; set `--verbose` for the per-frame log the old ignored
 //! tests printed. `h3-cli scenario run [<file>] [--workers N]` runs a scripted
-//! world and prints its fingerprint (see `scenario.rs`).
+//! world and prints its fingerprint (see `scenario.rs`). `h3-cli console` reads
+//! console lines from stdin against a headless world (see `console.rs`).
 
+mod console;
 mod scenario;
 
 type Probe = (&'static str, fn() -> Vec<(String, f64)>);
@@ -20,9 +22,13 @@ fn main() {
     if args.get(1).map(String::as_str) == Some("scenario") {
         std::process::exit(scenario::cli(&args[2..]));
     }
+    if args.get(1).map(String::as_str) == Some("console") {
+        std::process::exit(console::cli());
+    }
     if args.get(1).map(String::as_str) != Some("probe") {
         eprintln!("usage: h3-cli probe <name|all> [--workers N] [--verbose]");
         eprintln!("       h3-cli scenario run [<file>] [--workers N]");
+        eprintln!("       h3-cli console");
         std::process::exit(2);
     }
     let which = args.get(2).map(String::as_str).unwrap_or("all");
