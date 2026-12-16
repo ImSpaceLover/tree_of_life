@@ -282,8 +282,9 @@ pub enum CamMode {
     Spectate { at: Position },
     /// One frame: jump to the body's view with no easing (respawn, teleport).
     Snap,
-    /// World frozen (time_scale 0): fly freely, then snap back to `return_mode` (F4).
-    Free { return_mode: Box<CamMode> },
+    /// Spectator: a mode of its own, entered and left only by the player
+    /// (key `V`, console `spectator`). Flies freely; never chosen automatically (F4).
+    Spectator { return_mode: Box<CamMode> },
 }
 // Every camera update takes the REAL frame dt, never the time-scaled one.
 pub struct Camera {
@@ -357,7 +358,8 @@ pub struct Camera {
    - `camera.snap(&player, third_person)`, which teleports the camera to
      the body.
    - `send_pos` now follows the body again.
-4. **Which entity `send_pos` follows:**
+4. **Which entity `send_pos` follows** (Spectator mode overrides both with
+   the camera, F4):
    - `Alive` → the body;
    - `Dead` → the camera frame's position.
    - The camera entity's `store.set_pos` / `spatial.move_to` are synced
@@ -416,33 +418,50 @@ pub struct Camera {
   so a replay of N ticks applies the same commands whatever the frame rate.
   Test: the same scenario at frame dt 1/30 and 1/120 gives the same
   fingerprint.
-- **`time_scale` 0 = frozen world, free camera.**
+- **`time_scale` 0 = frozen world; the camera keeps its mode.**
   - Clamp `time_scale` to `0.0..=8.0`.
   - `time_scale` scales **world time only**: ticks, physics, entities,
     respawn timer, digging.
   - **The camera always runs on real (unscaled) `dt`**:
     - `World::update` keeps `real_dt` before `dt *= time_scale`;
-    - `Camera::follow/spectate/free` take `real_dt`.
-  - At `time_scale == 0` (or on console `time 0` / HUD pause, `P`):
+    - `Camera::follow/spectate/spectator` take `real_dt`.
+  - At `time_scale == 0` (console `time 0` / HUD pause, `P`):
     - no ticks are due, so commands queue but don't apply;
-    - the body ignores input and doesn't move;
-    - the camera switches to a new `CamMode::Free { return_mode }`. Mouse
-      look and move keys fly the camera through the frozen world
-      (`FLY_SPEED`, recharting as it goes, no collision, clamped to
-      `DORMANT_RADIUS` from the body so streaming stays sane);
-    - streaming (`send_pos`) follows the camera while free, so what it
-      looks at loads.
-  - On unfreeze (`time_scale > 0`): `camera.snap(body)` and mode back to
-    `return_mode` (Follow, or Spectate if dead).
-  - Slow motion (0 < scale < 1) keeps the camera in Follow, easing at real
-    speed.
+    - the body doesn't move;
+    - **the camera mode does not change.** Default behaviour stays the
+      same: in Follow, mouse look still turns the view and the third-person
+      boom still eases, around the frozen body. In death Spectate it keeps
+      drifting.
+  - Slow motion (0 < scale < 1): the same; the camera eases at real speed.
+- **Spectator camera: its own mode, only by player choice.**
+  - Toggled with `V` or console `spectator` (on/off), at any time scale,
+    alive or dead.
+  - Entering stores the current mode in `return_mode`. Leaving snaps the
+    camera to the body (`camera.snap`) and restores `return_mode`. If the
+    body died or respawned meanwhile, use `Spectate`/`Follow` to match
+    `life`.
+  - While in Spectator:
+    - mouse look and move keys fly the camera (`FLY_SPEED`, recharting as
+      it goes, no collision, clamped to `DORMANT_RADIUS` from the body so
+      streaming stays sane);
+    - the body gets no movement input (it stands, or falls if time runs);
+    - streaming (`send_pos`) and activation (F2) follow the camera.
+  - Nothing switches to Spectator automatically: not time freeze, not
+    death, not teleport.
   - Update the M1 spec line in `docs/PLAN.md` T7 ("time <scale> — 0.1..8")
-    to "0..8; 0 freezes the world, the camera stays free".
-  - **Tests:**
-    - `time 0`, then 60 updates with move input: body position bit-equal,
-      tick unchanged, camera moved > 1 m;
-    - `time 1`: the camera is back at the body in the same frame;
-    - `time 0.25`: the camera follow lag converges in the same real time
+    to "0..8; 0 freezes the world, the camera keeps its mode".
+- **Tests:**
+  - `time 0`, then 60 updates:
+    - the body position is bit-equal and the tick is unchanged;
+    - `camera.mode` is still `Follow`;
+    - mouse look input changes `view()`.
+  - `time 0` + `spectator`, then move input for 60 updates: the camera
+    moved > 1 m and the body is bit-equal. `spectator` again: the camera is
+    back at the body in the same frame, mode `Follow`.
+  - `spectator` while alive, then `kill`, then `spectator` off: the mode is
+    `Spectate { at }` (death), not `Follow`.
+  - `time 0.25`: the camera follow lag converges in the same real time as
+    at `time 1`.
       as at `time 1`.
 - Leave the 4d929a1 commit message about `Probe::Unreachable` alone
   (history isn't rewritten).
