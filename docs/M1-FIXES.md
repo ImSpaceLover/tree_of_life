@@ -21,8 +21,9 @@ Do the tasks in order and commit each one separately on
      death. Console `damage` kills entity 0: it leaves the spatial hash, but
      the body keeps playing, and `respawn` doesn't revive it. The camera is
      a plain field (`World.cam: M4`) tied to the body.
-  4. **Interest regions are held only by the player.** `apply_commands`
-     passes `&[(player, at)]`; the M1 spec says every alive entity.
+  4. **Interest regions are held only by the player**, and entities far
+     away are still simulated. Decided: only entities in player-loaded cells
+     within 2 R are active (F2).
 - The user decided:
   - **Gravity depends on branch size** (thicker branches pull harder), as on
     `main` before c864a7f.
@@ -137,24 +138,96 @@ about 9.8 m/s² again.
 
 ---
 
-## F2: interest regions from every alive entity
-**Goal.** Every alive entity (body, camera, spawned creatures) holds the
-cells within `AREA_RADIUS` of it, as the M1 spec says.
+## F2: active entities and interest regions
+**Goal.**
+- Only **active** entities are simulated and keep cells loaded.
+- An entity is active when **both** of these hold:
+  1. its cell is loaded by the player (it is in the player's interest set /
+     snapshot fields);
+  2. it is within `ACTIVE_RADIUS` (2 R) of the player.
+- Everything else is **dormant**:
+  - it stays in the `Store`, keeps its position and is saved;
+  - it doesn't tick, doesn't hold interest, and isn't in `nearby` results
+    for gameplay;
+  - the spatial hash still has it, so the activation check is cheap.
+- So the loaded world is bounded by the player: no entity can drag the
+  world's loaded area away from them.
 
 **Current code.** `core/src/world.rs`, `apply_commands`:
 `self.engine.interest.update(&self.engine.store, &[(self.engine.player,
-at)], AREA_RADIUS)`.
+at)], AREA_RADIUS)`. The spec text ("every alive entity") is replaced by
+this rule.
+
+**Definitions.**
+
+```rust
+/// Entities within this distance (R) of the player, in loaded cells, are simulated.
+pub const ACTIVE_RADIUS: f64 = 2.0;
+/// Hysteresis: an active entity goes dormant only past this distance.
+pub const DORMANT_RADIUS: f64 = 2.2;
+```
+
+- **"The player"** is the body while `Alive`, and the camera while `Dead`
+  (F3).
+  - The camera entity itself is never subject to activation: it's always
+    active.
+  - The body is always active while alive.
 
 **Change.**
-- Collect `Vec<(Entity, Position)>` with `store.each(&mut |e| if let
-  Some(p) = store.pos(e) { v.push((e, p)) })`, then call
-  `interest.update(&store, &v, AREA_RADIUS)`.
-- Iteration order is the store's slot order, which is deterministic. The
-  result is already sorted.
+1. **`h3-engine`:**
+   - add `active: Vec<bool>` per slot to `Store`, with `set_active`,
+     `is_active` and `each_active`;
+   - spawned entities start dormant; `World` activates them in the same
+     tick if they qualify.
+   - Save keeps `active` out: it is recomputed after load.
+2. **Each tick, in `World::apply_commands` before systems run:**
+   - `anchor` = player position (above);
+   - `loaded(cell)` = `snap.fields.contains_key(&cell)`;
+   - candidates = `spatial.near(anchor, DORMANT_RADIUS)` (the existing
+     radius query), plus the current active set, so entities that moved
+     away are seen;
+   - for each candidate: `d = dist(anchor, pos)`;
+     - activate if `loaded(cell) && d <= ACTIVE_RADIUS`;
+     - deactivate if `!loaded(cell) || d > DORMANT_RADIUS`;
+   - emit `Event::Activated { e }` / `Event::Dormant { e }` on change, so
+     scripts (M3) can save and restore their state.
+   - Iterate in sorted entity order (deterministic).
+3. **Interest:**
 
-**Tests.** `core`: spawn an entity 2 R away from the player, then `update`:
-`AreaLoaded` events include a cell near the spawned entity. Despawn it, then
-`update`: `AreaUnloaded` for that cell.
+   ```rust
+   let mut holders = vec![(body_or_camera, anchor)];
+   store.each_active(|e, p| holders.push((e, p)));
+   interest.update(&store, &holders, AREA_RADIUS);
+   ```
+
+   - Active entities are at most `DORMANT_RADIUS` away, so the interest
+     area is at most `DORMANT_RADIUS + AREA_RADIUS` from the player. It
+     stays inside the streamer's view and never forces loading far away.
+4. **Systems:** physics, AI and damage-over-time loop over `each_active`
+   only. Commands that target a dormant entity:
+   - `Despawn` and `Teleport` still apply;
+   - `Damage` is dropped with a `CommandRejected { reason: Dormant }`
+     event.
+5. **Console:**
+   - `entities` lists every entity with an active/dormant flag;
+   - `spawn` far away answers "spawned (dormant: 3.1 R from player)".
+6. **HUD:** `entities_active` / `entities_total`.
+
+**Tests** (`core`):
+- An entity spawned 1 R away is active after one `update`; its cell is in
+  the interest set.
+- An entity spawned 3 R away is dormant:
+  - no `AreaLoaded` for its surroundings;
+  - its position doesn't change over 60 ticks, even with gravity.
+- Walking the body toward a dormant entity activates it at ≤ 2 R (an
+  `Activated` event).
+- Walking away keeps it active until > 2.2 R, then `Dormant` (no flapping
+  at exactly 2 R: oscillate the body ±0.05 R around 2.1 R, and expect no
+  events).
+- An entity at 1 R in a cell that isn't loaded (shrink `SNAP_FIELD_RADIUS`
+  in the test) is dormant.
+- While the body is dead, the activation anchor is the camera.
+- Determinism: the scenario fingerprint is equal on two runs.
 
 ---
 
@@ -209,7 +282,10 @@ pub enum CamMode {
     Spectate { at: Position },
     /// One frame: jump to the body's view with no easing (respawn, teleport).
     Snap,
+    /// World frozen (time_scale 0): fly freely, then snap back to `return_mode` (F4).
+    Free { return_mode: Box<CamMode> },
 }
+// Every camera update takes the REAL frame dt, never the time-scaled one.
 pub struct Camera {
     pub frame: Frame,      // h3_space::frame::Frame: its own cell + matrix
     pub lag: M4,           // was World.cam_lag
@@ -340,8 +416,34 @@ pub struct Camera {
   so a replay of N ticks applies the same commands whatever the frame rate.
   Test: the same scenario at frame dt 1/30 and 1/120 gives the same
   fingerprint.
-- `time_scale`: allow 0 (pause): clamp to `0.0..=8.0`; at 0 skip physics
-  but keep rendering and the camera.
+- **`time_scale` 0 = frozen world, free camera.**
+  - Clamp `time_scale` to `0.0..=8.0`.
+  - `time_scale` scales **world time only**: ticks, physics, entities,
+    respawn timer, digging.
+  - **The camera always runs on real (unscaled) `dt`**:
+    - `World::update` keeps `real_dt` before `dt *= time_scale`;
+    - `Camera::follow/spectate/free` take `real_dt`.
+  - At `time_scale == 0` (or on console `time 0` / HUD pause, `P`):
+    - no ticks are due, so commands queue but don't apply;
+    - the body ignores input and doesn't move;
+    - the camera switches to a new `CamMode::Free { return_mode }`. Mouse
+      look and move keys fly the camera through the frozen world
+      (`FLY_SPEED`, recharting as it goes, no collision, clamped to
+      `DORMANT_RADIUS` from the body so streaming stays sane);
+    - streaming (`send_pos`) follows the camera while free, so what it
+      looks at loads.
+  - On unfreeze (`time_scale > 0`): `camera.snap(body)` and mode back to
+    `return_mode` (Follow, or Spectate if dead).
+  - Slow motion (0 < scale < 1) keeps the camera in Follow, easing at real
+    speed.
+  - Update the M1 spec line in `docs/PLAN.md` T7 ("time <scale> — 0.1..8")
+    to "0..8; 0 freezes the world, the camera stays free".
+  - **Tests:**
+    - `time 0`, then 60 updates with move input: body position bit-equal,
+      tick unchanged, camera moved > 1 m;
+    - `time 1`: the camera is back at the body in the same frame;
+    - `time 0.25`: the camera follow lag converges in the same real time
+      as at `time 1`.
 - Leave the 4d929a1 commit message about `Probe::Unreachable` alone
   (history isn't rewritten).
 - Compare CI's probe artifact with M0's numbers and note the result in the
@@ -355,7 +457,7 @@ pub struct Camera {
 
 ## Order and commits
 1. "Gravity scales with branch size again, read live" (F1).
-2. "Interest from every alive entity" (F2).
+2. "Active entities near the player; interest from active ones" (F2).
 3. "Unkillable health: None; save format 2" (the store and save parts of
    F3).
 4. "Camera entity and render cell" (the camera module and render cell, no

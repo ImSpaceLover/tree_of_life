@@ -1486,7 +1486,7 @@ pub fn run(world: &mut World, line: &str) -> String;
 //                           time_scale, …); unknown name → error listing
 //   fly | walk            — set the player's mode
 //   respawn               — existing World::respawn
-//   time <scale>          — set time_scale (0.1..8, clamped)
+//   time <scale>          — set time_scale (0..8; 0 freezes the world, the camera stays free)
 //   events                — print the pending engine event count
 // Every answer is one line; errors say what was wrong.
 ```
