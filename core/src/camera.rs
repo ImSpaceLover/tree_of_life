@@ -6,7 +6,7 @@
 
 use crate::frame::{Frame, Position};
 use crate::lorentz::*;
-use crate::player::Player;
+use crate::player::{tuning, Input, Player};
 
 /// Third-person camera: how far behind you it sits (m), how far above your center
 /// it pivots (m), and how fast (1/s) its "up" catches up with gravity's turns.
@@ -34,8 +34,12 @@ pub enum CamMode {
     /// One frame: jump to the body's view with no easing (respawn, teleport).
     Snap,
     /// Spectator: a mode of its own, entered and left only by the player
-    /// (key `V`, console `spectator`). Flies freely; never chosen automatically (F4).
-    Spectator { return_mode: Box<CamMode> },
+    /// (key `V`, console `spectator`). Flies freely; never chosen automatically
+    /// (F4). `pitch` is the accumulated look angle, clamped like the body's.
+    Spectator {
+        return_mode: Box<CamMode>,
+        pitch: f64,
+    },
 }
 
 // Every camera update takes the REAL frame dt, never the time-scaled one.
@@ -162,6 +166,37 @@ impl Camera {
         let local = [0.0, DEATH_RISE_M / nl, DEATH_BACK_M / nl];
         self.frame.m = self.frame.m.mul(&boost(local, speed * dt));
         self.frame.rechart();
+    }
+
+    /// Spectator flight (F4): the camera is a free point. Mouse look turns the
+    /// view — yaw about its own up, pitch about its own right, the pitch
+    /// clamped like the body's — and the move keys fly it at `FLY_SPEED` along
+    /// its own axes, recharting as it goes. No collision, no gravity: the body
+    /// stands or falls on its own. Takes the REAL frame dt: time tricks must
+    /// not move the player's eyes.
+    pub fn spectator(&mut self, r_m: f64, dt: f64, input: &Input) {
+        if let CamMode::Spectator { pitch, .. } = &mut self.mode {
+            if input.yaw != 0.0 {
+                self.frame.m = self.frame.m.mul(&rot([0.0, 1.0, 0.0], input.yaw));
+            }
+            let next = (*pitch + input.pitch).clamp(-1.55, 1.55);
+            let delta = next - *pitch;
+            *pitch = next;
+            if delta != 0.0 {
+                self.frame.m = self.frame.m.mul(&rot([1.0, 0.0, 0.0], delta));
+            }
+        }
+        // Fly along the camera's own axes: right, up, and forward (−back).
+        let wish = [input.right, input.up, -input.forward];
+        let l = (wish[0] * wish[0] + wish[1] * wish[1] + wish[2] * wish[2]).sqrt();
+        if l > 0.0 {
+            let dir = [wish[0] / l, wish[1] / l, wish[2] / l];
+            self.frame.m = self
+                .frame
+                .m
+                .mul(&boost(dir, (tuning::FLY_SPEED / r_m) * dt));
+            self.frame.rechart();
+        }
     }
 }
 

@@ -594,15 +594,17 @@ impl World {
     }
 
     fn send_pos(&self) {
-        // While dead the camera is the anchor (F3): the streamer keeps the
-        // spectated surroundings loaded while the camera drifts.
+        // While dead or spectating the camera is the anchor (F3/F4): the
+        // streamer keeps what the camera sees loaded — the death point while
+        // it drifts, the flight path while the spectator flies.
+        let spectating = matches!(self.camera.mode, CamMode::Spectator { .. });
         let (cell, p, speed) = match self.life {
-            Life::Alive => (
+            Life::Alive if !spectating => (
                 self.player.cell,
                 self.player.pos(),
                 self.player.speed_m_s(self.params.r_meters),
             ),
-            Life::Dead { .. } => (self.camera.frame.cell, self.camera.frame.m.col(3), 0.0),
+            _ => (self.camera.frame.cell, self.camera.frame.m.col(3), 0.0),
         };
         let _ = self.tx.send(Cmd::Pos {
             cell,
@@ -660,8 +662,12 @@ impl World {
         self.player.pitch = -0.1;
         self.player.rechart();
         self.player.set_home();
-        self.camera
-            .snap(&self.player, self.params.r_meters, self.third_person);
+        // Spectator survives respawn (F4): only the player leaves it, so the
+        // camera keeps flying from where it is; anyone else gets the snap.
+        if !matches!(self.camera.mode, CamMode::Spectator { .. }) {
+            self.camera
+                .snap(&self.player, self.params.r_meters, self.third_person);
+        }
         self.motion = None;
         // A fresh body entity: free the old handle — dead from a fall, or
         // replaced by this respawn — so a stale handle can never touch the new
@@ -704,8 +710,11 @@ impl World {
         self.player.fly_vel = [0.0; 3];
         self.player.grapple = None;
         self.player.set_home();
-        self.camera
-            .snap(&self.player, self.params.r_meters, self.third_person);
+        // Spectator survives teleport (F4): only the player leaves it.
+        if !matches!(self.camera.mode, CamMode::Spectator { .. }) {
+            self.camera
+                .snap(&self.player, self.params.r_meters, self.third_person);
+        }
         self.motion = None;
         let pos = Position::new(self.player.cell, self.player.pos());
         self.engine.store.set_pos(self.engine.body, pos);
@@ -721,6 +730,67 @@ impl World {
         self.camera.frame.m.set_col(3, &at.p);
         self.camera.frame.rechart();
         self.send_pos();
+    }
+
+    /// The spectator camera (F4): toggle free flight — key `V`, console
+    /// `spectator` — at any time scale, alive or dead. Entering stores the
+    /// current mode in `return_mode` and the camera stays put. Leaving snaps
+    /// the camera to the body and restores a mode that matches `life`: if the
+    /// body died or respawned meanwhile the stored mode is stale, so use
+    /// `Spectate`/`Follow` to match. Returns whether spectator is now on.
+    pub fn toggle_spectator(&mut self) -> bool {
+        if !matches!(self.camera.mode, CamMode::Spectator { .. }) {
+            let return_mode = Box::new(self.camera.mode.clone());
+            self.camera.mode = CamMode::Spectator {
+                return_mode,
+                pitch: 0.0,
+            };
+            return true;
+        }
+        let return_mode = match &self.camera.mode {
+            CamMode::Spectator { return_mode, .. } => (**return_mode).clone(),
+            _ => CamMode::Follow,
+        };
+        self.camera
+            .snap(&self.player, self.params.r_meters, self.third_person);
+        self.camera.mode = match self.life {
+            Life::Dead { at, .. } => CamMode::Spectate { at },
+            Life::Alive => match return_mode {
+                // the body died or respawned meanwhile: match life instead
+                CamMode::Spectate { .. } => CamMode::Follow,
+                m => m,
+            },
+        };
+        false
+    }
+
+    /// Pause (HUD `P`, F4): freeze the world (time scale 0) or let it run
+    /// (scale 1). The camera keeps its mode either way. Returns whether the
+    /// world is now frozen.
+    pub fn toggle_pause(&mut self) -> bool {
+        self.time_scale = if self.time_scale > 0.0 { 0.0 } else { 1.0 };
+        self.time_scale == 0.0
+    }
+
+    /// Spectator flight (F4): the camera flies on the real dt — mouse look
+    /// and move keys are the player's eyes, not the world's time. The body
+    /// gets no input (the caller zeroes it); the camera is clamped to
+    /// [`DORMANT_RADIUS`] from the body, so streaming stays sane.
+    fn update_spectator(&mut self, real_dt: f64, input: &FrameInput) {
+        let r_m = self.params.r_meters;
+        self.camera.spectator(r_m, real_dt, &input.player);
+        // clamp to DORMANT_RADIUS from the body: pull back along the geodesic
+        let cam = Position::new(self.camera.frame.cell, self.camera.frame.m.col(3));
+        let body = Position::new(self.player.cell, self.player.pos());
+        let d = cam.dist(&body);
+        if d > DORMANT_RADIUS {
+            let cp = self.camera.frame.m.col(3);
+            let bp = body.in_chart(self.camera.frame.cell);
+            let dir = toward(&cp, &bp);
+            let np = exp_map(&cp, &dir, d - DORMANT_RADIUS);
+            self.camera.frame.m.set_col(3, &np);
+            self.camera.frame.rechart();
+        }
     }
 
     /// Rebuild everything generated (after a rules or seed change). Edits stay.
@@ -1051,11 +1121,12 @@ impl World {
     /// keeps the pass deterministic.
     fn update_active(&mut self) {
         // The anchor is the body while it lives, the camera while the body is
-        // dead (F3): the death surroundings stay loaded, and the camera stays
-        // active to hold them.
+        // dead or a spectator flies (F3/F4): the death surroundings and the
+        // flight path stay loaded, and the camera stays active to hold them.
+        let spectating = matches!(self.camera.mode, CamMode::Spectator { .. });
         let anchor = match self.life {
-            Life::Alive => Position::new(self.player.cell, self.player.pos()),
-            Life::Dead { .. } => Position::new(self.camera.frame.cell, self.camera.frame.m.col(3)),
+            Life::Alive if !spectating => Position::new(self.player.cell, self.player.pos()),
+            _ => Position::new(self.camera.frame.cell, self.camera.frame.m.col(3)),
         };
         let mut candidates: Vec<Entity> =
             self.engine
@@ -1137,16 +1208,22 @@ impl World {
     }
 
     /// The body just died (F3): freeze the death timer at the current tick and
-    /// switch the camera to spectating the death point. The caller has already
-    /// reported [`Event::Died`]; this unbuckets the body too, so nothing finds
-    /// it again.
+    /// start the camera spectating the death point — unless a spectator is
+    /// already flying (F4: only the player leaves that mode). The caller has
+    /// already reported [`Event::Died`]; this unbuckets the body too, so
+    /// nothing finds it again.
     fn body_died(&mut self) {
         let at = Position::new(self.player.cell, self.player.pos());
         self.life = Life::Dead {
             tick: self.engine.clock.tick(),
             at,
         };
-        self.camera.mode = CamMode::Spectate { at };
+        // Death does not choose the spectator's mode (F4): a spectator stays
+        // one — leaving it then matches life. Everyone else starts spectating
+        // the death point.
+        if !matches!(self.camera.mode, CamMode::Spectator { .. }) {
+            self.camera.mode = CamMode::Spectate { at };
+        }
         self.engine.spatial.remove(self.engine.body);
     }
 
@@ -1173,7 +1250,7 @@ impl World {
             "voxel_range" => self.params.voxel_range = value,
             "voxel_m" => self.params.voxel_m = value,
             "r_meters" => self.params.r_meters = value,
-            "time_scale" => self.time_scale = value.clamp(0.1, 8.0),
+            "time_scale" => self.time_scale = value.clamp(0.0, 8.0),
             _ => {}
         }
     }
@@ -1181,7 +1258,10 @@ impl World {
     pub fn update(&mut self, dt: f64, input: &FrameInput) {
         let t0 = Instant::now();
         // Time scale (the console's `time` command), scaled here ahead of
-        // everything below so streaming sees the scaled motion too; 0 freezes.
+        // everything below so streaming sees the scaled motion too; 0 freezes
+        // the world. The camera runs on the REAL dt whatever the scale (F4),
+        // so keep it before the scaling.
+        let real_dt = dt;
         let dt = dt * self.time_scale;
         while let Ok(out) = self.rx.try_recv() {
             self.absorb(out);
@@ -1190,10 +1270,11 @@ impl World {
             let _ = self.tx.send(Cmd::SetParams(self.params.clone()));
             self.sent_params = self.params.clone();
         }
-        // queued intents apply at the tick boundary, in fixed order; with an
-        // empty queue this changes nothing.
+        // queued intents apply at the tick boundary, in fixed order, once per
+        // due tick, so a replay of N ticks applies them whatever the frame
+        // rate; with an empty queue this changes nothing.
         let due = self.engine.clock.advance(dt);
-        if due > 0 {
+        for _ in 0..due {
             self.apply_commands();
         }
         let r_m = self.params.r_meters;
@@ -1211,11 +1292,17 @@ impl World {
         // camera spectates the death point instead (below), and the streamer
         // follows it (send_pos).
         let dead = matches!(self.life, Life::Dead { .. });
+        // Spectator (F4): the camera flies on its own, and the body gets no
+        // movement input — it stands, or falls if time runs.
+        let spectating = matches!(self.camera.mode, CamMode::Spectator { .. });
         // physics on the snapshot of the field
         // fixed-length substeps (at most 1/120 s), so a slow frame can't tunnel
         let sub = (dt * 120.0).ceil().clamp(1.0, 8.0) as usize;
         let mut gravity_turn = 0.0;
         let mut pin = input.player;
+        if spectating {
+            pin = Input::default();
+        }
         for s in 0..if dead { 0 } else { sub } {
             if s > 0 {
                 pin.yaw = 0.0;
@@ -1283,13 +1370,18 @@ impl World {
                 let _ = self.tx.send(Cmd::Edit(op));
             }
         }
-        if let Life::Dead { at, .. } = self.life {
+        if spectating {
+            // the spectator flies on the real dt, alive or dead (F4); the
+            // comfort vignette keeps tracking the body's motion
+            self.update_spectator(real_dt, input);
+            self.update_comfort(dt, 0.0);
+        } else if let Life::Dead { at, .. } = self.life {
             // the camera spectates the death point while the body is dead;
             // the comfort vignette fades out with the death overlay
-            self.camera.spectate(at, r_m, dt);
+            self.camera.spectate(at, r_m, real_dt);
             self.update_comfort(dt, 0.0);
         } else {
-            self.update_camera(dt, gravity_turn);
+            self.update_camera(real_dt, dt, gravity_turn);
         }
         // the camera entity follows the camera this same tick
         let cat = Position::new(self.camera.frame.cell, self.camera.frame.m.col(3));
@@ -1332,8 +1424,10 @@ impl World {
     }
 
     /// Place the camera: your eyes in first person; behind and above you in third
-    /// person, kept out of the terrain, with "up" following gravity slowly.
-    fn update_camera(&mut self, dt: f64, gravity_turn: f64) {
+    /// person, kept out of the terrain, with "up" following gravity slowly. The
+    /// camera runs on the REAL dt (F4): time tricks must not move your eyes.
+    /// The comfort vignette keeps tracking the body in world time.
+    fn update_camera(&mut self, real_dt: f64, dt: f64, gravity_turn: f64) {
         let r_m = self.params.r_meters;
         let third_person = self.third_person;
         // One field for the whole update, built with disjoint borrows (a local
@@ -1372,9 +1466,14 @@ impl World {
             }
             s.min(max)
         };
-        let unfelt_turn =
-            self.camera
-                .follow(&self.player, r_m, dt, gravity_turn, third_person, clear);
+        let unfelt_turn = self.camera.follow(
+            &self.player,
+            r_m,
+            real_dt,
+            gravity_turn,
+            third_person,
+            clear,
+        );
         self.update_comfort(dt, unfelt_turn);
     }
 
@@ -2278,6 +2377,254 @@ mod tests {
         });
         w.update(1.0 / 60.0, &f);
         assert!(w.is_dead(), "the fresh handle did not kill");
+    }
+
+    /// F4: the same scripted scenario — a spawn, a damage and a dig, each
+    /// keyed on engine ticks — fingerprints the same at frame dt 1/30 (two
+    /// ticks per frame) and 1/120 (one tick every two frames): commands fire
+    /// on engine ticks, physics advances in fixed 1/120 s substeps, and the
+    /// streamer is synced after every frame, so the frame rate only changes
+    /// how many ticks a frame carries, not what the ticks do.
+    #[test]
+    fn scenario_fingerprint_is_frame_rate_independent() {
+        // Both runs must begin from one settled world, on a field that stops
+        // changing. Two things couple the field to the wall clock: the drop to
+        // the ground, during which each frame's physics collides against the
+        // snapshot from the last sync, and the streamer's solid generation,
+        // which is capped per step — so the indexed solids (and with them the
+        // collision field and the gravity sources) at the moment of landing
+        // depend on how loaded the machine is, enough to straddle the digest's
+        // 1 mm quantisation step on a slope that never quite stops sliding.
+        // So freeze the body at the spawn (time scale 0) and stream until every
+        // candidate solid is generated and indexed: the fall below covers only
+        // 0.025 R, well inside the distance that would re-cast the candidates,
+        // so it lands on that one static field, at a deterministic tick. The
+        // scenario is then the only frame-rate variable. Every frame ends with
+        // the scenario runner's streamer sync, so the field is rebuilt from the
+        // body's position, not the streamer's wall-clock: two runs of one script
+        // agree. The scenario is inert to the one-tick lag a frame rate adds
+        // between noticing a queued command and its due tick applying it — the
+        // spawn is static, the damage a fixed amount, the dig a 1 cm scoop —
+        // and the field is static while the body slides, so identical substeps
+        // give an identical hash.
+        fn scenario(dt: f64) -> (u64, u64) {
+            let mut w = World::new(params());
+            let f = FrameInput::default();
+            // Freeze at the spawn and stream the field to a complete, static
+            // state before the body moves.
+            w.time_scale = 0.0;
+            let mut frames = 0;
+            while !(w.stats.candidates > 0 && w.stats.solids >= w.stats.candidates) && frames < 4000
+            {
+                w.update(1.0 / 60.0, &f);
+                w.sync_streamer();
+                upload_all(&mut w);
+                std::thread::sleep(Duration::from_millis(1));
+                frames += 1;
+            }
+            assert!(
+                w.stats.candidates > 0 && w.stats.solids >= w.stats.candidates,
+                "the field never finished streaming: {:?}",
+                w.stats
+            );
+            // Release the fall onto the static field; it is tick-driven, so the
+            // landing is deterministic.
+            w.time_scale = 1.0;
+            let mut frames = 0;
+            while !w.player.grounded && frames < 7200 {
+                w.update(1.0 / 60.0, &f);
+                w.sync_streamer();
+                frames += 1;
+            }
+            assert!(w.player.grounded, "the body never settled: {:?}", w.stats);
+            let base = w.engine_tick();
+            let mut spawned = false;
+            let mut damaged = false;
+            let mut dug = false;
+            for _ in 0..20000 {
+                let t = w.engine_tick();
+                if t >= base + 30 && !spawned {
+                    let at = Position::new(w.player.cell, w.player.pos());
+                    w.enqueue(Command::Spawn { kind: 9, at });
+                    spawned = true;
+                }
+                if t >= base + 60 && !damaged {
+                    w.enqueue(Command::Damage {
+                        e: w.player_entity(),
+                        amount: 5.0,
+                    });
+                    damaged = true;
+                }
+                if t >= base + 90 && !dug {
+                    let at = Position::new(w.player.cell, w.player.pos());
+                    w.enqueue(Command::Dig { at, radius: 0.01 });
+                    dug = true;
+                }
+                if t >= base + 400 {
+                    break;
+                }
+                w.update(dt, &f);
+                w.sync_streamer();
+            }
+            assert_eq!(
+                w.engine_tick(),
+                base + 400,
+                "the run did not reach the end tick"
+            );
+            (w.fingerprint(), base)
+        }
+        let (slow, slow_base) = scenario(1.0 / 30.0);
+        let (fast, fast_base) = scenario(1.0 / 120.0);
+        assert_eq!(
+            slow_base, fast_base,
+            "the two runs settled on different ticks"
+        );
+        assert_eq!(slow, fast, "the same scenario diverged across frame rates");
+    }
+
+    /// F4: `time 0` freezes the world — no ticks, the body does not move —
+    /// while the camera keeps its mode and still answers the mouse.
+    #[test]
+    fn time_zero_freezes_the_world_but_not_the_camera() {
+        let mut w = World::new(params());
+        let f = FrameInput::default();
+        run_until(&mut w, f, 60, |w| w.player.grounded);
+        assert_eq!(crate::console::run(&mut w, "time 0"), "time scale 0");
+        let body = w.player.pos();
+        let tick = w.engine_tick();
+        let view_before = w.view();
+        let mut look = f;
+        look.player.yaw = 0.05;
+        look.player.pitch = 0.02;
+        run(&mut w, 60, look);
+        assert_eq!(w.player.pos(), body, "the frozen body moved");
+        assert_eq!(w.engine_tick(), tick, "the frozen world ticked");
+        assert!(
+            matches!(w.camera.mode, CamMode::Follow),
+            "time 0 changed the camera mode: {:?}",
+            w.camera.mode
+        );
+        assert_ne!(
+            w.view(),
+            view_before,
+            "mouse look did not turn the frozen view"
+        );
+    }
+
+    /// F4: at `time 0` the spectator still flies — the camera moves on the
+    /// real dt while the frozen body does not — and leaving snaps it back to
+    /// the body in the same frame, in Follow.
+    #[test]
+    fn time_zero_spectator_flies_and_lands() {
+        let mut w = World::new(params());
+        let f = FrameInput::default();
+        run_until(&mut w, f, 60, |w| w.player.grounded);
+        assert_eq!(crate::console::run(&mut w, "time 0"), "time scale 0");
+        assert!(w.toggle_spectator(), "spectator should turn on");
+        let body = w.player.pos();
+        let tick = w.engine_tick();
+        let before = Position::new(w.camera.frame.cell, w.camera.frame.m.col(3));
+        let mut fly = f;
+        fly.player.forward = 1.0;
+        run(&mut w, 60, fly);
+        let after = Position::new(w.camera.frame.cell, w.camera.frame.m.col(3));
+        assert!(
+            after.dist(&before) > 1.0 / w.params.r_meters,
+            "the spectator camera did not fly: {}",
+            after.dist(&before) * w.params.r_meters
+        );
+        assert_eq!(
+            w.player.pos(),
+            body,
+            "the frozen body moved while spectating"
+        );
+        assert_eq!(
+            w.engine_tick(),
+            tick,
+            "the frozen world ticked while spectating"
+        );
+        assert!(!w.toggle_spectator(), "spectator should turn off");
+        // the camera is back at the body in the same frame, in Follow
+        let cam = Position::new(w.camera.frame.cell, w.camera.frame.m.col(3));
+        assert!(
+            cam.dist(&Position::new(w.player.cell, w.player.pos())) < 0.1 / w.params.r_meters,
+            "leaving spectator did not land on the body"
+        );
+        assert!(
+            matches!(w.camera.mode, CamMode::Follow),
+            "leaving spectator gave {:?}",
+            w.camera.mode
+        );
+    }
+
+    /// F4: spectator survives death — leaving it then lands on the death
+    /// point in Spectate, not Follow.
+    #[test]
+    fn spectator_leaves_into_spectate_after_death() {
+        let mut w = World::new(params());
+        let f = FrameInput::default();
+        run_until(&mut w, f, 60, |w| w.player.grounded);
+        assert!(w.toggle_spectator(), "spectator should turn on");
+        w.enqueue(Command::Damage {
+            e: w.engine.body,
+            amount: 1e9,
+        });
+        w.update(1.0 / 60.0, &f);
+        assert!(
+            matches!(w.life, Life::Dead { .. }),
+            "the body did not die: {:?}",
+            w.life
+        );
+        assert!(
+            matches!(w.camera.mode, CamMode::Spectator { .. }),
+            "death should not leave the spectator mode: {:?}",
+            w.camera.mode
+        );
+        assert!(!w.toggle_spectator(), "spectator should turn off");
+        match w.camera.mode {
+            CamMode::Spectate { at } => {
+                let cam = Position::new(w.camera.frame.cell, w.camera.frame.m.col(3));
+                assert!(
+                    cam.dist(&at) < 0.1 / w.params.r_meters,
+                    "leaving spectator after death did not land on the death point"
+                );
+            }
+            ref m => panic!("leaving spectator after death gave {m:?}"),
+        }
+    }
+
+    /// F4: the camera's follow lag eases in real time — `time 0.25` slows the
+    /// world, not the eyes: the lag converges in the same real time as at
+    /// `time 1`.
+    #[test]
+    fn camera_lag_converges_in_real_time_not_world_time() {
+        let lag_angle = |scale: f64| {
+            let mut w = World::new(params());
+            let f = FrameInput::default();
+            run_until(&mut w, f, 60, |w| w.player.grounded);
+            w.third_person = true;
+            // let the body's "up" settle against gravity, so the only turn
+            // left is the lag set below
+            run(&mut w, 120, f);
+            w.camera.lag = rot([0.0, 1.0, 0.0], 1.0);
+            w.time_scale = scale;
+            // two real seconds of easing, at either time scale
+            run(&mut w, 60, f);
+            rot_axis_angle(&w.camera.lag).1
+        };
+        let slow = lag_angle(0.25);
+        let fast = lag_angle(1.0);
+        // two real seconds of easing: the lag must reach exp(-CAM_FOLLOW·2)
+        // at either time scale — the world slows, the eyes do not
+        let predicted = (-crate::camera::CAM_FOLLOW * 2.0).exp();
+        assert!(
+            (slow - predicted).abs() < 1e-3,
+            "the lag at time 0.25 did not converge in two real seconds: {slow} vs {predicted}"
+        );
+        assert!(
+            (fast - predicted).abs() < 1e-3,
+            "the lag at time 1 did not converge in two real seconds: {fast} vs {predicted}"
+        );
     }
 
     /// T4: moving the player across a cell boundary yields area events. The

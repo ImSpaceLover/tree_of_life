@@ -225,6 +225,7 @@ impl HyperWorld {
             Key::T,
             Key::L,
             Key::V,
+            Key::P,
             Key::F3,
         ];
         let now: HashSet<Key> = if captured {
@@ -263,7 +264,10 @@ impl HyperWorld {
             self.world.debug_collision = !self.world.debug_collision;
         }
         if self.key_edge(Key::V) {
-            self.world.third_person = !self.world.third_person;
+            self.world.toggle_spectator();
+        }
+        if self.key_edge(Key::P) {
+            self.world.toggle_pause();
         }
         if captured {
             f.dig = input.is_mouse_button_pressed(MouseButton::LEFT);

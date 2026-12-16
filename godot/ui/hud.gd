@@ -52,7 +52,7 @@ const COMFORT_SLIDERS := [
 	["vignette", "Darken edges when moving", 0.0, 1.0, 0.05, false, ""],
 ]
 const COMFORT_TOGGLES := [
-	["third_person", "Third-person camera (V)"],
+	["third_person", "Third-person camera"],
 	["horizon", "Horizon ring around the crosshair"],
 ]
 

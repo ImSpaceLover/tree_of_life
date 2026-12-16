@@ -156,6 +156,20 @@ func _run() -> void:
 	await _frames(60)
 	await _centre_not_black("respawned")
 	await _shot("respawned")
+	# spectator (F4): the camera flies freely by the player's choice — on and
+	# back off again, landing on the body; the world keeps its mode either way
+	var spec_on := w.console("spectator")
+	print("spectator: '", spec_on, "'")
+	assert(spec_on == "spectator on", "spectator should turn on")
+	await _frames(60)
+	await _shot("spectator")
+	var spec_off := w.console("spectator")
+	print("spectator off: '", spec_off, "'")
+	assert(spec_off == "spectator off", "spectator should turn off")
+	await _frames(30)
+	assert(not w.is_dead(), "the body should still be alive")
+	await _centre_not_black("after spectator")
+	await _shot("after_spectator")
 	print("SMOKE OK")
 	quit()
 
