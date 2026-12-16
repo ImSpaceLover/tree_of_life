@@ -8,13 +8,49 @@ use std::fmt;
 /// Something that happened during a tick, for whoever owns the front end.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
-    TerrainChanged { at: Position },
-    Spawned { e: Entity },
-    Died { e: Entity },
-    AreaLoaded { cell: Cell },
-    AreaUnloaded { cell: Cell },
-    ItemMoved { item: u32 },
-    CastFired { caster: Entity },
+    TerrainChanged {
+        at: Position,
+    },
+    Spawned {
+        e: Entity,
+    },
+    Died {
+        e: Entity,
+    },
+    /// An entity became active: in a loaded cell, within reach of the player.
+    /// Scripts (M3) save their state here.
+    Activated {
+        e: Entity,
+    },
+    /// An entity went dormant: out of reach or out of loaded cells. Scripts
+    /// restore their state here.
+    Dormant {
+        e: Entity,
+    },
+    /// A queued command did not apply; `reason` says why.
+    CommandRejected {
+        e: Entity,
+        reason: RejectReason,
+    },
+    AreaLoaded {
+        cell: Cell,
+    },
+    AreaUnloaded {
+        cell: Cell,
+    },
+    ItemMoved {
+        item: u32,
+    },
+    CastFired {
+        caster: Entity,
+    },
+}
+
+/// Why a queued command did not apply.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum RejectReason {
+    /// The target is dormant: not simulated, out of the player's reach.
+    Dormant,
 }
 
 impl fmt::Display for Event {
@@ -32,12 +68,23 @@ impl fmt::Display for Event {
             }
             Event::Spawned { e } => write!(f, "spawned {}", e.0),
             Event::Died { e } => write!(f, "died {}", e.0),
+            Event::Activated { e } => write!(f, "activated {}", e.0),
+            Event::Dormant { e } => write!(f, "dormant {}", e.0),
+            Event::CommandRejected { e, reason } => write!(f, "command_rejected {} {reason}", e.0),
             Event::AreaLoaded { cell } => write!(f, "area_loaded {} {} {}", cell.i, cell.j, cell.k),
             Event::AreaUnloaded { cell } => {
                 write!(f, "area_unloaded {} {} {}", cell.i, cell.j, cell.k)
             }
             Event::ItemMoved { item } => write!(f, "item_moved {item}"),
             Event::CastFired { caster } => write!(f, "cast_fired {}", caster.0),
+        }
+    }
+}
+
+impl fmt::Display for RejectReason {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            RejectReason::Dormant => write!(f, "dormant"),
         }
     }
 }

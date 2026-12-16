@@ -55,6 +55,9 @@ pub(crate) fn hud(hw: &mut HyperWorld) -> VarDictionary {
     );
     d.set("gravity_felt", gm);
     d.set("third_person", hw.world.third_person);
+    let (active, total) = hw.world.entity_counts();
+    d.set("entities_active", active as i64);
+    d.set("entities_total", total as i64);
     d
 }
 

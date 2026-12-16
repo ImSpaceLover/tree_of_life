@@ -6,6 +6,10 @@
 //!
 //! The store is the only place entity data lives; [`super::spatial::SpatialHash`]
 //! only indexes handles by cell and always exact-tests through the store.
+//!
+//! Each alive entity is either **active** (simulated, holds interest) or
+//! **dormant** (kept, saved, still hashed — but never ticked). Spawns start
+//! dormant; the world's activation pass decides who qualifies.
 
 use h3_space::frame::Position;
 use h3_space::lorentz::V4;
@@ -49,6 +53,13 @@ pub const SPAWN_HEALTH: f64 = 100.0;
 pub struct Store {
     gen: Vec<u32>,
     alive: Vec<bool>,
+    /// Whether each alive entity is simulated: near the player, in a loaded
+    /// cell. A dormant entity keeps its place in the store and the spatial
+    /// hash — it is saved, and the activation check stays cheap — but it does
+    /// not tick and holds no interest. Spawns start dormant; the world
+    /// activates whoever qualifies, and saves keep `active` out (it is
+    /// recomputed after a load).
+    active: Vec<bool>,
     free: Vec<u32>,
     pos: Vec<Option<Position>>,
     vel: Vec<Option<Vel>>,
@@ -65,6 +76,7 @@ impl Store {
             None => {
                 self.gen.push(1);
                 self.alive.push(false);
+                self.active.push(false);
                 self.pos.push(None);
                 self.vel.push(None);
                 self.health.push(None);
@@ -73,6 +85,8 @@ impl Store {
             }
         };
         self.alive[slot] = true;
+        // dormant until the world's activation pass says otherwise
+        self.active[slot] = false;
         self.pos[slot] = Some(at);
         self.vel[slot] = None;
         self.health[slot] = Some(SPAWN_HEALTH);
@@ -164,6 +178,32 @@ impl Store {
         }
     }
 
+    /// Mark `e` active (simulated, holds interest) or dormant. A no-op on
+    /// stale handles.
+    pub fn set_active(&mut self, e: Entity, on: bool) {
+        let s = e.slot() as usize;
+        if self.alive(e) {
+            self.active[s] = on;
+        }
+    }
+
+    /// True if `e` is alive and active.
+    pub fn is_active(&self, e: Entity) -> bool {
+        let s = e.slot() as usize;
+        self.alive(e) && self.active[s]
+    }
+
+    /// Every alive, active entity with its position, in slot order.
+    pub fn each_active<F: FnMut(Entity, Position)>(&self, mut f: F) {
+        for s in 0..self.gen.len() {
+            if self.alive[s] && self.active[s] {
+                if let Some(p) = self.pos[s] {
+                    f(Entity::new(s as u32, self.gen[s]), p);
+                }
+            }
+        }
+    }
+
     pub fn count(&self) -> usize {
         self.alive.iter().filter(|a| **a).count()
     }
@@ -187,6 +227,9 @@ impl Store {
             .map_or(0, |s| s as usize + 1);
         self.gen.resize(n, 0);
         self.alive.resize(n, false);
+        // restored entities start dormant: activation is recomputed after a
+        // load, never trusted from the save
+        self.active.resize(n, false);
         self.pos.resize(n, None);
         self.vel.resize(n, None);
         self.health.resize(n, None);
@@ -210,6 +253,7 @@ impl Store {
 
     fn kill(&mut self, s: usize) {
         self.alive[s] = false;
+        self.active[s] = false;
         self.pos[s] = None;
         self.vel[s] = None;
         self.health[s] = None;
@@ -277,6 +321,50 @@ mod tests {
         let mut seen = vec![];
         store.each(&mut |e| seen.push(e));
         assert_eq!(seen, vec![a, _c]); // slot order, dead slot skipped
+    }
+
+    #[test]
+    fn spawns_start_dormant_and_each_active_only_sees_active() {
+        let mut store = Store::default();
+        let a = store.spawn(1, at(0, 0, 0));
+        let b = store.spawn(2, at(1, 0, 0));
+        assert!(!store.is_active(a), "a fresh spawn is dormant");
+        assert!(!store.is_active(b));
+        store.set_active(a, true);
+        assert!(store.is_active(a));
+        let mut seen = vec![];
+        store.each_active(&mut |e, p| seen.push((e, p)));
+        assert_eq!(seen, vec![(a, at(0, 0, 0))]);
+        // dormancy does not remove the entity: it stays alive, hashed, saved
+        store.set_active(a, false);
+        assert!(store.alive(a));
+        assert_eq!(store.count(), 2);
+        let mut seen = vec![];
+        store.each_active(&mut |e, _| seen.push(e));
+        assert!(seen.is_empty());
+        // killing clears the flag; a stale handle cannot set it
+        store.despawn(a);
+        store.set_active(b, true);
+        store.despawn(b);
+        assert!(!store.is_active(b));
+        store.set_active(b, true); // no-op on the stale handle
+        assert!(!store.is_active(b));
+    }
+
+    #[test]
+    fn restore_starts_everyone_dormant() {
+        let mut store = Store::default();
+        let a = store.spawn(1, at(0, 0, 0));
+        store.set_active(a, true);
+        let saved = vec![(a, 1u32, at(3, 3, 3), None, 50.0)];
+        let mut restored = Store::default();
+        restored.restore(&saved);
+        let b = Entity::new(a.slot(), a.gen());
+        assert!(restored.alive(b));
+        assert!(
+            !restored.is_active(b),
+            "activation is never trusted from a save"
+        );
     }
 
     #[test]

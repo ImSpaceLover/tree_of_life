@@ -56,6 +56,13 @@ impl Interest {
         v.sort();
         v
     }
+
+    /// Whether `cell` is currently held. The world's activation check reads
+    /// this: an active entity holds its own cell, so the cell stays loaded
+    /// while the entity stays active — that self-hold is the hysteresis.
+    pub fn contains(&self, cell: Cell) -> bool {
+        self.held.contains(&cell)
+    }
 }
 
 /// The cells whose boxes come within `radius` of `at`, in a BFS down the

@@ -18,7 +18,7 @@ use crate::tiling::*;
 use crate::tree::generate;
 use h3_engine::commands::{Command, CommandQueue};
 use h3_engine::entities::{Entity, Store};
-use h3_engine::events::{Event, EventBus};
+use h3_engine::events::{Event, EventBus, RejectReason};
 use h3_engine::interest::Interest;
 use h3_engine::query::TerrainQuery;
 use h3_engine::replay::Replay;
@@ -335,6 +335,12 @@ const KIND_PLAYER: u32 = 0;
 /// snapshot covers about this much around the player, so interest tickets
 /// here match what can actually be streamed.
 const AREA_RADIUS: f64 = 0.3;
+/// Entities within this distance (R) of the player, in loaded cells, are
+/// simulated.
+pub const ACTIVE_RADIUS: f64 = 2.0;
+/// Hysteresis: an active entity goes dormant only past this distance, so
+/// bodies oscillating around the boundary do not flap.
+pub const DORMANT_RADIUS: f64 = 2.2;
 
 /// The kernel's state: a fixed-tick clock, the entity store and its spatial
 /// index, interest tickets, and the command queue and event bus between the
@@ -893,23 +899,108 @@ impl World {
         self.engine.spatial.nearby(&self.engine.store, at, r)
     }
 
-    /// Drain the queue, applying each command in fixed order, then re-derive
-    /// the interest regions and report the area changes.
+    /// Every alive entity with its kind and whether it is active — the
+    /// console's `entities` listing.
+    pub fn entity_info(&self) -> Vec<(Entity, u32, bool)> {
+        let mut out = vec![];
+        self.engine.store.each(&mut |e| {
+            out.push((
+                e,
+                self.engine.store.kind(e).unwrap_or(0),
+                self.engine.store.is_active(e),
+            ));
+        });
+        out
+    }
+
+    /// `(active, total)` alive entity counts, for the HUD.
+    pub fn entity_counts(&self) -> (usize, usize) {
+        let total = self.engine.store.count();
+        let mut active = 0;
+        self.engine.store.each_active(|_, _| active += 1);
+        (active, total)
+    }
+
+    /// Drain the queue, applying each command in fixed order, then decide
+    /// which entities are active (near the player, in loaded cells) and
+    /// re-derive the interest regions from the active ones, reporting the
+    /// area changes.
     fn apply_commands(&mut self) {
         for cmd in self.engine.queue.drain() {
             self.apply_command(cmd);
         }
+        self.update_active();
         let at = Position::new(self.player.cell, self.player.pos());
-        let (loaded, unloaded) = self.engine.interest.update(
-            &self.engine.store,
-            &[(self.engine.player, at)],
-            AREA_RADIUS,
-        );
+        let mut holders = vec![(self.engine.player, at)];
+        self.engine.store.each_active(|e, p| holders.push((e, p)));
+        let (loaded, unloaded) =
+            self.engine
+                .interest
+                .update(&self.engine.store, &holders, AREA_RADIUS);
         for c in loaded {
             self.engine.bus.push(Event::AreaLoaded { cell: c });
         }
         for c in unloaded {
             self.engine.bus.push(Event::AreaUnloaded { cell: c });
+        }
+    }
+
+    /// Activate entities in loaded cells within [`ACTIVE_RADIUS`] of the
+    /// player; deactivate them past [`DORMANT_RADIUS`]. The gap between the
+    /// two radii is hysteresis: nothing flaps at the boundary. The player
+    /// entity is the body, and the body is always active while alive (while
+    /// dead the anchor would be the camera — F3).
+    ///
+    /// "Loaded" means the cell is in the interest set, not the snapshot
+    /// fields: the fields lag the streamer and cover only the player's own
+    /// neighbourhood, so under them an active entity would go dormant the
+    /// moment its cell left the player's snapshot (~1 R away), and the
+    /// hysteresis band would never bind. The interest set is the fresh,
+    /// authoritative one — and an active entity holds its own cell there, so
+    /// the cell stays loaded while the entity stays active. That self-hold is
+    /// what makes the hysteresis real: walking away deactivates only past
+    /// [`DORMANT_RADIUS`], while a fresh candidate must be inside the
+    /// player's own interest region *and* within [`ACTIVE_RADIUS`].
+    /// Candidates are the spatial hash's radius query plus the current active
+    /// set (so entities that moved away are seen), in sorted order, which
+    /// keeps the pass deterministic.
+    fn update_active(&mut self) {
+        let anchor = Position::new(self.player.cell, self.player.pos());
+        let mut candidates: Vec<Entity> =
+            self.engine
+                .spatial
+                .nearby(&self.engine.store, &anchor, DORMANT_RADIUS);
+        self.engine.store.each_active(|e, _| candidates.push(e));
+        candidates.sort();
+        candidates.dedup();
+        for e in candidates {
+            let Some(pos) = self.engine.store.pos(e) else {
+                continue;
+            };
+            let active = self.engine.store.is_active(e);
+            let on = if e == self.engine.player {
+                // the body is always active while alive
+                true
+            } else {
+                // the cell the interest set keys this position under: the
+                // entity's own cell may be stale relative to its chart
+                let (cell, _) = locate(pos.cell, &pos.p);
+                let loaded = self.engine.interest.contains(cell);
+                let d = pos.dist(&anchor);
+                if active {
+                    loaded && d <= DORMANT_RADIUS
+                } else {
+                    loaded && d <= ACTIVE_RADIUS
+                }
+            };
+            if on != active {
+                self.engine.store.set_active(e, on);
+                self.engine.bus.push(if on {
+                    Event::Activated { e }
+                } else {
+                    Event::Dormant { e }
+                });
+            }
         }
     }
 
@@ -929,7 +1020,14 @@ impl World {
                 }
             }
             Command::Damage { e, amount } => {
-                if self.engine.store.damage(e, amount) {
+                if self.engine.store.alive(e) && !self.engine.store.is_active(e) {
+                    // dormant entities are not simulated: the damage waits
+                    // until they are active again
+                    self.engine.bus.push(Event::CommandRejected {
+                        e,
+                        reason: RejectReason::Dormant,
+                    });
+                } else if self.engine.store.damage(e, amount) {
                     self.engine.spatial.remove(e);
                     self.engine.bus.push(Event::Died { e });
                 }
@@ -1857,6 +1955,275 @@ mod tests {
                 .all(|e| matches!(e, Event::AreaLoaded { .. } | Event::AreaUnloaded { .. })),
             "unexpected events: {ev:?}"
         );
+    }
+    // ------------------------------------------------------------- F2 tests
+
+    /// Whether the cell containing the point `d` R from the player, along the
+    /// tangent at angle `th`, is in the player's interest region.
+    fn cell_at_is_loaded(w: &World, d: f64, th: f64) -> bool {
+        let p0 = w.player.pos();
+        let dir = snorm(&tangent_at(&p0, &[th.cos(), th.sin(), 0.0, 0.0]));
+        let q = lin(&p0, d.cosh(), &dir, d.sinh());
+        let mut at = Position::new(w.player.cell, q);
+        at.rechart();
+        w.engine.interest.contains(at.cell)
+    }
+
+    /// The first tangent angle (of 64 around the player's up) whose cell at
+    /// `d` R is in the player's interest region. Cells are large on the
+    /// hyperbolic plane, so only some directions qualify; the rest are the
+    /// material for `entity_in_an_unloaded_cell_is_dormant`.
+    fn loaded_direction_at(w: &World, d: f64) -> f64 {
+        for i in 0..64 {
+            let th = i as f64 * std::f64::consts::TAU / 64.0;
+            if cell_at_is_loaded(w, d, th) {
+                return th;
+            }
+        }
+        panic!("no loaded direction at {d} R");
+    }
+
+    /// The first tangent angle whose cell at `d` R is *not* in the player's
+    /// interest region.
+    fn unloaded_direction_at(w: &World, d: f64) -> f64 {
+        for i in 0..64 {
+            let th = i as f64 * std::f64::consts::TAU / 64.0;
+            if !cell_at_is_loaded(w, d, th) {
+                return th;
+            }
+        }
+        panic!("every direction at {d} R is loaded");
+    }
+
+    /// Spawn a `kind` entity `d` R from the player along the tangent at angle
+    /// `th`, run one tick (so the spawn and the activation pass both run), and
+    /// return its handle.
+    fn spawn_at(w: &mut World, f: &FrameInput, kind: u32, d: f64, th: f64) -> Entity {
+        let p0 = w.player.pos();
+        let dir = snorm(&tangent_at(&p0, &[th.cos(), th.sin(), 0.0, 0.0]));
+        let q = lin(&p0, d.cosh(), &dir, d.sinh());
+        let mut at = Position::new(w.player.cell, q);
+        at.rechart();
+        w.enqueue(Command::Spawn { kind, at });
+        w.update(1.0 / 60.0, f);
+        let mut found = None;
+        w.engine.store.each(&mut |x| {
+            if w.engine.store.kind(x) == Some(kind) {
+                found = Some(x);
+            }
+        });
+        found.expect("no entity of that kind")
+    }
+
+    /// The distance (R) from entity `e` to the player, measured at the player's
+    /// current position — the anchor `update_active` decides with.
+    fn dist_to_player(w: &World, e: Entity) -> f64 {
+        w.engine
+            .store
+            .pos(e)
+            .unwrap()
+            .dist(&Position::new(w.player.cell, w.player.pos()))
+    }
+
+    /// F2: an entity spawned 1 R away is active after one `update`, and its
+    /// cell is in the interest set.
+    #[test]
+    fn entity_spawned_one_radius_away_is_active() {
+        let mut w = World::new(params());
+        let f = FrameInput::default();
+        run_until(&mut w, f, 60, |w| w.player.grounded);
+        w.drain_events();
+        let th = loaded_direction_at(&w, 1.0);
+        let e = spawn_at(&mut w, &f, 9, 1.0, th);
+        assert!(
+            w.engine.store.is_active(e),
+            "an entity 1 R away should be active"
+        );
+        // its cell is in the interest set: an active entity holds its own
+        let pos = w.engine.store.pos(e).unwrap();
+        let (cell, _) = locate(pos.cell, &pos.p);
+        assert!(w.engine.interest.contains(cell));
+        // and the activation was reported
+        let ev = w.drain_events();
+        assert!(ev.contains(&Event::Activated { e }), "no Activated: {ev:?}");
+    }
+
+    /// F2: an entity spawned 3 R away is dormant: nothing around it loads, its
+    /// position does not change over 60 ticks, and it never activates by itself.
+    #[test]
+    fn entity_spawned_three_radii_away_is_dormant() {
+        let mut w = World::new(params());
+        let f = FrameInput::default();
+        run_until(&mut w, f, 60, |w| w.player.grounded);
+        w.drain_events();
+        let e = spawn_at(&mut w, &f, 9, 3.0, 0.7);
+        assert!(
+            !w.engine.store.is_active(e),
+            "an entity 3 R away should be dormant"
+        );
+        let pos = w.engine.store.pos(e).unwrap();
+        let (cell, _) = locate(pos.cell, &pos.p);
+        // no `AreaLoaded` for its surroundings: not on the spawn tick ...
+        for ev in w.drain_events() {
+            if let Event::AreaLoaded { cell: c } = ev {
+                assert_ne!(c, cell, "loaded around a dormant entity");
+            }
+        }
+        // ... and not over 60 ticks: the position does not change (no system
+        // moves a dormant entity), and it does not activate.
+        for _ in 0..60 {
+            w.update(1.0 / 60.0, &f);
+            for ev in w.drain_events() {
+                if let Event::AreaLoaded { cell: c } = ev {
+                    assert_ne!(c, cell, "loaded around a dormant entity");
+                }
+            }
+        }
+        assert!(!w.engine.store.is_active(e), "activated by itself");
+        let pos1 = w.engine.store.pos(e).unwrap();
+        assert!(
+            pos.dist(&pos1) < 1e-6,
+            "a dormant entity moved: {pos:?} -> {pos1:?}"
+        );
+        assert!(!w.engine.interest.contains(cell), "its cell was loaded");
+    }
+
+    /// F2: walking the body toward a dormant entity activates it at ≤ 2 R (an
+    /// `Activated` event).
+    #[test]
+    fn walking_toward_activates_a_dormant_entity() {
+        let mut w = World::new(params());
+        let f = FrameInput::default();
+        run_until(&mut w, f, 60, |w| w.player.grounded);
+        w.drain_events();
+        let e = spawn_at(&mut w, &f, 9, 3.0, 0.7);
+        assert!(!w.engine.store.is_active(e));
+        w.drain_events();
+        // Walk the body toward it along the geodesic, teleporting in 0.1 R
+        // steps and syncing the streamer each step (the harness's teleport
+        // pattern). The decision anchor is the player position before the
+        // tick's physics, so measure the distance before each `update`.
+        let target = w.engine.store.pos(e).unwrap();
+        let back = snorm(&toward(&target.p, &w.player.pos()));
+        let mut activated_at = None;
+        for step in 1..=28 {
+            let remain = 3.0 - 0.1 * step as f64; // 2.9 .. 0.2
+            let q = lin(&target.p, remain.cosh(), &back, remain.sinh());
+            let mut at = Position::new(target.cell, q);
+            at.rechart();
+            w.teleport_to(at);
+            w.sync_streamer();
+            let d_before = dist_to_player(&w, e);
+            w.update(1.0 / 60.0, &f);
+            let ev = w.drain_events();
+            if ev.contains(&Event::Activated { e }) {
+                activated_at = Some(d_before);
+                break;
+            }
+        }
+        let d = activated_at.expect("walking to 0.2 R never activated it");
+        assert!(d <= ACTIVE_RADIUS, "activated at {d} R, past ACTIVE_RADIUS");
+    }
+
+    /// F2: walking away keeps an active entity active until > 2.2 R, then
+    /// `Dormant` — and no flapping: oscillating ±0.05 R around 2.1 R emits no
+    /// activation events at all.
+    #[test]
+    fn walking_away_keeps_active_until_dormant_radius() {
+        let mut w = World::new(params());
+        let f = FrameInput::default();
+        run_until(&mut w, f, 60, |w| w.player.grounded);
+        w.drain_events();
+        // spawn 0.5 R away in a loaded direction: active at once
+        let th = loaded_direction_at(&w, 0.5);
+        let e = spawn_at(&mut w, &f, 9, 0.5, th);
+        assert!(w.engine.store.is_active(e));
+        w.drain_events();
+        let target = w.engine.store.pos(e).unwrap();
+        let back = snorm(&toward(&target.p, &w.player.pos()));
+        let walk = |w: &mut World, remain: f64| {
+            let q = lin(&target.p, remain.cosh(), &back, remain.sinh());
+            let mut at = Position::new(target.cell, q);
+            at.rechart();
+            w.teleport_to(at);
+            w.sync_streamer();
+        };
+        // walk out to 2.1 R: the entity stays active the whole way — its cell
+        // stays loaded because it holds its own cell, even after the player's
+        // own region leaves it behind
+        for step in 1..=16 {
+            let remain = 0.5 + 0.1 * step as f64; // 0.6 .. 2.1
+            walk(&mut w, remain);
+            w.update(1.0 / 60.0, &f);
+            let ev = w.drain_events();
+            assert!(
+                !ev.contains(&Event::Dormant { e }),
+                "went dormant at {remain} R, inside DORMANT_RADIUS: {ev:?}"
+            );
+            assert!(w.engine.store.is_active(e), "not active at {remain} R");
+        }
+        // oscillate ±0.05 R around 2.1 R: no activation events, still active
+        for &off in &[-0.05f64, 0.05, -0.05, 0.05, -0.05] {
+            let remain = 2.1 + off;
+            walk(&mut w, remain);
+            w.update(1.0 / 60.0, &f);
+            let ev = w.drain_events();
+            assert!(
+                ev.iter()
+                    .all(|ev| !matches!(ev, Event::Activated { .. } | Event::Dormant { .. })),
+                "flapped at {remain} R: {ev:?}"
+            );
+            assert!(
+                w.engine.store.is_active(e),
+                "not active while oscillating at {remain} R"
+            );
+        }
+        // now walk past 2.2 R: dormant, and only there
+        let mut dormant_at = None;
+        for step in 1..=8 {
+            let remain = 2.15 + 0.1 * step as f64; // 2.25 .. 2.95
+            walk(&mut w, remain);
+            let d_before = dist_to_player(&w, e);
+            w.update(1.0 / 60.0, &f);
+            let ev = w.drain_events();
+            if ev.contains(&Event::Dormant { e }) {
+                dormant_at = Some(d_before);
+                break;
+            }
+            assert!(w.engine.store.is_active(e), "not active at {remain} R");
+        }
+        let d = dormant_at.expect("walking away never went dormant");
+        assert!(
+            d > DORMANT_RADIUS,
+            "went dormant at {d} R, inside DORMANT_RADIUS"
+        );
+    }
+
+    /// F2: an entity at 1 R in a cell that is *not* loaded is dormant — the
+    /// distance rule alone does not activate it. (The plan's "shrink
+    /// `SNAP_FIELD_RADIUS`" made concrete: `loaded` reads the interest set, so
+    /// a direction whose cell at 1 R is outside the player's region is enough.)
+    #[test]
+    fn entity_in_an_unloaded_cell_is_dormant() {
+        let mut w = World::new(params());
+        let f = FrameInput::default();
+        run_until(&mut w, f, 60, |w| w.player.grounded);
+        w.drain_events();
+        let th = unloaded_direction_at(&w, 1.0);
+        let e = spawn_at(&mut w, &f, 9, 1.0, th);
+        assert!(
+            !w.engine.store.is_active(e),
+            "an entity at 1 R in an unloaded cell went active"
+        );
+        // and it stays dormant: 60 ticks change nothing
+        let p0 = w.engine.store.pos(e).unwrap();
+        for _ in 0..60 {
+            w.update(1.0 / 60.0, &f);
+        }
+        w.drain_events();
+        assert!(!w.engine.store.is_active(e), "activated by itself");
+        let p1 = w.engine.store.pos(e).unwrap();
+        assert!(p0.dist(&p1) < 1e-6, "a dormant entity moved");
     }
 }
 

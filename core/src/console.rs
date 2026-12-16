@@ -11,6 +11,7 @@
 //! fly | walk             set the player's movement mode
 //! respawn                back to the spawn solid
 //! time <scale>           time scale, 0.1..8 (clamped); slows or speeds the world
+//! entities               every entity, with its active/dormant flag
 //! events                 how many engine events are pending
 //! ```
 //!
@@ -21,7 +22,7 @@
 use crate::frame::Position;
 use crate::lorentz::{to_h, to_half};
 use crate::player::Mode;
-use crate::world::World;
+use crate::world::{World, ACTIVE_RADIUS};
 use h3_engine::commands::Command;
 
 /// The parameter names `param` accepts. This list must mirror the match in
@@ -39,7 +40,7 @@ pub const PARAM_NAMES: [&str; 8] = [
 ];
 
 const USAGE: &str = "usage: teleport <u> <v> <w> | spawn <kind> [u v w] | damage <amount> \
-     | param <name> <value> | fly | walk | respawn | time <scale> | events";
+     | param <name> <value> | fly | walk | respawn | time <scale> | entities | events";
 
 /// Run one console line against `world`; the answer is exactly one line.
 pub fn run(world: &mut World, line: &str) -> String {
@@ -75,6 +76,12 @@ pub fn run(world: &mut World, line: &str) -> String {
             "respawned".to_string()
         }
         "time" => time(world, &args),
+        "entities" => {
+            if !args.is_empty() {
+                return usage("entities takes no arguments");
+            }
+            entities(world)
+        }
         "events" => {
             if !args.is_empty() {
                 return usage("events takes no arguments");
@@ -146,8 +153,32 @@ fn spawn(world: &mut World, args: &[&str]) -> String {
         // the player's feet
         Position::new(world.player.cell, world.player.pos())
     };
+    // say up front that a far spawn will sit dormant until it comes near
+    let d = at.dist(&Position::new(world.player.cell, world.player.pos()));
     world.enqueue(Command::Spawn { kind, at });
-    format!("spawn queued: kind {kind}")
+    if d > ACTIVE_RADIUS {
+        format!("spawn queued: kind {kind} (dormant: {d:.1} R from player)")
+    } else {
+        format!("spawn queued: kind {kind}")
+    }
+}
+
+/// Every alive entity, with its kind and active/dormant flag, on one line.
+fn entities(world: &mut World) -> String {
+    let info = world.entity_info();
+    if info.is_empty() {
+        return "0 entities".to_string();
+    }
+    let mut parts = Vec::with_capacity(info.len());
+    for (e, kind, active) in &info {
+        parts.push(format!(
+            "{}.{} kind={kind} {}",
+            e.slot(),
+            e.gen(),
+            if *active { "active" } else { "dormant" }
+        ));
+    }
+    format!("{} entities: {}", info.len(), parts.join("; "))
 }
 
 fn damage(world: &mut World, args: &[&str]) -> String {
