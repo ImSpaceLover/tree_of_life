@@ -1,7 +1,8 @@
 extends CanvasLayer
 ## HUD: readouts, crosshair and horizon ring, home beacon, grapple rope, brush
-## marker, the comfort vignette, the settings panel (Tab) and the console (F9).
-## Everything is built in code so there is no scene to keep in sync with the extension.
+## marker, the comfort vignette, the death overlay, the settings panel (Tab)
+## and the console (F9). Everything is built in code so there is no scene to
+## keep in sync with the extension.
 
 const SAVE_PATH := "user://world.tol"
 const COMFORT_PATH := "user://comfort.cfg"
@@ -19,6 +20,9 @@ var _sliders := {}
 var _pending_regen := false
 var _hud := {}
 var _vignette: ColorRect
+# the death overlay (F3): a dark fade and the respawn countdown while dead
+var _death: ColorRect
+var _death_label: Label
 # comfort settings, kept in COMFORT_PATH between runs
 var _comfort := {"fov": 100.0, "vignette": 0.6, "horizon": true, "third_person": false}
 var _comfort_ui := {}
@@ -83,6 +87,21 @@ func _ready() -> void:
 	vm.shader.code = VIGNETTE_SHADER
 	_vignette.material = vm
 	add_child(_vignette)
+
+	# the death overlay goes right after the vignette: readable over the world,
+	# under the panels and console added below
+	_death = ColorRect.new()
+	_death.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_death.color = Color(0, 0, 0, 0.3)
+	_death.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_death.visible = false
+	_death_label = Label.new()
+	_death_label.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_death_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_death_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_death_label.add_theme_font_size_override("font_size", 22)
+	_death.add_child(_death_label)
+	add_child(_death)
 
 	_overlay = Overlay.new()
 	_overlay.hud = self
@@ -350,6 +369,12 @@ func _process(delta: float) -> void:
 		_comfort_ui["third_person"].set_pressed_no_signal(h["third_person"])
 		_save_comfort()
 	_vignette.material.set_shader_parameter("amount", float(h["comfort"]) * float(_comfort["vignette"]))
+	# death (F3): the fade and the respawn countdown while the body is dead;
+	# the respawn key (R) is already handled by the extension
+	var dead: bool = h["life"] == "dead"
+	_death.visible = dead
+	if dead:
+		_death_label.text = "Respawning in %d s — press R" % int(ceil(float(h["respawn_in"])))
 	var surf: float = h["surface_m"]
 	var speed_txt := "%8.1f m/s" % h["speed_m_s"]
 	if h["mode"] == "free flight":

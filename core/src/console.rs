@@ -7,6 +7,7 @@
 //! teleport <u> <v> <w>   move the player in its cell's chart
 //! spawn <kind> [u v w]   queue a spawn at the player's feet, or in the chart
 //! damage <amount>        queue damage on the player entity
+//! kill                   kill the body: the camera spectates its death point
 //! param <name> <value>   queue a world parameter change
 //! fly | walk             set the player's movement mode
 //! respawn                back to the spawn solid
@@ -22,7 +23,7 @@
 use crate::frame::Position;
 use crate::lorentz::{to_h, to_half};
 use crate::player::Mode;
-use crate::world::{World, ACTIVE_RADIUS};
+use crate::world::{World, ACTIVE_RADIUS, RESPAWN_DELAY_S};
 use h3_engine::commands::Command;
 
 /// The parameter names `param` accepts. This list must mirror the match in
@@ -40,7 +41,7 @@ pub const PARAM_NAMES: [&str; 8] = [
 ];
 
 const USAGE: &str = "usage: teleport <u> <v> <w> | spawn <kind> [u v w] | damage <amount> \
-     | param <name> <value> | fly | walk | respawn | time <scale> | entities | events";
+     | kill | param <name> <value> | fly | walk | respawn | time <scale> | entities | events";
 
 /// Run one console line against `world`; the answer is exactly one line.
 pub fn run(world: &mut World, line: &str) -> String {
@@ -53,6 +54,12 @@ pub fn run(world: &mut World, line: &str) -> String {
         "teleport" => teleport(world, &args),
         "spawn" => spawn(world, &args),
         "damage" => damage(world, &args),
+        "kill" => {
+            if !args.is_empty() {
+                return usage("kill takes no arguments");
+            }
+            kill(world)
+        }
         "param" => param(world, &args),
         "fly" => {
             if !args.is_empty() {
@@ -125,6 +132,11 @@ fn teleport(world: &mut World, args: &[&str]) -> String {
     // outside the cell's box in the cell that contains them
     let mut at = Position::new(world.player.cell, to_h(u, v, w));
     at.rechart();
+    if world.is_dead() {
+        // the body stays where it fell; only the spectating camera moves
+        world.teleport_camera_to(at);
+        return "dead: camera moved".to_string();
+    }
     world.teleport_to(at);
     let [u, v, w] = to_half(&world.player.pos());
     format!("teleported to ({u:.3}, {v:.3}, {w:.3})")
@@ -192,11 +204,34 @@ fn damage(world: &mut World, args: &[&str]) -> String {
     if !amount.is_finite() || amount < 0.0 {
         return "error: the amount must be a finite, non-negative number".to_string();
     }
+    // a dead body takes no more damage; a lethal hit announces the death and
+    // the respawn delay up front, the way `kill` does
+    let Some(health) = world.body_health() else {
+        return "error: the body is dead".to_string();
+    };
     world.enqueue(Command::Damage {
         e: world.player_entity(),
         amount,
     });
-    format!("damage queued: {amount} on the player")
+    if amount >= health {
+        format!("body died; respawning in {} s", RESPAWN_DELAY_S)
+    } else {
+        format!("damage queued: {amount} on the player")
+    }
+}
+
+/// Kill the body: queue damage equal to its current health. The death applies
+/// at the next tick boundary; the answer announces it and the respawn delay up
+/// front. A dead body answers with an error.
+fn kill(world: &mut World) -> String {
+    let Some(health) = world.body_health() else {
+        return "error: the body is dead".to_string();
+    };
+    world.enqueue(Command::Damage {
+        e: world.player_entity(),
+        amount: health,
+    });
+    format!("body died; respawning in {} s", RESPAWN_DELAY_S)
 }
 
 fn param(world: &mut World, args: &[&str]) -> String {
@@ -375,6 +410,7 @@ mod tests {
             "fly extra",
             "walk extra",
             "respawn extra",
+            "kill extra",
             "events extra",
         ];
         for line in bad {
@@ -406,6 +442,7 @@ mod tests {
                 "teleport 0.5 0.5 1.5",
                 "teleported to (0.500, 0.500, 1.500)",
             ),
+            ("kill", "body died; respawning in 3 s"),
         ];
         for (line, want) in good {
             let out = run(&mut w, line);
@@ -420,5 +457,21 @@ mod tests {
         assert_eq!(w.time_scale, 2.0);
         let out = run(&mut w, "events");
         assert!(out.ends_with("events pending"), "{out}");
+        // the kill landed at a tick boundary: the body is dead, and the
+        // console refuses more damage until the respawn brings it back
+        assert!(w.is_dead(), "kill did not kill the body");
+        let out = run(&mut w, "damage 10");
+        assert!(
+            out.starts_with("error:"),
+            "`damage 10` on a dead body answered `{out}`"
+        );
+        let out = run(&mut w, "kill");
+        assert!(
+            out.starts_with("error:"),
+            "`kill` on a dead body answered `{out}`"
+        );
+        let out = run(&mut w, "respawn");
+        assert_eq!(out, "respawned");
+        assert!(!w.is_dead(), "respawn did not bring the body back");
     }
 }

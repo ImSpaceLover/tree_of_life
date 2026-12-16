@@ -139,6 +139,23 @@ func _run() -> void:
 	w.set_setting("third_person", 0.0)
 	print("save: ", w.save_world("user://smoke.tol"))
 	print("load: '", w.load_world("user://smoke.tol"), "'")
+	# death (F3): kill the body — the camera spectates its death point behind a
+	# dark fade with the respawn countdown — and the console's respawn brings it back
+	print("kill: '", w.console("kill"), "'")
+	await _frames(10)
+	assert(w.is_dead(), "kill should kill the body")
+	assert(w.hud()["life"] == "dead", "the HUD should report death")
+	assert(w.respawn_in() > 0.0, "the death timer should be counting down")
+	await _frames(60)
+	assert(w.is_dead(), "the body should still be dead after 1 s")
+	await _centre_not_black("dead")
+	await _shot("dead")
+	print("respawn: '", w.console("respawn"), "'")
+	assert(not w.is_dead(), "respawn should bring the body back")
+	assert(w.hud()["life"] == "alive", "the HUD should report life")
+	await _frames(60)
+	await _centre_not_black("respawned")
+	await _shot("respawned")
 	print("SMOKE OK")
 	quit()
 
@@ -156,3 +173,16 @@ func _settle(w) -> void:
 		await _frames(10)
 		if w.hud()["jobs"] == 0:
 			break
+
+
+func _centre_not_black(name: String) -> void:
+	# the view dims but does not black out; skipped headless, where the
+	# viewport texture may not exist
+	await RenderingServer.frame_post_draw
+	var tex := root.get_texture()
+	if tex == null:
+		return
+	var img := tex.get_image()
+	var c := img.get_pixel(img.get_width() / 2, img.get_height() / 2)
+	print(name, " centre pixel: ", c)
+	assert(c.r + c.g + c.b > 0.05, "the %s view should not be black" % name)

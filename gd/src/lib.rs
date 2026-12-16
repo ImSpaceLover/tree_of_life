@@ -371,6 +371,19 @@ impl HyperWorld {
         crate::api::respawn(self)
     }
 
+    /// Whether the body is dead: the HUD shows the death overlay (F3).
+    #[func]
+    fn is_dead(&self) -> bool {
+        crate::api::is_dead(self)
+    }
+
+    /// Seconds of engine time until the body respawns on its own; 0 while
+    /// alive. The death overlay counts down with it.
+    #[func]
+    fn respawn_in(&self) -> f64 {
+        crate::api::respawn_in(self)
+    }
+
     #[func]
     fn clear_edits(&mut self) {
         crate::api::clear_edits(self)

@@ -138,6 +138,14 @@ pub(crate) fn respawn(hw: &mut HyperWorld) {
     hw.world.respawn();
 }
 
+pub(crate) fn is_dead(hw: &HyperWorld) -> bool {
+    hw.world.is_dead()
+}
+
+pub(crate) fn respawn_in(hw: &HyperWorld) -> f64 {
+    hw.world.respawn_in()
+}
+
 pub(crate) fn clear_edits(hw: &mut HyperWorld) {
     hw.world.clear_edits();
 }
