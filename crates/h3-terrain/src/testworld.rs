@@ -107,7 +107,7 @@ fn cylinder(params: &WorldParams, slot: Cell, root: &V4) -> Solid {
         pieces: vec![],
         tint: solid_tint(params, slot),
         root: *root,
-        g: params.surface_g / params.r_meters,
+        g_rel: 1.0,
     };
     build_caps(&mut solid);
     build_pieces(&mut solid);
@@ -139,7 +139,7 @@ fn hyperplane(params: &WorldParams, slot: Cell) -> Solid {
         // the centre: edits on the sphere surface are 2.5 R from it, well
         // inside the edit-cull reach of `generate`'s tree
         root: centre,
-        g: params.surface_g / params.r_meters,
+        g_rel: 1.0,
     };
     build_caps(&mut solid);
     // The sphere capsule, hand-built: `build_caps` only sweeps chains. Its
@@ -167,7 +167,7 @@ fn hyperplane(params: &WorldParams, slot: Cell) -> Solid {
     ));
     sphere.m0 = complete_basis(&sphere.a, &[sphere.t0, sphere.n0])[2];
     sphere.chain = (base << 20) ^ 1;
-    sphere.g = solid.g;
+    sphere.g_rel = solid.g_rel;
     sphere.tint = solid.tint;
     solid.caps.push(sphere);
     build_pieces(&mut solid);
@@ -226,7 +226,7 @@ mod tests {
             assert!((mdot(&c.n0, &c.n0) - 1.0).abs() < 1e-9, "n0 not unit");
             assert!(mdot(&c.n0, &c.t0).abs() < 1e-9, "n0 not orthogonal");
             assert!(mdot(&c.m0, &c.t0).abs() < 1e-9 && mdot(&c.m0, &c.n0).abs() < 1e-9);
-            assert!(c.g > 0.0, "capsule carries no gravity");
+            assert!(c.g_rel > 0.0, "capsule carries no gravity");
         }
     }
 

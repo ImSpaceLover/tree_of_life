@@ -93,10 +93,10 @@ pub struct WorldParams {
     pub rules: RulesA,
     /// View distance (R).
     pub view: f64,
-    /// Surface gravity of every solid (m/s²). Each chain pulls toward its own axis,
-    /// strongest at its surface, zero on the axis; every chain gets this declared
-    /// value whatever its width, so all terrain rules feel the same gravity. The
-    /// runtime `GravityModifier` scales it globally.
+    /// Surface gravity of a main limb (radius `girth`), in m/s²; thinner chains
+    /// pull less (see `gravity::surface_scale`). Each chain pulls toward its own
+    /// axis, strongest at its surface, zero on the axis. Read live at query time;
+    /// the runtime `GravityModifier` scales it globally.
     pub surface_g: f64,
     /// Voxel terrain is used out to this distance (R); tubes beyond.
     pub voxel_range: f64,

@@ -126,6 +126,10 @@ pub(crate) struct SnapField<'a> {
     overlay: &'a [EditOp],
     /// Global scale on terrain gravity (spells, console).
     grav: GravityModifier,
+    /// Main limb's girth (R) and surface gravity (R/s²), read live: surface
+    /// gravity grows with chain width (`gravity::surface_scale`).
+    girth: f64,
+    g_main: f64,
     /// Grid spacing in chart coordinates (u, v and τ = log2 z), and the sample cache.
     grid: Option<(f64, &'a RefCell<GridCache>)>,
     /// Largest step (R) sphere traces may trust inside edited cells (see
@@ -202,6 +206,10 @@ pub struct OwnedField {
     overlay: Vec<EditOp>,
     /// Global scale on terrain gravity (spells, console).
     grav: GravityModifier,
+    /// Main limb's girth (R) and surface gravity (R/s²), read live: surface
+    /// gravity grows with chain width (`gravity::surface_scale`).
+    girth: f64,
+    g_main: f64,
     h: f64,
     safe: f64,
     cache: RefCell<GridCache>,
@@ -214,6 +222,8 @@ impl OwnedField {
             snap: &self.snap,
             overlay: &self.overlay,
             grav: self.grav,
+            girth: self.girth,
+            g_main: self.g_main,
             grid: Some((self.h, &self.cache)),
             safe: self.safe,
         }
@@ -245,7 +255,12 @@ impl TerrainQuery for OwnedField {
             return [0.0; 4];
         }
         let to = chart_map(at.cell, self.snap.center);
-        let g = axis_gravity(&self.snap.gravity, &to.apply(&at.p));
+        let g = axis_gravity(
+            &self.snap.gravity,
+            &to.apply(&at.p),
+            self.girth,
+            self.g_main,
+        );
         apply_mod(&to.linv().apply(&g), self.grav)
     }
     fn max_step(&self) -> f64 {
@@ -306,7 +321,7 @@ impl FieldQuery for SnapField<'_> {
             return [0.0; 4];
         }
         let to = chart_map(cell, self.snap.center);
-        let g = axis_gravity(&self.snap.gravity, &to.apply(p));
+        let g = axis_gravity(&self.snap.gravity, &to.apply(p), self.girth, self.g_main);
         apply_mod(&to.linv().apply(&g), self.grav)
     }
     fn max_step(&self) -> f64 {
@@ -809,6 +824,8 @@ impl World {
             snap: &self.snap,
             overlay: &self.edits.ops[seen..],
             grav: self.grav_mod,
+            girth: self.params.rules.girth,
+            g_main: self.params.surface_g / self.params.r_meters,
             grid: Some((self.grid_step(), self.grid_cache())),
             safe: self.safe_step(),
         }
@@ -821,6 +838,8 @@ impl World {
             snap: self.snap.clone(),
             overlay: self.edits.ops[seen..].to_vec(),
             grav: self.grav_mod,
+            girth: self.params.rules.girth,
+            g_main: self.params.surface_g / self.params.r_meters,
             h: self.grid_step(),
             safe: self.safe_step(),
             cache: RefCell::new(GridCache::default()),
@@ -997,6 +1016,8 @@ impl World {
                 snap: &snap,
                 overlay: &self.edits.ops[seen..],
                 grav: self.grav_mod,
+                girth: self.params.rules.girth,
+                g_main: self.params.surface_g / self.params.r_meters,
                 grid,
                 safe: self.safe_step(),
             };
@@ -1413,6 +1434,8 @@ mod tests {
             snap: &snap,
             overlay: &[],
             grav: GravityModifier::default(),
+            girth: params.rules.girth,
+            g_main: params.surface_g / params.r_meters,
             grid: Some((h, &cache)),
             safe: 2.0 / r_m,
         };
@@ -1471,12 +1494,12 @@ mod tests {
             "player not grounded: {:?}",
             w.player.surface.map(|s| s * 1000.0)
         );
-        // Gravity near the ground: the declared surface pull where a single chain
-        // is close, more where neighbouring chains add to it.
+        // Gravity near the ground: a main limb's declared surface pull, plus
+        // whatever neighbouring chains add to it.
         let g = w.player.gravity_ms2;
         assert!(
-            (4.0..20.0).contains(&g),
-            "gravity near the ground, declared {} m/s²: {}",
+            (g - 9.8).abs() < 3.0,
+            "gravity on a main limb, declared {} m/s²: {}",
             w.params.surface_g,
             g
         );
@@ -1519,6 +1542,28 @@ mod tests {
         let mut w2 = World::new(params());
         assert!(w2.load(&bytes).unwrap());
         assert_eq!(w2.edits().len(), n);
+    }
+
+    /// F1: `surface_g` is read live at query time — changing it doubles the felt
+    /// pull on the next update, with no regeneration.
+    #[test]
+    fn surface_g_reads_live_without_regenerating() {
+        let mut w = World::new(params());
+        let f = FrameInput {
+            brush_scale: 1.0,
+            ..Default::default()
+        };
+        run_until(&mut w, f, 60, |w| w.player.grounded);
+        assert!(w.player.grounded, "{:?}", w.stats);
+        let before = w.player.gravity_ms2;
+        assert!((before - 9.8).abs() < 3.0, "gravity {before}");
+        w.set_param("surface_g", 2.0 * 9.8);
+        run(&mut w, 1, f);
+        let after = w.player.gravity_ms2;
+        assert!(
+            (after - 2.0 * before).abs() < 0.05 * after,
+            "surface_g did not apply live: {before} -> {after}"
+        );
     }
 
     #[test]

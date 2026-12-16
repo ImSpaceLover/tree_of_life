@@ -196,7 +196,7 @@ pub fn generate(params: &WorldParams, slot: Cell) -> Solid {
         pieces: vec![],
         tint,
         root,
-        g: params.surface_g / params.r_meters,
+        g_rel: 1.0,
     };
     if !exists {
         return tree;
