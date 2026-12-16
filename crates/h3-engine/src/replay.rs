@@ -57,7 +57,8 @@ impl Replay {
     /// A digest of engine state: the tick, then every alive entity in slot
     /// order by slot, generation, kind, position and health (floats quantised
     /// to a millimetre, like the generator's golden hashes, so last-bit libm
-    /// differences never move the digest). Two runs that agree here agree on
+    /// differences never move the digest). An invulnerable entity (`health:
+    /// None`) hashes as [`HEALTH_NONE`]. Two runs that agree here agree on
     /// everything the engine holds.
     pub fn fingerprint(tick: u64, store: &Store) -> u64 {
         let mut h = 0xcbf29ce484222325u64;
@@ -75,9 +76,7 @@ impl Replay {
                 h ^= b as u64;
                 h = h.wrapping_mul(0x100000001b3);
             }
-            if let (Some(kind), Some(pos), Some(health)) =
-                (store.kind(e), store.pos(e), store.health(e))
-            {
+            if let (Some(kind), Some(pos)) = (store.kind(e), store.pos(e)) {
                 for b in kind.to_le_bytes() {
                     h ^= b as u64;
                     h = h.wrapping_mul(0x100000001b3);
@@ -91,12 +90,25 @@ impl Replay {
                 for x in pos.p {
                     fnv_f(&mut h, x);
                 }
-                fnv_f(&mut h, health);
+                match store.health(e) {
+                    Some(hp) => fnv_f(&mut h, hp),
+                    None => {
+                        for b in HEALTH_NONE.to_le_bytes() {
+                            h ^= b as u64;
+                            h = h.wrapping_mul(0x100000001b3);
+                        }
+                    }
+                }
             }
         });
         h
     }
 }
+
+/// The digest sentinel for `health: None` — an invulnerable entity. The
+/// quiet-NaN bit pattern, quantised like every other float so that `None`
+/// hashes distinctly from any health value.
+const HEALTH_NONE: u64 = 0x7ff8_0000_0000_0001;
 
 /// 1e-6 R ≈ 1 mm: robust to last-bit libm differences between platforms
 /// (the same quantisation the generator's golden hashes use).
@@ -268,5 +280,22 @@ mod tests {
         assert_ne!(Replay::fingerprint(9, &s), Replay::fingerprint(9, &t));
         // and the digest is stable for one state
         assert_eq!(Replay::fingerprint(9, &s), Replay::fingerprint(9, &s));
+    }
+
+    #[test]
+    fn invulnerable_health_hashes_as_the_sentinel() {
+        use crate::entities::SPAWN_HEALTH;
+        let mut a = Store::default();
+        let ea = a.spawn_with(1, at(0), None);
+        let mut b = Store::default();
+        let _eb = b.spawn_with(1, at(0), Some(SPAWN_HEALTH));
+        let fa = Replay::fingerprint(9, &a);
+        let fb = Replay::fingerprint(9, &b);
+        assert_ne!(fa, fb, "None and Some(100) must hash differently");
+        // the digest is stable for the invulnerable state
+        assert_eq!(fa, Replay::fingerprint(9, &a));
+        // and an invulnerable entity that takes damage does not move it
+        assert!(!a.damage(ea, 50.0));
+        assert_eq!(fa, Replay::fingerprint(9, &a));
     }
 }

@@ -46,8 +46,13 @@ pub struct Vel {
 }
 
 /// Health a spawned entity starts with. [`Store::damage`] drives it to <= 0;
-/// the death is reported once, by the call that crosses zero.
+/// the death is reported once, by the call that crosses zero. `None` health
+/// (an invulnerable entity, [`Store::spawn_with`]) never dies.
 pub const SPAWN_HEALTH: f64 = 100.0;
+
+/// One record of [`Store::restore`]: `(entity, kind, pos, vel, health)`,
+/// health `None` for an invulnerable entity.
+pub type RestoredEntity = (Entity, u32, Position, Option<Vel>, Option<f64>);
 
 #[derive(Default)]
 pub struct Store {
@@ -68,9 +73,17 @@ pub struct Store {
 }
 
 impl Store {
-    /// A new entity of `kind` at `at`. Reuses a freed slot when there is one;
-    /// the handle's generation makes it distinct from every stale handle.
+    /// A new entity of `kind` at `at`, with the standard [`SPAWN_HEALTH`].
+    /// Reuses a freed slot when there is one; the handle's generation makes
+    /// it distinct from every stale handle.
     pub fn spawn(&mut self, kind: u32, at: Position) -> Entity {
+        self.spawn_with(kind, at, Some(SPAWN_HEALTH))
+    }
+
+    /// A new entity with an explicit health. `None` makes it **invulnerable**:
+    /// [`Store::damage`] returns `false` and changes nothing (the camera, F3,
+    /// is one).
+    pub fn spawn_with(&mut self, kind: u32, at: Position, health: Option<f64>) -> Entity {
         let slot = match self.free.pop() {
             Some(s) => s as usize,
             None => {
@@ -89,7 +102,7 @@ impl Store {
         self.active[slot] = false;
         self.pos[slot] = Some(at);
         self.vel[slot] = None;
-        self.health[slot] = Some(SPAWN_HEALTH);
+        self.health[slot] = health;
         self.kind[slot] = Some(kind);
         Entity::new(slot as u32, self.gen[slot])
     }
@@ -125,12 +138,17 @@ impl Store {
 
     /// Removes `amount` health. `true` if this call killed the entity (health
     /// reached 0 or below); a second damage on the stale handle is a no-op.
+    /// An entity with `health: None` is invulnerable: `false`, changed
+    /// nothing.
     pub fn damage(&mut self, e: Entity, amount: f64) -> bool {
         if !self.alive(e) {
             return false;
         }
         let s = e.slot() as usize;
-        let h = self.health[s].unwrap_or(0.0) - amount;
+        let Some(h) = self.health[s] else {
+            return false; // invulnerable
+        };
+        let h = h - amount;
         self.health[s] = Some(h);
         if h <= 0.0 {
             self.kill(s);
@@ -215,11 +233,12 @@ impl Store {
     }
 
     /// A store holding exactly these entities, each at its saved handle:
-    /// `(entity, kind, pos, vel, health)`. Used to restore a save. Slots may
-    /// be sparse; slots below the highest that no entity claims read dead at
-    /// generation 0, so every stale handle from before the save stays dead,
-    /// and they go on the free list for future spawns to reuse.
-    pub fn restore(&mut self, ents: &[(Entity, u32, Position, Option<Vel>, f64)]) {
+    /// `(entity, kind, pos, vel, health)`, health `None` for an invulnerable
+    /// entity. Used to restore a save. Slots may be sparse; slots below the
+    /// highest that no entity claims read dead at generation 0, so every
+    /// stale handle from before the save stays dead, and they go on the free
+    /// list for future spawns to reuse.
+    pub fn restore(&mut self, ents: &[RestoredEntity]) {
         let n = ents
             .iter()
             .map(|&(e, ..)| e.slot())
@@ -241,7 +260,7 @@ impl Store {
             self.alive[s] = true;
             self.pos[s] = Some(pos);
             self.vel[s] = vel;
-            self.health[s] = Some(health);
+            self.health[s] = health;
             self.kind[s] = Some(kind);
         }
         for s in 0..n {
@@ -310,6 +329,23 @@ mod tests {
     }
 
     #[test]
+    fn invulnerable_entities_take_no_damage() {
+        let mut store = Store::default();
+        let e = store.spawn_with(1, at(0, 0, 0), None);
+        assert_eq!(store.health(e), None);
+        assert!(!store.damage(e, 1e9), "an invulnerable entity never dies");
+        assert!(store.alive(e));
+        assert_eq!(store.health(e), None);
+        // and it is a normal entity otherwise: saved, killed, slot freed
+        assert!(store.despawn(e));
+        // a normal spawn still starts at SPAWN_HEALTH and dies as before
+        let b = store.spawn(2, at(1, 1, 1));
+        assert_eq!(store.health(b), Some(SPAWN_HEALTH));
+        assert!(store.damage(b, SPAWN_HEALTH));
+        assert!(!store.alive(b));
+    }
+
+    #[test]
     fn each_and_count_track_alive_entities() {
         let mut store = Store::default();
         let a = store.spawn(1, at(0, 0, 0));
@@ -356,7 +392,7 @@ mod tests {
         let mut store = Store::default();
         let a = store.spawn(1, at(0, 0, 0));
         store.set_active(a, true);
-        let saved = vec![(a, 1u32, at(3, 3, 3), None, 50.0)];
+        let saved = vec![(a, 1u32, at(3, 3, 3), None, Some(50.0))];
         let mut restored = Store::default();
         restored.restore(&saved);
         let b = Entity::new(a.slot(), a.gen());

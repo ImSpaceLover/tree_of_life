@@ -12,14 +12,19 @@ use h3_space::tiling::Cell;
 use crate::entities::{Store, Vel};
 
 /// The save format this build writes. Bump per change; add a migration step.
-pub const FORMAT: u32 = 1;
+pub const FORMAT: u32 = 2;
 const MAGIC: [u8; 4] = *b"H3ES";
-/// Smallest a saved entity can be: slot+gen+kind (12) + cell (24) + point
-/// (32) + vel tag (1) + health (8). Used only to reject absurd counts early.
-const MIN_ENTITY_BYTES: usize = 77;
+/// Smallest a saved entity can be in v2: slot+gen+kind (12) + cell (24) +
+/// point (32) + vel tag (1) + health tag (1) + health (8). Used only to
+/// reject absurd counts early.
+const MIN_ENTITY_BYTES: usize = 78;
+/// The same, for a v1 file: health was an untagged f64, one byte smaller.
+const V1_MIN_ENTITY_BYTES: usize = 77;
 
 /// One saved entity, with the slot handle it had, so a load restores handles
-/// exactly and stale handles keep reading dead.
+/// exactly and stale handles keep reading dead. `health: None` is an
+/// invulnerable entity; v1 saves never had one (every v1 health migrates to
+/// `Some`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct SavedEntity {
     pub slot: u32,
@@ -27,7 +32,7 @@ pub struct SavedEntity {
     pub kind: u32,
     pub pos: Position,
     pub vel: Option<Vel>,
-    pub health: f64,
+    pub health: Option<f64>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -54,16 +59,14 @@ impl SavedState {
             entities: vec![],
         };
         store.each(&mut |e| {
-            if let (Some(pos), Some(kind), Some(health)) =
-                (store.pos(e), store.kind(e), store.health(e))
-            {
+            if let (Some(pos), Some(kind)) = (store.pos(e), store.kind(e)) {
                 out.entities.push(SavedEntity {
                     slot: e.slot(),
                     gen: e.gen(),
                     kind,
                     pos,
                     vel: store.vel(e),
-                    health,
+                    health: store.health(e),
                 });
             }
         });
@@ -92,12 +95,23 @@ impl SavedState {
     }
 }
 
-/// Walk the migration chain from `from` up to [`FORMAT`]. Only [`FORMAT`]
-/// exists so far, so anything else has no step yet; M5 adds real steps
-/// (3 → 4) here and tests them on a stored file.
+/// Walk the migration chain from `from` up to [`FORMAT`].
 pub fn migrate(data: &[u8], from: u32) -> Result<Vec<u8>, LoadError> {
     match from {
         FORMAT => Ok(data.to_vec()),
+        1 => {
+            // v1 wrote health as a bare f64; v2 tags it (0 = None, the
+            // invulnerable marker). No v1 entity was invulnerable, so every
+            // v1 health migrates to Some(h).
+            let mut r = Reader { b: data, at: 8 };
+            let tick = r.u64()?;
+            let n = r.u32()? as usize;
+            if n.saturating_mul(V1_MIN_ENTITY_BYTES) > r.b.len() - r.at {
+                return Err(LoadError::Truncated);
+            }
+            let entities = read_entities(&mut r, n, false)?;
+            Ok(save(&SavedState { tick, entities }))
+        }
         v => Err(LoadError::Version(v)),
     }
 }
@@ -122,7 +136,13 @@ pub fn save(state: &SavedState) -> Vec<u8> {
                 write_position(&mut out, &Position::new(v.cell, v.v));
             }
         }
-        out.extend_from_slice(&e.health.to_le_bytes());
+        match e.health {
+            None => out.push(0),
+            Some(h) => {
+                out.push(1);
+                out.extend_from_slice(&h.to_le_bytes());
+            }
+        }
     }
     out
 }
@@ -148,22 +168,42 @@ pub fn load(bytes: &[u8]) -> Result<SavedState, LoadError> {
     if n.saturating_mul(MIN_ENTITY_BYTES) > r.b.len() - r.at {
         return Err(LoadError::Truncated);
     }
+    let entities = read_entities(&mut r, n, true)?;
+    Ok(SavedState { tick, entities })
+}
+
+/// Parse `n` entities from `r`. `health_tagged` selects the wire format: v2
+/// tags health (0 = None, invulnerable); v1 wrote a bare f64 and migrates
+/// every health to `Some`.
+fn read_entities(
+    r: &mut Reader<'_>,
+    n: usize,
+    health_tagged: bool,
+) -> Result<Vec<SavedEntity>, LoadError> {
     let mut entities = Vec::with_capacity(n);
     for _ in 0..n {
         let slot = r.u32()?;
         let gen = r.u32()?;
         let kind = r.u32()?;
-        let pos = read_position(&mut r)?;
+        let pos = read_position(r)?;
         let vel = if r.take(1)?[0] != 0 {
-            let c = read_cell(&mut r)?;
+            let c = read_cell(r)?;
             Some(Vel {
                 cell: c,
-                v: read_v4(&mut r)?,
+                v: read_v4(r)?,
             })
         } else {
             None
         };
-        let health = r.f64()?;
+        let health = if health_tagged {
+            if r.take(1)?[0] != 0 {
+                Some(r.f64()?)
+            } else {
+                None
+            }
+        } else {
+            Some(r.f64()?)
+        };
         entities.push(SavedEntity {
             slot,
             gen,
@@ -173,7 +213,7 @@ pub fn load(bytes: &[u8]) -> Result<SavedState, LoadError> {
             health,
         });
     }
-    Ok(SavedState { tick, entities })
+    Ok(entities)
 }
 
 fn write_position(out: &mut Vec<u8>, p: &Position) {
@@ -244,13 +284,17 @@ mod tests {
     }
 
     /// A store with five alive entities and one dead-slot hole, some with
-    /// velocities and some not at all. The hole is the last slot: a freed
-    /// middle slot would be reused by the next spawn, so only despawning the
-    /// final one leaves a gap behind.
+    /// velocities, one invulnerable, one damaged. The hole is the last slot:
+    /// a freed middle slot would be reused by the next spawn, so only
+    /// despawning the final one leaves a gap behind.
     fn busy_store() -> Store {
         let mut s = Store::default();
         for i in 0..6i64 {
-            let e = s.spawn(i as u32, pos(i));
+            let e = if i == 4 {
+                s.spawn_with(i as u32, pos(i), None) // invulnerable
+            } else {
+                s.spawn(i as u32, pos(i))
+            };
             if i % 2 == 0 {
                 s.set_vel(
                     e,
@@ -285,7 +329,7 @@ mod tests {
             assert_eq!(restored.kind(h), Some(e.kind));
             assert_eq!(restored.pos(h), Some(e.pos));
             assert_eq!(restored.vel(h), e.vel);
-            assert_eq!(restored.health(h), Some(e.health));
+            assert_eq!(restored.health(h), e.health); // None stays invulnerable
         }
         // the hole survived: slot 5 is dead in the restored store, so the
         // generation the slot had when it died reads dead there too
@@ -326,10 +370,54 @@ mod tests {
     #[test]
     fn the_migration_chain_starts_at_the_current_format() {
         let bytes = save(&SavedState::of(7, &busy_store()));
-        // 1 -> 1 is the identity; the current format parses as itself
+        // 1 -> 2 is the identity; the current format parses as itself
         assert_eq!(migrate(&bytes, FORMAT).expect("identity"), bytes);
         assert!(load(&bytes).is_ok());
-        // an older format has no step yet
+        // a format older than the chain has no step
         assert_eq!(migrate(&bytes, 0), Err(LoadError::Version(0)));
+    }
+
+    /// A v1 file by hand: magic, version 1, tick 9, one entity with no
+    /// velocity and health 42.5 as a bare f64 — the pre-v2 wire format, with
+    /// no health tag byte.
+    fn v1_blob() -> Vec<u8> {
+        let mut out = Vec::new();
+        out.extend_from_slice(&MAGIC);
+        out.extend_from_slice(&1u32.to_le_bytes());
+        out.extend_from_slice(&9u64.to_le_bytes());
+        out.extend_from_slice(&1u32.to_le_bytes()); // one entity
+        out.extend_from_slice(&3u32.to_le_bytes()); // slot
+        out.extend_from_slice(&2u32.to_le_bytes()); // gen
+        out.extend_from_slice(&7u32.to_le_bytes()); // kind
+        for x in [1i64, 2, 3] {
+            out.extend_from_slice(&x.to_le_bytes()); // cell
+        }
+        for x in [0.5f64, 0.25, 0.75, 1.5] {
+            out.extend_from_slice(&x.to_le_bytes()); // chart point
+        }
+        out.push(0); // no velocity
+        out.extend_from_slice(&42.5f64.to_le_bytes()); // health, untagged
+        out
+    }
+
+    #[test]
+    fn a_v1_file_loads_through_migration() {
+        let bytes = v1_blob();
+        let state = load(&bytes).expect("a v1 file migrates and loads");
+        assert_eq!(state.tick, 9);
+        assert_eq!(state.entities.len(), 1);
+        let e = &state.entities[0];
+        assert_eq!((e.slot, e.gen, e.kind), (3, 2, 7));
+        assert_eq!(e.health, Some(42.5), "every v1 health migrates to Some");
+        assert!(e.vel.is_none());
+        // the migrated store keeps the handle, the position and the health
+        let store = state.restore();
+        let h = Entity::new(3, 2);
+        assert!(store.alive(h));
+        assert_eq!(store.kind(h), Some(7));
+        assert_eq!(store.health(h), Some(42.5));
+        assert_eq!(store.pos(h), Some(e.pos));
+        // and re-saving is byte-stable under v2
+        assert_eq!(save(&SavedState::of(9, &store)), save(&state));
     }
 }
