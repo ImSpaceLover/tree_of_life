@@ -264,9 +264,9 @@ impl HyperWorld {
     }
 
     pub(crate) fn apply_draws(&mut self) {
-        let player_cell = self.world.player.cell;
-        let rechart = self.charts_of != Some(player_cell);
-        self.charts_of = Some(player_cell);
+        let render_cell = self.world.render_cell();
+        let rechart = self.charts_of != Some(render_cell);
+        self.charts_of = Some(render_cell);
         let draws = self.world.draws.clone();
         let want: HashSet<u64> = draws.iter().map(|d| d.id).collect();
         let mut rs = RenderingServer::singleton();
