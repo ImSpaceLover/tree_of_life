@@ -1,0 +1,491 @@
+//! The in-game console: one line in, one line out. The Godot HUD and
+//! `h3-cli console` share this parser, so a command behaves the same in both.
+//!
+//! Commands (space-separated, the first token dispatches):
+//!
+//! ```text
+//! teleport <u> <v> <w>   move the player in its cell's chart
+//! spawn <kind> [u v w]   queue a spawn at the player's feet, or in the chart
+//! damage <amount>        queue damage on the player entity
+//! kill                   kill the body: the camera spectates its death point
+//! param <name> <value>   queue a world parameter change
+//! fly | walk             set the player's movement mode
+//! respawn                back to the spawn solid
+//! time <scale>           time scale, 0.1..8 (clamped); slows or speeds the world
+//! entities               every entity, with its active/dormant flag
+//! events                 how many engine events are pending
+//! ```
+//!
+//! Everything that changes the tick (spawn, damage, param) is queued and
+//! applies at the next tick boundary, like every other intent. Errors say
+//! what was wrong; nothing here panics.
+
+use crate::frame::Position;
+use crate::lorentz::{to_h, to_half};
+use crate::player::Mode;
+use crate::world::{World, ACTIVE_RADIUS, RESPAWN_DELAY_S};
+use h3_engine::commands::Command;
+
+/// The parameter names `param` accepts. This list must mirror the match in
+/// [`World::set_param`](crate::world), so a queued command is never silently
+/// dropped.
+pub const PARAM_NAMES: [&str; 8] = [
+    "r_meters",
+    "surface_g",
+    "grav_scale",
+    "girth",
+    "view",
+    "voxel_range",
+    "voxel_m",
+    "time_scale",
+];
+
+const USAGE: &str = "usage: teleport <u> <v> <w> | spawn <kind> [u v w] | damage <amount> \
+     | kill | param <name> <value> | fly | walk | respawn | spectator | time <scale> \
+     | entities | events";
+
+/// Run one console line against `world`; the answer is exactly one line.
+pub fn run(world: &mut World, line: &str) -> String {
+    let mut it = line.split_whitespace();
+    let Some(cmd) = it.next() else {
+        return format!("error: nothing to run — {USAGE}");
+    };
+    let args: Vec<&str> = it.collect();
+    match cmd {
+        "teleport" => teleport(world, &args),
+        "spawn" => spawn(world, &args),
+        "damage" => damage(world, &args),
+        "kill" => {
+            if !args.is_empty() {
+                return usage("kill takes no arguments");
+            }
+            kill(world)
+        }
+        "param" => param(world, &args),
+        "fly" => {
+            if !args.is_empty() {
+                return usage("fly takes no arguments");
+            }
+            set_mode(world, Mode::Fly);
+            "flying".to_string()
+        }
+        "walk" => {
+            if !args.is_empty() {
+                return usage("walk takes no arguments");
+            }
+            set_mode(world, Mode::Walk);
+            "walking".to_string()
+        }
+        "respawn" => {
+            if !args.is_empty() {
+                return usage("respawn takes no arguments");
+            }
+            world.respawn();
+            "respawned".to_string()
+        }
+        "spectator" => {
+            if !args.is_empty() {
+                return usage("spectator takes no arguments");
+            }
+            if world.toggle_spectator() {
+                "spectator on".to_string()
+            } else {
+                "spectator off".to_string()
+            }
+        }
+        "time" => time(world, &args),
+        "entities" => {
+            if !args.is_empty() {
+                return usage("entities takes no arguments");
+            }
+            entities(world)
+        }
+        "events" => {
+            if !args.is_empty() {
+                return usage("events takes no arguments");
+            }
+            format!("{} events pending", world.event_count())
+        }
+        other => format!("error: unknown command `{other}` — {USAGE}"),
+    }
+}
+
+fn usage(what: &str) -> String {
+    format!("error: {what} — {USAGE}")
+}
+
+/// Three finite numbers, each a valid argument on its own.
+fn parse3(args: &[&str]) -> Result<[f64; 3], String> {
+    let mut out = [0.0f64; 3];
+    for (i, a) in args.iter().enumerate() {
+        out[i] = a
+            .parse()
+            .map_err(|_| format!("error: bad number `{a}` — expected a finite number"))?;
+        if !out[i].is_finite() {
+            return Err(format!("error: `{a}` is not finite"));
+        }
+    }
+    Ok(out)
+}
+
+fn teleport(world: &mut World, args: &[&str]) -> String {
+    if args.len() != 3 {
+        return usage("teleport takes three chart coordinates");
+    }
+    let [u, v, w] = match parse3(args) {
+        Ok(v) => v,
+        Err(e) => return e,
+    };
+    if w <= 0.0 {
+        return "error: the third coordinate (`w`) must be positive".to_string();
+    }
+    // chart coordinates of the player's current cell; `rechart` lands values
+    // outside the cell's box in the cell that contains them
+    let mut at = Position::new(world.player.cell, to_h(u, v, w));
+    at.rechart();
+    if world.is_dead() {
+        // the body stays where it fell; only the spectating camera moves
+        world.teleport_camera_to(at);
+        return "dead: camera moved".to_string();
+    }
+    world.teleport_to(at);
+    let [u, v, w] = to_half(&world.player.pos());
+    format!("teleported to ({u:.3}, {v:.3}, {w:.3})")
+}
+
+fn spawn(world: &mut World, args: &[&str]) -> String {
+    if args.is_empty() || args.len() > 4 {
+        return usage("spawn takes a kind and optionally three chart coordinates");
+    }
+    let kind: u32 = match args[0].parse() {
+        Ok(k) => k,
+        Err(_) => return format!("error: bad kind `{}` — expected a number", args[0]),
+    };
+    let at = if args.len() == 4 {
+        let [u, v, w] = match parse3(&args[1..]) {
+            Ok(v) => v,
+            Err(e) => return e,
+        };
+        if w <= 0.0 {
+            return "error: the third coordinate (`w`) must be positive".to_string();
+        }
+        let mut at = Position::new(world.player.cell, to_h(u, v, w));
+        at.rechart();
+        at
+    } else {
+        // the player's feet
+        Position::new(world.player.cell, world.player.pos())
+    };
+    // say up front that a far spawn will sit dormant until it comes near
+    let d = at.dist(&Position::new(world.player.cell, world.player.pos()));
+    world.enqueue(Command::Spawn { kind, at });
+    if d > ACTIVE_RADIUS {
+        format!("spawn queued: kind {kind} (dormant: {d:.1} R from player)")
+    } else {
+        format!("spawn queued: kind {kind}")
+    }
+}
+
+/// Every alive entity, with its kind and active/dormant flag, on one line.
+fn entities(world: &mut World) -> String {
+    let info = world.entity_info();
+    if info.is_empty() {
+        return "0 entities".to_string();
+    }
+    let mut parts = Vec::with_capacity(info.len());
+    for (e, kind, active) in &info {
+        parts.push(format!(
+            "{}.{} kind={kind} {}",
+            e.slot(),
+            e.gen(),
+            if *active { "active" } else { "dormant" }
+        ));
+    }
+    format!("{} entities: {}", info.len(), parts.join("; "))
+}
+
+fn damage(world: &mut World, args: &[&str]) -> String {
+    if args.len() != 1 {
+        return usage("damage takes one amount");
+    }
+    let amount: f64 = match args[0].parse() {
+        Ok(a) => a,
+        Err(_) => return format!("error: bad amount `{}` — expected a number", args[0]),
+    };
+    if !amount.is_finite() || amount < 0.0 {
+        return "error: the amount must be a finite, non-negative number".to_string();
+    }
+    // a dead body takes no more damage; a lethal hit announces the death and
+    // the respawn delay up front, the way `kill` does
+    let Some(health) = world.body_health() else {
+        return "error: the body is dead".to_string();
+    };
+    world.enqueue(Command::Damage {
+        e: world.player_entity(),
+        amount,
+    });
+    if amount >= health {
+        format!("body died; respawning in {} s", RESPAWN_DELAY_S)
+    } else {
+        format!("damage queued: {amount} on the player")
+    }
+}
+
+/// Kill the body: queue damage equal to its current health. The death applies
+/// at the next tick boundary; the answer announces it and the respawn delay up
+/// front. A dead body answers with an error.
+fn kill(world: &mut World) -> String {
+    let Some(health) = world.body_health() else {
+        return "error: the body is dead".to_string();
+    };
+    world.enqueue(Command::Damage {
+        e: world.player_entity(),
+        amount: health,
+    });
+    format!("body died; respawning in {} s", RESPAWN_DELAY_S)
+}
+
+fn param(world: &mut World, args: &[&str]) -> String {
+    if args.len() != 2 {
+        return usage("param takes a name and a value");
+    }
+    let (name, value) = (args[0], args[1]);
+    if !PARAM_NAMES.contains(&name) {
+        return format!(
+            "error: unknown param `{name}` — known params: {}",
+            PARAM_NAMES.join(", ")
+        );
+    }
+    let value: f64 = match value.parse() {
+        Ok(v) => v,
+        Err(_) => return format!("error: bad value `{value}` — expected a number"),
+    };
+    if !value.is_finite() {
+        return "error: the value must be finite".to_string();
+    }
+    world.enqueue(Command::SetParam {
+        name: name.to_string(),
+        value,
+    });
+    format!("param {name} = {value} queued")
+}
+
+fn set_mode(world: &mut World, mode: Mode) {
+    if world.player.mode != mode {
+        // keep momentum across the switch, the way the fly key does
+        if mode == Mode::Fly {
+            world.player.fly_vel = world.player.vel;
+        } else {
+            world.player.vel = world.player.fly_vel;
+        }
+        world.player.mode = mode;
+    }
+}
+
+fn time(world: &mut World, args: &[&str]) -> String {
+    if args.len() != 1 {
+        return usage("time takes one scale");
+    }
+    let scale: f64 = match args[0].parse() {
+        Ok(s) => s,
+        Err(_) => return format!("error: bad scale `{}` — expected a number", args[0]),
+    };
+    if !scale.is_finite() {
+        return "error: the scale must be finite".to_string();
+    }
+    let clamped = scale.clamp(0.0, 8.0);
+    world.time_scale = clamped;
+    if clamped != scale {
+        format!("time scale {clamped} (clamped from {scale})")
+    } else {
+        format!("time scale {clamped}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::params::WorldParams;
+    use crate::player::Input;
+    use crate::world::FrameInput;
+    use std::time::Instant;
+
+    // coarse, to keep tests quick — the same recipe as the world's tests
+    fn params() -> WorldParams {
+        WorldParams {
+            view: 2.5,
+            voxel_range: 0.5,
+            voxel_m: 8.0,
+            ..WorldParams::default()
+        }
+    }
+    fn run_until(w: &mut World, input: FrameInput, secs: u64, done: impl Fn(&World) -> bool) {
+        let t0 = Instant::now();
+        while t0.elapsed().as_secs() < secs && !done(w) {
+            w.update(1.0 / 30.0, &input);
+        }
+    }
+
+    /// `param r_meters 30` changes the param, and the streamer gets the new
+    /// params on the next tick: its finest LOD level follows the new R.
+    #[test]
+    fn param_r_meters_reaches_the_streamer() {
+        let mut w = World::new(params());
+        run_until(&mut w, FrameInput::default(), 60, |w| w.player.grounded);
+        let lmax_before = w.stats.phase_ms[2];
+        let out = run(&mut w, "param r_meters 30");
+        assert_eq!(out, "param r_meters = 30 queued");
+        // the tick boundary applies the queued SetParam ...
+        for _ in 0..5 {
+            w.update(1.0 / 60.0, &FrameInput::default());
+            if w.params.r_meters == 30.0 {
+                break;
+            }
+        }
+        assert_eq!(w.params.r_meters, 30.0);
+        // ... and the next update flows it to the streamer, which acknowledges
+        // after processing it and running a step
+        w.update(1.0 / 60.0, &FrameInput::default());
+        w.sync_streamer();
+        let lmax_after = w.stats.phase_ms[2];
+        assert_ne!(
+            lmax_after, lmax_before,
+            "the streamer still bakes at the old r_meters (lmax {lmax_before})"
+        );
+    }
+
+    /// `time 4` then `update(0.016)` moves physics 4x: the same frames cover
+    /// four times as much world time, so the same flight covers 4x the ground.
+    #[test]
+    fn time_scale_moves_physics_four_times() {
+        let mut w = World::new(params());
+        run_until(&mut w, FrameInput::default(), 60, |w| w.player.grounded);
+        w.player.mode = Mode::Fly;
+        let input = FrameInput {
+            player: Input {
+                forward: 1.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        // normal time: warm up past the flight ramp, then measure 0.96 s
+        for _ in 0..240 {
+            w.update(0.016, &input);
+        }
+        let a = Position::new(w.player.cell, w.player.pos());
+        for _ in 0..60 {
+            w.update(0.016, &input);
+        }
+        let d1 = a.dist(&Position::new(w.player.cell, w.player.pos()));
+        // 4x time: the same 60 frames cover 3.84 s of world time
+        let out = run(&mut w, "time 4");
+        assert_eq!(out, "time scale 4");
+        let b = Position::new(w.player.cell, w.player.pos());
+        for _ in 0..60 {
+            w.update(0.016, &input);
+        }
+        let d4 = b.dist(&Position::new(w.player.cell, w.player.pos()));
+        assert!(
+            (d4 - 4.0 * d1).abs() < 0.2 * d1,
+            "60 frames moved {d1:.4} R at 1x but {d4:.4} R at 4x"
+        );
+    }
+
+    /// Bad lines answer with an error and never panic; every answer is one line.
+    #[test]
+    fn bad_lines_answer_with_an_error() {
+        let mut w = World::new(params());
+        let bad = [
+            "",
+            "   ",
+            "bogus",
+            "teleport",
+            "teleport 1 2",
+            "teleport 1 2 3 4",
+            "teleport x y z",
+            "teleport 0.5 0.5 -1",
+            "spawn",
+            "spawn 1 2 3 4 5",
+            "spawn x",
+            "damage",
+            "damage 1 2",
+            "damage abc",
+            "damage -5",
+            "param",
+            "param r_meters",
+            "param r_meters abc",
+            "param nosuchparam 1",
+            "time",
+            "time abc",
+            "time 1 2",
+            "fly extra",
+            "walk extra",
+            "respawn extra",
+            "spectator extra",
+            "kill extra",
+            "events extra",
+        ];
+        for line in bad {
+            let out = run(&mut w, line);
+            assert!(out.starts_with("error:"), "`{line}` answered `{out}`");
+            assert!(!out.contains('\n'), "`{line}` answered more than one line");
+        }
+    }
+
+    /// Good lines answer with one line and queue what they promise.
+    #[test]
+    fn good_lines_answer_in_one_line() {
+        let mut w = World::new(params());
+        run_until(&mut w, FrameInput::default(), 60, |w| w.player.grounded);
+        let good = [
+            ("fly", "flying"),
+            ("walk", "walking"),
+            ("respawn", "respawned"),
+            ("time 4", "time scale 4"),
+            ("time 99", "time scale 8 (clamped from 99)"),
+            ("time 0", "time scale 0"),
+            ("time 1", "time scale 1"),
+            ("spectator", "spectator on"),
+            ("spectator", "spectator off"),
+            ("spawn 3", "spawn queued: kind 3"),
+            ("spawn 3 0.5 0.5 1.5", "spawn queued: kind 3"),
+            ("damage 10", "damage queued: 10 on the player"),
+            ("param girth 0.2", "param girth = 0.2 queued"),
+            ("param time_scale 2", "param time_scale = 2 queued"),
+            (
+                "teleport 0.5 0.5 1.5",
+                "teleported to (0.500, 0.500, 1.500)",
+            ),
+            ("kill", "body died; respawning in 3 s"),
+        ];
+        for (line, want) in good {
+            let out = run(&mut w, line);
+            assert_eq!(out, want, "`{line}`");
+            assert!(!out.contains('\n'), "`{line}` answered more than one line");
+        }
+        // the queued commands apply at the next tick boundaries
+        for _ in 0..5 {
+            w.update(1.0 / 60.0, &FrameInput::default());
+        }
+        assert_eq!(w.params.rules.girth, 0.2);
+        assert_eq!(w.time_scale, 2.0);
+        let out = run(&mut w, "events");
+        assert!(out.ends_with("events pending"), "{out}");
+        // the kill landed at a tick boundary: the body is dead, and the
+        // console refuses more damage until the respawn brings it back
+        assert!(w.is_dead(), "kill did not kill the body");
+        let out = run(&mut w, "damage 10");
+        assert!(
+            out.starts_with("error:"),
+            "`damage 10` on a dead body answered `{out}`"
+        );
+        let out = run(&mut w, "kill");
+        assert!(
+            out.starts_with("error:"),
+            "`kill` on a dead body answered `{out}`"
+        );
+        let out = run(&mut w, "respawn");
+        assert_eq!(out, "respawned");
+        assert!(!w.is_dead(), "respawn did not bring the body back");
+    }
+}

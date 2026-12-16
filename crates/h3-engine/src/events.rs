@@ -3,17 +3,90 @@
 use crate::entities::Entity;
 use h3_space::frame::Position;
 use h3_space::tiling::Cell;
+use std::fmt;
 
 /// Something that happened during a tick, for whoever owns the front end.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
-    TerrainChanged { at: Position },
-    Spawned { e: Entity },
-    Died { e: Entity },
-    AreaLoaded { cell: Cell },
-    AreaUnloaded { cell: Cell },
-    ItemMoved { item: u32 },
-    CastFired { caster: Entity },
+    TerrainChanged {
+        at: Position,
+    },
+    Spawned {
+        e: Entity,
+    },
+    Died {
+        e: Entity,
+    },
+    /// An entity became active: in a loaded cell, within reach of the player.
+    /// Scripts (M3) save their state here.
+    Activated {
+        e: Entity,
+    },
+    /// An entity went dormant: out of reach or out of loaded cells. Scripts
+    /// restore their state here.
+    Dormant {
+        e: Entity,
+    },
+    /// A queued command did not apply; `reason` says why.
+    CommandRejected {
+        e: Entity,
+        reason: RejectReason,
+    },
+    AreaLoaded {
+        cell: Cell,
+    },
+    AreaUnloaded {
+        cell: Cell,
+    },
+    ItemMoved {
+        item: u32,
+    },
+    CastFired {
+        caster: Entity,
+    },
+}
+
+/// Why a queued command did not apply.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum RejectReason {
+    /// The target is dormant: not simulated, out of the player's reach.
+    Dormant,
+}
+
+impl fmt::Display for Event {
+    /// One machine-readable line per event, for the front end's event feed:
+    /// a snake_case name followed by the event's numbers.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Event::TerrainChanged { at } => {
+                let [u, v, w] = h3_space::lorentz::to_half(&at.p);
+                write!(
+                    f,
+                    "terrain_changed {} {} {} {u:.4} {v:.4} {w:.4}",
+                    at.cell.i, at.cell.j, at.cell.k
+                )
+            }
+            Event::Spawned { e } => write!(f, "spawned {}", e.0),
+            Event::Died { e } => write!(f, "died {}", e.0),
+            Event::Activated { e } => write!(f, "activated {}", e.0),
+            Event::Dormant { e } => write!(f, "dormant {}", e.0),
+            Event::CommandRejected { e, reason } => write!(f, "command_rejected {} {reason}", e.0),
+            Event::AreaLoaded { cell } => write!(f, "area_loaded {} {} {}", cell.i, cell.j, cell.k),
+            Event::AreaUnloaded { cell } => {
+                write!(f, "area_unloaded {} {} {}", cell.i, cell.j, cell.k)
+            }
+            Event::ItemMoved { item } => write!(f, "item_moved {item}"),
+            Event::CastFired { caster } => write!(f, "cast_fired {}", caster.0),
+        }
+    }
+}
+
+impl fmt::Display for RejectReason {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            RejectReason::Dormant => write!(f, "dormant"),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -24,6 +97,15 @@ pub struct EventBus {
 impl EventBus {
     pub fn push(&mut self, e: Event) {
         self.pending.push(e);
+    }
+
+    /// How many events are waiting to be drained.
+    pub fn len(&self) -> usize {
+        self.pending.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.pending.is_empty()
     }
 
     /// Take everything, in push order.

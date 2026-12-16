@@ -19,9 +19,9 @@
 use crate::field::{CellField, FieldIndex};
 use crate::lorentz::*;
 use crate::mesh::MeshData;
+use crate::solid::Solid;
 use crate::stream::{MeshEvent, MeshKind};
 use crate::tiling::*;
-use crate::tree::Tree;
 use crate::voxel::{self, NodeJob, NodeKey, CHUNK_N};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -78,7 +78,7 @@ struct Queue {
 /// What the terrain needs from the streamer for one round.
 pub struct Ctx<'a> {
     pub index: &'a mut FieldIndex,
-    pub trees: &'a HashMap<Cell, Arc<Tree>>,
+    pub solids: &'a HashMap<Cell, Arc<Solid>>,
     pub next_id: &'a mut u64,
     pub events: &'a mut Vec<MeshEvent>,
     pub tick: u64,
@@ -416,7 +416,7 @@ impl Terrain {
 
     /// One round: take finished meshes, choose the wanted chunks, queue the nearest
     /// missing ones, and update what is shown. `forced` are cells (with their own
-    /// range) that get chunks beyond the voxel range: edited branches.
+    /// range) that get chunks beyond the voxel range: edited chains.
     #[allow(clippy::too_many_arguments)]
     /// Returns whether what is on screen changed.
     pub fn update(
@@ -531,7 +531,7 @@ impl Terrain {
         let was_split: HashSet<NodeKey> = self.shown.iter().filter_map(|k| k.parent()).collect();
         let mut out = vec![];
         for (c, range) in cells {
-            let f = ctx.index.cell_field(ctx.trees, c);
+            let f = ctx.index.cell_field(ctx.solids, c);
             if f.caps.is_empty() && f.edits.is_none() {
                 continue;
             }
@@ -625,7 +625,7 @@ impl Terrain {
             }
             let mut map = HashMap::new();
             for c in voxel::owner_cells(key.cell) {
-                let f: Arc<CellField> = ctx.index.cell_field(ctx.trees, c);
+                let f: Arc<CellField> = ctx.index.cell_field(ctx.solids, c);
                 map.insert(c, f);
             }
             let job = NodeJob {

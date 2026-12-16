@@ -32,8 +32,8 @@ func _run() -> void:
 	while Time.get_ticks_msec() - t0 < 60000:
 		await _frames(30)
 		var h: Dictionary = w.hud()
-		print("t=%5.1fs mode=%s surface=%.1fm trees=%d voxels=%d/%d jobs=%d tris=%d core=%.1fms phases=%s" % [
-			(Time.get_ticks_msec() - t0) / 1000.0, h["mode"], h["surface_m"], h["trees"], h["voxel_nodes"], h["voxel_targets"], h["jobs"], h["triangles"], h["core_ms"], str(h["phases"])])
+		print("t=%5.1fs mode=%s surface=%.1fm solids=%d voxels=%d/%d jobs=%d tris=%d core=%.1fms phases=%s" % [
+			(Time.get_ticks_msec() - t0) / 1000.0, h["mode"], h["surface_m"], h["solids"], h["voxel_nodes"], h["voxel_targets"], h["jobs"], h["triangles"], h["core_ms"], str(h["phases"])])
 		if h["mode"] == "walking" and h["jobs"] == 0 and h["voxel_nodes"] > 0 and h["voxel_nodes"] == h["voxel_targets"]:
 			break
 	await _shot("ground")
@@ -139,6 +139,37 @@ func _run() -> void:
 	w.set_setting("third_person", 0.0)
 	print("save: ", w.save_world("user://smoke.tol"))
 	print("load: '", w.load_world("user://smoke.tol"), "'")
+	# death (F3): kill the body — the camera spectates its death point behind a
+	# dark fade with the respawn countdown — and the console's respawn brings it back
+	print("kill: '", w.console("kill"), "'")
+	await _frames(10)
+	assert(w.is_dead(), "kill should kill the body")
+	assert(w.hud()["life"] == "dead", "the HUD should report death")
+	assert(w.respawn_in() > 0.0, "the death timer should be counting down")
+	await _frames(60)
+	assert(w.is_dead(), "the body should still be dead after 1 s")
+	await _centre_not_black("dead")
+	await _shot("dead")
+	print("respawn: '", w.console("respawn"), "'")
+	assert(not w.is_dead(), "respawn should bring the body back")
+	assert(w.hud()["life"] == "alive", "the HUD should report life")
+	await _frames(60)
+	await _centre_not_black("respawned")
+	await _shot("respawned")
+	# spectator (F4): the camera flies freely by the player's choice — on and
+	# back off again, landing on the body; the world keeps its mode either way
+	var spec_on := w.console("spectator")
+	print("spectator: '", spec_on, "'")
+	assert(spec_on == "spectator on", "spectator should turn on")
+	await _frames(60)
+	await _shot("spectator")
+	var spec_off := w.console("spectator")
+	print("spectator off: '", spec_off, "'")
+	assert(spec_off == "spectator off", "spectator should turn off")
+	await _frames(30)
+	assert(not w.is_dead(), "the body should still be alive")
+	await _centre_not_black("after spectator")
+	await _shot("after_spectator")
 	print("SMOKE OK")
 	quit()
 
@@ -156,3 +187,16 @@ func _settle(w) -> void:
 		await _frames(10)
 		if w.hud()["jobs"] == 0:
 			break
+
+
+func _centre_not_black(name: String) -> void:
+	# the view dims but does not black out; skipped headless, where the
+	# viewport texture may not exist
+	await RenderingServer.frame_post_draw
+	var tex := root.get_texture()
+	if tex == null:
+		return
+	var img := tex.get_image()
+	var c := img.get_pixel(img.get_width() / 2, img.get_height() / 2)
+	print(name, " centre pixel: ", c)
+	assert(c.r + c.g + c.b > 0.05, "the %s view should not be black" % name)

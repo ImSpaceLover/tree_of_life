@@ -6,13 +6,19 @@
 //!
 //! The store is the only place entity data lives; [`super::spatial::SpatialHash`]
 //! only indexes handles by cell and always exact-tests through the store.
+//!
+//! Each alive entity is either **active** (simulated, holds interest) or
+//! **dormant** (kept, saved, still hashed — but never ticked). Spawns start
+//! dormant; the world's activation pass decides who qualifies.
 
 use h3_space::frame::Position;
 use h3_space::lorentz::V4;
 use h3_space::tiling::Cell;
 
-/// Low 32 bits: slot index; high 32: generation.
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
+/// Low 32 bits: slot index; high 32: generation. The default is slot 0 at
+/// generation 0 — a handle no fresh spawn can ever produce (generations
+/// start at 1), so it reads dead everywhere until assigned.
+#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Debug)]
 pub struct Entity(pub u64);
 
 impl Entity {
@@ -33,20 +39,32 @@ impl Entity {
 }
 
 /// A velocity: a tangent vector in the chart of `cell`.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Vel {
     pub cell: Cell,
     pub v: V4,
 }
 
 /// Health a spawned entity starts with. [`Store::damage`] drives it to <= 0;
-/// the death is reported once, by the call that crosses zero.
+/// the death is reported once, by the call that crosses zero. `None` health
+/// (an invulnerable entity, [`Store::spawn_with`]) never dies.
 pub const SPAWN_HEALTH: f64 = 100.0;
+
+/// One record of [`Store::restore`]: `(entity, kind, pos, vel, health)`,
+/// health `None` for an invulnerable entity.
+pub type RestoredEntity = (Entity, u32, Position, Option<Vel>, Option<f64>);
 
 #[derive(Default)]
 pub struct Store {
     gen: Vec<u32>,
     alive: Vec<bool>,
+    /// Whether each alive entity is simulated: near the player, in a loaded
+    /// cell. A dormant entity keeps its place in the store and the spatial
+    /// hash — it is saved, and the activation check stays cheap — but it does
+    /// not tick and holds no interest. Spawns start dormant; the world
+    /// activates whoever qualifies, and saves keep `active` out (it is
+    /// recomputed after a load).
+    active: Vec<bool>,
     free: Vec<u32>,
     pos: Vec<Option<Position>>,
     vel: Vec<Option<Vel>>,
@@ -55,14 +73,23 @@ pub struct Store {
 }
 
 impl Store {
-    /// A new entity of `kind` at `at`. Reuses a freed slot when there is one;
-    /// the handle's generation makes it distinct from every stale handle.
+    /// A new entity of `kind` at `at`, with the standard [`SPAWN_HEALTH`].
+    /// Reuses a freed slot when there is one; the handle's generation makes
+    /// it distinct from every stale handle.
     pub fn spawn(&mut self, kind: u32, at: Position) -> Entity {
+        self.spawn_with(kind, at, Some(SPAWN_HEALTH))
+    }
+
+    /// A new entity with an explicit health. `None` makes it **invulnerable**:
+    /// [`Store::damage`] returns `false` and changes nothing (the camera, F3,
+    /// is one).
+    pub fn spawn_with(&mut self, kind: u32, at: Position, health: Option<f64>) -> Entity {
         let slot = match self.free.pop() {
             Some(s) => s as usize,
             None => {
                 self.gen.push(1);
                 self.alive.push(false);
+                self.active.push(false);
                 self.pos.push(None);
                 self.vel.push(None);
                 self.health.push(None);
@@ -71,9 +98,11 @@ impl Store {
             }
         };
         self.alive[slot] = true;
+        // dormant until the world's activation pass says otherwise
+        self.active[slot] = false;
         self.pos[slot] = Some(at);
         self.vel[slot] = None;
-        self.health[slot] = Some(SPAWN_HEALTH);
+        self.health[slot] = health;
         self.kind[slot] = Some(kind);
         Entity::new(slot as u32, self.gen[slot])
     }
@@ -109,12 +138,17 @@ impl Store {
 
     /// Removes `amount` health. `true` if this call killed the entity (health
     /// reached 0 or below); a second damage on the stale handle is a no-op.
+    /// An entity with `health: None` is invulnerable: `false`, changed
+    /// nothing.
     pub fn damage(&mut self, e: Entity, amount: f64) -> bool {
         if !self.alive(e) {
             return false;
         }
         let s = e.slot() as usize;
-        let h = self.health[s].unwrap_or(0.0) - amount;
+        let Some(h) = self.health[s] else {
+            return false; // invulnerable
+        };
+        let h = h - amount;
         self.health[s] = Some(h);
         if h <= 0.0 {
             self.kill(s);
@@ -162,6 +196,32 @@ impl Store {
         }
     }
 
+    /// Mark `e` active (simulated, holds interest) or dormant. A no-op on
+    /// stale handles.
+    pub fn set_active(&mut self, e: Entity, on: bool) {
+        let s = e.slot() as usize;
+        if self.alive(e) {
+            self.active[s] = on;
+        }
+    }
+
+    /// True if `e` is alive and active.
+    pub fn is_active(&self, e: Entity) -> bool {
+        let s = e.slot() as usize;
+        self.alive(e) && self.active[s]
+    }
+
+    /// Every alive, active entity with its position, in slot order.
+    pub fn each_active<F: FnMut(Entity, Position)>(&self, mut f: F) {
+        for s in 0..self.gen.len() {
+            if self.alive[s] && self.active[s] {
+                if let Some(p) = self.pos[s] {
+                    f(Entity::new(s as u32, self.gen[s]), p);
+                }
+            }
+        }
+    }
+
     pub fn count(&self) -> usize {
         self.alive.iter().filter(|a| **a).count()
     }
@@ -172,8 +232,47 @@ impl Store {
         self.gen.get(slot as usize).copied().unwrap_or(0)
     }
 
+    /// A store holding exactly these entities, each at its saved handle:
+    /// `(entity, kind, pos, vel, health)`, health `None` for an invulnerable
+    /// entity. Used to restore a save. Slots may be sparse; slots below the
+    /// highest that no entity claims read dead at generation 0, so every
+    /// stale handle from before the save stays dead, and they go on the free
+    /// list for future spawns to reuse.
+    pub fn restore(&mut self, ents: &[RestoredEntity]) {
+        let n = ents
+            .iter()
+            .map(|&(e, ..)| e.slot())
+            .max()
+            .map_or(0, |s| s as usize + 1);
+        self.gen.resize(n, 0);
+        self.alive.resize(n, false);
+        // restored entities start dormant: activation is recomputed after a
+        // load, never trusted from the save
+        self.active.resize(n, false);
+        self.pos.resize(n, None);
+        self.vel.resize(n, None);
+        self.health.resize(n, None);
+        self.kind.resize(n, None);
+        self.free.clear();
+        for &(e, kind, pos, vel, health) in ents {
+            let s = e.slot() as usize;
+            self.gen[s] = e.gen();
+            self.alive[s] = true;
+            self.pos[s] = Some(pos);
+            self.vel[s] = vel;
+            self.health[s] = health;
+            self.kind[s] = Some(kind);
+        }
+        for s in 0..n {
+            if !self.alive[s] {
+                self.free.push(s as u32);
+            }
+        }
+    }
+
     fn kill(&mut self, s: usize) {
         self.alive[s] = false;
+        self.active[s] = false;
         self.pos[s] = None;
         self.vel[s] = None;
         self.health[s] = None;
@@ -230,6 +329,23 @@ mod tests {
     }
 
     #[test]
+    fn invulnerable_entities_take_no_damage() {
+        let mut store = Store::default();
+        let e = store.spawn_with(1, at(0, 0, 0), None);
+        assert_eq!(store.health(e), None);
+        assert!(!store.damage(e, 1e9), "an invulnerable entity never dies");
+        assert!(store.alive(e));
+        assert_eq!(store.health(e), None);
+        // and it is a normal entity otherwise: saved, killed, slot freed
+        assert!(store.despawn(e));
+        // a normal spawn still starts at SPAWN_HEALTH and dies as before
+        let b = store.spawn(2, at(1, 1, 1));
+        assert_eq!(store.health(b), Some(SPAWN_HEALTH));
+        assert!(store.damage(b, SPAWN_HEALTH));
+        assert!(!store.alive(b));
+    }
+
+    #[test]
     fn each_and_count_track_alive_entities() {
         let mut store = Store::default();
         let a = store.spawn(1, at(0, 0, 0));
@@ -241,6 +357,50 @@ mod tests {
         let mut seen = vec![];
         store.each(&mut |e| seen.push(e));
         assert_eq!(seen, vec![a, _c]); // slot order, dead slot skipped
+    }
+
+    #[test]
+    fn spawns_start_dormant_and_each_active_only_sees_active() {
+        let mut store = Store::default();
+        let a = store.spawn(1, at(0, 0, 0));
+        let b = store.spawn(2, at(1, 0, 0));
+        assert!(!store.is_active(a), "a fresh spawn is dormant");
+        assert!(!store.is_active(b));
+        store.set_active(a, true);
+        assert!(store.is_active(a));
+        let mut seen = vec![];
+        store.each_active(&mut |e, p| seen.push((e, p)));
+        assert_eq!(seen, vec![(a, at(0, 0, 0))]);
+        // dormancy does not remove the entity: it stays alive, hashed, saved
+        store.set_active(a, false);
+        assert!(store.alive(a));
+        assert_eq!(store.count(), 2);
+        let mut seen = vec![];
+        store.each_active(&mut |e, _| seen.push(e));
+        assert!(seen.is_empty());
+        // killing clears the flag; a stale handle cannot set it
+        store.despawn(a);
+        store.set_active(b, true);
+        store.despawn(b);
+        assert!(!store.is_active(b));
+        store.set_active(b, true); // no-op on the stale handle
+        assert!(!store.is_active(b));
+    }
+
+    #[test]
+    fn restore_starts_everyone_dormant() {
+        let mut store = Store::default();
+        let a = store.spawn(1, at(0, 0, 0));
+        store.set_active(a, true);
+        let saved = vec![(a, 1u32, at(3, 3, 3), None, Some(50.0))];
+        let mut restored = Store::default();
+        restored.restore(&saved);
+        let b = Entity::new(a.slot(), a.gen());
+        assert!(restored.alive(b));
+        assert!(
+            !restored.is_active(b),
+            "activation is never trusted from a save"
+        );
     }
 
     #[test]

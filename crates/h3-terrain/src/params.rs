@@ -1,17 +1,19 @@
 //! World-wide constants and the tunable parameters of a world.
 
+use crate::testworld::TestWorld;
+
 /// Bumped whenever generation rules change, so saved worlds can tell which rules
 /// built the ground under their edits. Mixed into every generation seed.
 pub const GEN_VERSION: i64 = 1;
 
-/// Trees live one per order-`SLOT` block ("slot", about 7R across).
+/// One generated solid lives per order-`SLOT` block ("slot", about 7R across).
 pub const SLOT: i64 = 7;
 /// Order of the blocks that tube pieces are split by (units of culling and float precision).
 pub const CHUNK: i64 = 4;
-/// How far outside its slot a tree may grow.
+/// How far outside its slot a solid may grow.
 pub const SLOT_MARGIN: f64 = 1.2;
-/// Trees stay within this distance of their root, so a root alone tells where a tree can be.
-pub const TREE_REACH: f64 = 4.0;
+/// Solids stay within this distance of their root, so a root alone tells where a solid can be.
+pub const SOLID_REACH: f64 = 4.0;
 /// Lowest `w` inside a slot, in the slot's top-cell chart.
 pub fn slot_bottom() -> f64 {
     (2.0f64).powi((1 - SLOT) as i32)
@@ -91,13 +93,18 @@ pub struct WorldParams {
     pub rules: RulesA,
     /// View distance (R).
     pub view: f64,
-    /// Surface gravity of a main limb (m/s²). Each branch pulls toward its own axis,
-    /// strongest at its surface, zero on the axis, scaled by its width.
+    /// Surface gravity of a main limb (radius `girth`), in m/s²; thinner chains
+    /// pull less (see `gravity::surface_scale`). Each chain pulls toward its own
+    /// axis, strongest at its surface, zero on the axis. Read live at query time;
+    /// the runtime `GravityModifier` scales it globally.
     pub surface_g: f64,
     /// Voxel terrain is used out to this distance (R); tubes beyond.
     pub voxel_range: f64,
     /// Target size of the finest voxels (meters).
     pub voxel_m: f64,
+    /// Which synthetic world to build instead of the tree rules; scenarios set
+    /// it, the game leaves it at `Default`. Not saved with edits.
+    pub test: TestWorld,
 }
 
 impl Default for WorldParams {
@@ -110,6 +117,7 @@ impl Default for WorldParams {
             surface_g: 9.8,
             voxel_range: 1.0,
             voxel_m: 1.0,
+            test: TestWorld::default(),
         }
     }
 }

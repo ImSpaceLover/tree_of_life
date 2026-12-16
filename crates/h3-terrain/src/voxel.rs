@@ -662,11 +662,11 @@ mod cave_tests {
     use super::*;
     use crate::edits::{EditMode, EditOp};
     use crate::field::CellField;
-    use crate::tree::Capsule;
+    use crate::solid::Capsule;
 
     #[test]
     fn dug_tunnels_are_dark_and_the_outside_is_open() {
-        // a thick horizontal limb through the cell, with a tunnel dug down into it
+        // a thick horizontal chain through the cell, with a tunnel dug down into it
         let r_m = 1000.0;
         let cell = Cell::new(0, 0, 0);
         let a = point(-0.5, 0.5, 0.4);

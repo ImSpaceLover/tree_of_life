@@ -1,4 +1,4 @@
-//! The terrain's signed distance field: a smooth union of the trees' tapered
+//! The terrain's signed distance field: a smooth union of the solids' tapered
 //! capsules, with bark relief, and the player's edits baked into grid values on top
 //! (see `bake`).
 //!
@@ -9,8 +9,8 @@
 use crate::bake::{Baker, CellEdits};
 use crate::edits::EditOp;
 use crate::lorentz::*;
+use crate::solid::{Capsule, Solid};
 use crate::tiling::*;
-use crate::tree::{Capsule, Tree};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
@@ -89,11 +89,11 @@ impl CellField {
         }
         f
     }
-    /// Bark color at `p`: that of the nearest branch's tube mesh (its radius and the
-    /// tree's tint, darkened like the tube's average bark pattern), so voxel terrain
-    /// and tubes match. None when there are no branches.
+    /// Bark color at `p`: that of the nearest chain's tube mesh (its radius and the
+    /// solid's tint, darkened like the tube's average bark pattern), so voxel terrain
+    /// and tubes match. None when there are no chaines.
     pub fn bark_color(&self, p: &V4) -> Option<[f32; 3]> {
-        let mut best: Option<(f64, &crate::tree::Capsule)> = None;
+        let mut best: Option<(f64, &crate::solid::Capsule)> = None;
         for c in &self.caps {
             let d = c.sdf(p);
             if best.is_none_or(|b| d < b.0) {
@@ -115,8 +115,8 @@ impl CellField {
     }
 }
 
-/// Bark relief as a fraction of the radius: plates and cracks in the branch's own
-/// coordinates (arc length along it, angle around it), so it follows every limb.
+/// Bark relief as a fraction of the radius: plates and cracks in the chain's own
+/// coordinates (arc length along it, angle around it), so it follows every chain.
 #[inline]
 fn bark(c: &Capsule, p: &V4, t: f64) -> f64 {
     let a = (c.s0 + t) / c.rref * 1.5;
@@ -167,14 +167,14 @@ pub fn cells_near(c0: Cell, p: &V4, radius: f64) -> Vec<Cell> {
 /// The capsules indexed for `cell`, in its chart.
 fn caps_of(
     by_cell: &HashMap<Cell, Vec<(Cell, u32)>>,
-    trees: &HashMap<Cell, Arc<Tree>>,
+    solids: &HashMap<Cell, Arc<Solid>>,
     cell: Cell,
 ) -> Vec<Capsule> {
     let mut caps = vec![];
     if let Some(list) = by_cell.get(&cell) {
         let mut maps: HashMap<Cell, M4> = HashMap::new();
         for (slot, ci) in list {
-            if let Some(t) = trees.get(slot) {
+            if let Some(t) = solids.get(slot) {
                 let m = *maps.entry(*slot).or_insert_with(|| chart_map(*slot, cell));
                 caps.push(t.caps[*ci as usize].transformed(&m));
             }
@@ -217,11 +217,11 @@ impl FieldIndex {
         self.bake.level
     }
     /// Add an edit, baked now. Returns the cells whose field changed.
-    pub fn push_edit(&mut self, trees: &HashMap<Cell, Arc<Tree>>, op: EditOp) -> Vec<Cell> {
+    pub fn push_edit(&mut self, solids: &HashMap<Cell, Arc<Solid>>, op: EditOp) -> Vec<Cell> {
         let by_cell = &self.by_cell;
         let mut base = |c: Cell| CellField {
             cell: c,
-            caps: caps_of(by_cell, trees, c),
+            caps: caps_of(by_cell, solids, c),
             edits: None,
         };
         let cells = self.bake.push(op, Some(&mut base));
@@ -247,19 +247,19 @@ impl FieldIndex {
     pub fn is_indexed(&self, slot: Cell) -> bool {
         self.indexed.contains(&slot)
     }
-    /// Index a tree's capsules. Returns the cells whose field changed.
-    pub fn add_tree(&mut self, tree: &Tree) -> Vec<Cell> {
-        if !self.indexed.insert(tree.slot) {
+    /// Index a solid's capsules. Returns the cells whose field changed.
+    pub fn add_solid(&mut self, solid: &Solid) -> Vec<Cell> {
+        if !self.indexed.insert(solid.slot) {
             return vec![];
         }
         let mut touched: HashSet<Cell> = HashSet::new();
-        for (ci, c) in tree.caps.iter().enumerate() {
+        for (ci, c) in solid.caps.iter().enumerate() {
             let (mid, rb) = c.bound();
-            for cell in cells_near(tree.slot, &mid, rb + self.margin) {
+            for cell in cells_near(solid.slot, &mid, rb + self.margin) {
                 self.by_cell
                     .entry(cell)
                     .or_default()
-                    .push((tree.slot, ci as u32));
+                    .push((solid.slot, ci as u32));
                 touched.insert(cell);
             }
         }
@@ -268,7 +268,7 @@ impl FieldIndex {
         self.bake.changed(&touched);
         touched
     }
-    pub fn remove_tree(&mut self, slot: Cell) {
+    pub fn remove_solid(&mut self, slot: Cell) {
         if !self.indexed.remove(&slot) {
             return;
         }
@@ -290,13 +290,13 @@ impl FieldIndex {
         }
     }
     /// The field of one cell, built on first use.
-    pub fn cell_field(&mut self, trees: &HashMap<Cell, Arc<Tree>>, cell: Cell) -> Arc<CellField> {
+    pub fn cell_field(&mut self, solids: &HashMap<Cell, Arc<Solid>>, cell: Cell) -> Arc<CellField> {
         if let Some(f) = self.cache.get(&cell) {
             return f.clone();
         }
         let mut f = CellField {
             cell,
-            caps: caps_of(&self.by_cell, trees, cell),
+            caps: caps_of(&self.by_cell, solids, cell),
             edits: None,
         };
         f.edits = self.bake.get(cell, &f).filter(|e| e.bricks() > 0);
@@ -305,10 +305,10 @@ impl FieldIndex {
         f
     }
     /// Field value at a point given in the chart of `cell` (any position).
-    pub fn eval(&mut self, trees: &HashMap<Cell, Arc<Tree>>, cell: Cell, p: &V4) -> f64 {
+    pub fn eval(&mut self, solids: &HashMap<Cell, Arc<Solid>>, cell: Cell, p: &V4) -> f64 {
         let (c, m) = locate(cell, p);
         let q = if c == cell { *p } else { m.apply(p) };
-        self.cell_field(trees, c).eval(&q)
+        self.cell_field(solids, c).eval(&q)
     }
     pub fn cached_cells(&self) -> usize {
         self.cache.len()
@@ -319,22 +319,23 @@ impl FieldIndex {
 mod tests {
     use super::*;
     use crate::params::WorldParams;
-    use crate::tree::{generate, spawn_slot};
+    use crate::solid::spawn_slot;
+    use crate::tree::generate;
 
     #[test]
-    fn field_is_negative_inside_limbs_and_positive_outside() {
+    fn field_is_negative_inside_solids_and_positive_outside() {
         let params = WorldParams::default();
         let t = Arc::new(generate(&params, spawn_slot()));
-        let mut trees = HashMap::new();
-        trees.insert(t.slot, t.clone());
+        let mut solids = HashMap::new();
+        solids.insert(t.slot, t.clone());
         let mut idx = FieldIndex::new(0.4);
-        idx.add_tree(&t);
+        idx.add_solid(&t);
         let c = t.caps[t.caps.len() / 3];
         let mid = hnorm(&add(&c.a, &c.b));
-        let inside = idx.eval(&trees, t.slot, &mid);
+        let inside = idx.eval(&solids, t.slot, &mid);
         assert!(inside < -0.5 * c.r0.min(c.r1), "inside = {inside}");
         let out_dir = c.n0;
-        let outside = idx.eval(&trees, t.slot, &exp_map(&mid, &out_dir, c.r0 + 0.2));
+        let outside = idx.eval(&solids, t.slot, &exp_map(&mid, &out_dir, c.r0 + 0.2));
         assert!(outside > 0.1 && outside < 0.3, "outside = {outside}");
     }
 
@@ -342,10 +343,10 @@ mod tests {
     fn same_point_from_neighboring_charts_gives_same_value() {
         let params = WorldParams::default();
         let t = Arc::new(generate(&params, spawn_slot()));
-        let mut trees = HashMap::new();
-        trees.insert(t.slot, t.clone());
+        let mut solids = HashMap::new();
+        solids.insert(t.slot, t.clone());
         let mut idx = FieldIndex::new(0.4);
-        idx.add_tree(&t);
+        idx.add_solid(&t);
         let c = t.caps[10];
         let p = exp_map(&c.a, &c.n0, c.r0 * 1.1);
         let (cell, m) = locate(t.slot, &p);
@@ -353,8 +354,8 @@ mod tests {
         // the same point expressed from the parent's chart
         let par = cell.parent();
         let qp = chart_map(cell, par).apply(&q);
-        let a = idx.eval(&trees, cell, &q);
-        let b = idx.eval(&trees, par, &qp);
+        let a = idx.eval(&solids, cell, &q);
+        let b = idx.eval(&solids, par, &qp);
         assert!((a - b).abs() < 1e-9, "{a} vs {b}");
     }
 }

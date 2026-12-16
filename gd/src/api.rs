@@ -138,6 +138,14 @@ pub(crate) fn respawn(hw: &mut HyperWorld) {
     hw.world.respawn();
 }
 
+pub(crate) fn is_dead(hw: &HyperWorld) -> bool {
+    hw.world.is_dead()
+}
+
+pub(crate) fn respawn_in(hw: &HyperWorld) -> f64 {
+    hw.world.respawn_in()
+}
+
 pub(crate) fn clear_edits(hw: &mut HyperWorld) {
     hw.world.clear_edits();
 }
@@ -148,6 +156,11 @@ pub(crate) fn save_world(hw: &HyperWorld, path: GString) -> bool {
         Some(mut f) => f.store_buffer(&PackedByteArray::from(bytes.as_slice())),
         None => false,
     }
+}
+
+/// Run one console line; the answer is exactly one line, errors included.
+pub(crate) fn console(hw: &mut HyperWorld, line: GString) -> GString {
+    GString::from(h3core::console::run(&mut hw.world, &line.to_string()).as_str())
 }
 
 pub(crate) fn load_world(hw: &mut HyperWorld, path: GString) -> GString {

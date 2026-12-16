@@ -8,5 +8,9 @@
 pub mod commands;
 pub mod entities;
 pub mod events;
+pub mod interest;
+pub mod query;
+pub mod replay;
+pub mod save;
 pub mod spatial;
 pub mod tick;

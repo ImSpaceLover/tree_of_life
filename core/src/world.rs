@@ -1,19 +1,30 @@
 //! The running world, as the game's main thread sees it: the player, physics, edits
-//! and saves. Everything slower (trees, terrain meshes, level of detail) happens on
+//! and saves. Everything slower (solids, terrain meshes, level of detail) happens on
 //! the streamer thread (`stream.rs`); this side only exchanges messages with it, so a
 //! frame never waits on terrain work.
 
+use crate::camera::{CamMode, Camera, CAM_PAD_M};
 use crate::edits::{self, EditLayer, EditMode, EditOp, Lamp};
 use crate::field::FAR;
-use crate::gravity::axis_gravity;
+use crate::frame::{Frame, Position};
+use crate::gravity::{apply_mod, axis_gravity, GravityModifier};
 use crate::lorentz::*;
 use crate::mesh::MeshData;
 use crate::params::*;
 use crate::player::{FieldQuery, Input, Player};
+use crate::solid::spawn_slot;
 use crate::stream::{Cmd, Out, Snapshot, StreamStats, Streamer, FIELD_MARGIN};
 pub use crate::stream::{Draw, MeshEvent, MeshKind};
 use crate::tiling::*;
-use crate::tree::{generate, spawn_slot};
+use crate::tree::generate;
+use h3_engine::commands::{Command, CommandQueue};
+use h3_engine::entities::{Entity, Store};
+use h3_engine::events::{Event, EventBus, RejectReason};
+use h3_engine::interest::Interest;
+use h3_engine::query::TerrainQuery;
+use h3_engine::replay::Replay;
+use h3_engine::spatial::SpatialHash;
+use h3_engine::tick::{Clock, TICK_S};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::mpsc::{Receiver, Sender};
@@ -58,15 +69,8 @@ const SCULPT_TICK_S: f64 = 0.08;
 const SCULPT_BITE_M: f64 = 0.35;
 /// The scoop is the cap of a ball this many times the brush radius.
 const SCULPT_BALL: f64 = 1.0;
-/// Third-person camera: how far behind you it sits (m), how far above your center
-/// it pivots (m), and how fast (1/s) its "up" catches up with gravity's turns.
-pub const CAM_DISTANCE_M: f64 = 5.0;
-const CAM_PIVOT_M: f64 = 0.5;
-const CAM_FOLLOW: f64 = 1.6;
-/// The camera keeps this far (m) from terrain, and never comes closer than
-/// `CAM_MIN_M` to you; below `AVATAR_HIDE_M` your own body is hidden.
-const CAM_PAD_M: f64 = 0.35;
-const CAM_MIN_M: f64 = 0.3;
+/// Below this distance (m) the third-person camera is too close to you and your
+/// own body is hidden (the camera rules live in [`crate::camera`]).
 const AVATAR_HIDE_M: f64 = 1.2;
 
 /// A light for the shader, in camera coordinates.
@@ -80,7 +84,7 @@ pub struct Light {
 
 #[derive(Clone, Debug, Default)]
 pub struct Stats {
-    pub trees: usize,
+    pub solids: usize,
     pub candidates: usize,
     pub tube_meshes: usize,
     pub voxel_nodes: usize,
@@ -114,8 +118,11 @@ pub struct GridCache {
 pub(crate) struct SnapField<'a> {
     snap: &'a Snapshot,
     overlay: &'a [EditOp],
+    /// Global scale on terrain gravity (spells, console).
+    grav: GravityModifier,
+    /// Main limb's girth (R) and surface gravity (R/s²), read live: surface
+    /// gravity grows with chain width (`gravity::surface_scale`).
     girth: f64,
-    /// Main-limb surface gravity in R/s².
     g_main: f64,
     /// Grid spacing in chart coordinates (u, v and τ = log2 z), and the sample cache.
     grid: Option<(f64, &'a RefCell<GridCache>)>,
@@ -186,26 +193,72 @@ impl SnapField<'_> {
     }
 }
 
-/// The physics field with everything owned, for the debug mesher's thread.
-struct OwnedField {
+/// The physics field with everything owned, for the debug mesher's thread and
+/// for [`TerrainQuery`] probes.
+pub struct OwnedField {
     snap: Arc<Snapshot>,
     overlay: Vec<EditOp>,
+    /// Global scale on terrain gravity (spells, console).
+    grav: GravityModifier,
+    /// Main limb's girth (R) and surface gravity (R/s²), read live: surface
+    /// gravity grows with chain width (`gravity::surface_scale`).
+    girth: f64,
+    g_main: f64,
     h: f64,
     safe: f64,
     cache: RefCell<GridCache>,
 }
 
-impl FieldQuery for OwnedField {
-    fn at(&mut self, cell: Cell, p: &V4) -> f64 {
-        let mut f = SnapField {
+impl OwnedField {
+    /// The snapshot field with the settings and grid it was made with.
+    fn snap_field(&self) -> SnapField<'_> {
+        SnapField {
             snap: &self.snap,
             overlay: &self.overlay,
-            girth: 0.0,
-            g_main: 0.0,
+            grav: self.grav,
+            girth: self.girth,
+            g_main: self.g_main,
             grid: Some((self.h, &self.cache)),
             safe: self.safe,
-        };
+        }
+    }
+}
+
+impl FieldQuery for OwnedField {
+    fn at(&mut self, cell: Cell, p: &V4) -> f64 {
+        let mut f = self.snap_field();
         f.at(cell, p)
+    }
+}
+
+impl TerrainQuery for OwnedField {
+    fn sample(&self, at: &Position) -> Option<f64> {
+        // The cell that really contains the point (a Position can be stale).
+        let (c, m) = locate(at.cell, &at.p);
+        let q = if c == at.cell { at.p } else { m.apply(&at.p) };
+        // Unknown is never empty: a cell the streamer has not sent is the
+        // "no terrain" case `SnapField` answers with FAR — here `None`, so
+        // probes answer NotLoaded instead of guessing.
+        if !self.snap.fields.contains_key(&c) {
+            return None;
+        }
+        Some(self.snap_field().at(c, &q))
+    }
+    fn gravity(&self, at: &Position) -> V4 {
+        if self.snap.gravity.is_empty() {
+            return [0.0; 4];
+        }
+        let to = chart_map(at.cell, self.snap.center);
+        let g = axis_gravity(
+            &self.snap.gravity,
+            &to.apply(&at.p),
+            self.girth,
+            self.g_main,
+        );
+        apply_mod(&to.linv().apply(&g), self.grav)
+    }
+    fn max_step(&self) -> f64 {
+        FIELD_MARGIN
     }
 }
 
@@ -263,11 +316,61 @@ impl FieldQuery for SnapField<'_> {
         }
         let to = chart_map(cell, self.snap.center);
         let g = axis_gravity(&self.snap.gravity, &to.apply(p), self.girth, self.g_main);
-        to.linv().apply(&g)
+        apply_mod(&to.linv().apply(&g), self.grav)
     }
     fn max_step(&self) -> f64 {
         FIELD_MARGIN
     }
+}
+
+/// The entity kind of the body (the player). Front ends filter `nearby` answers by kind.
+const KIND_BODY: u32 = 0;
+/// The entity kind of the camera: invulnerable, and it keeps rendering while the
+/// body is dead.
+const KIND_CAMERA: u32 = 1;
+/// Whether the body is alive. While dead, the camera spectates the death point
+/// and the body comes back after [`RESPAWN_DELAY_S`] (or on the respawn key).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Life {
+    Alive,
+    /// Died at `tick`; `at` is where the body was. Respawns when the timer runs
+    /// out or the player presses the respawn key.
+    Dead {
+        tick: u64,
+        at: Position,
+    },
+}
+/// How long (s) the body stays dead before it respawns on its own.
+pub const RESPAWN_DELAY_S: f64 = 3.0;
+/// The radius (R) of the area each entity keeps loaded: the streamer's
+/// snapshot covers about this much around the player, so interest tickets
+/// here match what can actually be streamed.
+const AREA_RADIUS: f64 = 0.3;
+/// Entities within this distance (R) of the player, in loaded cells, are
+/// simulated.
+pub const ACTIVE_RADIUS: f64 = 2.0;
+/// Hysteresis: an active entity goes dormant only past this distance, so
+/// bodies oscillating around the boundary do not flap.
+pub const DORMANT_RADIUS: f64 = 2.2;
+
+/// The kernel's state: a fixed-tick clock, the entity store and its spatial
+/// index, interest tickets, and the command queue and event bus between the
+/// front end and the tick. The world flushes the queue at tick boundaries;
+/// with an empty queue nothing here changes any behaviour.
+#[derive(Default)]
+struct Engine {
+    clock: Clock,
+    store: Store,
+    spatial: SpatialHash,
+    interest: Interest,
+    queue: CommandQueue,
+    bus: EventBus,
+    /// The body, entity 1. It is a valid entity like any other; the world keeps
+    /// its position in sync with the player every frame.
+    body: Entity,
+    /// The camera, entity 0. Invulnerable; it follows the body by the camera
+    /// rules and keeps rendering while the body is dead.
+    camera: Entity,
 }
 
 pub struct World {
@@ -275,6 +378,12 @@ pub struct World {
     pub player: Player,
     /// Brush radius in meters.
     pub brush_m: f64,
+    /// Global scale on terrain gravity; spells and the console set it.
+    pub grav_mod: GravityModifier,
+    /// Scales `dt` at the top of `update` (the console's `time` command);
+    /// 1.0 is normal speed, small values slow or freeze the world.
+    pub time_scale: f64,
+    engine: Engine,
     edits: EditLayer,
     snap: Arc<Snapshot>,
     tx: Sender<Cmd>,
@@ -297,13 +406,11 @@ pub struct World {
     pub stats: Stats,
     /// Third-person camera (instead of first person).
     pub third_person: bool,
-    /// The camera frame `[right, up, back, position]` in the player's chart.
-    cam: M4,
-    /// Third person: the camera's turn relative to the body's view. Gravity's turns of
-    /// "up" go in here first and then fade out, so the camera follows them slowly.
-    cam_lag: M4,
-    /// Third person: current camera distance (R), eased outward after a wall.
-    boom: f64,
+    /// The camera: its own entity's view, following the body by the camera
+    /// rules. While alive it is the player's view; while dead it spectates.
+    camera: Camera,
+    /// Whether the body is alive.
+    pub life: Life,
     /// For the comfort vignette: the last position and smoothed velocity (tangent).
     motion: Option<(Cell, V4, V4)>,
     /// How much the view is moving in ways your body doesn't feel (0..1).
@@ -320,6 +427,46 @@ impl Drop for World {
 }
 
 impl World {
+    /// The engine's fixed-tick count: the scenario runner fingerprints against it.
+    pub fn engine_tick(&self) -> u64 {
+        self.engine.clock.tick()
+    }
+    /// Deterministic fingerprint of the entity store at the current tick: two
+    /// runs of the same scenario agree iff the worlds agreed all along.
+    pub fn fingerprint(&self) -> u64 {
+        Replay::fingerprint(self.engine.clock.tick(), &self.engine.store)
+    }
+    /// The body's entity handle; commands that target "the player" use it.
+    pub fn player_entity(&self) -> Entity {
+        self.engine.body
+    }
+    /// The camera's entity handle.
+    pub fn camera_entity(&self) -> Entity {
+        self.engine.camera
+    }
+    /// Whether the body is dead: the camera spectates its death point and the
+    /// HUD shows the death overlay (F3).
+    pub fn is_dead(&self) -> bool {
+        matches!(self.life, Life::Dead { .. })
+    }
+    /// The body's current health; `None` while it is dead. The console's
+    /// `kill` damages exactly this much, and a lethal `damage` announces the
+    /// respawn delay with it.
+    pub fn body_health(&self) -> Option<f64> {
+        self.engine.store.health(self.engine.body)
+    }
+    /// Seconds of engine time until the body respawns on its own; 0.0 while
+    /// alive. The HUD counts down with it.
+    pub fn respawn_in(&self) -> f64 {
+        match self.life {
+            Life::Dead { tick, .. } => {
+                let due = tick + (RESPAWN_DELAY_S / TICK_S).ceil() as u64;
+                due.saturating_sub(self.engine.clock.tick()) as f64 * TICK_S
+            }
+            Life::Alive => 0.0,
+        }
+    }
+
     pub fn new(params: WorldParams) -> World {
         let (tx, rx, thread) = Streamer::spawn(params.clone());
         let mut w = World {
@@ -327,6 +474,9 @@ impl World {
             params,
             player: Player::new(spawn_slot(), M4::IDENTITY),
             brush_m: 3.0,
+            grav_mod: GravityModifier::default(),
+            time_scale: 1.0,
+            engine: Engine::default(),
             edits: EditLayer::default(),
             snap: Arc::new(Snapshot::default()),
             tx,
@@ -345,12 +495,25 @@ impl World {
             draws: vec![],
             stats: Stats::default(),
             third_person: false,
-            cam: M4::IDENTITY,
-            cam_lag: M4::IDENTITY,
-            boom: 0.0,
+            camera: Camera {
+                frame: Frame {
+                    cell: spawn_slot(),
+                    m: M4::IDENTITY,
+                },
+                lag: M4::IDENTITY,
+                boom: 0.0,
+                mode: CamMode::Follow,
+            },
+            life: Life::Alive,
             motion: None,
             comfort: 0.0,
         };
+        // The camera is the first entity. The body entity belongs to `respawn`,
+        // which spawns a fresh handle every time it places the player (F3: a
+        // stale handle stays dead and can never touch the new body).
+        let at = Position::new(w.player.cell, w.player.pos());
+        w.engine.camera = w.engine.store.spawn_with(KIND_CAMERA, at, None);
+        w.engine.spatial.insert(w.engine.camera, at);
         w.respawn();
         w.wait_for_ground(Duration::from_secs(30));
         w
@@ -374,6 +537,34 @@ impl World {
         }
     }
 
+    /// The scenario runner's per-tick barrier: the streamer processes everything
+    /// sent so far, runs one full step, and only then does this return. After
+    /// it, `self.snap` was built from the player's position as of the last
+    /// `update`, so two runs of the same script agree on the fingerprint.
+    pub fn sync_streamer(&mut self) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        if self.tx.send(Cmd::Sync(tx)).is_err() {
+            return;
+        }
+        // the streamer acks after sending its `Out`; a cap turns a dead or
+        // stuck streamer into a slow failure instead of a hang
+        let deadline = Instant::now() + Duration::from_secs(120);
+        loop {
+            match rx.recv_timeout(Duration::from_millis(50)) {
+                Ok(()) => break,
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                    if Instant::now() >= deadline {
+                        break;
+                    }
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+        }
+        while let Ok(out) = self.rx.try_recv() {
+            self.absorb(out);
+        }
+    }
+
     fn absorb(&mut self, out: Out) {
         self.events.extend(out.events);
         if !out.auto_edits.is_empty() {
@@ -390,7 +581,7 @@ impl World {
             self.snap = s;
         }
         let s = out.stats;
-        self.stats.trees = s.trees;
+        self.stats.solids = s.solids;
         self.stats.candidates = s.candidates;
         self.stats.tube_meshes = s.tube_meshes;
         self.stats.voxel_nodes = s.voxel_nodes;
@@ -403,15 +594,31 @@ impl World {
     }
 
     fn send_pos(&self) {
-        let speed = self.player.speed_m_s(self.params.r_meters);
+        // While dead or spectating the camera is the anchor (F3/F4): the
+        // streamer keeps what the camera sees loaded — the death point while
+        // it drifts, the flight path while the spectator flies.
+        let spectating = matches!(self.camera.mode, CamMode::Spectator { .. });
+        let (cell, p, speed) = match self.life {
+            Life::Alive if !spectating => (
+                self.player.cell,
+                self.player.pos(),
+                self.player.speed_m_s(self.params.r_meters),
+            ),
+            _ => (self.camera.frame.cell, self.camera.frame.m.col(3), 0.0),
+        };
         let _ = self.tx.send(Cmd::Pos {
-            cell: self.player.cell,
-            p: self.player.pos(),
+            cell,
+            p,
             speed_m_s: speed,
         });
     }
 
-    /// Put the player on the sunlit side of the spawn tree's main limb.
+    /// Put the player on the sunlit side of the spawn solid's main chain — and
+    /// bring the body back (F3): the old body entity, dead from a fall or
+    /// replaced by this call, is freed and a fresh handle takes its place, the
+    /// camera snaps to the body, and the streamer follows. Called by the
+    /// respawn key, the console's `respawn`, the death timer, `World::new` and
+    /// `World::load`.
     pub fn respawn(&mut self) {
         let slot = spawn_slot();
         let t = generate(&self.params, slot);
@@ -420,7 +627,7 @@ impl World {
             .iter()
             .max_by(|a, b| a.rs[0].partial_cmp(&b.rs[0]).unwrap())
             .unwrap();
-        // the thickest point of the main limb (near the root), away from its ends
+        // the thickest point of the main chain (near the root), away from its ends
         let n = ch.pts.len();
         let k = (n / 8..n - n / 8)
             .max_by(|&a, &b| ch.rs[a].partial_cmp(&ch.rs[b]).unwrap())
@@ -455,10 +662,135 @@ impl World {
         self.player.pitch = -0.1;
         self.player.rechart();
         self.player.set_home();
-        self.cam = self.player.camera();
-        self.cam_lag = M4::IDENTITY;
+        // Spectator survives respawn (F4): only the player leaves it, so the
+        // camera keeps flying from where it is; anyone else gets the snap.
+        if !matches!(self.camera.mode, CamMode::Spectator { .. }) {
+            self.camera
+                .snap(&self.player, self.params.r_meters, self.third_person);
+        }
         self.motion = None;
+        // A fresh body entity: free the old handle — dead from a fall, or
+        // replaced by this respawn — so a stale handle can never touch the new
+        // body, then spawn the new one at the player's feet.
+        let old = self.engine.body;
+        if self.engine.store.alive(old) {
+            self.engine.store.despawn(old);
+            self.engine.spatial.remove(old);
+        }
+        let at = Position::new(self.player.cell, self.player.pos());
+        let e = self.engine.store.spawn(KIND_BODY, at);
+        self.engine.spatial.insert(e, at);
+        // the body is the player: active from the moment it exists — the
+        // activation pass would keep it so anyway, and a damage command
+        // queued in the same tick must not find it dormant and reject
+        self.engine.store.set_active(e, true);
+        self.engine.body = e;
+        self.engine.bus.push(Event::Spawned { e });
+        self.life = Life::Alive;
         self.send_pos();
+    }
+
+    /// Put the player at `at` (the console's `teleport`): the body's position,
+    /// velocities, grapple, home, camera and its entity all follow, the way
+    /// `respawn` moves them. The body's axes are carried into `at`'s chart.
+    pub fn teleport_to(&mut self, at: Position) {
+        let old = self.player.cell;
+        self.player.cell = at.cell;
+        self.player.frame.set_col(3, &at.p);
+        if old != at.cell {
+            // re-express the body's axes in the new chart, as a rechart would
+            let m = chart_map(old, at.cell);
+            for i in 0..3 {
+                let e = m.apply(&self.player.frame.col(i));
+                self.player.frame.set_col(i, &e);
+            }
+            reorth(&mut self.player.frame);
+        }
+        self.player.vel = [0.0; 3];
+        self.player.fly_vel = [0.0; 3];
+        self.player.grapple = None;
+        self.player.set_home();
+        // Spectator survives teleport (F4): only the player leaves it.
+        if !matches!(self.camera.mode, CamMode::Spectator { .. }) {
+            self.camera
+                .snap(&self.player, self.params.r_meters, self.third_person);
+        }
+        self.motion = None;
+        let pos = Position::new(self.player.cell, self.player.pos());
+        self.engine.store.set_pos(self.engine.body, pos);
+        self.engine.spatial.move_to(self.engine.body, pos);
+        self.send_pos();
+    }
+
+    /// While dead: move the spectating camera to `at` (the console's
+    /// `teleport`). The body stays dead where it fell, and the death point the
+    /// camera aims at does not move.
+    pub fn teleport_camera_to(&mut self, at: Position) {
+        self.camera.frame.cell = at.cell;
+        self.camera.frame.m.set_col(3, &at.p);
+        self.camera.frame.rechart();
+        self.send_pos();
+    }
+
+    /// The spectator camera (F4): toggle free flight — key `V`, console
+    /// `spectator` — at any time scale, alive or dead. Entering stores the
+    /// current mode in `return_mode` and the camera stays put. Leaving snaps
+    /// the camera to the body and restores a mode that matches `life`: if the
+    /// body died or respawned meanwhile the stored mode is stale, so use
+    /// `Spectate`/`Follow` to match. Returns whether spectator is now on.
+    pub fn toggle_spectator(&mut self) -> bool {
+        if !matches!(self.camera.mode, CamMode::Spectator { .. }) {
+            let return_mode = Box::new(self.camera.mode.clone());
+            self.camera.mode = CamMode::Spectator {
+                return_mode,
+                pitch: 0.0,
+            };
+            return true;
+        }
+        let return_mode = match &self.camera.mode {
+            CamMode::Spectator { return_mode, .. } => (**return_mode).clone(),
+            _ => CamMode::Follow,
+        };
+        self.camera
+            .snap(&self.player, self.params.r_meters, self.third_person);
+        self.camera.mode = match self.life {
+            Life::Dead { at, .. } => CamMode::Spectate { at },
+            Life::Alive => match return_mode {
+                // the body died or respawned meanwhile: match life instead
+                CamMode::Spectate { .. } => CamMode::Follow,
+                m => m,
+            },
+        };
+        false
+    }
+
+    /// Pause (HUD `P`, F4): freeze the world (time scale 0) or let it run
+    /// (scale 1). The camera keeps its mode either way. Returns whether the
+    /// world is now frozen.
+    pub fn toggle_pause(&mut self) -> bool {
+        self.time_scale = if self.time_scale > 0.0 { 0.0 } else { 1.0 };
+        self.time_scale == 0.0
+    }
+
+    /// Spectator flight (F4): the camera flies on the real dt — mouse look
+    /// and move keys are the player's eyes, not the world's time. The body
+    /// gets no input (the caller zeroes it); the camera is clamped to
+    /// [`DORMANT_RADIUS`] from the body, so streaming stays sane.
+    fn update_spectator(&mut self, real_dt: f64, input: &FrameInput) {
+        let r_m = self.params.r_meters;
+        self.camera.spectator(r_m, real_dt, &input.player);
+        // clamp to DORMANT_RADIUS from the body: pull back along the geodesic
+        let cam = Position::new(self.camera.frame.cell, self.camera.frame.m.col(3));
+        let body = Position::new(self.player.cell, self.player.pos());
+        let d = cam.dist(&body);
+        if d > DORMANT_RADIUS {
+            let cp = self.camera.frame.m.col(3);
+            let bp = body.in_chart(self.camera.frame.cell);
+            let dir = toward(&cp, &bp);
+            let np = exp_map(&cp, &dir, d - DORMANT_RADIUS);
+            self.camera.frame.m.set_col(3, &np);
+            self.camera.frame.rechart();
+        }
     }
 
     /// Rebuild everything generated (after a rules or seed change). Edits stay.
@@ -523,14 +855,7 @@ impl World {
         }
         self.debug.from = Some((cell, pos));
         self.debug.key = key;
-        let seen = self.snap.ops_seen.min(self.edits.ops.len());
-        let mut field = OwnedField {
-            snap: self.snap.clone(),
-            overlay: self.edits.ops[seen..].to_vec(),
-            h: self.grid_step(),
-            safe: self.safe_step(),
-            cache: RefCell::new(GridCache::default()),
-        };
+        let mut field = self.query();
         let axes = [
             self.player.frame.col(0),
             self.player.frame.col(1),
@@ -608,7 +933,7 @@ impl World {
             .lamps
             .iter()
             .map(|(l, _)| {
-                let q = chart_map(l.cell, self.player.cell).apply(&l.pos);
+                let q = chart_map(l.cell, self.render_cell()).apply(&l.pos);
                 (hdist(&p, &q), q)
             })
             .filter(|(d, _)| *d < range + 0.1)
@@ -659,10 +984,26 @@ impl World {
         SnapField {
             snap: &self.snap,
             overlay: &self.edits.ops[seen..],
+            grav: self.grav_mod,
             girth: self.params.rules.girth,
             g_main: self.params.surface_g / self.params.r_meters,
             grid: Some((self.grid_step(), self.grid_cache())),
             safe: self.safe_step(),
+        }
+    }
+    /// The world's shape as an owned [`TerrainQuery`]: the current snapshot plus
+    /// the edits physics has not seen yet, for probes and (later) spiders.
+    pub fn query(&self) -> OwnedField {
+        let seen = self.snap.ops_seen.min(self.edits.ops.len());
+        OwnedField {
+            snap: self.snap.clone(),
+            overlay: self.edits.ops[seen..].to_vec(),
+            grav: self.grav_mod,
+            girth: self.params.rules.girth,
+            g_main: self.params.surface_g / self.params.r_meters,
+            h: self.grid_step(),
+            safe: self.safe_step(),
+            cache: RefCell::new(GridCache::default()),
         }
     }
     fn safe_step(&self) -> f64 {
@@ -691,8 +1032,237 @@ impl World {
         &self.grid
     }
 
+    /// Queue an intent for the next tick boundary.
+    pub fn enqueue(&mut self, c: Command) {
+        self.engine.queue.push(c);
+    }
+
+    /// Everything that happened since the last drain, in order.
+    pub fn drain_events(&mut self) -> Vec<Event> {
+        self.engine.bus.drain()
+    }
+
+    /// How many engine events are waiting to be drained (the console's
+    /// `events` command).
+    pub fn event_count(&self) -> usize {
+        self.engine.bus.len()
+    }
+
+    /// Alive entities within `r` of `at`, sorted. The player is a valid
+    /// answer; callers filter by kind.
+    pub fn nearby(&self, at: &Position, r: f64) -> Vec<Entity> {
+        self.engine.spatial.nearby(&self.engine.store, at, r)
+    }
+
+    /// Every alive entity with its kind and whether it is active — the
+    /// console's `entities` listing.
+    pub fn entity_info(&self) -> Vec<(Entity, u32, bool)> {
+        let mut out = vec![];
+        self.engine.store.each(&mut |e| {
+            out.push((
+                e,
+                self.engine.store.kind(e).unwrap_or(0),
+                self.engine.store.is_active(e),
+            ));
+        });
+        out
+    }
+
+    /// `(active, total)` alive entity counts, for the HUD.
+    pub fn entity_counts(&self) -> (usize, usize) {
+        let total = self.engine.store.count();
+        let mut active = 0;
+        self.engine.store.each_active(|_, _| active += 1);
+        (active, total)
+    }
+
+    /// Drain the queue, applying each command in fixed order, then decide
+    /// which entities are active (near the player, in loaded cells) and
+    /// re-derive the interest regions from the active ones, reporting the
+    /// area changes.
+    fn apply_commands(&mut self) {
+        for cmd in self.engine.queue.drain() {
+            self.apply_command(cmd);
+        }
+        self.update_active();
+        let at = Position::new(self.player.cell, self.player.pos());
+        let mut holders = vec![(self.engine.body, at)];
+        self.engine.store.each_active(|e, p| holders.push((e, p)));
+        let (loaded, unloaded) =
+            self.engine
+                .interest
+                .update(&self.engine.store, &holders, AREA_RADIUS);
+        for c in loaded {
+            self.engine.bus.push(Event::AreaLoaded { cell: c });
+        }
+        for c in unloaded {
+            self.engine.bus.push(Event::AreaUnloaded { cell: c });
+        }
+    }
+
+    /// Activate entities in loaded cells within [`ACTIVE_RADIUS`] of the
+    /// player; deactivate them past [`DORMANT_RADIUS`]. The gap between the
+    /// two radii is hysteresis: nothing flaps at the boundary. The player
+    /// entity is the body, and the body is always active while alive (while
+    /// dead the anchor is the camera — F3).
+    ///
+    /// "Loaded" means the cell is in the interest set, not the snapshot
+    /// fields: the fields lag the streamer and cover only the player's own
+    /// neighbourhood, so under them an active entity would go dormant the
+    /// moment its cell left the player's snapshot (~1 R away), and the
+    /// hysteresis band would never bind. The interest set is the fresh,
+    /// authoritative one — and an active entity holds its own cell there, so
+    /// the cell stays loaded while the entity stays active. That self-hold is
+    /// what makes the hysteresis real: walking away deactivates only past
+    /// [`DORMANT_RADIUS`], while a fresh candidate must be inside the
+    /// player's own interest region *and* within [`ACTIVE_RADIUS`].
+    /// Candidates are the spatial hash's radius query plus the current active
+    /// set (so entities that moved away are seen), in sorted order, which
+    /// keeps the pass deterministic.
+    fn update_active(&mut self) {
+        // The anchor is the body while it lives, the camera while the body is
+        // dead or a spectator flies (F3/F4): the death surroundings and the
+        // flight path stay loaded, and the camera stays active to hold them.
+        let spectating = matches!(self.camera.mode, CamMode::Spectator { .. });
+        let anchor = match self.life {
+            Life::Alive if !spectating => Position::new(self.player.cell, self.player.pos()),
+            _ => Position::new(self.camera.frame.cell, self.camera.frame.m.col(3)),
+        };
+        let mut candidates: Vec<Entity> =
+            self.engine
+                .spatial
+                .nearby(&self.engine.store, &anchor, DORMANT_RADIUS);
+        self.engine.store.each_active(|e, _| candidates.push(e));
+        candidates.sort();
+        candidates.dedup();
+        for e in candidates {
+            let Some(pos) = self.engine.store.pos(e) else {
+                continue;
+            };
+            let active = self.engine.store.is_active(e);
+            let on = if e == self.engine.body {
+                // the body is always active while alive
+                true
+            } else {
+                // the cell the interest set keys this position under: the
+                // entity's own cell may be stale relative to its chart
+                let (cell, _) = locate(pos.cell, &pos.p);
+                let loaded = self.engine.interest.contains(cell);
+                let d = pos.dist(&anchor);
+                if active {
+                    loaded && d <= DORMANT_RADIUS
+                } else {
+                    loaded && d <= ACTIVE_RADIUS
+                }
+            };
+            if on != active {
+                self.engine.store.set_active(e, on);
+                self.engine.bus.push(if on {
+                    Event::Activated { e }
+                } else {
+                    Event::Dormant { e }
+                });
+            }
+        }
+    }
+
+    fn apply_command(&mut self, cmd: Command) {
+        match cmd {
+            Command::Dig { at, radius } => self.push_edit(&at, radius, true),
+            Command::Fill { at, radius } => self.push_edit(&at, radius, false),
+            Command::Spawn { kind, at } => {
+                let e = self.engine.store.spawn(kind, at);
+                self.engine.spatial.insert(e, at);
+                self.engine.bus.push(Event::Spawned { e });
+            }
+            Command::Despawn { e } => {
+                if self.engine.store.despawn(e) {
+                    self.engine.spatial.remove(e);
+                    self.engine.bus.push(Event::Died { e });
+                    if e == self.engine.body {
+                        self.body_died();
+                    }
+                }
+            }
+            Command::Damage { e, amount } => {
+                if self.engine.store.alive(e) && !self.engine.store.is_active(e) {
+                    // dormant entities are not simulated: the damage waits
+                    // until they are active again
+                    self.engine.bus.push(Event::CommandRejected {
+                        e,
+                        reason: RejectReason::Dormant,
+                    });
+                } else if self.engine.store.damage(e, amount) {
+                    self.engine.spatial.remove(e);
+                    self.engine.bus.push(Event::Died { e });
+                    if e == self.engine.body {
+                        self.body_died();
+                    }
+                }
+            }
+            Command::SetParam { name, value } => self.set_param(&name, value),
+            // no inventory or programs in M1: the events are the whole effect
+            Command::MoveItem { item, .. } => self.engine.bus.push(Event::ItemMoved { item }),
+            Command::Cast { caster, .. } => self.engine.bus.push(Event::CastFired { caster }),
+        }
+    }
+
+    /// The body just died (F3): freeze the death timer at the current tick and
+    /// start the camera spectating the death point — unless a spectator is
+    /// already flying (F4: only the player leaves that mode). The caller has
+    /// already reported [`Event::Died`]; this unbuckets the body too, so
+    /// nothing finds it again.
+    fn body_died(&mut self) {
+        let at = Position::new(self.player.cell, self.player.pos());
+        self.life = Life::Dead {
+            tick: self.engine.clock.tick(),
+            at,
+        };
+        // Death does not choose the spectator's mode (F4): a spectator stays
+        // one — leaving it then matches life. Everyone else starts spectating
+        // the death point.
+        if !matches!(self.camera.mode, CamMode::Spectator { .. }) {
+            self.camera.mode = CamMode::Spectate { at };
+        }
+        self.engine.spatial.remove(self.engine.body);
+    }
+
+    /// A queued dig/fill through the same path as the dig button: one scoop
+    /// on the surface normal at `at`, into the edit list and the streamer.
+    fn push_edit(&mut self, at: &Position, radius: f64, dig: bool) {
+        let q = at.in_chart(self.player.cell);
+        let op = self.sculpt(&q, radius, dig);
+        self.edits.push(op);
+        let _ = self.tx.send(Cmd::Edit(op));
+        self.engine.bus.push(Event::TerrainChanged { at: *at });
+    }
+
+    /// One tunable world parameter, by name; unknown names are ignored. The
+    /// `params != sent_params` check in `update` flows the change to the
+    /// streamer. The console's `param` command rejects unknown names before
+    /// queueing, so its `PARAM_NAMES` list must mirror this match.
+    fn set_param(&mut self, name: &str, value: f64) {
+        match name {
+            "surface_g" => self.params.surface_g = value,
+            "grav_scale" => self.grav_mod.scale = value,
+            "girth" => self.params.rules.girth = value,
+            "view" => self.params.view = value,
+            "voxel_range" => self.params.voxel_range = value,
+            "voxel_m" => self.params.voxel_m = value,
+            "r_meters" => self.params.r_meters = value,
+            "time_scale" => self.time_scale = value.clamp(0.0, 8.0),
+            _ => {}
+        }
+    }
+
     pub fn update(&mut self, dt: f64, input: &FrameInput) {
         let t0 = Instant::now();
+        // Time scale (the console's `time` command), scaled here ahead of
+        // everything below so streaming sees the scaled motion too; 0 freezes
+        // the world. The camera runs on the REAL dt whatever the scale (F4),
+        // so keep it before the scaling.
+        let real_dt = dt;
+        let dt = dt * self.time_scale;
         while let Ok(out) = self.rx.try_recv() {
             self.absorb(out);
         }
@@ -700,16 +1270,40 @@ impl World {
             let _ = self.tx.send(Cmd::SetParams(self.params.clone()));
             self.sent_params = self.params.clone();
         }
+        // queued intents apply at the tick boundary, in fixed order, once per
+        // due tick, so a replay of N ticks applies them whatever the frame
+        // rate; with an empty queue this changes nothing.
+        let due = self.engine.clock.advance(dt);
+        for _ in 0..due {
+            self.apply_commands();
+        }
         let r_m = self.params.r_meters;
         if input.respawn {
             self.respawn();
         }
+        // the death timer (F3): after RESPAWN_DELAY_S of engine ticks the body
+        // comes back on its own
+        if let Life::Dead { tick, .. } = self.life {
+            if self.engine.clock.tick() >= tick + (RESPAWN_DELAY_S / TICK_S).ceil() as u64 {
+                self.respawn();
+            }
+        }
+        // While dead the body is frozen: no step, no sculpt, no grapple. The
+        // camera spectates the death point instead (below), and the streamer
+        // follows it (send_pos).
+        let dead = matches!(self.life, Life::Dead { .. });
+        // Spectator (F4): the camera flies on its own, and the body gets no
+        // movement input — it stands, or falls if time runs.
+        let spectating = matches!(self.camera.mode, CamMode::Spectator { .. });
         // physics on the snapshot of the field
         // fixed-length substeps (at most 1/120 s), so a slow frame can't tunnel
         let sub = (dt * 120.0).ceil().clamp(1.0, 8.0) as usize;
         let mut gravity_turn = 0.0;
         let mut pin = input.player;
-        for s in 0..sub {
+        if spectating {
+            pin = Input::default();
+        }
+        for s in 0..if dead { 0 } else { sub } {
             if s > 0 {
                 pin.yaw = 0.0;
                 pin.pitch = 0.0;
@@ -728,8 +1322,9 @@ impl World {
             let mut f = SnapField {
                 snap: &snap,
                 overlay: &self.edits.ops[seen..],
+                grav: self.grav_mod,
                 girth: self.params.rules.girth,
-                g_main: self.params.surface_g / r_m,
+                g_main: self.params.surface_g / self.params.r_meters,
                 grid,
                 safe: self.safe_step(),
             };
@@ -740,8 +1335,15 @@ impl World {
             gravity_turn += rot_axis_angle(&g).1;
             if self.third_person {
                 let p = rot([1.0, 0.0, 0.0], self.player.pitch);
-                self.cam_lag = p.linv().mul(&g.linv()).mul(&p).mul(&self.cam_lag);
+                self.camera.lag = p.linv().mul(&g.linv()).mul(&p).mul(&self.camera.lag);
             }
+        }
+        // the body entity follows the body this same tick: the body's own
+        // move and dig stay same-tick, the plan's one exception
+        if !dead {
+            let at = Position::new(self.player.cell, self.player.pos());
+            self.engine.store.set_pos(self.engine.body, at);
+            self.engine.spatial.move_to(self.engine.body, at);
         }
         if input.set_home {
             self.player.set_home();
@@ -754,7 +1356,7 @@ impl World {
         }
         // edits, in either mode; they apply to physics at once and stream to the terrain
         self.edit_cooldown -= dt;
-        if (input.dig || input.fill) && self.edit_cooldown <= 0.0 {
+        if !dead && (input.dig || input.fill) && self.edit_cooldown <= 0.0 {
             self.edit_cooldown = SCULPT_TICK_S;
             let brush = self.brush_m * input.brush_scale.max(0.1);
             let hit = {
@@ -768,7 +1370,23 @@ impl World {
                 let _ = self.tx.send(Cmd::Edit(op));
             }
         }
-        self.update_camera(dt, gravity_turn);
+        if spectating {
+            // the spectator flies on the real dt, alive or dead (F4); the
+            // comfort vignette keeps tracking the body's motion
+            self.update_spectator(real_dt, input);
+            self.update_comfort(dt, 0.0);
+        } else if let Life::Dead { at, .. } = self.life {
+            // the camera spectates the death point while the body is dead;
+            // the comfort vignette fades out with the death overlay
+            self.camera.spectate(at, r_m, real_dt);
+            self.update_comfort(dt, 0.0);
+        } else {
+            self.update_camera(real_dt, dt, gravity_turn);
+        }
+        // the camera entity follows the camera this same tick
+        let cat = Position::new(self.camera.frame.cell, self.camera.frame.m.col(3));
+        self.engine.store.set_pos(self.engine.camera, cat);
+        self.engine.spatial.move_to(self.engine.camera, cat);
         self.send_pos();
         self.draws.clear();
         self.draws.extend_from_slice(&self.stream_draws);
@@ -790,72 +1408,73 @@ impl World {
         self.stats.frame_ms = self.stats.phase_ms[0];
     }
 
-    /// Player chart → camera.
+    /// Camera → render cell chart: the view matrix of the camera's own frame.
+    /// While alive the render cell is the player's, so this is the same view as
+    /// before; while the camera spectates a death, the world is drawn in the
+    /// death point's chart and the view follows it.
     pub fn view(&self) -> M4 {
-        self.cam.linv()
+        self.camera.frame.m.linv()
+    }
+
+    /// The cell the world is drawn in: the camera's cell. While alive this is
+    /// the player's cell; while the body is dead it is where the camera
+    /// spectates from.
+    pub fn render_cell(&self) -> Cell {
+        self.camera.frame.cell
     }
 
     /// Place the camera: your eyes in first person; behind and above you in third
-    /// person, kept out of the terrain, with "up" following gravity slowly.
-    fn update_camera(&mut self, dt: f64, gravity_turn: f64) {
+    /// person, kept out of the terrain, with "up" following gravity slowly. The
+    /// camera runs on the REAL dt (F4): time tricks must not move your eyes.
+    /// The comfort vignette keeps tracking the body in world time.
+    fn update_camera(&mut self, real_dt: f64, dt: f64, gravity_turn: f64) {
         let r_m = self.params.r_meters;
-        let unfelt_turn;
-        if self.third_person {
-            let (ax, ang) = rot_axis_angle(&self.cam_lag);
-            let ang = ang.min(2.0);
-            let keep = (-dt * CAM_FOLLOW).exp();
-            unfelt_turn = ang * (1.0 - keep);
-            self.cam_lag = rot(ax, ang * keep);
-            let pivot = self
-                .player
-                .frame
-                .mul(&boost([0.0, 1.0, 0.0], CAM_PIVOT_M / r_m));
-            let c0 = pivot
-                .mul(&rot([1.0, 0.0, 0.0], self.player.pitch))
-                .mul(&self.cam_lag);
-            // behind you and a little above the line of sight
-            let l = (1.0f64 + 0.25 * 0.25).sqrt();
-            let back = [0.0, 0.25 / l, 1.0 / l];
-            let want = CAM_DISTANCE_M / r_m;
-            let dir = c0.apply(&[back[0], back[1], back[2], 0.0]);
-            let clear = self.clear_distance(c0.col(3), dir, want);
-            let target = clear.clamp(CAM_MIN_M / r_m, want);
-            // pull in at once in front of a wall; move back out gently
-            self.boom = if target < self.boom {
-                target
-            } else {
-                self.boom + (target - self.boom) * (1.0 - (-dt * 3.0).exp())
-            };
-            let mut c = c0.mul(&boost(back, self.boom));
-            reorth(&mut c);
-            self.cam = c;
-        } else {
-            self.cam_lag = M4::IDENTITY;
-            self.boom = 0.0;
-            unfelt_turn = gravity_turn;
-            self.cam = self.player.camera();
-        }
-        self.update_comfort(dt, unfelt_turn);
-    }
-
-    /// How far (R) from `p` along `dir` the camera can go before it comes within
-    /// `CAM_PAD_M` of the terrain.
-    fn clear_distance(&self, p: V4, dir: V4, max: f64) -> f64 {
-        let r_m = self.params.r_meters;
+        let third_person = self.third_person;
+        // One field for the whole update, built with disjoint borrows (a local
+        // snapshot, plus this module's edits and grid) so the camera can hold
+        // the terrain-clearance check while it places itself.
+        let snap = self.snap.clone();
+        let seen = snap.ops_seen.min(self.edits.ops.len());
+        let h = self.grid_step();
+        refresh_grid(
+            &self.grid,
+            (Arc::as_ptr(&snap) as usize, self.edits.len(), h.to_bits()),
+        );
+        let mut f = SnapField {
+            snap: &snap,
+            overlay: &self.edits.ops[seen..],
+            grav: self.grav_mod,
+            girth: self.params.rules.girth,
+            g_main: self.params.surface_g / self.params.r_meters,
+            grid: Some((h, &self.grid)),
+            safe: self.safe_step(),
+        };
         let cell = self.player.cell;
-        let mut f = self.field();
-        let mut s = 0.0;
-        for _ in 0..64 {
-            if s >= max {
-                return max;
+        // How far (R) from `p` along `dir` the camera can go before it comes
+        // within `CAM_PAD_M` of the terrain.
+        let clear = move |p: V4, dir: V4, max: f64| -> f64 {
+            let mut s = 0.0;
+            for _ in 0..64 {
+                if s >= max {
+                    return max;
+                }
+                let g = f.at(cell, &exp_map(&p, &dir, s)) - CAM_PAD_M / r_m;
+                if g < 0.02 / r_m {
+                    return s;
+                }
+                s += g.min(f.max_step());
             }
-            let g = f.at(cell, &exp_map(&p, &dir, s)) - CAM_PAD_M / r_m;
-            if g < 0.02 / r_m {
-                return s;
-            }
-            s += g.min(f.max_step());
-        }
-        s.min(max)
+            s.min(max)
+        };
+        let unfelt_turn = self.camera.follow(
+            &self.player,
+            r_m,
+            real_dt,
+            gravity_turn,
+            third_person,
+            clear,
+        );
+        self.update_comfort(dt, unfelt_turn);
     }
 
     /// Track motion your body doesn't feel, for the comfort vignette: speed,
@@ -891,7 +1510,13 @@ impl World {
             let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
             t * t * (3.0 - 2.0 * t)
         };
-        let speed = 0.55 * smooth(self.player.speed_m_s(r_m), 15.0, 150.0);
+        // while dead the frozen body's velocity is not motion: the vignette
+        // fades out with the death overlay
+        let speed = if matches!(self.life, Life::Alive) {
+            0.55 * smooth(self.player.speed_m_s(r_m), 15.0, 150.0)
+        } else {
+            0.0
+        };
         let acc = 0.8 * smooth(accel, 4.0, 30.0);
         let turn = 0.8 * smooth(unfelt_turn / dt, 0.25, 1.5);
         let target = 1.0 - (1.0 - speed) * (1.0 - acc) * (1.0 - turn);
@@ -909,7 +1534,11 @@ impl World {
     pub fn gravity_camera(&self) -> ([f64; 3], f64) {
         let mut f = self.field();
         let g = f.gravity(self.player.cell, &self.player.pos());
-        let v = self.view().apply(&g);
+        // the direction travels with the render cell's chart, like every
+        // drawing-side quantity
+        let v = self
+            .view()
+            .apply(&chart_map(self.player.cell, self.render_cell()).apply(&g));
         let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
         if l < 1e-12 || self.player.gravity_ms2 < crate::player::tuning::FELT_G {
             return ([0.0; 3], 0.0);
@@ -917,9 +1546,13 @@ impl World {
         ([v[0] / l, v[1] / l, v[2] / l], self.player.gravity_ms2)
     }
     /// Third person: your body, its frame (body coordinates → player chart), and
-    /// whether to draw it (not when the camera is pressed up against you).
+    /// whether to draw it (not when the camera is pressed up against you, and
+    /// not while you are dead: F3).
     pub fn avatar(&self) -> Option<[f32; 16]> {
-        (self.third_person && self.boom * self.params.r_meters > AVATAR_HIDE_M)
+        if matches!(self.life, Life::Dead { .. }) {
+            return None;
+        }
+        (self.third_person && self.camera.boom * self.params.r_meters > AVATAR_HIDE_M)
             .then(|| self.player.frame.to_f32())
     }
 
@@ -1000,9 +1633,9 @@ impl World {
     pub fn view_f32(&self) -> [f32; 16] {
         self.view().to_f32()
     }
-    /// Chart of `cell` → the player's chart, column-major.
+    /// Chart of `cell` → the render cell's chart, column-major.
     pub fn chart_to_player(&self, cell: Cell) -> [f32; 16] {
-        chart_map(cell, self.player.cell).to_f32()
+        chart_map(cell, self.render_cell()).to_f32()
     }
     /// Tube bark closer than this (R) is hidden: the voxel terrain there is complete,
     /// so tubes would only show through dug tunnels. Beyond it, and while terrain is
@@ -1037,13 +1670,16 @@ impl World {
     }
     /// Home beacon in camera coordinates (Klein direction and distance in R).
     pub fn home_in_camera(&self) -> (V4, f64) {
-        let h = chart_map(self.player.home.0, self.player.cell).apply(&self.player.home.1);
+        let h = chart_map(self.player.home.0, self.render_cell()).apply(&self.player.home.1);
         let q = self.view().apply(&h);
         (q, hdist(&self.player.pos(), &h))
     }
     /// Grapple anchor in camera coordinates, if attached.
     pub fn grapple_in_camera(&self) -> Option<V4> {
-        self.player.grapple.map(|g| self.view().apply(&g.anchor))
+        self.player.grapple.map(|g| {
+            let q = chart_map(self.player.cell, self.render_cell()).apply(&g.anchor);
+            self.view().apply(&q)
+        })
     }
 }
 
@@ -1066,6 +1702,7 @@ pub(crate) fn upload_all(w: &mut World) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::camera::{CAM_DISTANCE_M, CAM_MIN_M, CAM_PIVOT_M};
 
     /// What physics feels lies on the surface that is drawn: at every vertex of a
     /// finest chunk (cut by a dug box, with its sharp edges) the collision field is ~0.
@@ -1098,11 +1735,11 @@ mod tests {
             b[2]
         };
         let mut index = FieldIndex::new(FIELD_MARGIN);
-        index.add_tree(&t);
-        let trees: HashMap<Cell, Arc<crate::tree::Tree>> =
+        index.add_solid(&t);
+        let solids: HashMap<Cell, Arc<crate::solid::Solid>> =
             [(t.slot, Arc::new(t.clone()))].into_iter().collect();
         index.push_edit(
-            &trees,
+            &solids,
             EditOp::cuboid(cell, q, [side, third, n], [2.0 / r_m; 3], EditMode::Dig),
         );
         let l = crate::terrain::Terrain::finest_level(r_m, 1.0, 0.0);
@@ -1122,7 +1759,7 @@ mod tests {
             .into_iter()
             .chain(crate::field::cells_near(cell, &q, 0.02))
         {
-            let f = index.cell_field(&trees, c);
+            let f = index.cell_field(&solids, c);
             fields.insert(c, f.clone());
             snap.fields.insert(c, f);
         }
@@ -1140,8 +1777,9 @@ mod tests {
         let mut grid = SnapField {
             snap: &snap,
             overlay: &[],
-            girth: 0.0,
-            g_main: 0.0,
+            grav: GravityModifier::default(),
+            girth: params.rules.girth,
+            g_main: params.surface_g / params.r_meters,
             grid: Some((h, &cache)),
             safe: 2.0 / r_m,
         };
@@ -1190,7 +1828,7 @@ mod tests {
             w.player.grounded && w.stats.voxel_nodes > 0 && w.stats.jobs_in_flight == 0
         });
         assert!(
-            w.stats.trees > 0 && w.stats.tube_meshes > 0,
+            w.stats.solids > 0 && w.stats.tube_meshes > 0,
             "{:?}",
             w.stats
         );
@@ -1200,10 +1838,14 @@ mod tests {
             "player not grounded: {:?}",
             w.player.surface.map(|s| s * 1000.0)
         );
+        // Gravity near the ground: a main limb's declared surface pull, plus
+        // whatever neighbouring chains add to it.
+        let g = w.player.gravity_ms2;
         assert!(
-            (w.player.gravity_ms2 - 9.8).abs() < 3.0,
-            "gravity on a main limb: {}",
-            w.player.gravity_ms2
+            (g - 9.8).abs() < 3.0,
+            "gravity on a main limb, declared {} m/s²: {}",
+            w.params.surface_g,
+            g
         );
         // dig straight down, in fly mode too
         w.player.pitch = -1.5;
@@ -1244,6 +1886,28 @@ mod tests {
         let mut w2 = World::new(params());
         assert!(w2.load(&bytes).unwrap());
         assert_eq!(w2.edits().len(), n);
+    }
+
+    /// F1: `surface_g` is read live at query time — changing it doubles the felt
+    /// pull on the next update, with no regeneration.
+    #[test]
+    fn surface_g_reads_live_without_regenerating() {
+        let mut w = World::new(params());
+        let f = FrameInput {
+            brush_scale: 1.0,
+            ..Default::default()
+        };
+        run_until(&mut w, f, 60, |w| w.player.grounded);
+        assert!(w.player.grounded, "{:?}", w.stats);
+        let before = w.player.gravity_ms2;
+        assert!((before - 9.8).abs() < 3.0, "gravity {before}");
+        w.set_param("surface_g", 2.0 * 9.8);
+        run(&mut w, 1, f);
+        let after = w.player.gravity_ms2;
+        assert!(
+            (after - 2.0 * before).abs() < 0.05 * after,
+            "surface_g did not apply live: {before} -> {after}"
+        );
     }
 
     #[test]
@@ -1376,6 +2040,901 @@ mod tests {
             "looking down should hit the ground within a few meters: {:?}",
             hit.map(|h| h.1 * r_m)
         );
+    }
+
+    /// T3: a probe over the generated world agrees with `Player::trace`, and
+    /// terrain the streamer has not sent answers `NotLoaded`, never `Miss`.
+    #[test]
+    fn probes_agree_with_player_trace_and_unknown_is_not_loaded() {
+        use h3_engine::query::Probe;
+        let mut w = World::new(params());
+        let f = FrameInput {
+            brush_scale: 1.0,
+            ..Default::default()
+        };
+        run_until(&mut w, f, 60, |w| w.player.grounded);
+        assert!(w.player.grounded, "{:?}", w.stats);
+        // look straight down, as the dig probe does
+        w.player.pitch = -1.5;
+        let r_m = w.params.r_meters;
+        let range = 40.0 / r_m;
+        let mut fq = w.field();
+        let (tp, td) = w
+            .player
+            .trace(&mut fq, range, 0.05 / r_m, 0.1 / r_m)
+            .expect("ground below");
+        let q = w.query();
+        let at = Position::new(w.player.cell, w.player.pos());
+        let v = snorm(&w.player.to_world(w.player.cam_forward()));
+        let b = complete_basis(&at.p, &[]);
+        let dir = [mdot(&v, &b[0]), mdot(&v, &b[1]), mdot(&v, &b[2])];
+        match q.probe(at, dir, range) {
+            Probe::Hit {
+                point,
+                dist,
+                material,
+                ..
+            } => {
+                assert_eq!(material, 0);
+                // the trace stops at its epsilon contour and steps no finer
+                // than 0.1 m; the probe bisects the crossing. The two agree
+                // to well under half a metre.
+                assert!((dist - td).abs() < 0.5 / r_m, "probe {dist} vs trace {td}");
+                assert!(
+                    point.dist(&Position::new(w.player.cell, tp)) < 0.5 / r_m,
+                    "hit points drifted apart: {point:?} vs {tp:?}"
+                );
+            }
+            other => panic!("expected a hit below the player, got {other:?}"),
+        }
+        // Beyond every streamed field: unknown, not empty. Chart coordinates
+        // are f64, so ~700 R is as far as they reach — the plan's 10 000 R is
+        // past even that — and either way, outside the snapshot is NotLoaded.
+        let far = Position::new(Cell::new(0, 0, 1000), to_h(0.5, 0.5, 1.5));
+        assert_eq!(q.probe(far, [0.0, 0.0, -1.0], 1.0), Probe::NotLoaded);
+    }
+
+    /// T4: queued commands apply at the tick boundary in the fixed order,
+    /// each with its observable effect on the world.
+    #[test]
+    fn queued_commands_apply_at_tick_boundaries_in_order() {
+        use h3_engine::events::Event;
+        let mut w = World::new(params());
+        let f = FrameInput {
+            brush_scale: 1.0,
+            ..Default::default()
+        };
+        run_until(&mut w, f, 60, |w| w.player.grounded);
+        assert!(w.player.grounded, "{:?}", w.stats);
+        // burn the first tick's interest burst so later assertions are clean
+        w.drain_events();
+        let before = w.edits().len();
+        let at = Position::new(w.player.cell, w.player.pos());
+        // pushed in the wrong order on purpose: the queue sorts them
+        w.enqueue(Command::SetParam {
+            name: "surface_g".into(),
+            value: 12.0,
+        });
+        w.enqueue(Command::Dig { at, radius: 0.01 });
+        w.enqueue(Command::Spawn { kind: 3, at });
+        // one slow frame: two ticks due, the queue flushes on the first
+        w.update(2.0 / 60.0, &f);
+        // the dig went through the same edit path as the dig button
+        assert_eq!(w.edits().len(), before + 1, "the queued dig did not apply");
+        let ev = w.drain_events();
+        assert!(
+            ev.iter().any(|e| matches!(e, Event::TerrainChanged { .. })),
+            "no TerrainChanged for the dig: {ev:?}"
+        );
+        // the spawn made an entity of its kind, and reported it
+        let mut spawned = None;
+        w.engine.store.each(&mut |e| {
+            if w.engine.store.kind(e) == Some(3) {
+                spawned = Some(e);
+            }
+        });
+        let e = spawned.expect("no entity of kind 3");
+        assert!(
+            ev.contains(&Event::Spawned { e }),
+            "spawn not reported: {ev:?}"
+        );
+        // damage drops health, and the killing blow is reported once
+        w.enqueue(Command::Damage { e, amount: 60.0 });
+        w.update(1.0 / 60.0, &f);
+        assert_eq!(w.engine.store.health(e), Some(40.0));
+        w.enqueue(Command::Damage { e, amount: 40.0 });
+        w.update(1.0 / 60.0, &f);
+        let ev = w.drain_events();
+        assert!(
+            ev.contains(&Event::Died { e }),
+            "death not reported: {ev:?}"
+        );
+        assert!(w.engine.store.health(e).is_none());
+        // SetParam reached the params; the sent_params check flows it on
+        assert_eq!(w.params.surface_g, 12.0);
+    }
+
+    /// F3: the body is entity 1 and the camera entity 0, and `nearby` finds
+    /// each of them at its own position.
+    #[test]
+    fn nearby_finds_body_and_camera() {
+        let mut w = World::new(params());
+        let f = FrameInput::default();
+        run_until(&mut w, f, 60, |w| w.player.grounded);
+        let at = Position::new(w.player.cell, w.player.pos());
+        let near = w.nearby(&at, 1.0);
+        assert!(
+            near.contains(&w.engine.body),
+            "the body is not in its own nearby: {near:?}"
+        );
+        assert_eq!(w.engine.store.kind(w.engine.body), Some(KIND_BODY));
+        // the camera rides on the body, and its own position finds it too
+        let cat = Position::new(w.camera.frame.cell, w.camera.frame.m.col(3));
+        let near = w.nearby(&cat, 1.0);
+        assert!(
+            near.contains(&w.engine.camera),
+            "the camera is not in its own nearby: {near:?}"
+        );
+        assert_eq!(w.engine.store.kind(w.engine.camera), Some(KIND_CAMERA));
+    }
+
+    /// F3: the camera entity has no health, so no damage ever touches it —
+    /// not even a killing blow — and it stays the render anchor.
+    #[test]
+    fn camera_is_unkillable() {
+        let mut w = World::new(params());
+        let f = FrameInput::default();
+        run_until(&mut w, f, 60, |w| w.player.grounded);
+        w.drain_events();
+        let cam = w.engine.camera;
+        w.enqueue(Command::Damage {
+            e: cam,
+            amount: 1000.0,
+        });
+        w.update(1.0 / 60.0, &f);
+        assert_eq!(w.engine.store.health(cam), None, "the camera took damage");
+        assert!(
+            !w.drain_events()
+                .iter()
+                .any(|e| matches!(e, Event::Died { .. })),
+            "the camera died"
+        );
+        // the view still comes from the camera's frame
+        assert_eq!(w.render_cell(), w.camera.frame.cell);
+    }
+
+    /// F3: death keeps rendering. The camera spectates the death point — the
+    /// view drifts every frame and stays finite, the render cell stays valid,
+    /// the snapshot keeps its fields (the streamer follows the camera), and
+    /// the avatar hides.
+    #[test]
+    fn death_keeps_rendering() {
+        let mut w = World::new(params());
+        let f = FrameInput::default();
+        run_until(&mut w, f, 60, |w| w.player.grounded);
+        // draw the avatar first, so hiding it means something
+        w.third_person = true;
+        w.camera.boom = CAM_DISTANCE_M / w.params.r_meters;
+        assert!(
+            w.avatar().is_some(),
+            "the avatar should draw in third person"
+        );
+        let body = w.engine.body;
+        let cell = w.render_cell();
+        w.drain_events();
+        w.enqueue(Command::Damage {
+            e: body,
+            amount: 1e9,
+        });
+        w.update(1.0 / 60.0, &f);
+        assert!(
+            matches!(w.life, Life::Dead { .. }),
+            "the body did not die: {:?}",
+            w.life
+        );
+        assert!(w.avatar().is_none(), "the dead body still draws its avatar");
+        let mut prev = w.view();
+        for _ in 0..30 {
+            run(&mut w, 1, f);
+            let v = w.view();
+            assert!(
+                v.0.iter().all(|x| x.is_finite()),
+                "the spectate view went non-finite: {v:?}"
+            );
+            assert_ne!(v, prev, "the spectate view did not drift");
+            prev = v;
+            assert_eq!(w.render_cell(), w.camera.frame.cell);
+        }
+        // the streamer follows the camera: the death point's field is still
+        // there, and the snapshot holds fields
+        assert!(
+            w.snap.fields.contains_key(&cell),
+            "the snapshot lost the death point's field"
+        );
+        assert!(!w.snap.fields.is_empty(), "the snapshot holds no fields");
+    }
+
+    /// F3: the death timer brings the body back — a fresh handle, the old one
+    /// dead — and the camera snaps to it in the same frame, no easing.
+    #[test]
+    fn respawn_snaps_camera() {
+        let mut w = World::new(params());
+        let f = FrameInput::default();
+        run_until(&mut w, f, 60, |w| w.player.grounded);
+        w.third_person = true;
+        w.camera.boom = CAM_DISTANCE_M / w.params.r_meters;
+        // die far from the spawn chain, so the snap is unmistakable
+        let d = 200.0 / w.params.r_meters;
+        let dir = snorm(&tangent_at(&w.player.pos(), &[0.0, 1.0, 0.0, 0.0]));
+        let q = lin(&w.player.pos(), d.cosh(), &dir, d.sinh());
+        let mut at = Position::new(w.player.cell, q);
+        at.rechart();
+        w.teleport_to(at);
+        w.drain_events();
+        let old = w.engine.body;
+        w.enqueue(Command::Damage {
+            e: old,
+            amount: 1e9,
+        });
+        w.update(1.0 / 60.0, &f);
+        assert!(matches!(w.life, Life::Dead { .. }));
+        let death_at = match w.life {
+            Life::Dead { at, .. } => at,
+            Life::Alive => unreachable!(),
+        };
+        // past RESPAWN_DELAY_S of engine ticks the body respawns on its own
+        let due = w.engine_tick() + (RESPAWN_DELAY_S / TICK_S).ceil() as u64;
+        run_until(&mut w, f, 60, |w| w.engine_tick() > due);
+        assert!(!w.is_dead(), "the body did not respawn");
+        assert_ne!(w.engine.body, old, "the respawn reused the old handle");
+        assert!(!w.engine.store.alive(old), "the old handle is still alive");
+        // the snap is exact, not eased: in the same frame the camera sits at
+        // the third-person boom pose around the new body
+        let r_m = w.params.r_meters;
+        let d = w
+            .camera
+            .frame
+            .pos()
+            .dist(&Position::new(w.player.cell, w.player.pos()))
+            * r_m;
+        assert!(
+            d > CAM_MIN_M && d < CAM_DISTANCE_M + CAM_PIVOT_M + 0.1,
+            "the camera did not snap to the body: {d:.2} m"
+        );
+        // and it left the death point behind, not drifted near it
+        let dd = w.camera.frame.pos().dist(&death_at) * r_m;
+        assert!(
+            dd > 50.0,
+            "the camera is still at the death point: {dd:.1} m"
+        );
+        // first person: the snap puts the camera on the body's eyes (0.1 m)
+        // in the same frame — no easing
+        w.third_person = false;
+        w.enqueue(Command::Damage {
+            e: w.engine.body,
+            amount: 1e9,
+        });
+        w.update(1.0 / 60.0, &f);
+        assert!(matches!(w.life, Life::Dead { .. }));
+        w.update(
+            1.0 / 60.0,
+            &FrameInput {
+                respawn: true,
+                ..Default::default()
+            },
+        );
+        assert!(!w.is_dead(), "the respawn key did not bring the body back");
+        let d = w
+            .camera
+            .frame
+            .pos()
+            .dist(&Position::new(w.player.cell, w.player.pos()))
+            * r_m;
+        assert!(d < 0.1, "the first-person snap is {d:.2} m off the body");
+    }
+
+    /// F3: after a respawn the old body handle is stale — damage through it is
+    /// inert — and the fresh handle takes the hits.
+    #[test]
+    fn stale_body_handle_is_inert() {
+        let mut w = World::new(params());
+        let f = FrameInput::default();
+        run_until(&mut w, f, 60, |w| w.player.grounded);
+        let old = w.engine.body;
+        w.enqueue(Command::Damage {
+            e: old,
+            amount: 1e9,
+        });
+        w.update(1.0 / 60.0, &f);
+        assert!(w.is_dead(), "the body did not die");
+        // the respawn key brings a fresh body back
+        w.update(
+            1.0 / 60.0,
+            &FrameInput {
+                respawn: true,
+                ..Default::default()
+            },
+        );
+        assert!(!w.is_dead(), "the respawn key did not bring the body back");
+        assert_ne!(w.engine.body, old, "the respawn reused the old handle");
+        // damage through the stale handle: inert, the new body untouched —
+        // and the fresh body activates on the same pass
+        w.drain_events();
+        w.enqueue(Command::Damage {
+            e: old,
+            amount: 1e9,
+        });
+        w.update(1.0 / 60.0, &f);
+        assert!(!w.is_dead(), "the stale handle killed the new body");
+        assert_eq!(
+            w.engine.store.health(w.engine.body),
+            Some(h3_engine::entities::SPAWN_HEALTH)
+        );
+        // the fresh handle kills
+        w.enqueue(Command::Damage {
+            e: w.engine.body,
+            amount: 1e9,
+        });
+        w.update(1.0 / 60.0, &f);
+        assert!(w.is_dead(), "the fresh handle did not kill");
+    }
+
+    /// F4: the same scripted scenario — a spawn, a damage and a dig, each
+    /// keyed on engine ticks — fingerprints the same at frame dt 1/30 (two
+    /// ticks per frame) and 1/120 (one tick every two frames): commands fire
+    /// on engine ticks, physics advances in fixed 1/120 s substeps, and the
+    /// streamer is synced after every frame, so the frame rate only changes
+    /// how many ticks a frame carries, not what the ticks do.
+    #[test]
+    fn scenario_fingerprint_is_frame_rate_independent() {
+        // Both runs must begin from one settled world, on a field that stops
+        // changing. Two things couple the field to the wall clock: the drop to
+        // the ground, during which each frame's physics collides against the
+        // snapshot from the last sync, and the streamer's solid generation,
+        // which is capped per step — so the indexed solids (and with them the
+        // collision field and the gravity sources) at the moment of landing
+        // depend on how loaded the machine is, enough to straddle the digest's
+        // 1 mm quantisation step on a slope that never quite stops sliding.
+        // So freeze the body at the spawn (time scale 0) and stream until every
+        // candidate solid is generated and indexed: the fall below covers only
+        // 0.025 R, well inside the distance that would re-cast the candidates,
+        // so it lands on that one static field, at a deterministic tick. The
+        // scenario is then the only frame-rate variable. Every frame ends with
+        // the scenario runner's streamer sync, so the field is rebuilt from the
+        // body's position, not the streamer's wall-clock: two runs of one script
+        // agree. The scenario is inert to the one-tick lag a frame rate adds
+        // between noticing a queued command and its due tick applying it — the
+        // spawn is static, the damage a fixed amount, the dig a 1 cm scoop —
+        // and the field is static while the body slides, so identical substeps
+        // give an identical hash.
+        fn scenario(dt: f64) -> (u64, u64) {
+            let mut w = World::new(params());
+            let f = FrameInput::default();
+            // Freeze at the spawn and stream the field to a complete, static
+            // state before the body moves.
+            w.time_scale = 0.0;
+            let mut frames = 0;
+            while !(w.stats.candidates > 0 && w.stats.solids >= w.stats.candidates) && frames < 4000
+            {
+                w.update(1.0 / 60.0, &f);
+                w.sync_streamer();
+                upload_all(&mut w);
+                std::thread::sleep(Duration::from_millis(1));
+                frames += 1;
+            }
+            assert!(
+                w.stats.candidates > 0 && w.stats.solids >= w.stats.candidates,
+                "the field never finished streaming: {:?}",
+                w.stats
+            );
+            // Release the fall onto the static field; it is tick-driven, so the
+            // landing is deterministic.
+            w.time_scale = 1.0;
+            let mut frames = 0;
+            while !w.player.grounded && frames < 7200 {
+                w.update(1.0 / 60.0, &f);
+                w.sync_streamer();
+                frames += 1;
+            }
+            assert!(w.player.grounded, "the body never settled: {:?}", w.stats);
+            let base = w.engine_tick();
+            let mut spawned = false;
+            let mut damaged = false;
+            let mut dug = false;
+            for _ in 0..20000 {
+                let t = w.engine_tick();
+                if t >= base + 30 && !spawned {
+                    let at = Position::new(w.player.cell, w.player.pos());
+                    w.enqueue(Command::Spawn { kind: 9, at });
+                    spawned = true;
+                }
+                if t >= base + 60 && !damaged {
+                    w.enqueue(Command::Damage {
+                        e: w.player_entity(),
+                        amount: 5.0,
+                    });
+                    damaged = true;
+                }
+                if t >= base + 90 && !dug {
+                    let at = Position::new(w.player.cell, w.player.pos());
+                    w.enqueue(Command::Dig { at, radius: 0.01 });
+                    dug = true;
+                }
+                if t >= base + 400 {
+                    break;
+                }
+                w.update(dt, &f);
+                w.sync_streamer();
+            }
+            assert_eq!(
+                w.engine_tick(),
+                base + 400,
+                "the run did not reach the end tick"
+            );
+            (w.fingerprint(), base)
+        }
+        let (slow, slow_base) = scenario(1.0 / 30.0);
+        let (fast, fast_base) = scenario(1.0 / 120.0);
+        assert_eq!(
+            slow_base, fast_base,
+            "the two runs settled on different ticks"
+        );
+        assert_eq!(slow, fast, "the same scenario diverged across frame rates");
+    }
+
+    /// F4: `time 0` freezes the world — no ticks, the body does not move —
+    /// while the camera keeps its mode and still answers the mouse.
+    #[test]
+    fn time_zero_freezes_the_world_but_not_the_camera() {
+        let mut w = World::new(params());
+        let f = FrameInput::default();
+        run_until(&mut w, f, 60, |w| w.player.grounded);
+        assert_eq!(crate::console::run(&mut w, "time 0"), "time scale 0");
+        let body = w.player.pos();
+        let tick = w.engine_tick();
+        let view_before = w.view();
+        let mut look = f;
+        look.player.yaw = 0.05;
+        look.player.pitch = 0.02;
+        run(&mut w, 60, look);
+        assert_eq!(w.player.pos(), body, "the frozen body moved");
+        assert_eq!(w.engine_tick(), tick, "the frozen world ticked");
+        assert!(
+            matches!(w.camera.mode, CamMode::Follow),
+            "time 0 changed the camera mode: {:?}",
+            w.camera.mode
+        );
+        assert_ne!(
+            w.view(),
+            view_before,
+            "mouse look did not turn the frozen view"
+        );
+    }
+
+    /// F4: at `time 0` the spectator still flies — the camera moves on the
+    /// real dt while the frozen body does not — and leaving snaps it back to
+    /// the body in the same frame, in Follow.
+    #[test]
+    fn time_zero_spectator_flies_and_lands() {
+        let mut w = World::new(params());
+        let f = FrameInput::default();
+        run_until(&mut w, f, 60, |w| w.player.grounded);
+        assert_eq!(crate::console::run(&mut w, "time 0"), "time scale 0");
+        assert!(w.toggle_spectator(), "spectator should turn on");
+        let body = w.player.pos();
+        let tick = w.engine_tick();
+        let before = Position::new(w.camera.frame.cell, w.camera.frame.m.col(3));
+        let mut fly = f;
+        fly.player.forward = 1.0;
+        run(&mut w, 60, fly);
+        let after = Position::new(w.camera.frame.cell, w.camera.frame.m.col(3));
+        assert!(
+            after.dist(&before) > 1.0 / w.params.r_meters,
+            "the spectator camera did not fly: {}",
+            after.dist(&before) * w.params.r_meters
+        );
+        assert_eq!(
+            w.player.pos(),
+            body,
+            "the frozen body moved while spectating"
+        );
+        assert_eq!(
+            w.engine_tick(),
+            tick,
+            "the frozen world ticked while spectating"
+        );
+        assert!(!w.toggle_spectator(), "spectator should turn off");
+        // the camera is back at the body in the same frame, in Follow
+        let cam = Position::new(w.camera.frame.cell, w.camera.frame.m.col(3));
+        assert!(
+            cam.dist(&Position::new(w.player.cell, w.player.pos())) < 0.1 / w.params.r_meters,
+            "leaving spectator did not land on the body"
+        );
+        assert!(
+            matches!(w.camera.mode, CamMode::Follow),
+            "leaving spectator gave {:?}",
+            w.camera.mode
+        );
+    }
+
+    /// F4: spectator survives death — leaving it then lands on the death
+    /// point in Spectate, not Follow.
+    #[test]
+    fn spectator_leaves_into_spectate_after_death() {
+        let mut w = World::new(params());
+        let f = FrameInput::default();
+        run_until(&mut w, f, 60, |w| w.player.grounded);
+        assert!(w.toggle_spectator(), "spectator should turn on");
+        w.enqueue(Command::Damage {
+            e: w.engine.body,
+            amount: 1e9,
+        });
+        w.update(1.0 / 60.0, &f);
+        assert!(
+            matches!(w.life, Life::Dead { .. }),
+            "the body did not die: {:?}",
+            w.life
+        );
+        assert!(
+            matches!(w.camera.mode, CamMode::Spectator { .. }),
+            "death should not leave the spectator mode: {:?}",
+            w.camera.mode
+        );
+        assert!(!w.toggle_spectator(), "spectator should turn off");
+        match w.camera.mode {
+            CamMode::Spectate { at } => {
+                let cam = Position::new(w.camera.frame.cell, w.camera.frame.m.col(3));
+                assert!(
+                    cam.dist(&at) < 0.1 / w.params.r_meters,
+                    "leaving spectator after death did not land on the death point"
+                );
+            }
+            ref m => panic!("leaving spectator after death gave {m:?}"),
+        }
+    }
+
+    /// F4: the camera's follow lag eases in real time — `time 0.25` slows the
+    /// world, not the eyes: the lag converges in the same real time as at
+    /// `time 1`.
+    #[test]
+    fn camera_lag_converges_in_real_time_not_world_time() {
+        let lag_angle = |scale: f64| {
+            let mut w = World::new(params());
+            let f = FrameInput::default();
+            run_until(&mut w, f, 60, |w| w.player.grounded);
+            w.third_person = true;
+            // let the body's "up" settle against gravity, so the only turn
+            // left is the lag set below
+            run(&mut w, 120, f);
+            w.camera.lag = rot([0.0, 1.0, 0.0], 1.0);
+            w.time_scale = scale;
+            // two real seconds of easing, at either time scale
+            run(&mut w, 60, f);
+            rot_axis_angle(&w.camera.lag).1
+        };
+        let slow = lag_angle(0.25);
+        let fast = lag_angle(1.0);
+        // two real seconds of easing: the lag must reach exp(-CAM_FOLLOW·2)
+        // at either time scale — the world slows, the eyes do not
+        let predicted = (-crate::camera::CAM_FOLLOW * 2.0).exp();
+        assert!(
+            (slow - predicted).abs() < 1e-3,
+            "the lag at time 0.25 did not converge in two real seconds: {slow} vs {predicted}"
+        );
+        assert!(
+            (fast - predicted).abs() < 1e-3,
+            "the lag at time 1 did not converge in two real seconds: {fast} vs {predicted}"
+        );
+    }
+
+    /// T4: moving the player across a cell boundary yields area events. The
+    /// camera rides on the body, so it moves with it — as a respawn snap does.
+    #[test]
+    fn crossing_a_cell_boundary_reports_area_changes() {
+        let mut w = World::new(params());
+        let f = FrameInput::default();
+        run_until(&mut w, f, 60, |w| w.player.grounded);
+        // burn the first tick's interest burst
+        w.drain_events();
+        // teleport one cell over, the way a respawn would move the entities
+        let c = Cell::new(w.player.cell.i + 1, w.player.cell.j, w.player.cell.k);
+        w.player.cell = c;
+        w.player.frame.set_col(3, &to_h(0.5, 0.5, 1.5));
+        let at = Position::new(w.player.cell, w.player.pos());
+        w.engine.store.set_pos(w.engine.body, at);
+        w.engine.spatial.move_to(w.engine.body, at);
+        // the camera follows the body: move it too, as the respawn snap does
+        w.camera.frame.cell = c;
+        w.camera.frame.m.set_col(3, &to_h(0.5, 0.5, 1.5));
+        let cat = Position::new(w.camera.frame.cell, w.camera.frame.m.col(3));
+        w.engine.store.set_pos(w.engine.camera, cat);
+        w.engine.spatial.move_to(w.engine.camera, cat);
+        w.update(1.0 / 60.0, &f);
+        let ev = w.drain_events();
+        assert!(
+            ev.iter().any(|e| matches!(e, Event::AreaLoaded { .. })),
+            "no AreaLoaded: {ev:?}"
+        );
+        assert!(
+            ev.iter().any(|e| matches!(e, Event::AreaUnloaded { .. })),
+            "no AreaUnloaded: {ev:?}"
+        );
+        // and the next update, with the player still, churns nothing
+        let ev = w.drain_events();
+        assert!(
+            ev.iter()
+                .all(|e| matches!(e, Event::AreaLoaded { .. } | Event::AreaUnloaded { .. })),
+            "unexpected events: {ev:?}"
+        );
+    }
+    // ------------------------------------------------------------- F2 tests
+
+    /// Whether the cell containing the point `d` R from the player, along the
+    /// tangent at angle `th`, is in the player's interest region.
+    fn cell_at_is_loaded(w: &World, d: f64, th: f64) -> bool {
+        let p0 = w.player.pos();
+        let dir = snorm(&tangent_at(&p0, &[th.cos(), th.sin(), 0.0, 0.0]));
+        let q = lin(&p0, d.cosh(), &dir, d.sinh());
+        let mut at = Position::new(w.player.cell, q);
+        at.rechart();
+        w.engine.interest.contains(at.cell)
+    }
+
+    /// The first tangent angle (of 64 around the player's up) whose cell at
+    /// `d` R is in the player's interest region. Cells are large on the
+    /// hyperbolic plane, so only some directions qualify; the rest are the
+    /// material for `entity_in_an_unloaded_cell_is_dormant`.
+    fn loaded_direction_at(w: &World, d: f64) -> f64 {
+        for i in 0..64 {
+            let th = i as f64 * std::f64::consts::TAU / 64.0;
+            if cell_at_is_loaded(w, d, th) {
+                return th;
+            }
+        }
+        panic!("no loaded direction at {d} R");
+    }
+
+    /// The first tangent angle whose cell at `d` R is *not* in the player's
+    /// interest region.
+    fn unloaded_direction_at(w: &World, d: f64) -> f64 {
+        for i in 0..64 {
+            let th = i as f64 * std::f64::consts::TAU / 64.0;
+            if !cell_at_is_loaded(w, d, th) {
+                return th;
+            }
+        }
+        panic!("every direction at {d} R is loaded");
+    }
+
+    /// Spawn a `kind` entity `d` R from the player along the tangent at angle
+    /// `th`, run one tick (so the spawn and the activation pass both run), and
+    /// return its handle.
+    fn spawn_at(w: &mut World, f: &FrameInput, kind: u32, d: f64, th: f64) -> Entity {
+        let p0 = w.player.pos();
+        let dir = snorm(&tangent_at(&p0, &[th.cos(), th.sin(), 0.0, 0.0]));
+        let q = lin(&p0, d.cosh(), &dir, d.sinh());
+        let mut at = Position::new(w.player.cell, q);
+        at.rechart();
+        w.enqueue(Command::Spawn { kind, at });
+        w.update(1.0 / 60.0, f);
+        let mut found = None;
+        w.engine.store.each(&mut |x| {
+            if w.engine.store.kind(x) == Some(kind) {
+                found = Some(x);
+            }
+        });
+        found.expect("no entity of that kind")
+    }
+
+    /// The distance (R) from entity `e` to the player, measured at the player's
+    /// current position — the anchor `update_active` decides with.
+    fn dist_to_player(w: &World, e: Entity) -> f64 {
+        w.engine
+            .store
+            .pos(e)
+            .unwrap()
+            .dist(&Position::new(w.player.cell, w.player.pos()))
+    }
+
+    /// F2: an entity spawned 1 R away is active after one `update`, and its
+    /// cell is in the interest set.
+    #[test]
+    fn entity_spawned_one_radius_away_is_active() {
+        let mut w = World::new(params());
+        let f = FrameInput::default();
+        run_until(&mut w, f, 60, |w| w.player.grounded);
+        w.drain_events();
+        let th = loaded_direction_at(&w, 1.0);
+        let e = spawn_at(&mut w, &f, 9, 1.0, th);
+        assert!(
+            w.engine.store.is_active(e),
+            "an entity 1 R away should be active"
+        );
+        // its cell is in the interest set: an active entity holds its own
+        let pos = w.engine.store.pos(e).unwrap();
+        let (cell, _) = locate(pos.cell, &pos.p);
+        assert!(w.engine.interest.contains(cell));
+        // and the activation was reported
+        let ev = w.drain_events();
+        assert!(ev.contains(&Event::Activated { e }), "no Activated: {ev:?}");
+    }
+
+    /// F2: an entity spawned 3 R away is dormant: nothing around it loads, its
+    /// position does not change over 60 ticks, and it never activates by itself.
+    #[test]
+    fn entity_spawned_three_radii_away_is_dormant() {
+        let mut w = World::new(params());
+        let f = FrameInput::default();
+        run_until(&mut w, f, 60, |w| w.player.grounded);
+        w.drain_events();
+        let e = spawn_at(&mut w, &f, 9, 3.0, 0.7);
+        assert!(
+            !w.engine.store.is_active(e),
+            "an entity 3 R away should be dormant"
+        );
+        let pos = w.engine.store.pos(e).unwrap();
+        let (cell, _) = locate(pos.cell, &pos.p);
+        // no `AreaLoaded` for its surroundings: not on the spawn tick ...
+        for ev in w.drain_events() {
+            if let Event::AreaLoaded { cell: c } = ev {
+                assert_ne!(c, cell, "loaded around a dormant entity");
+            }
+        }
+        // ... and not over 60 ticks: the position does not change (no system
+        // moves a dormant entity), and it does not activate.
+        for _ in 0..60 {
+            w.update(1.0 / 60.0, &f);
+            for ev in w.drain_events() {
+                if let Event::AreaLoaded { cell: c } = ev {
+                    assert_ne!(c, cell, "loaded around a dormant entity");
+                }
+            }
+        }
+        assert!(!w.engine.store.is_active(e), "activated by itself");
+        let pos1 = w.engine.store.pos(e).unwrap();
+        assert!(
+            pos.dist(&pos1) < 1e-6,
+            "a dormant entity moved: {pos:?} -> {pos1:?}"
+        );
+        assert!(!w.engine.interest.contains(cell), "its cell was loaded");
+    }
+
+    /// F2: walking the body toward a dormant entity activates it at ≤ 2 R (an
+    /// `Activated` event).
+    #[test]
+    fn walking_toward_activates_a_dormant_entity() {
+        let mut w = World::new(params());
+        let f = FrameInput::default();
+        run_until(&mut w, f, 60, |w| w.player.grounded);
+        w.drain_events();
+        let e = spawn_at(&mut w, &f, 9, 3.0, 0.7);
+        assert!(!w.engine.store.is_active(e));
+        w.drain_events();
+        // Walk the body toward it along the geodesic, teleporting in 0.1 R
+        // steps and syncing the streamer each step (the harness's teleport
+        // pattern). The decision anchor is the player position before the
+        // tick's physics, so measure the distance before each `update`.
+        let target = w.engine.store.pos(e).unwrap();
+        let back = snorm(&toward(&target.p, &w.player.pos()));
+        let mut activated_at = None;
+        for step in 1..=28 {
+            let remain = 3.0 - 0.1 * step as f64; // 2.9 .. 0.2
+            let q = lin(&target.p, remain.cosh(), &back, remain.sinh());
+            let mut at = Position::new(target.cell, q);
+            at.rechart();
+            w.teleport_to(at);
+            w.sync_streamer();
+            let d_before = dist_to_player(&w, e);
+            w.update(1.0 / 60.0, &f);
+            let ev = w.drain_events();
+            if ev.contains(&Event::Activated { e }) {
+                activated_at = Some(d_before);
+                break;
+            }
+        }
+        let d = activated_at.expect("walking to 0.2 R never activated it");
+        assert!(d <= ACTIVE_RADIUS, "activated at {d} R, past ACTIVE_RADIUS");
+    }
+
+    /// F2: walking away keeps an active entity active until > 2.2 R, then
+    /// `Dormant` — and no flapping: oscillating ±0.05 R around 2.1 R emits no
+    /// activation events at all.
+    #[test]
+    fn walking_away_keeps_active_until_dormant_radius() {
+        let mut w = World::new(params());
+        let f = FrameInput::default();
+        run_until(&mut w, f, 60, |w| w.player.grounded);
+        w.drain_events();
+        // spawn 0.5 R away in a loaded direction: active at once
+        let th = loaded_direction_at(&w, 0.5);
+        let e = spawn_at(&mut w, &f, 9, 0.5, th);
+        assert!(w.engine.store.is_active(e));
+        w.drain_events();
+        let target = w.engine.store.pos(e).unwrap();
+        let back = snorm(&toward(&target.p, &w.player.pos()));
+        let walk = |w: &mut World, remain: f64| {
+            let q = lin(&target.p, remain.cosh(), &back, remain.sinh());
+            let mut at = Position::new(target.cell, q);
+            at.rechart();
+            w.teleport_to(at);
+            w.sync_streamer();
+        };
+        // walk out to 2.1 R: the entity stays active the whole way — its cell
+        // stays loaded because it holds its own cell, even after the player's
+        // own region leaves it behind
+        for step in 1..=16 {
+            let remain = 0.5 + 0.1 * step as f64; // 0.6 .. 2.1
+            walk(&mut w, remain);
+            w.update(1.0 / 60.0, &f);
+            let ev = w.drain_events();
+            assert!(
+                !ev.contains(&Event::Dormant { e }),
+                "went dormant at {remain} R, inside DORMANT_RADIUS: {ev:?}"
+            );
+            assert!(w.engine.store.is_active(e), "not active at {remain} R");
+        }
+        // oscillate ±0.05 R around 2.1 R: no activation events, still active
+        for &off in &[-0.05f64, 0.05, -0.05, 0.05, -0.05] {
+            let remain = 2.1 + off;
+            walk(&mut w, remain);
+            w.update(1.0 / 60.0, &f);
+            let ev = w.drain_events();
+            assert!(
+                ev.iter()
+                    .all(|ev| !matches!(ev, Event::Activated { .. } | Event::Dormant { .. })),
+                "flapped at {remain} R: {ev:?}"
+            );
+            assert!(
+                w.engine.store.is_active(e),
+                "not active while oscillating at {remain} R"
+            );
+        }
+        // now walk past 2.2 R: dormant, and only there
+        let mut dormant_at = None;
+        for step in 1..=8 {
+            let remain = 2.15 + 0.1 * step as f64; // 2.25 .. 2.95
+            walk(&mut w, remain);
+            let d_before = dist_to_player(&w, e);
+            w.update(1.0 / 60.0, &f);
+            let ev = w.drain_events();
+            if ev.contains(&Event::Dormant { e }) {
+                dormant_at = Some(d_before);
+                break;
+            }
+            assert!(w.engine.store.is_active(e), "not active at {remain} R");
+        }
+        let d = dormant_at.expect("walking away never went dormant");
+        assert!(
+            d > DORMANT_RADIUS,
+            "went dormant at {d} R, inside DORMANT_RADIUS"
+        );
+    }
+
+    /// F2: an entity at 1 R in a cell that is *not* loaded is dormant — the
+    /// distance rule alone does not activate it. (The plan's "shrink
+    /// `SNAP_FIELD_RADIUS`" made concrete: `loaded` reads the interest set, so
+    /// a direction whose cell at 1 R is outside the player's region is enough.)
+    #[test]
+    fn entity_in_an_unloaded_cell_is_dormant() {
+        let mut w = World::new(params());
+        let f = FrameInput::default();
+        run_until(&mut w, f, 60, |w| w.player.grounded);
+        w.drain_events();
+        let th = unloaded_direction_at(&w, 1.0);
+        let e = spawn_at(&mut w, &f, 9, 1.0, th);
+        assert!(
+            !w.engine.store.is_active(e),
+            "an entity at 1 R in an unloaded cell went active"
+        );
+        // and it stays dormant: 60 ticks change nothing
+        let p0 = w.engine.store.pos(e).unwrap();
+        for _ in 0..60 {
+            w.update(1.0 / 60.0, &f);
+        }
+        w.drain_events();
+        assert!(!w.engine.store.is_active(e), "activated by itself");
+        let p1 = w.engine.store.pos(e).unwrap();
+        assert!(p0.dist(&p1) < 1e-6, "a dormant entity moved");
     }
 }
 

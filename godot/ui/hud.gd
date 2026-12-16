@@ -1,6 +1,7 @@
 extends CanvasLayer
 ## HUD: readouts, crosshair and horizon ring, home beacon, grapple rope, brush
-## marker, the comfort vignette, and the settings panel (Tab). Everything is built in code so there is no scene to
+## marker, the comfort vignette, the death overlay, the settings panel (Tab)
+## and the console (F9). Everything is built in code so there is no scene to
 ## keep in sync with the extension.
 
 const SAVE_PATH := "user://world.tol"
@@ -19,9 +20,17 @@ var _sliders := {}
 var _pending_regen := false
 var _hud := {}
 var _vignette: ColorRect
+# the death overlay (F3): a dark fade and the respawn countdown while dead
+var _death: ColorRect
+var _death_label: Label
 # comfort settings, kept in COMFORT_PATH between runs
 var _comfort := {"fov": 100.0, "vignette": 0.6, "horizon": true, "third_person": false}
 var _comfort_ui := {}
+# the console (F9): a command line, its answers and the engine's event feed
+var _console: PanelContainer
+var _console_input: LineEdit
+var _console_feed: RichTextLabel
+var _console_open := false
 
 # name, label, min, max, step, log scale, unit
 const SETTINGS := [
@@ -43,7 +52,7 @@ const COMFORT_SLIDERS := [
 	["vignette", "Darken edges when moving", 0.0, 1.0, 0.05, false, ""],
 ]
 const COMFORT_TOGGLES := [
-	["third_person", "Third-person camera (V)"],
+	["third_person", "Third-person camera"],
 	["horizon", "Horizon ring around the crosshair"],
 ]
 
@@ -79,6 +88,21 @@ func _ready() -> void:
 	_vignette.material = vm
 	add_child(_vignette)
 
+	# the death overlay goes right after the vignette: readable over the world,
+	# under the panels and console added below
+	_death = ColorRect.new()
+	_death.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_death.color = Color(0, 0, 0, 0.3)
+	_death.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_death.visible = false
+	_death_label = Label.new()
+	_death_label.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_death_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_death_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_death_label.add_theme_font_size_override("font_size", 22)
+	_death.add_child(_death_label)
+	add_child(_death)
+
 	_overlay = Overlay.new()
 	_overlay.hud = self
 	_overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
@@ -94,7 +118,7 @@ func _ready() -> void:
 	add_child(box)
 
 	_hint = Label.new()
-	_hint.text = "Click to look · WASD move · Space jump/up · Shift down/sprint · F fly · V camera · E grapple (Q reel fast) · LMB dig · RMB fill · wheel speed/brush · Ctrl+wheel brush · T headlamp · L lamp · F3 collision view · H home · R respawn · Tab settings · F5 save · F9 load"
+	_hint.text = "Click to look · WASD move · Space jump/up · Shift down/sprint · F fly · V camera · E grapple (Q reel fast) · LMB dig · RMB fill · wheel speed/brush · Ctrl+wheel brush · T headlamp · L lamp · F3 collision view · H home · R respawn · Tab settings · F5 save · F9 console · F10 load"
 	_hint.add_theme_font_size_override("font_size", 12)
 	_hint.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
 	_hint.offset_top = -30
@@ -111,7 +135,9 @@ func _ready() -> void:
 
 	_load_comfort()
 	_build_panel()
+	_build_console()
 	_apply_comfort()
+	world.events.connect(_on_world_events)
 
 
 func _load_comfort() -> void:
@@ -195,7 +221,7 @@ func _build_panel() -> void:
 		["Apply and regenerate", _apply],
 		["Back to spawn", func(): world.respawn()],
 		["Save (F5)", _save],
-		["Load (F9)", _load],
+		["Load (F10)", _load],
 		["Remove all edits", func(): world.clear_edits(); _say("Edits removed.")],
 	]
 	for b in buttons:
@@ -269,6 +295,8 @@ func _input(event: InputEvent) -> void:
 			KEY_F5:
 				_save()
 			KEY_F9:
+				toggle_console()
+			KEY_F10:
 				_load()
 
 
@@ -283,6 +311,55 @@ func panel_open() -> bool:
 	return _panel.visible
 
 
+func _build_console() -> void:
+	_console = PanelContainer.new()
+	_console.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
+	_console.offset_left = 12
+	_console.offset_right = -12
+	_console.offset_top = -200
+	_console.offset_bottom = -36  # above the hint bar
+	_console.visible = false
+	var v := VBoxContainer.new()
+	_console.add_child(v)
+	# answers and engine events, newest at the bottom, kept scrolled to the end
+	_console_feed = RichTextLabel.new()
+	_console_feed.scroll_following = true
+	_console_feed.focus_mode = Control.FOCUS_NONE
+	_console_feed.custom_minimum_size = Vector2(0, 130)
+	v.add_child(_console_feed)
+	_console_input = LineEdit.new()
+	_console_input.placeholder_text = "command — empty line for usage"
+	_console_input.text_submitted.connect(_on_console_submitted)
+	v.add_child(_console_input)
+	add_child(_console)
+
+
+func toggle_console() -> void:
+	_console_open = not _console_open
+	_console.visible = _console_open
+	# the extension stops feeding the world any keys while the console is open
+	world.set_console_open(_console_open)
+	if _console_open:
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+		_console_input.grab_focus()
+	else:
+		get_viewport().gui_release_focus()
+		_console_input.text = ""
+		if not _panel.visible:
+			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+
+
+func _on_console_submitted(text: String) -> void:
+	var answer: String = world.console(text)
+	_console_feed.add_text(answer + "\n")
+	_console_input.text = ""
+
+
+func _on_world_events(batch: PackedStringArray) -> void:
+	for line in batch:
+		_console_feed.add_text(line + "\n")
+
+
 func _process(delta: float) -> void:
 	_hud = world.hud()
 	var h := _hud
@@ -292,13 +369,19 @@ func _process(delta: float) -> void:
 		_comfort_ui["third_person"].set_pressed_no_signal(h["third_person"])
 		_save_comfort()
 	_vignette.material.set_shader_parameter("amount", float(h["comfort"]) * float(_comfort["vignette"]))
+	# death (F3): the fade and the respawn countdown while the body is dead;
+	# the respawn key (R) is already handled by the extension
+	var dead: bool = h["life"] == "dead"
+	_death.visible = dead
+	if dead:
+		_death_label.text = "Respawning in %d s — press R" % int(ceil(float(h["respawn_in"])))
 	var surf: float = h["surface_m"]
 	var speed_txt := "%8.1f m/s" % h["speed_m_s"]
 	if h["mode"] == "free flight":
 		speed_txt += " (set %.0f)" % h["fly_speed"]
-	_readout.text = "%s · gravity %.1f m/s²\nspeed     %s\nsurface   %s\nhome      %s\nfuel      %3d%%\nbrush     %6.1f m\ncell      %s\ntrees %d · voxel nodes %d/%d · jobs %d\n%.2fM tris · %d edits · core %.1f ms" % [
+	_readout.text = "%s · gravity %.1f m/s²\nspeed     %s\nsurface   %s\nhome      %s\nfuel      %3d%%\nbrush     %6.1f m\ncell      %s\nsolids %d · voxel nodes %d/%d · jobs %d\n%.2fM tris · %d edits · core %.1f ms" % [
 		h["mode"], h["gravity"], speed_txt, _dist(surf) if surf >= 0.0 else "—", _dist(h["home_m"]),
-		int(h["fuel"] * 100.0), h["brush_m"], h["cell"], h["trees"], h["voxel_nodes"], h["voxel_targets"],
+		int(h["fuel"] * 100.0), h["brush_m"], h["cell"], h["solids"], h["voxel_nodes"], h["voxel_targets"],
 		h["jobs"], h["triangles"] / 1.0e6, h["edits"], h["core_ms"]]
 	if _toast_t > 0.0:
 		_toast_t -= delta

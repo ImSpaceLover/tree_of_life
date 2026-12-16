@@ -36,6 +36,20 @@
   - Deferred until after the slice: liquids, giants, multiplayer, mod
     loading, inspectors, hot reload, Tracy.
 - **First goal:** M0, then one spider walking around a branch.
+- **Gravity scales with branch size:** surface pull = `surface_g · g_rel ·
+  tanh r / tanh girth`, params read live (see `docs/M1-FIXES.md` F1).
+- **Physics tick step is 1/60 s, not 1/120 s.** The engine tick is
+  `TICK_S = 1/60` (`crates/h3-engine/src/tick.rs`); a normal physics step
+  should match it. `World::update`'s substep splitter (`core/src/world.rs`,
+  `dt * 120.0`) cuts physics into substeps of at most 1/120 s — revisit so a
+  tick's physics is one 1/60 step, finer substeps only to stop tunnelling.
+- **The player is two entities:** a killable body (hitbox, health) and an
+  unkillable camera that follows it by rules, keeps rendering after death,
+  and snaps to the body on respawn (`docs/M1-FIXES.md` F3).
+- **GitNexus stays:** `CLAUDE.md`, `AGENTS.md` and the
+  `.claude/skills/gitnexus-*` skills are part of the workflow.
+- **Detailed plans:** `docs/M1-FIXES.md` (fixes before merging M1) and
+  `docs/M2-PLAN.md` (models + culling).
 
 **Risks:**
 - 100 creatures with IK on the Deck (decided by M4's probe; fallback: fewer
@@ -200,7 +214,12 @@ The seed is `player::FieldQuery` (`at`, `gravity`, `max_step`) on
   - per-branch axis gravity by Gauss's law in H³;
   - zero on the axis, peak at the surface, fades outside; `CUTOFF` 2.5;
   - pulls are summed;
-  - surface g 9.8 m/s², girth 0.22.
+  - surface g 9.8 m/s² at a main limb (radius = girth 0.22); thinner
+    chains pull less (`tanh r / tanh girth`), times a per-solid `g_rel`
+    and the global `GravityModifier`.
+- **Decision:** surface gravity scales with chain radius (`tanh r /
+  tanh girth`), times a per-solid `g_rel` and the global
+  `GravityModifier`; params are read live.
 - **Sources:** axes, balls (Sleeper, sphere regions), biome multipliers,
   anomalies, zero-g pockets, spell anchors.
 - **Responses:**
@@ -465,7 +484,8 @@ All of it behind the `dev` feature.
   - The player as an entity via `TerrainQuery`.
   - Tools: one-cylinder and hyperplane worlds, scenarios, console,
     replay.
-- **M2: models + culling.**
+- **M2: models + culling** (details: `docs/M2-PLAN.md`; first land
+  `docs/M1-FIXES.md`).
   - Local frame service; `hyper_model`.
   - Prototypes: a rigged glTF spider (does skinning run before our
     shader?) and IK from code on 4.7.2.
@@ -1474,7 +1494,7 @@ pub fn run(world: &mut World, line: &str) -> String;
 //                           time_scale, …); unknown name → error listing
 //   fly | walk            — set the player's mode
 //   respawn               — existing World::respawn
-//   time <scale>          — set time_scale (0.1..8, clamped)
+//   time <scale>          — set time_scale (0..8; 0 freezes the world, the camera keeps its mode)
 //   events                — print the pending engine event count
 // Every answer is one line; errors say what was wrong.
 ```

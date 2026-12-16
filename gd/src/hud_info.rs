@@ -30,7 +30,7 @@ pub(crate) fn hud(hw: &mut HyperWorld) -> VarDictionary {
     d.set("cell", format!("{},{},{}", pl.cell.i, pl.cell.j, pl.cell.k));
     d.set("grappled", pl.grapple.is_some());
     d.set("brush_m", hw.world.brush_m * hw.brush_scale);
-    d.set("trees", st.trees as i64);
+    d.set("solids", st.solids as i64);
     d.set("triangles", st.triangles as i64);
     d.set("voxel_nodes", st.voxel_nodes as i64);
     d.set("voxel_targets", st.voxel_targets as i64);
@@ -55,6 +55,13 @@ pub(crate) fn hud(hw: &mut HyperWorld) -> VarDictionary {
     );
     d.set("gravity_felt", gm);
     d.set("third_person", hw.world.third_person);
+    // death (F3): the HUD shows the death overlay while the body is dead,
+    // counting down to the automatic respawn
+    d.set("life", if hw.world.is_dead() { "dead" } else { "alive" });
+    d.set("respawn_in", hw.world.respawn_in());
+    let (active, total) = hw.world.entity_counts();
+    d.set("entities_active", active as i64);
+    d.set("entities_total", total as i64);
     d
 }
 

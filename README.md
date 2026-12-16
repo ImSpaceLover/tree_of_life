@@ -58,7 +58,8 @@ godot --path godot --script res://tests/smoke_test.gd -- --shots
 | Mouse wheel | Brush size when walking, flight speed when flying |
 | Ctrl + mouse wheel | Brush size (any mode) |
 | F | Toggle free flight |
-| V | First- / third-person camera |
+| V | Spectator camera: fly around freely; press again to land back on your body |
+| P | Pause: freeze the world; the camera keeps working |
 | T | Headlamp on/off |
 | L | Place a lamp on the surface you're aiming at, or remove the one there |
 | H / R | Set home here / go back to spawn |
@@ -70,7 +71,7 @@ godot --path godot --script res://tests/smoke_test.gd -- --shots
 
 The settings panel (Tab) has a **Comfort** section, saved in `user://comfort.cfg`:
 
-- **Third-person camera** (also V). The camera follows a few meters behind you and stays out of the terrain. When gravity turns "up" as you walk around a limb, the camera follows that turn slowly instead of turning with you.
+- **Third-person camera** (in this panel). The camera follows a few meters behind you and stays out of the terrain. When gravity turns "up" as you walk around a limb, the camera follows that turn slowly instead of turning with you.
 - **Field of view**, as a horizontal angle (100° by default).
 - **Darken edges when moving**: the edges of the screen darken while you move in ways your body doesn't feel: at speed, while speeding up or slowing down (including the grapple), and while the view turns without your mouse. 0 turns it off.
 - **Horizon ring**: a ring around the crosshair with a pointer toward where gravity pulls and a horizon line across it, so there is always something still to look at.
@@ -81,6 +82,7 @@ Free flight and the grapple change speed gently: flight eases up to its set spee
 
 ```
 crates/h3-space/    H³/H² maths: Lorentz matrices, binary tiling, RNG, Position/Frame
+crates/h3-engine/   minimal game kernel: fixed tick, entities, commands, events, saves, replay
 crates/h3-terrain/  generation, distance field, edits and baking, streaming, meshing, gravity
 crates/h3-cli/      headless runner for probes and benchmarks
 core/               h3core: player, world facade and debug views (plain Rust, unit-tested)
@@ -113,7 +115,13 @@ web/                the original WebGL prototype, kept for reference
 
 **Light and caves** (`godot/shaders/hyper.gdshader`). Lighting is done in our own shader: sky light from the ideal point, a headlamp spotlight, and up to 15 nearby lamps. Lights fall off as `1 / sinh² d` (a sphere's area in H³ grows like sinh², the hyperbolic inverse-square law), which at cave scale is the familiar falloff. Caves can only exist where you dug, since the generated branches are solid, so when a voxel node is meshed each vertex records how deep it lies below the original surface; sky and ambient light fade from 2 m to 14 m deep, and deep tunnels are dark until you bring a light. Lights don't cast shadows yet. Lamps are saved with the world (save format 2; older saves still load).
 
+**Engine** (`crates/h3-engine/`). The minimal game kernel under the world facade: no terrain, no Godot, no content. Entities live at hyperbolic positions and terrain is whatever a `TerrainQuery` says it is, so the same kernel can drive the game, the headless runner and, later, a server. It runs on a fixed tick: intents arrive as commands, are flushed at tick boundaries in a fixed order, and the results come back out as events. Entity handles carry generations, so a freed slot's stale references read dead instead of aliasing a new entity; a spatial hash answers "what is nearby" with exact hyperbolic bounds. Saves and replays record the command stream, so a world can be rebuilt deterministically.
+
 **Physics** (`core/src/player.rs`). The player's frame is moved by boosts, so drifting is geodesic motion. "Up" turns smoothly against gravity, at a rate that drops when gravity is weak. Collision, walking, digging and the grapple use the edited terrain field, so tunnels you dig are solid to walk in. Edits reach physics the frame you make them. Like games that collide against the mesh they draw, physics feels the terrain as drawn: the field is sampled at the corners of the finest chunk grid and blended between them, the same surface marching cubes builds, so you never stand in visible wood at the rounded edges of a dug hole. The player moves in pieces of at most a fifth of the body's size, each followed by several push-out passes, and physics runs in fixed 1/120 s substeps, so fast moves and slow frames can't tunnel into walls. F3 shows the collision surface as a wireframe, meshed on a background thread from the same queries. The grapple sphere-traces the field, then reels you toward the anchor and lets go near the surface so gravity lands you.
+
+**Camera** (`core/src/camera.rs`). The camera is its own entity, not a child of the body: it follows the body by rules — your eyes in first person, behind and above you in third person, kept out of the terrain — the world is drawn from its view, and it always runs on real frame time, so freezing the world (`time 0`, `P`) never freezes your eyes.
+
+**Death and respawn** (`core/src/world.rs`). A body that takes fatal damage dies where it stands: the camera spectates the death point while the HUD counts down, and the respawn key or the three-second timer brings a fresh body back and snaps the camera to it. The streamer and entity activation follow the camera while it spectates, or while you fly the spectator camera (V), so the world around your eyes stays loaded.
 
 **Threads** (`crates/h3-terrain/src/stream.rs`, `core/src/world.rs`). Tree generation, the field index, tube meshing, voxel level of detail and mesh jobs run on a streamer thread (and the worker pool), never in the frame. The game's main thread runs physics against a snapshot of the field and gravity sources around the player, with new edits applied on top at once, and uploads finished meshes within a few milliseconds per frame. When flying fast, the finest voxel levels and the voxel range shrink, since detail you pass at hundreds of meters per second is not worth building.
 
