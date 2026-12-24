@@ -78,11 +78,7 @@ impl Frame {
         self.cell = to.cell;
         let k = 1.0 - mdot(&p, &q); // 1 + cosh d
         self.m = if k.is_finite() && k < TRANSPORT_MAX {
-            let s = add(&p, &q);
-            let e = |i: usize| {
-                let e = m.col(i);
-                lin(&e, 1.0, &s, mdot(&e, &q) / k)
-            };
+            let e = |i: usize| transport(&p, &q, &m.col(i));
             M4::from_cols([e(0), e(1), e(2), q])
         } else {
             // so far that the axes have no digits left: any upright frame will do

@@ -1,5 +1,6 @@
 //! `h3-space`: maths of hyperbolic 3-space with no game knowledge.
 pub mod frame;
+pub mod local;
 pub mod lorentz;
 pub mod rng;
 pub mod tiling;

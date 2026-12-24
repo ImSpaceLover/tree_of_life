@@ -1,6 +1,6 @@
 //! `h3core`: the player, world facade and debug views on top of `h3-space` and
 //! `h3-terrain`. Re-exports keep every existing `h3core::x` and `crate::x` path valid.
-pub use h3_space::{frame, lorentz, rng, tiling};
+pub use h3_space::{frame, local, lorentz, rng, tiling};
 pub use h3_terrain::{
     bake, edits, field, gravity, islands, mesh, params, solid, stream, terrain, testworld, tree,
     visibility, voxel,

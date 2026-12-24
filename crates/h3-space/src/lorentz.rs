@@ -68,6 +68,11 @@ pub fn exp_map(p: &V4, u: &V4, s: f64) -> V4 {
 }
 /// Remove the component along the spacelike unit vector `e`.
 #[inline]
+/// Carry the tangent `v` at `p` along the geodesic to `q` (parallel transport).
+pub fn transport(p: &V4, q: &V4, v: &V4) -> V4 {
+    let k = 1.0 - mdot(p, q); // 1 + cosh d
+    lin(v, 1.0, &add(p, q), mdot(v, q) / k)
+}
 pub fn orth_to(v: &V4, e: &V4) -> V4 {
     lin(v, 1.0, e, -mdot(v, e))
 }
