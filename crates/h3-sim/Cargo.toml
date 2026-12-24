@@ -1,0 +1,9 @@
+[package]
+name = "h3-sim"
+version = "0.1.0"
+edition = "2021"
+description = "How living things move: legs, footholds and gaits, over any terrain a TerrainQuery describes"
+
+[dependencies]
+h3-space = { path = "../h3-space" }
+h3-engine = { path = "../h3-engine" }

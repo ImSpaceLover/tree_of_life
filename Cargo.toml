@@ -4,6 +4,7 @@ members = [
     "core",
     "gd",
     "crates/h3-engine",
+    "crates/h3-sim",
     "crates/h3-space",
     "crates/h3-terrain",
     "crates/h3-cli",
@@ -27,4 +28,7 @@ opt-level = 3
 opt-level = 3
 
 [profile.dev.package.h3-engine]
+opt-level = 3
+
+[profile.dev.package.h3-sim]
 opt-level = 3

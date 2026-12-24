@@ -84,7 +84,7 @@ pub struct Leg { pub rest: [f64; 3], pub group: usize }
 pub struct Gait {              // data: one per kind of creature, metres, seconds
     pub legs: Vec<Leg>,
     pub drift: f64,            // a leg further than this from its rest point steps
-    pub reach: f64,            // and never gets further than this
+    pub reach: f64,            // and the body waits rather than pull it past this
     pub step_time: (f64, f64), // shortest, longest
     pub lift: f64,
     pub accel: f64, pub turn_accel: f64,
@@ -101,15 +101,18 @@ pub struct Walker { pub frame: LocalFrame, /* feet, speeds */ }
    a time. A group starts when one of its legs has drifted too far.
 3. *Speed.* As the worst foot nears its reach the body slows, and it stops
    there. A body never leaves its feet behind.
-4. *Body.* "Up" is the plane of the feet blended with gravity; height is
-   the feet's average. Both ease in.
+4. *Body.* "Up" is the plane of the feet blended with gravity, height is
+   the ground's under the body. Both ease in.
+5. *Where the body will be* follows the ground too: 0.3 m straight ahead on
+   a thin twig is in mid-air.
 
-**Tests**, on analytic ground (a plane and cylinders of 0.3, 1, 3 m):
+**Tests**, on analytic ground (a plane and cylinders of 0.2 to 220 m):
 - a planted foot never moves, and is on the surface;
-- no foot is ever further than `reach` from its rest point;
+- no leg is ever longer than it is;
 - two groups are never in the air together;
 - it walks round and under a cylinder and comes back to where it began;
 - unknown ground stops it, without NaNs, and it goes on when it is known;
+- every direction, turning, at 1, 2 and 4 m/s: it never gets stuck;
 - a six-legged gait works by changing data only.
 
 ## T4: creatures in the world
