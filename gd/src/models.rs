@@ -18,6 +18,10 @@ pub(crate) struct Model {
     pub(crate) root: Gd<Node3D>,
     pub(crate) meshes: Vec<Gd<GeometryInstance3D>>,
     pub(crate) frame: LocalFrame,
+    /// How far (metres) it reaches from its origin, for culling.
+    pub(crate) reach: f64,
+    /// Not culled.
+    pub(crate) shown: bool,
 }
 
 /// All models in the scene, by id, and what they share.
@@ -68,14 +72,30 @@ impl Models {
         }
     }
 
-    /// Give every mesh under `node` our shader, and collect them.
-    fn adopt(&mut self, node: &Gd<Node>, out: &mut Vec<Gd<GeometryInstance3D>>) {
+    /// Give every mesh under `node` our shader, and collect them. `at` is the
+    /// node's parent in the model's space; returns how far the meshes reach.
+    fn adopt(
+        &mut self,
+        node: &Gd<Node>,
+        at: Transform3D,
+        out: &mut Vec<Gd<GeometryInstance3D>>,
+    ) -> f64 {
+        let mut reach: f64 = 0.0;
+        let at = match node.clone().try_cast::<Node3D>() {
+            Ok(n) => at * n.get_transform(),
+            Err(_) => at,
+        };
         if let Ok(mut mi) = node.clone().try_cast::<MeshInstance3D>() {
             let n = mi.get_mesh().map_or(0, |m| m.get_surface_count());
             for s in 0..n {
                 let own = mi.get_active_material(s);
                 let ours = self.material(own);
                 mi.set_surface_override_material(s, &ours);
+            }
+            let bounds = mi.get_aabb();
+            for i in 0..8 {
+                let c = at * bounds.get_corner(i);
+                reach = reach.max(c.length() as f64);
             }
             // Godot's own culling knows nothing of H³
             let big = 1.0e7;
@@ -84,13 +104,22 @@ impl Models {
             out.push(mi.upcast());
         }
         for c in node.get_children().iter_shared() {
-            self.adopt(&c, out);
+            reach = reach.max(self.adopt(&c, at, out));
+        }
+        reach
+    }
+
+    /// The world's scale can change while it runs.
+    pub(crate) fn follow_scale(&mut self, r_meters: f64) {
+        for m in self.all.values_mut() {
+            m.frame.r_meters = r_meters;
         }
     }
 
     pub(crate) fn add(&mut self, root: Gd<Node3D>, frame: LocalFrame) -> i64 {
         let mut meshes = vec![];
-        self.adopt(&root.clone().upcast(), &mut meshes);
+        let node = root.clone().upcast();
+        let reach = self.adopt(&node, Transform3D::IDENTITY, &mut meshes);
         self.next += 1;
         self.all.insert(
             self.next,
@@ -98,6 +127,9 @@ impl Models {
                 root,
                 meshes,
                 frame,
+                // animation and inverse kinematics reach past the resting pose
+                reach: reach * 1.5 + 0.5,
+                shown: true,
             },
         );
         self.next
@@ -203,7 +235,9 @@ impl HyperWorld {
         let view = self.world.view();
         let cell = self.world.render_cell();
         for m in self.models.all.values_mut() {
-            m.frame.r_meters = self.world.params.r_meters;
+            if !m.shown {
+                continue;
+            }
             let to_cam = view.mul(&m.frame.matrix_in(cell)).to_f32();
             let open = self.world.openness(&m.frame.anchor.pos()) as f32;
             for g in &mut m.meshes {

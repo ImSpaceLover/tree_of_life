@@ -1263,6 +1263,109 @@ pub mod probes {
         ]
     }
 
+    /// How much of what is loaded a camera has to draw: from the bark, a little
+    /// above it and high up, looking eight ways and up, level and down, with the
+    /// game's default field of view.
+    pub fn culling() -> Vec<(String, f64)> {
+        cull_run(WorldParams::default())
+    }
+
+    fn cull_run(params: WorldParams) -> Vec<(String, f64)> {
+        use h3_space::cull::{Ball, Frustum};
+        let (view, r_m) = (params.view, params.r_meters);
+        let (tan_x, tan_y) = (
+            50f64.to_radians().tan(),
+            50f64.to_radians().tan() * 9.0 / 16.0,
+        );
+        let mut s = Streamer::new(params);
+        let t = generate(&s.params, spawn_slot());
+        let cap = *t.caps.iter().max_by(|a, b| a.r0.total_cmp(&b.r0)).unwrap();
+        let mid = hnorm(&add(&cap.a, &cap.b));
+        let mut front = FakeFront::new(200);
+        let mut meshes: HashMap<u64, (Ball, usize)> = HashMap::new();
+        let (mut kept, mut all, mut worst, mut views) = (0.0, 0.0, 0.0f64, 0);
+        let (mut most, mut us) = (0, 0.0);
+        for height in [2.0, 60.0, 600.0] {
+            let p0 = exp_map(&mid, &cap.n0, cap.r0 + height / r_m);
+            let (cell, m) = locate(spawn_slot(), &p0);
+            let (p, up) = (m.apply(&p0), m.apply(&toward(&p0, &mid)));
+            let (mut acks, mut draws) = (vec![], vec![]);
+            for f in 0..3000 {
+                s.handle(Cmd::Pos {
+                    cell,
+                    p,
+                    speed_m_s: 0.0,
+                    others: vec![],
+                });
+                s.handle(Cmd::Uploaded(std::mem::take(&mut acks)));
+                let out = s.step();
+                for e in &out.events {
+                    match e {
+                        MeshEvent::Add { id, data, .. } => {
+                            if let Some(b) = Ball::around(&data.pos) {
+                                meshes.insert(*id, (b, data.tris()));
+                            }
+                        }
+                        MeshEvent::Remove { id } => {
+                            meshes.remove(id);
+                        }
+                    }
+                }
+                draws = out.draws.unwrap_or(draws);
+                acks = front.frame(out.events);
+                if s.terrain.in_flight() == 0 && s.terrain.settled() && f > 5 {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let up = scale(&up, -1.0);
+            let [ahead, side] = {
+                let b = complete_basis(&p, &[up]);
+                [b[0], b[1]]
+            };
+            for yaw in 0..8 {
+                for pitch in [-0.6f64, 0.0, 0.6] {
+                    let a = yaw as f64 * std::f64::consts::FRAC_PI_4;
+                    let level = add(&scale(&ahead, a.cos()), &scale(&side, a.sin()));
+                    let look = add(&scale(&level, pitch.cos()), &scale(&up, pitch.sin()));
+                    let y = add(&scale(&up, pitch.cos()), &scale(&level, -pitch.sin()));
+                    let z = scale(&look, -1.0);
+                    let x = complete_basis(&p, &[y, z])[2];
+                    let cam = M4::from_cols([x, y, z, p]);
+                    let t0 = Instant::now();
+                    let f = Frustum::new(&cam.linv(), tan_x, tan_y, 0.02, view);
+                    let mut near: HashMap<Cell, Frustum> = HashMap::new();
+                    let (mut k, mut n) = (0, 0);
+                    for d in &draws {
+                        let Some((ball, tris)) = meshes.get(&d.id) else {
+                            continue;
+                        };
+                        let f = near
+                            .entry(d.cell)
+                            .or_insert_with(|| f.in_chart(&chart_map(d.cell, cell)));
+                        n += tris;
+                        k += tris * f.visible(ball) as usize;
+                    }
+                    us += t0.elapsed().as_secs_f64() * 1e6;
+                    kept += k as f64;
+                    all += n as f64;
+                    worst = worst.max(k as f64 / n.max(1) as f64);
+                    most = most.max(k);
+                    views += 1;
+                }
+            }
+            say(format_args!("{height} m: {} meshes", draws.len()));
+        }
+        vec![
+            ("visible_fraction".into(), kept / all),
+            ("visible_fraction_worst".into(), worst),
+            ("million_tris_loaded".into(), all / views as f64 / 1e6),
+            ("million_tris_drawn".into(), kept / views as f64 / 1e6),
+            ("million_tris_drawn_worst".into(), most as f64 / 1e6),
+            ("cull_us".into(), us / views as f64),
+        ]
+    }
+
     /// How long the initial load and then digs take to show, with default settings.
     pub fn edit_latency() -> Vec<(String, f64)> {
         let params = WorldParams::default();

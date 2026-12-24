@@ -8,7 +8,8 @@ use godot::classes::{Input, RenderingServer, ShaderMaterial};
 use godot::global::MouseButton;
 use godot::obj::EngineBitfield;
 use godot::prelude::*;
-use h3core::lorentz::V4;
+use h3core::cull::Ball;
+use h3core::lorentz::{ORIGIN, V4};
 use h3core::mesh::MeshData;
 use h3core::tiling::Cell;
 use h3core::world::{MeshEvent, MeshKind};
@@ -18,7 +19,13 @@ pub(crate) struct Inst {
     pub(crate) mesh: Rid,
     pub(crate) instance: Rid,
     pub(crate) cell: Cell,
+    /// The streamer wants it drawn, if it is in view.
+    pub(crate) wanted: bool,
+    /// It is shown: wanted, and not culled.
     pub(crate) visible: bool,
+    /// A ball around it, in `cell`'s chart.
+    pub(crate) ball: Ball,
+    pub(crate) tris: usize,
 }
 
 pub(crate) fn v4(m: &[f32; 16], c: usize) -> Vector4 {
@@ -26,7 +33,7 @@ pub(crate) fn v4(m: &[f32; 16], c: usize) -> Vector4 {
 }
 
 /// Put a chart → player-chart matrix (column-major) into a material's c0..c3.
-fn set_matrix(mat: &mut Gd<ShaderMaterial>, m: &[f32; 16]) {
+pub(crate) fn set_matrix(mat: &mut Gd<ShaderMaterial>, m: &[f32; 16]) {
     for (c, name) in ["c0", "c1", "c2", "c3"].iter().enumerate() {
         mat.set_shader_parameter(*name, &v4(m, c).to_variant());
     }
@@ -34,7 +41,7 @@ fn set_matrix(mat: &mut Gd<ShaderMaterial>, m: &[f32; 16]) {
 
 impl HyperWorld {
     /// Upload a mesh; with `lines`, its triangles' edges are drawn instead (debug).
-    fn make_mesh(&self, data: &MeshData, lines: bool) -> Rid {
+    pub(crate) fn make_mesh(&self, data: &MeshData, lines: bool) -> Rid {
         let n = data.pos.len();
         let s = KLEIN_SCALE;
         let mut verts = PackedVector3Array::new();
@@ -176,7 +183,7 @@ impl HyperWorld {
         }
     }
 
-    fn new_material(&self) -> Option<Gd<ShaderMaterial>> {
+    pub(crate) fn new_material(&self) -> Option<Gd<ShaderMaterial>> {
         let shader = self.shader.as_ref()?;
         let mut mat = ShaderMaterial::new_gd();
         mat.set_shader(shader);
@@ -252,7 +259,10 @@ impl HyperWorld {
                     mesh,
                     instance,
                     cell: Cell::new(i64::MIN, 0, 0),
+                    wanted: false,
                     visible: false,
+                    ball: Ball::around(&data.pos).unwrap_or(Ball::new(ORIGIN, 0.0)),
+                    tris: data.tris(),
                 },
             );
             if t0.elapsed().as_secs_f64() * 1000.0 > self.upload_budget_ms {
@@ -270,12 +280,9 @@ impl HyperWorld {
         let draws = self.world.draws.clone();
         let want: HashSet<u64> = draws.iter().map(|d| d.id).collect();
         let mut rs = RenderingServer::singleton();
-        // hide what is no longer drawn
+        // what is wanted; `cull` shows and hides
         for (id, i) in self.insts.iter_mut() {
-            if i.visible && !want.contains(id) {
-                rs.instance_set_visible(i.instance, false);
-                i.visible = false;
-            }
+            i.wanted = want.contains(id);
         }
         if rechart {
             // cells no longer drawn lose their material; the rest follow the new chart
@@ -307,10 +314,6 @@ impl HyperWorld {
                 Some(i) => {
                     let needs = i.cell != d.cell;
                     i.cell = d.cell;
-                    if !i.visible {
-                        rs.instance_set_visible(i.instance, true);
-                        i.visible = true;
-                    }
                     (i.instance, needs)
                 }
                 None => continue,

@@ -7,10 +7,12 @@
 //! by all meshes in that cell, re-sent only when the player changes cell), and what
 //! changes every frame (the player-chart → camera matrix, lights) is in global
 //! shader uniforms. Per-instance uniforms would overflow Godot's fixed-size buffer
-//! for them with thousands of meshes, and meshes past the limit draw wrongly. Godot's own transforms and culling are not
-//! used: positions are hyperboloid vectors and every instance gets a huge AABB.
+//! for them with thousands of meshes, and meshes past the limit draw wrongly. Godot's
+//! own transforms and culling are not used: positions are hyperboloid vectors, every
+//! instance gets a huge AABB, and `culling.rs` decides what is shown.
 
 mod api;
+mod culling;
 mod hud_info;
 mod meshes;
 mod models;
@@ -75,6 +77,7 @@ pub struct HyperWorld {
     /// Collision view in third person: your collision sphere as a wireframe.
     pub(crate) sphere: Option<(Rid, Rid, f64)>,
     pub(crate) models: crate::models::Models,
+    pub(crate) culling: crate::culling::Culling,
 }
 
 #[godot_api]
@@ -103,6 +106,7 @@ impl INode3D for HyperWorld {
             avatar_mat: None,
             sphere: None,
             models: Default::default(),
+            culling: Default::default(),
         }
     }
 
@@ -168,12 +172,15 @@ impl INode3D for HyperWorld {
             self.signals().events().emit(&batch);
         }
         self.apply_draws();
+        self.models.follow_scale(self.world.params.r_meters);
+        self.cull();
         self.update_avatar();
         self.update_uniforms();
         self.update_models();
     }
 
     fn exit_tree(&mut self) {
+        self.free_balls();
         let mut rs = RenderingServer::singleton();
         for (_, i) in self.insts.drain() {
             rs.free_rid(i.instance);
@@ -311,8 +318,13 @@ impl HyperWorld {
     /// `side` metres to its right. Returns the model's id, or 0.
     #[func]
     fn spawn_model(&mut self, path: GString, ahead: f64, side: f64) -> i64 {
-        self.place_model(&path.to_string(), ahead, side)
-            .unwrap_or(0)
+        match self.place_model(&path.to_string(), ahead, side) {
+            Ok(id) => id,
+            Err(e) => {
+                godot_warn!("{path}: {e}");
+                0
+            }
+        }
     }
 
     /// The root node of a model, for its animations; null if there is none.

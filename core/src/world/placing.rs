@@ -182,23 +182,26 @@ mod tests {
                 break;
             }
         }
+        assert!(w.player.grounded);
         let r = w.params.r_meters;
         let mut crossed = 0;
-        for heading in [0.0, 1.0, 2.0, 3.0] {
-            let mut f = w.stand_ahead(2.0, 0.0).expect("bark ahead");
-            f.turn(heading * std::f64::consts::FRAC_PI_2);
-            for _ in 0..1200 {
-                let before = f;
-                f.step([0.0, 0.0, -0.5]);
-                let Some(g) = w.stand(&f) else { break };
-                f = g;
-                let d = w.height_above_ground(&f, [0.0; 3]).expect("ground");
-                assert!(d.abs() < 0.05, "{d} m off the ground");
-                let q = before.anchor.pos().in_chart(f.anchor.cell);
-                let went = hdist(&q, &f.anchor.pos().p) * r;
-                assert!((0.3..0.7).contains(&went), "a step of {went} m");
-                crossed += (before.anchor.cell != f.anchor.cell) as i32;
+        let mut f = w.stand_ahead(2.0, 0.0).expect("bark ahead");
+        for n in 0..1000 {
+            if n % 10 == 0 {
+                // the ground stays loaded around the walker, as around the body
+                (w.player.cell, w.player.frame) = (f.anchor.cell, f.anchor.m);
+                w.send_pos();
+                w.sync_streamer();
             }
+            let before = f;
+            f.step([0.0, 0.0, -2.0]);
+            f = w.stand(&f).expect("ground all along the branch");
+            let d = w.height_above_ground(&f, [0.0; 3]).expect("ground");
+            assert!(d.abs() < 0.05, "{d} m off the ground");
+            let q = before.anchor.pos().in_chart(f.anchor.cell);
+            let went = hdist(&q, &f.anchor.pos().p) * r;
+            assert!((1.8..2.2).contains(&went), "a step of {went} m");
+            crossed += (before.anchor.cell != f.anchor.cell) as i32;
         }
         assert!(crossed >= 1, "never left the first cell");
         println!("crossed {crossed} cells");

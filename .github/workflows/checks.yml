@@ -39,6 +39,9 @@ jobs:
       - name: Spider test (animation, feet on the bark)
         run: tools/smoke.sh tests/spider_test.gd
 
+      - name: Culling test
+        run: tools/smoke.sh tests/cull_test.gd
+
       - name: "Probe numbers (Deck-like: 3 workers)"
         run: cargo run --release -p h3-cli -- probe all --workers 3 | tee probes.txt
 

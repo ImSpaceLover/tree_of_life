@@ -410,7 +410,11 @@ Every commit:
 - **Feet:** on a branch of 3 m radius every foot is less than 0.1 mm from the
   bark, with the body level and tilted 20° either way.
 - **Walking:** after 90 m on that branch the spider is less than 0.1 mm off the
-  ground, because `World::stand` puts it back on the surface every step. A walk
-  through two cell boundaries has no jump (`core/src/world/placing.rs`).
+  ground, because `World::stand` puts it back on the surface every step. A 2 km walk
+  through three cell boundaries has no jump (`core/src/world/placing.rs`).
+- **Culling** (T5) keeps 14% of the triangles on average over 72 views of the
+  default world (three heights, eight directions, three pitches), 50% in the
+  worst view: 1.1 M instead of 7.7 M (`h3-cli probe cull`). Frames with it on
+  and off are the same to the pixel (`godot/tests/cull_test.gd`).
 - **A thin test branch found a bug** of the M1 kernel: a new world could stand
   on the old one's ground (`docs/M1-REVIEW.md`, B16).

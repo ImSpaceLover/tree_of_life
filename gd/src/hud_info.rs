@@ -32,6 +32,10 @@ pub(crate) fn hud(hw: &mut HyperWorld) -> VarDictionary {
     d.set("brush_m", hw.world.brush_m * hw.brush_scale);
     d.set("solids", st.solids as i64);
     d.set("triangles", st.triangles as i64);
+    d.set("meshes", hw.culling.meshes as i64);
+    d.set("meshes_drawn", hw.culling.meshes_drawn as i64);
+    d.set("tris_drawn", hw.culling.tris_drawn as i64);
+    d.set("cull_ms", hw.culling.ms);
     d.set("voxel_nodes", st.voxel_nodes as i64);
     d.set("voxel_targets", st.voxel_targets as i64);
     d.set("jobs", st.jobs_in_flight as i64);
