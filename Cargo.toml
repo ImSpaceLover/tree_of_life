@@ -4,6 +4,7 @@ members = [
     "core",
     "gd",
     "crates/h3-engine",
+    "crates/h3-script",
     "crates/h3-sim",
     "crates/h3-space",
     "crates/h3-terrain",

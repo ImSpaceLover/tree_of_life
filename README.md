@@ -94,6 +94,7 @@ Free flight and the grapple change speed gently: flight eases up to its set spee
 ```
 crates/h3-space/    H³/H² maths: Lorentz matrices, binary tiling, RNG, Position/Frame
 crates/h3-engine/   minimal game kernel: fixed tick, entities, commands, events, saves, replay
+crates/h3-script/   creatures' minds: sandboxed Luau scripts, senses in, an order out
 crates/h3-sim/      how creatures move: a body on legs whose feet stay where they are put
 crates/h3-terrain/  generation, distance field, edits and baking, streaming, meshing, gravity
 crates/h3-cli/      headless runner: probes, scenarios, console

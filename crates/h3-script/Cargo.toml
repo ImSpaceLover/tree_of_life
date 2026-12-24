@@ -1,0 +1,8 @@
+[package]
+name = "h3-script"
+version = "0.1.0"
+edition = "2021"
+description = "Creatures' behaviour as sandboxed Luau scripts: senses in, an order out"
+
+[dependencies]
+mlua = { version = "0.12", features = ["luau", "vendored"] }
