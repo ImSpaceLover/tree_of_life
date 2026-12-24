@@ -51,8 +51,8 @@ impl Grid {
         let mid = (self.n - 1) as f64 / 2.0;
         let s = self.h_m / self.r_meters;
         let mut v = [0.0; 4];
-        for a in 0..3 {
-            v = lin(&v, 1.0, &self.basis[a], (g[a] - mid) * s);
+        for (e, x) in self.basis.iter().zip(g) {
+            v = lin(&v, 1.0, e, (x - mid) * s);
         }
         let len = mdot(&v, &v).max(0.0).sqrt();
         if len < 1e-15 {

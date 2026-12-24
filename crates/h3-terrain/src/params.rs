@@ -107,6 +107,20 @@ pub struct WorldParams {
     pub test: TestWorld,
 }
 
+impl WorldParams {
+    /// These settings, but with what the generated world was built from (`seed`,
+    /// `rules`, `test`) taken from `built`: new generation settings only make sense
+    /// together with a full rebuild.
+    pub fn with_generation_of(&self, built: &WorldParams) -> WorldParams {
+        WorldParams {
+            seed: built.seed,
+            rules: built.rules.clone(),
+            test: built.test,
+            ..self.clone()
+        }
+    }
+}
+
 impl Default for WorldParams {
     fn default() -> Self {
         WorldParams {

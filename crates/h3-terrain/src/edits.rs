@@ -253,17 +253,18 @@ pub fn load(data: &[u8]) -> Result<Loaded, LoadError> {
     }
     let gen_version = i64::from_le_bytes(take(8)?.try_into().unwrap());
     let seed = u32::from_le_bytes(take(4)?.try_into().unwrap());
-    let mut f =
-        || -> Result<f64, LoadError> { Ok(f64::from_le_bytes(take(8)?.try_into().unwrap())) };
-    let r_meters = f()?;
+    let mut head = [0f64; 5];
+    for v in head.iter_mut() {
+        *v = f64::from_le_bytes(take(8)?.try_into().unwrap());
+    }
+    let [r_meters, girth, branching, foliage, density] = head;
     let rules = RulesA {
-        girth: f()?,
-        branching: f()?,
-        foliage: f()?,
-        density: f()?,
+        girth,
+        branching,
+        foliage,
+        density,
         ..Default::default()
     };
-    drop(f);
     let n = u32::from_le_bytes(take(4)?.try_into().unwrap());
     let mut edits = EditLayer::default();
     for _ in 0..n {

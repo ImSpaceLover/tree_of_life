@@ -32,6 +32,10 @@ pub enum Event {
         e: Entity,
         reason: RejectReason,
     },
+    /// A queued parameter change was unknown or out of range.
+    ParamRejected {
+        name: String,
+    },
     AreaLoaded {
         cell: Cell,
     },
@@ -51,6 +55,8 @@ pub enum Event {
 pub enum RejectReason {
     /// The target is dormant: not simulated, out of the player's reach.
     Dormant,
+    /// The target cannot die: the camera.
+    Unkillable,
 }
 
 impl fmt::Display for Event {
@@ -71,6 +77,7 @@ impl fmt::Display for Event {
             Event::Activated { e } => write!(f, "activated {}", e.0),
             Event::Dormant { e } => write!(f, "dormant {}", e.0),
             Event::CommandRejected { e, reason } => write!(f, "command_rejected {} {reason}", e.0),
+            Event::ParamRejected { name } => write!(f, "param_rejected {name}"),
             Event::AreaLoaded { cell } => write!(f, "area_loaded {} {} {}", cell.i, cell.j, cell.k),
             Event::AreaUnloaded { cell } => {
                 write!(f, "area_unloaded {} {} {}", cell.i, cell.j, cell.k)
@@ -85,6 +92,7 @@ impl fmt::Display for RejectReason {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             RejectReason::Dormant => write!(f, "dormant"),
+            RejectReason::Unkillable => write!(f, "unkillable"),
         }
     }
 }

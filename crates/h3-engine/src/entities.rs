@@ -148,6 +148,9 @@ impl Store {
         let Some(h) = self.health[s] else {
             return false; // invulnerable
         };
+        if !amount.is_finite() {
+            return false; // NaN health would never reach 0
+        }
         let h = h - amount;
         self.health[s] = Some(h);
         if h <= 0.0 {
@@ -226,6 +229,15 @@ impl Store {
         self.alive.iter().filter(|a| **a).count()
     }
 
+    /// The freed slots, the next one to be reused last, and the generation each
+    /// one's next occupant will get.
+    pub fn free_slots(&self) -> Vec<(u32, u32)> {
+        self.free
+            .iter()
+            .map(|&s| (s, self.gen[s as usize]))
+            .collect()
+    }
+
     /// The slot's live generation, for [`Entity::dead`]. Unallocated slots
     /// read 0, which no fresh handle matches (generations start at 1).
     pub fn gen_of_slot(&self, slot: u32) -> u32 {
@@ -234,26 +246,32 @@ impl Store {
 
     /// A store holding exactly these entities, each at its saved handle:
     /// `(entity, kind, pos, vel, health)`, health `None` for an invulnerable
-    /// entity. Used to restore a save. Slots may be sparse; slots below the
-    /// highest that no entity claims read dead at generation 0, so every
-    /// stale handle from before the save stays dead, and they go on the free
-    /// list for future spawns to reuse.
-    pub fn restore(&mut self, ents: &[RestoredEntity]) {
-        let n = ents
-            .iter()
-            .map(|&(e, ..)| e.slot())
-            .max()
-            .map_or(0, |s| s as usize + 1);
-        self.gen.resize(n, 0);
-        self.alive.resize(n, false);
+    /// entity. Used to restore a save; whatever the store held is gone. `free`
+    /// are the freed slots and the generation each one's next occupant gets, so
+    /// every handle from before the save stays dead. A slot in neither list
+    /// starts past every generation in the save.
+    pub fn restore(&mut self, ents: &[RestoredEntity], free: &[(u32, u32)]) {
+        let slots = ents.iter().map(|&(e, ..)| (e.slot(), e.gen()));
+        let (mut n, mut next) = (0, 1);
+        for (s, g) in slots.chain(free.iter().copied()) {
+            n = n.max(s as usize + 1);
+            next = next.max(g.wrapping_add(1));
+        }
         // restored entities start dormant: activation is recomputed after a
         // load, never trusted from the save
-        self.active.resize(n, false);
-        self.pos.resize(n, None);
-        self.vel.resize(n, None);
-        self.health.resize(n, None);
-        self.kind.resize(n, None);
-        self.free.clear();
+        *self = Store {
+            gen: vec![next; n],
+            alive: vec![false; n],
+            active: vec![false; n],
+            free: vec![],
+            pos: vec![None; n],
+            vel: vec![None; n],
+            health: vec![None; n],
+            kind: vec![None; n],
+        };
+        for &(s, g) in free {
+            self.gen[s as usize] = g;
+        }
         for &(e, kind, pos, vel, health) in ents {
             let s = e.slot() as usize;
             self.gen[s] = e.gen();
@@ -263,11 +281,14 @@ impl Store {
             self.health[s] = health;
             self.kind[s] = Some(kind);
         }
-        for s in 0..n {
-            if !self.alive[s] {
-                self.free.push(s as u32);
-            }
+        let mut listed = self.alive.clone();
+        for &(s, _) in free {
+            listed[s as usize] = true;
         }
+        self.free = (0..n as u32).filter(|&s| !listed[s as usize]).collect();
+        // in the order they were freed, so a loaded world hands out the same
+        // handles as one that kept running
+        self.free.extend(free.iter().map(|f| f.0));
     }
 
     fn kill(&mut self, s: usize) {
@@ -394,7 +415,7 @@ mod tests {
         store.set_active(a, true);
         let saved = vec![(a, 1u32, at(3, 3, 3), None, Some(50.0))];
         let mut restored = Store::default();
-        restored.restore(&saved);
+        restored.restore(&saved, &[]);
         let b = Entity::new(a.slot(), a.gen());
         assert!(restored.alive(b));
         assert!(

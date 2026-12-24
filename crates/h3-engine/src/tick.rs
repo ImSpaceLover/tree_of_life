@@ -4,12 +4,15 @@
 /// One tick of the deterministic kernel, in seconds.
 pub const TICK_S: f64 = 1.0 / 60.0;
 
+/// The most ticks one frame yields at normal speed.
+pub const MAX_TICKS: u64 = 2;
+
 /// Counts whole ticks from wall-clock deltas.
 ///
-/// `advance` feeds a frame delta and returns how many ticks are due. The
-/// accumulator clamps at `2·TICK_S`, so one slow frame yields at most two
-/// ticks: under heavy load the game lags behind wall-clock time instead of
-/// spiralling, and no tick is ever counted twice.
+/// `advance` feeds a frame delta and returns how many ticks are due. One slow
+/// frame yields at most `MAX_TICKS` ticks (`advance_up_to` takes another limit,
+/// for sped-up worlds): under heavy load the game lags behind wall-clock time
+/// instead of spiralling, and no tick is ever counted twice.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Clock {
     tick: u64,
@@ -17,15 +20,15 @@ pub struct Clock {
 }
 
 impl Clock {
-    /// Wall-clock seconds since the last advance → whole ticks due.
-    /// `acc` grows by `dt`, never exceeds `TICK_S`, so no tick is ever
-    /// skipped twice or lost (at most one spare tick per slow frame:
-    /// `acc` clamps at 2·TICK_S).
+    /// Seconds of world time since the last advance → whole ticks due, at most
+    /// `MAX_TICKS`.
     pub fn advance(&mut self, dt: f64) -> u64 {
-        self.acc += dt;
-        if self.acc > 2.0 * TICK_S {
-            self.acc = 2.0 * TICK_S;
-        }
+        self.advance_up_to(dt, MAX_TICKS)
+    }
+
+    /// The same, with at most `max` ticks due; time beyond that is dropped.
+    pub fn advance_up_to(&mut self, dt: f64, max: u64) -> u64 {
+        self.acc = (self.acc + dt).min(max as f64 * TICK_S);
         let mut due = 0;
         while self.acc >= TICK_S {
             self.acc -= TICK_S;

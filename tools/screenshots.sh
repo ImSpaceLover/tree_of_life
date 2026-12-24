@@ -6,17 +6,9 @@
 # takes one picture (quick looks while changing shaders).
 set -euo pipefail
 cd "$(dirname "$0")/.."
-VERSION="$(grep -oP 'GODOT_VERSION: "\K[^"]+' .github/workflows/windows-build.yml)"
-CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/tree_of_life/godot-$VERSION"
-GODOT="$CACHE/Godot_v${VERSION}-stable_linux.x86_64"
+GODOT="$(tools/godot.sh)"
 OUT="$(realpath -m "${1:-screenshots}")"
 SCRIPT="${2:-tests/smoke_test.gd}"
-if [ ! -x "$GODOT" ]; then
-	mkdir -p "$CACHE"
-	curl -sSL -o "$CACHE/godot.zip" "https://github.com/godotengine/godot/releases/download/${VERSION}-stable/Godot_v${VERSION}-stable_linux.x86_64.zip"
-	unzip -o -q "$CACHE/godot.zip" -d "$CACHE"
-	rm "$CACHE/godot.zip"
-fi
 cargo build -p tree_of_life_gd
 HOME_DIR="$(mktemp -d)"
 export XDG_DATA_HOME="$HOME_DIR"

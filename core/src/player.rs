@@ -249,15 +249,20 @@ impl Player {
         None
     }
 
+    /// Turn the view and nothing else.
+    pub fn look(&mut self, input: &Input) {
+        if input.yaw != 0.0 {
+            self.rotate_body([0.0, 1.0, 0.0], input.yaw);
+        }
+        self.pitch = (self.pitch + input.pitch).clamp(-1.55, 1.55);
+    }
+
     /// Advance one step. `r_m` is the curvature radius in meters.
     pub fn step(&mut self, dt: f64, input: &Input, f: &mut dyn FieldQuery, r_m: f64) {
         use tuning::*;
         let m = |x: f64| x / r_m; // meters → R
         self.up_turn = M4::IDENTITY;
-        if input.yaw != 0.0 {
-            self.rotate_body([0.0, 1.0, 0.0], input.yaw);
-        }
-        self.pitch = (self.pitch + input.pitch).clamp(-1.55, 1.55);
+        self.look(input);
         if input.toggle_fly {
             // keep your momentum across the switch; each mode then eases it as usual
             if self.mode == Mode::Walk {

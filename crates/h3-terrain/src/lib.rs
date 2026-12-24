@@ -1,6 +1,6 @@
 //! `h3-terrain`: the world's shape and how it is streamed, edited and meshed.
 // Re-exported so `crate::lorentz` and friends keep resolving inside this crate.
-pub use h3_space::{lorentz, rng, tiling};
+pub use h3_space::{frame, lorentz, rng, tiling};
 
 pub mod bake;
 pub mod edits;

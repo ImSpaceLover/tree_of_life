@@ -94,11 +94,13 @@ pub trait TerrainQuery {
                 None => return Probe::NotLoaded,
                 Some(s) => s,
             };
-            if s <= HIT_EPS {
+            if s <= 0.0 {
                 return hit(self, &from, &dv, t, t_lo, step);
             }
             t_lo = t;
-            t += s.clamp(step * 1e-3, step);
+            // the smallest step carries the ray through the surface, so the crossing
+            // is always bracketed; stopping just short of it would leave feet hanging
+            t += s.clamp(step * MIN_STEP, step);
         }
         Probe::Miss
     }
@@ -140,7 +142,7 @@ fn hit(
         }
     }
     let point = at_distance(from, dv, hi);
-    let h = (step * 0.01).max(1e-6);
+    let h = (step * 0.002).max(1e-6); // ~0.3 m at R = 1 km, like the player's feet
     Probe::Hit {
         normal: normal_at(q, &point, h),
         point,
@@ -172,8 +174,8 @@ fn normal_at(q: &(impl TerrainQuery + ?Sized), at: &Position, h: f64) -> [f64; 3
     }
 }
 
-/// A probe stops this close to the surface (R), then bisects for the crossing.
-const HIT_EPS: f64 = 1e-4;
+/// Smallest sphere-trace step, as a fraction of the largest.
+const MIN_STEP: f64 = 1e-3;
 /// Sphere-trace iteration cap; grazing rays converge slowly, past this it is a miss.
 const MAX_STEPS: usize = 4096;
 

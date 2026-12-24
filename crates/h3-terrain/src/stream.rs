@@ -8,6 +8,7 @@
 
 use crate::edits::{EditLayer, EditOp};
 use crate::field::{CellField, FieldIndex, BLEND};
+use crate::frame::Position;
 use crate::gravity::CUTOFF;
 use crate::lorentz::*;
 use crate::mesh::{mesh_piece, MeshData};
@@ -28,6 +29,10 @@ use std::time::{Duration, Instant};
 pub const FIELD_MARGIN: f64 = 0.12 + BLEND;
 /// Radius around the player whose cell fields go into the physics snapshot (R).
 const SNAP_FIELD_RADIUS: f64 = 0.3;
+/// The same around every other anchor (see `Cmd::Pos::others`), and how far one
+/// moves before its fields are looked up again.
+const SNAP_OTHER_RADIUS: f64 = 0.12;
+const SNAP_OTHER_MOVE: f64 = 0.04;
 /// Tubes are drawn slightly thinner than the terrain, so voxels cover them where
 /// both exist and tubes only show where voxels are missing.
 const TUBE_SCALE: f64 = 0.97;
@@ -121,6 +126,10 @@ pub struct Snapshot {
     pub ops_seen: usize,
     /// The cells in `fields` that hold edits.
     pub edited: Vec<Cell>,
+    /// Whether every solid that reaches these fields is in them. Right after a
+    /// start, a load or a long jump some are still being generated, and an empty
+    /// place only means "not known yet".
+    pub complete: bool,
 }
 
 pub enum Cmd {
@@ -128,6 +137,9 @@ pub enum Cmd {
         cell: Cell,
         p: V4,
         speed_m_s: f64,
+        /// Others that need the physics fields around them: the body while the
+        /// camera leads, and every active entity.
+        others: Vec<Position>,
     },
     /// A player's edit: applied, then small pieces it cut loose are found.
     Edit(EditOp),
@@ -173,6 +185,10 @@ pub struct Streamer {
     speed_m_s: f64,
     speed_at: Instant,
     have_pos: bool,
+    others: Vec<Position>,
+    /// How far (R) the farthest of `others` is, and was when `cands` was chosen.
+    others_far: f64,
+    cands_far: f64,
     solids: HashMap<Cell, Arc<Solid>>,
     cands: Vec<SlotCand>,
     cand_from: Option<(Cell, V4)>,
@@ -191,6 +207,8 @@ pub struct Streamer {
     tick: u64,
     next_id: u64,
     snap_from: Option<(Cell, V4)>,
+    snap_others: Vec<Position>,
+    snap_complete: bool,
     snap_dirty: bool,
     events: Vec<MeshEvent>,
     auto_edits: Vec<EditOp>,
@@ -215,6 +233,9 @@ impl Streamer {
             speed_m_s: 0.0,
             speed_at: Instant::now(),
             have_pos: false,
+            others: vec![],
+            others_far: 0.0,
+            cands_far: 0.0,
             solids: HashMap::new(),
             cands: vec![],
             cand_from: None,
@@ -230,6 +251,8 @@ impl Streamer {
             tick: 0,
             next_id: 1,
             snap_from: None,
+            snap_others: vec![],
+            snap_complete: false,
             snap_dirty: true,
             events: vec![],
             auto_edits: vec![],
@@ -300,7 +323,15 @@ impl Streamer {
 
     pub fn handle(&mut self, c: Cmd) {
         match c {
-            Cmd::Pos { cell, p, speed_m_s } => {
+            Cmd::Pos {
+                cell,
+                p,
+                speed_m_s,
+                others,
+            } => {
+                let at = Position::new(cell, p);
+                self.others_far = others.iter().map(|o| at.dist(o)).fold(0.0, f64::max);
+                self.others = others;
                 self.cell = cell;
                 self.p = p;
                 let dt = self.speed_at.elapsed().as_secs_f64();
@@ -484,13 +515,30 @@ impl Streamer {
         self.params.voxel_range * (1.0 - self.speed_m_s / 2000.0).clamp(0.5, 1.0)
     }
 
+    /// Solids rooted within this distance (R) of the player can reach the physics
+    /// fields around it and around `others`.
+    fn field_reach(&self) -> f64 {
+        let other = if self.others.is_empty() {
+            0.0
+        } else {
+            self.others_far + SNAP_OTHER_RADIUS
+        };
+        SNAP_FIELD_RADIUS.max(other) + SOLID_REACH + FIELD_MARGIN
+    }
+
     fn stream_solids(&mut self) {
         let (cell, p) = (self.cell, self.p);
-        if self.cand_dirty || Self::moved(&self.cand_from, cell, &p, 0.2) {
+        let near = self.field_reach();
+        if self.cand_dirty
+            || Self::moved(&self.cand_from, cell, &p, 0.2)
+            || (self.others_far - self.cands_far).abs() > 0.2
+        {
             self.cand_dirty = false;
+            self.cands_far = self.others_far;
             self.cand_from = Some((cell, p));
             let lim = (self.params.view + VISIBLE_REACH)
-                .max(self.params.voxel_range + SOLID_REACH + FIELD_MARGIN + 0.3);
+                .max(self.params.voxel_range + SOLID_REACH + FIELD_MARGIN + 0.3)
+                .max(near + 0.3);
             self.cands = candidate_slots(&self.params, cell, &p, lim, 200_000);
             self.tube_dirty = true;
             self.snap_dirty = true;
@@ -551,7 +599,7 @@ impl Streamer {
                 break;
             }
         }
-        let lim = self.params.voxel_range + SOLID_REACH + FIELD_MARGIN + 0.5;
+        let lim = (self.params.voxel_range + SOLID_REACH + FIELD_MARGIN + 0.5).max(near);
         let todo: Vec<Cell> = self
             .cands
             .iter()
@@ -711,14 +759,40 @@ impl Streamer {
     /// Terrain fields near the player, and gravity sources around it.
     fn make_snapshot(&mut self) -> Option<Arc<Snapshot>> {
         let (cell, p) = (self.cell, self.p);
-        if !(self.snap_dirty || Self::moved(&self.snap_from, cell, &p, 0.08)) {
+        let others_moved = self.others.len() != self.snap_others.len()
+            || self
+                .others
+                .iter()
+                .zip(&self.snap_others)
+                .any(|(a, b)| a.dist(b) > SNAP_OTHER_MOVE);
+        let lim = self.field_reach();
+        let complete = !self.cand_dirty
+            && self
+                .cands
+                .iter()
+                .take_while(|c| c.d < lim)
+                .all(|c| self.index.is_indexed(c.slot));
+        if !(self.snap_dirty
+            || others_moved
+            || complete != self.snap_complete
+            || Self::moved(&self.snap_from, cell, &p, 0.08))
+        {
             return None;
         }
+        self.snap_complete = complete;
         self.snap_dirty = false;
+        self.snap_others = self.others.clone();
         self.snap_from = Some((cell, p));
         let mut fields = HashMap::new();
         for c in crate::field::cells_near(cell, &p, SNAP_FIELD_RADIUS) {
             fields.insert(c, self.index.cell_field(&self.solids, c));
+        }
+        for o in &self.snap_others {
+            for c in crate::field::cells_near(o.cell, &o.p, SNAP_OTHER_RADIUS) {
+                fields
+                    .entry(c)
+                    .or_insert_with(|| self.index.cell_field(&self.solids, c));
+            }
         }
         // gravity sources: every chain whose surface is within reach of gravity
         let reach = CUTOFF.min(1.5);
@@ -726,16 +800,17 @@ impl Streamer {
         for c in self
             .cands
             .iter()
-            .filter(|c| c.d < SOLID_REACH + reach + self.params.rules.girth + 0.3)
+            .filter(|c| c.d < self.others_far + SOLID_REACH + reach + self.params.rules.girth + 0.3)
         {
             let Some(t) = self.solids.get(&c.slot) else {
                 continue;
             };
             let m = chart_map(t.slot, cell);
-            let pl = chart_map(cell, t.slot).apply(&p);
+            let mut from = vec![chart_map(cell, t.slot).apply(&p)];
+            from.extend(self.snap_others.iter().map(|o| o.in_chart(t.slot)));
             for cap in &t.caps {
                 let (mid, rb) = cap.bound();
-                if hdist(&pl, &mid) - rb < reach {
+                if from.iter().any(|q| hdist(q, &mid) - rb < reach) {
                     gravity.push(cap.transformed(&m));
                 }
             }
@@ -751,6 +826,7 @@ impl Streamer {
             gravity,
             ops_seen: self.edits.len(),
             edited,
+            complete,
         }))
     }
 
@@ -868,6 +944,7 @@ mod tests {
             cell,
             p: m.apply(&p),
             speed_m_s: 0.0,
+            others: vec![],
         });
         for _ in 0..200 {
             s.step();
@@ -895,6 +972,7 @@ mod tests {
             cell: fc,
             p: fm.apply(&m.apply(&far)),
             speed_m_s: 0.0,
+            others: vec![],
         });
         for _ in 0..60 {
             s.step();
@@ -964,6 +1042,7 @@ mod tests {
                 cell,
                 p,
                 speed_m_s: if moving { 60.0 } else { 0.0 },
+                others: vec![],
             });
             s.handle(Cmd::Uploaded(std::mem::take(&mut acks)));
             let out = s.step();
@@ -1024,6 +1103,7 @@ mod tests {
                 cell,
                 p,
                 speed_m_s: 0.0,
+                others: vec![],
             });
             s.handle(Cmd::Uploaded(std::mem::take(&mut acks)));
             let out = s.step();
@@ -1056,6 +1136,7 @@ mod tests {
                     cell,
                     p,
                     speed_m_s: 60.0,
+                    others: vec![],
                 });
                 // every third frame: a dig rate whose batch backlog drains in
                 // well under the timeout even on a handful of workers
@@ -1132,6 +1213,7 @@ pub mod probes {
                 cell,
                 p,
                 speed_m_s: if moving { 30.0 } else { 0.0 },
+                others: vec![],
             });
             s.handle(Cmd::Uploaded(std::mem::take(&mut acks)));
             let out = s.step();
@@ -1203,6 +1285,7 @@ pub mod probes {
                     cell,
                     p,
                     speed_m_s: 0.0,
+                    others: vec![],
                 });
                 s.handle(Cmd::Uploaded(std::mem::take(acks)));
                 let out = s.step();
@@ -1277,6 +1360,7 @@ pub mod probes {
                 cell,
                 p,
                 speed_m_s: 0.0,
+                others: vec![],
             });
             s.handle(Cmd::Uploaded(std::mem::take(&mut acks)));
             let t0 = Instant::now();
@@ -1356,6 +1440,7 @@ pub mod probes {
                 cell,
                 p,
                 speed_m_s: 0.0,
+                others: vec![],
             });
             s.handle(Cmd::Uploaded(std::mem::take(&mut acks)));
             let o = s.step();
@@ -1397,6 +1482,7 @@ pub mod probes {
                 cell,
                 p,
                 speed_m_s: 60.0,
+                others: vec![],
             });
             if frame < stop_dig_at && frame % 2 == 0 {
                 s.handle(Cmd::Edit(EditOp::ball(cell, p, 3.0 / r_m, EditMode::Dig)));

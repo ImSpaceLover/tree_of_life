@@ -30,6 +30,9 @@ impl Position {
     }
 }
 
+/// `1 + cosh d` past which transported axes are rounding noise (d ≈ 12 R).
+const TRANSPORT_MAX: f64 = 1e5;
+
 /// An orientation in H³: a cell and a Lorentz matrix whose last column is the origin's image.
 #[derive(Clone, Copy, Debug)]
 pub struct Frame {
@@ -65,6 +68,34 @@ impl Frame {
         let l = self.m.linv().apply(&v);
         [l[0], l[1], l[2]]
     }
+    /// Carry the frame to `to`, turning its axes as little as possible (parallel
+    /// transport along the geodesic). Setting only the position column would leave
+    /// axes that are not tangent there, and every distance seen through the frame
+    /// would be skewed.
+    pub fn move_to(&mut self, to: &Position) {
+        let m = chart_map(self.cell, to.cell).mul(&self.m);
+        let (p, q) = (m.col(3), hnorm(&to.p));
+        self.cell = to.cell;
+        let k = 1.0 - mdot(&p, &q); // 1 + cosh d
+        self.m = if k.is_finite() && k < TRANSPORT_MAX {
+            let s = add(&p, &q);
+            let e = |i: usize| {
+                let e = m.col(i);
+                lin(&e, 1.0, &s, mdot(&e, &q) / k)
+            };
+            M4::from_cols([e(0), e(1), e(2), q])
+        } else {
+            // so far that the axes have no digits left: any upright frame will do
+            let b = complete_basis(&q, &[]);
+            let mut f = M4::from_cols([b[0], b[1], b[2], q]);
+            if f.det() < 0.0 {
+                f.set_col(0, &scale(&b[0], -1.0));
+            }
+            f
+        };
+        reorth(&mut self.m);
+        self.rechart();
+    }
     pub fn rechart(&mut self) {
         if let Some((c, m)) = rechart(self.cell, &self.m.col(3)) {
             self.m = m.mul(&self.m);
@@ -78,6 +109,50 @@ impl Frame {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// A frame carried somewhere is still a frame, a short hop hardly turns it, and
+    /// the way there and back gives the same frame.
+    #[test]
+    fn move_to_keeps_a_frame_orthonormal() {
+        let cell = Cell::new(3, -2, 1);
+        let p = to_h(0.4, 0.6, 1.3);
+        let b = complete_basis(&p, &[]);
+        let f = Frame {
+            cell,
+            m: M4::from_cols([b[0], b[1], b[2], p]),
+        };
+        for v in [[0.02, 0.0, 0.01], [0.3, 0.9, -0.4], [2.0, 1.0, 3.0]] {
+            let to = f.exp(v);
+            let mut g = f;
+            g.move_to(&to);
+            assert!(g.pos().dist(&to) < 1e-6, "{v:?}");
+            for i in 0..4 {
+                for j in 0..4 {
+                    let want = if i != j {
+                        0.0
+                    } else {
+                        [1.0, 1.0, 1.0, -1.0][i]
+                    };
+                    let got = mdot(&g.m.col(i), &g.m.col(j));
+                    assert!((got - want).abs() < 1e-9, "{v:?}: <{i},{j}> = {got}");
+                }
+            }
+            // the direction travelled keeps its coordinates: the way back is -v
+            let back = g.log(&f.pos());
+            for i in 0..3 {
+                assert!((back[i] + v[i]).abs() < 1e-6, "{v:?} -> {back:?}");
+            }
+            g.move_to(&f.pos());
+            for i in 0..4 {
+                for r in 0..4 {
+                    assert!((g.m.col(i)[r] - f.m.col(i)[r]).abs() < 1e-6, "{v:?}");
+                }
+            }
+        }
+        // absurdly far: still a frame
+        let mut g = f;
+        g.move_to(&Position::new(Cell::new(1 << 40, 7, -20), p));
+        assert!((mdot(&g.m.col(0), &g.m.col(0)) - 1.0).abs() < 1e-9);
+    }
     #[test]
     fn exp_then_log_round_trips_and_recharts() {
         let f = Frame {

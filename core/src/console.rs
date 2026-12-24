@@ -11,7 +11,8 @@
 //! param <name> <value>   queue a world parameter change
 //! fly | walk             set the player's movement mode
 //! respawn                back to the spawn solid
-//! time <scale>           time scale, 0.1..8 (clamped); slows or speeds the world
+//! spectator              let the camera fly on its own, or bring it back
+//! time <scale>           time scale, 0..8 (clamped); 0 freezes the world
 //! entities               every entity, with its active/dormant flag
 //! events                 how many engine events are pending
 //! ```
@@ -23,22 +24,8 @@
 use crate::frame::Position;
 use crate::lorentz::{to_h, to_half};
 use crate::player::Mode;
-use crate::world::{World, ACTIVE_RADIUS, RESPAWN_DELAY_S};
+use crate::world::{World, ACTIVE_RADIUS, MAX_TIME_SCALE, PARAM_RANGES, RESPAWN_DELAY_S};
 use h3_engine::commands::Command;
-
-/// The parameter names `param` accepts. This list must mirror the match in
-/// [`World::set_param`](crate::world), so a queued command is never silently
-/// dropped.
-pub const PARAM_NAMES: [&str; 8] = [
-    "r_meters",
-    "surface_g",
-    "grav_scale",
-    "girth",
-    "view",
-    "voxel_range",
-    "voxel_m",
-    "time_scale",
-];
 
 const USAGE: &str = "usage: teleport <u> <v> <w> | spawn <kind> [u v w] | damage <amount> \
      | kill | param <name> <value> | fly | walk | respawn | spectator | time <scale> \
@@ -250,18 +237,21 @@ fn param(world: &mut World, args: &[&str]) -> String {
         return usage("param takes a name and a value");
     }
     let (name, value) = (args[0], args[1]);
-    if !PARAM_NAMES.contains(&name) {
+    let Some(&(_, lo, hi)) = PARAM_RANGES.iter().find(|p| p.0 == name) else {
         return format!(
             "error: unknown param `{name}` — known params: {}",
-            PARAM_NAMES.join(", ")
+            PARAM_RANGES.map(|p| p.0).join(", ")
         );
-    }
+    };
     let value: f64 = match value.parse() {
         Ok(v) => v,
         Err(_) => return format!("error: bad value `{value}` — expected a number"),
     };
     if !value.is_finite() {
         return "error: the value must be finite".to_string();
+    }
+    if !(lo..=hi).contains(&value) {
+        return format!("error: {name} must be {lo}..{hi}");
     }
     world.enqueue(Command::SetParam {
         name: name.to_string(),
@@ -293,7 +283,7 @@ fn time(world: &mut World, args: &[&str]) -> String {
     if !scale.is_finite() {
         return "error: the scale must be finite".to_string();
     }
-    let clamped = scale.clamp(0.0, 8.0);
+    let clamped = scale.clamp(0.0, MAX_TIME_SCALE);
     world.time_scale = clamped;
     if clamped != scale {
         format!("time scale {clamped} (clamped from {scale})")

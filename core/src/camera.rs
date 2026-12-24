@@ -52,6 +52,8 @@ pub struct Camera {
     pub lag: M4,
     /// Third person: current camera distance (R), eased outward after a wall.
     pub boom: f64,
+    /// How long (s) the camera has been spectating this death.
+    pub drift_s: f64,
     pub mode: CamMode,
 }
 
@@ -135,10 +137,16 @@ impl Camera {
         self.mode = CamMode::Follow;
     }
 
+    /// The body died at `at`: watch it from here on.
+    pub fn start_spectate(&mut self, at: Position) {
+        self.drift_s = 0.0;
+        self.mode = CamMode::Spectate { at };
+    }
+
     /// The body is dead: hold the last view and drift up and back along the
-    /// frame's own axes — DEATH_RISE_M up and DEATH_BACK_M back, gently, over
-    /// DEATH_EASE_S — staying aimed at the death point `at`. Never touches the
-    /// terrain: it only rises above the death point.
+    /// frame's own axes — DEATH_RISE_M up and DEATH_BACK_M back, easing in and
+    /// out over DEATH_EASE_S, then resting — staying aimed at the death point
+    /// `at`. Never touches the terrain: it only rises above the death point.
     pub fn spectate(&mut self, at: Position, r_m: f64, dt: f64) {
         let cell = self.frame.cell;
         let p = self.frame.m.col(3);
@@ -159,32 +167,48 @@ impl Camera {
             reorth(&mut m);
             self.frame.m = m;
         }
-        // Drift up and back along the frame's own axes: the planned rise and
-        // back, spread gently over DEATH_EASE_S.
+        // the planned rise and back, spread over DEATH_EASE_S; a frozen world never
+        // respawns the body, so the camera has to stop on its own
+        let ease = |t: f64| {
+            let x = (t / DEATH_EASE_S).clamp(0.0, 1.0);
+            x * x * (3.0 - 2.0 * x)
+        };
         let nl = (DEATH_RISE_M * DEATH_RISE_M + DEATH_BACK_M * DEATH_BACK_M).sqrt();
-        let speed = nl / DEATH_EASE_S / r_m;
-        let local = [0.0, DEATH_RISE_M / nl, DEATH_BACK_M / nl];
-        self.frame.m = self.frame.m.mul(&boost(local, speed * dt));
-        self.frame.rechart();
+        let step = nl / r_m * (ease(self.drift_s + dt) - ease(self.drift_s));
+        self.drift_s += dt;
+        if step > 0.0 {
+            let local = [0.0, DEATH_RISE_M / nl, DEATH_BACK_M / nl];
+            self.frame.m = self.frame.m.mul(&boost(local, step));
+            self.frame.rechart();
+        }
+    }
+
+    /// How far the view looks above (+) or below (−) the plane at right angles to
+    /// `up`, a direction in the camera's chart.
+    pub fn pitch_from(&self, up: &V4) -> f64 {
+        let up = snorm(&tangent_at(&self.frame.m.col(3), up));
+        (-mdot(&self.frame.m.col(2), &up)).clamp(-1.0, 1.0).asin()
     }
 
     /// Spectator flight (F4): the camera is a free point. Mouse look turns the
-    /// view — yaw about its own up, pitch about its own right, the pitch
-    /// clamped like the body's — and the move keys fly it at `FLY_SPEED` along
+    /// view the way the body's does — yaw about the level "up" the pitch is
+    /// measured from, so turning never rolls the horizon, and the pitch clamped
+    /// like the body's — and the move keys fly it at `FLY_SPEED` along
     /// its own axes, recharting as it goes. No collision, no gravity: the body
     /// stands or falls on its own. Takes the REAL frame dt: time tricks must
     /// not move the player's eyes.
     pub fn spectator(&mut self, r_m: f64, dt: f64, input: &Input) {
         if let CamMode::Spectator { pitch, .. } = &mut self.mode {
-            if input.yaw != 0.0 {
-                self.frame.m = self.frame.m.mul(&rot([0.0, 1.0, 0.0], input.yaw));
-            }
             let next = (*pitch + input.pitch).clamp(-1.55, 1.55);
-            let delta = next - *pitch;
-            *pitch = next;
-            if delta != 0.0 {
-                self.frame.m = self.frame.m.mul(&rot([1.0, 0.0, 0.0], delta));
+            if input.yaw != 0.0 || next != *pitch {
+                let x = [1.0, 0.0, 0.0];
+                let turn = rot(x, -*pitch)
+                    .mul(&rot([0.0, 1.0, 0.0], input.yaw))
+                    .mul(&rot(x, next));
+                self.frame.m = self.frame.m.mul(&turn);
+                reorth(&mut self.frame.m);
             }
+            *pitch = next;
         }
         // Fly along the camera's own axes: right, up, and forward (−back).
         let wish = [input.right, input.up, -input.forward];
@@ -213,6 +237,7 @@ mod tests {
             },
             lag: M4::IDENTITY,
             boom: 0.0,
+            drift_s: 0.0,
             mode: CamMode::Follow,
         }
     }

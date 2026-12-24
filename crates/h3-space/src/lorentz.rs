@@ -211,11 +211,7 @@ impl M4 {
         d
     }
     pub fn to_f32(&self) -> [f32; 16] {
-        let mut o = [0f32; 16];
-        for i in 0..16 {
-            o[i] = self.0[i] as f32;
-        }
-        o
+        self.0.map(|x| x as f32)
     }
 }
 

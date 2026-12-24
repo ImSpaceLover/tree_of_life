@@ -264,13 +264,18 @@ fn run(file: Option<&str>) -> i32 {
     0
 }
 
-fn run_scenario(sc: &Scenario) {
-    let params = WorldParams {
+/// The world a scenario asks for.
+fn params_of(sc: &Scenario) -> WorldParams {
+    WorldParams {
+        seed: sc.seed,
         test: sc.world,
         ..WorldParams::default()
-    };
+    }
+}
+
+fn run_scenario(sc: &Scenario) {
     // World::new already respawned the player and waited for ground.
-    let mut world = World::new(params);
+    let mut world = World::new(params_of(sc));
     for (kind, x, y, z) in &sc.spawns {
         let mut at = Position::new(Cell::default(), to_h(*x, *y, *z));
         at.rechart();
@@ -347,6 +352,13 @@ mod tests {
         assert_eq!(sc, again);
         // and the serialised form is stable under another round trip
         assert_eq!(again.serialise(), sc.serialise());
+    }
+
+    #[test]
+    fn the_world_follows_the_file() {
+        let sc = Scenario::parse("seed = 41\nworld = cylinder\nticks = 1\n").unwrap();
+        let p = params_of(&sc);
+        assert_eq!((p.seed, p.test), (41, TestWorld::Cylinder));
     }
 
     #[test]
