@@ -72,7 +72,7 @@ pub trait TerrainQuery {
     /// Sphere-trace a ray; `dir` is a unit tangent ([f64; 3]) at `from`
     /// (see the module's direction convention). Provided: steps at most
     /// `max_step()` at a time, returns the first crossing of the surface
-    /// (bisected to machine precision) with the outward normal by central
+    /// (to [`PRECISION`]) with the outward normal by central
     /// differences, [`Probe::NotLoaded`] if any sample is `None`, and
     /// [`Probe::Miss`] past `max_dist`.
     fn probe(&self, from: Position, dir: [f64; 3], max_dist: f64) -> Probe {
@@ -84,7 +84,7 @@ pub trait TerrainQuery {
         let dv = snorm(&tangent_at(&from.p, &dv));
         let step = self.max_step();
         let mut t = 0.0;
-        let mut t_lo = 0.0; // the last distance whose sample was above the surface
+        let mut above = (0.0, 0.0); // the last distance and sample above the surface
         for _ in 0..MAX_STEPS {
             if t > max_dist {
                 return Probe::Miss;
@@ -95,9 +95,9 @@ pub trait TerrainQuery {
                 Some(s) => s,
             };
             if s <= 0.0 {
-                return hit(self, &from, &dv, t, t_lo, step);
+                return hit(self, &from, &dv, above, (t, s), step);
             }
-            t_lo = t;
+            above = (t, s);
             // the smallest step carries the ray through the surface, so the crossing
             // is always bracketed; stopping just short of it would leave feet hanging
             t += s.clamp(step * MIN_STEP, step);
@@ -118,26 +118,48 @@ fn at_distance(from: &Position, dv: &V4, t: f64) -> Position {
     point.rechart();
     point
 }
-/// Refine the crossing between `t_lo` (sample above the surface) and `t`
-/// (sample at or below it) by bisection, and build the [`Probe::Hit`].
+/// How exactly (R) a hit's distance is known: 0.1 µm where R is a kilometre.
+const PRECISION: f64 = 1e-10;
+
+/// Refine the crossing between `above` and `below` (distances along the ray and the
+/// samples there) and build the [`Probe::Hit`]. Terrain is nearly straight at this
+/// scale, so aim where the line between the samples crosses zero; an end that stays
+/// put is given half its weight (the Illinois method), so the bracket always closes.
 fn hit(
     q: &(impl TerrainQuery + ?Sized),
     from: &Position,
     dv: &V4,
-    t: f64,
-    t_lo: f64,
+    above: (f64, f64),
+    below: (f64, f64),
     step: f64,
 ) -> Probe {
-    let mut lo = t_lo;
-    let mut hi = t;
-    if t > 0.0 && t > t_lo {
-        for _ in 0..48 {
-            let mid = 0.5 * (lo + hi);
-            let point = at_distance(from, dv, mid);
-            match q.sample(&point) {
-                None => return Probe::NotLoaded,
-                Some(s) if s <= 0.0 => hi = mid,
-                _ => lo = mid,
+    let (mut lo, mut at_lo) = above;
+    let (mut hi, mut at_hi) = below;
+    // which end moved last: 1 = lo, -1 = hi
+    let mut moved = 0;
+    for _ in 0..48 {
+        if hi - lo <= PRECISION || at_hi == 0.0 {
+            break;
+        }
+        let aim = lo + (hi - lo) * at_lo / (at_lo - at_hi);
+        // never on an end: just inside, so that a good guess closes the bracket
+        let mid = aim.clamp(lo + 0.4 * PRECISION, hi - 0.4 * PRECISION);
+        let point = at_distance(from, dv, mid);
+        match q.sample(&point) {
+            None => return Probe::NotLoaded,
+            Some(s) if s <= 0.0 => {
+                (hi, at_hi) = (mid, s);
+                if moved == -1 {
+                    at_lo *= 0.5;
+                }
+                moved = -1;
+            }
+            Some(s) => {
+                (lo, at_lo) = (mid, s);
+                if moved == 1 {
+                    at_hi *= 0.5;
+                }
+                moved = 1;
             }
         }
     }
@@ -378,5 +400,57 @@ mod tests {
         }
         let n = (up[0] * up[0] + up[1] * up[1] + up[2] * up[2]).sqrt();
         assert!((n - 1.0).abs() < 1e-9, "up not unit: {up:?}");
+    }
+
+    /// Hits are exact and take few samples on a curved surface, and are no less exact
+    /// where the surface has a kink.
+    #[test]
+    fn a_hit_is_exact_and_takes_few_samples() {
+        struct Crooked {
+            /// How fast the field falls below the surface; it is 0.3 above.
+            below: f64,
+            samples: std::cell::Cell<u32>,
+        }
+        impl TerrainQuery for Crooked {
+            fn sample(&self, at: &Position) -> Option<f64> {
+                self.samples.set(self.samples.get() + 1);
+                let d = to_half(&at.p)[2] - 1.5;
+                Some(if d > 0.0 {
+                    0.3 * d + d * d
+                } else {
+                    self.below * d
+                })
+            }
+            fn gravity(&self, at: &Position) -> V4 {
+                Plane.gravity(at)
+            }
+            fn max_step(&self) -> f64 {
+                0.05
+            }
+        }
+        let cases = [1.501, 1.51, 1.6, 1.9].map(|f| [(f, 0.3, 8), (f, 2.0, 24)]);
+        for (from, below, most) in cases.into_iter().flatten() {
+            let at = Position::new(Cell::new(0, 0, 0), to_h(0.5, 0.5, from));
+            let down = toward(&at.p, &to_h(0.5, 0.5, 1.0));
+            let q = Crooked {
+                below,
+                samples: Default::default(),
+            };
+            let Probe::Hit { dist, .. } = q.probe(at, to_dir(&at.p, &down), 1.0) else {
+                panic!("no hit from {from}");
+            };
+            let want = (from / 1.5f64).ln();
+            assert!((dist - want).abs() < 1e-10, "{dist} vs {want}");
+            // the trace to the surface, then the crossing, then six for the normal
+            let mut t = 0.0;
+            let mut trace = 1;
+            while t < want {
+                let d = 1.5 * (want - t).exp() - 1.5;
+                t += (0.3 * d + d * d).clamp(0.05 * MIN_STEP, 0.05);
+                trace += 1;
+            }
+            let crossing = q.samples.get() - trace - 6;
+            assert!(crossing <= most, "{crossing} samples for the crossing");
+        }
     }
 }

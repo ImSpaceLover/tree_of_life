@@ -716,7 +716,8 @@ mod tests {
         // told to stop, it stops, and stands at ease
         walk(&gait, &g, &mut w, Order::default(), 2.0);
         let at = w.frame.anchor.pos();
-        assert_eq!(walk(&gait, &g, &mut w, Order::default(), 1.0) as f32, 0.0);
+        // ground is found to 0.1 µm, and a second has 60 ticks
+        assert!(walk(&gait, &g, &mut w, Order::default(), 1.0) < 1e-5);
         assert!(at.dist(&w.frame.anchor.pos()) * R < 1e-4);
         assert!(w.worst_drift() < 0.5 * gait.drift, "{}", w.worst_drift());
         assert!(w.feet().all(|f| f.1 == FootState::Planted));

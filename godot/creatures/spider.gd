@@ -75,10 +75,10 @@ func set_speed(v: float) -> void:
 	tree.set("parameters/blend_position", clampf(v / WALK_SPEED, 0.0, 1.0))
 
 
-## Pull the feet to these points (from `HyperWorld.model_feet`); w = 0 lets go.
-func set_feet(feet: PackedVector4Array) -> void:
-	for n in mini(LEGS, feet.size()):
-		var f := feet[n]
+## Pull the feet to these points (from `HyperWorld.creatures`).
+func set_feet(at: PackedVector4Array) -> void:
+	for n in mini(LEGS, at.size()):
+		var f := at[n]
 		targets[n].position = Vector3(f.x, f.y, f.z)
 
 

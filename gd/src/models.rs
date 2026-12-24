@@ -181,6 +181,11 @@ impl HyperWorld {
             .world
             .stand_ahead(ahead, side)
             .ok_or("no ground there")?;
+        self.add_model(path, frame)
+    }
+
+    /// Add a scene as a model standing at `frame`.
+    pub(crate) fn add_model(&mut self, path: &str, frame: LocalFrame) -> Result<i64, &'static str> {
         let root = load_root(path).ok_or("no such model")?;
         self.base_mut().add_child(&root);
         Ok(self.models.add(root, frame))

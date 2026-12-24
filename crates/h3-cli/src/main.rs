@@ -39,11 +39,12 @@ fn main() {
         ("visibility", h3core::visibility::probes::counts),
         ("cull", h3core::stream::probes::culling),
         ("deck", h3core::stream::probes::deck),
+        ("gait", h3core::world::creatures::probes::gait),
         ("flight", h3core::world::probes::fast_flight_main_thread),
     ];
     if which != "all" && !probes.iter().any(|(n, _)| *n == which) {
         eprintln!(
-            "unknown probe {which}; known: loading, edit, editslow, visibility, cull, deck, flight, all"
+            "unknown probe {which}; known: loading, edit, editslow, visibility, cull, deck, gait, flight, all"
         );
         std::process::exit(2);
     }
@@ -52,12 +53,12 @@ fn main() {
         if which == "all" || which == name {
             for (k, v) in f() {
                 println!("{name}.{k} {v:.3}");
-                failed |= k == "over_budget" && v > 0.0;
+                failed |= (k == "over_budget" || k == "failed") && v > 0.0;
             }
         }
     }
     if failed {
-        eprintln!("over budget");
+        eprintln!("a probe is over its budget or failed");
         std::process::exit(1);
     }
 }

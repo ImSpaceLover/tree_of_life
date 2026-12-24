@@ -50,6 +50,11 @@ func _ready() -> void:
 		if msg != "":
 			push_warning(msg)
 
+	var creatures := Creatures.new()
+	creatures.name = "Creatures"
+	creatures.world = world
+	add_child(creatures)
+
 	hud = preload("res://ui/hud.gd").new()
 	hud.world = world
 	hud.camera = cam

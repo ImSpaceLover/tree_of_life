@@ -3,7 +3,7 @@
 //! the streamer thread (`stream.rs`); this side only exchanges messages with it, so a
 //! frame never waits on terrain work.
 
-mod creatures;
+pub mod creatures;
 mod field;
 mod placing;
 mod saving;
@@ -26,12 +26,14 @@ pub use creatures::{kind_named, Shown, KIND_SPIDER};
 pub use field::OwnedField;
 use field::{refresh_grid, GridCache, Ground, SnapField};
 use h3_engine::commands::{Command, CommandQueue};
-use h3_engine::entities::{Entity, Store};
+pub use h3_engine::entities::Entity;
+use h3_engine::entities::Store;
 use h3_engine::events::{Event, EventBus, RejectReason};
 use h3_engine::interest::Interest;
 use h3_engine::replay::Replay;
 use h3_engine::spatial::SpatialHash;
 use h3_engine::tick::{Clock, MAX_TICKS, TICK_S};
+pub use h3_sim::walker::FootState;
 use std::cell::RefCell;
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::Arc;
@@ -1425,6 +1427,11 @@ impl World {
             .seen()
             .trace(&mut f, 40.0 / r_m, 0.05 / r_m, 0.1 / r_m)?;
         Some(chart_map(self.shown.cell, self.player.cell).apply(&q))
+    }
+
+    /// Where the camera is.
+    pub fn eye(&self) -> Position {
+        self.camera.frame.pos()
     }
 
     /// Camera → render cell chart: the view matrix of the camera's own frame.

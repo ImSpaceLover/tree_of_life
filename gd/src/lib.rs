@@ -12,6 +12,7 @@
 //! instance gets a huge AABB, and `culling.rs` decides what is shown.
 
 mod api;
+mod creatures;
 mod culling;
 mod hud_info;
 mod meshes;
@@ -78,6 +79,7 @@ pub struct HyperWorld {
     pub(crate) sphere: Option<(Rid, Rid, f64)>,
     pub(crate) models: crate::models::Models,
     pub(crate) culling: crate::culling::Culling,
+    pub(crate) creatures: crate::creatures::Creatures,
 }
 
 #[godot_api]
@@ -107,6 +109,7 @@ impl INode3D for HyperWorld {
             sphere: None,
             models: Default::default(),
             culling: Default::default(),
+            creatures: Default::default(),
         }
     }
 
@@ -173,6 +176,7 @@ impl INode3D for HyperWorld {
         }
         self.apply_draws();
         self.models.follow_scale(self.world.params.r_meters);
+        self.update_creatures();
         self.cull();
         self.update_avatar();
         self.update_uniforms();
@@ -325,6 +329,20 @@ impl HyperWorld {
                 0
             }
         }
+    }
+
+    /// The creatures that have a model, for the script that poses them: `time_scale`
+    /// (0 = frozen), `models` (ids), `speeds` (m/s) and `feet`, eight each, in the model's metres; w is 0 for a foot
+    /// that hangs, 1 for one that stands and 2 for one that steps.
+    #[func]
+    fn creatures(&self) -> VarDictionary {
+        self.creatures_info()
+    }
+
+    /// What `gait on` draws over the picture: [from, to, color] in scene space.
+    #[func]
+    fn gait_marks(&self) -> VarArray {
+        self.creature_marks()
     }
 
     /// The root node of a model, for its animations; null if there is none.

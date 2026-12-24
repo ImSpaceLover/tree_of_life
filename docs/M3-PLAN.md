@@ -121,7 +121,8 @@ pub struct Walker { pub frame: LocalFrame, /* feet, speeds */ }
 - an active one ticks: a walker is made when its ground is loaded, kept
   while it sleeps, and dropped with the entity;
 - the store and the spatial hash follow the walker;
-- `walk <ahead> <turn>` orders every spider about, until M3b.
+- `order <ahead> <turn>` orders every spider about, until M3b (`walk` is
+  already the player's).
 
 **Tests.** A spawned spider stands; ordered to, it walks; it sleeps past
 2.2 R and walks on after; removing it removes everything; the fingerprint is

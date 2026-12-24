@@ -460,6 +460,7 @@ func draw_overlay(c: Control) -> void:
 	c.draw_arc(center, 4.0, 0.0, TAU, 16, col, 1.5)
 	if _comfort["horizon"]:
 		_draw_horizon(c, center)
+	_draw_gait(c)
 	# grapple rope: a geodesic is a straight line in the Klein model
 	if _hud.has("anchor_pos"):
 		var a: Vector3 = _hud["anchor_pos"]
@@ -483,6 +484,20 @@ func draw_overlay(c: Control) -> void:
 	var pts := PackedVector2Array([sp + Vector2(0, -7), sp + Vector2(6, 0), sp + Vector2(0, 7), sp + Vector2(-6, 0), sp + Vector2(0, -7)])
 	c.draw_polyline(pts, green, 1.5)
 	c.draw_string(ThemeDB.fallback_font, sp + Vector2(-40, 22), "HOME " + _dist(_hud["home_dist_m"]), HORIZONTAL_ALIGNMENT_CENTER, 80, 11, green)
+
+
+## `gait on`: every creature's body axes and feet, colored by the group they step in.
+func _draw_gait(c: Control) -> void:
+	for m in world.gait_marks():
+		var a: Vector3 = m[0]
+		var b: Vector3 = m[1]
+		if camera.is_position_behind(a) or camera.is_position_behind(b):
+			continue
+		var p := camera.unproject_position(a)
+		if a == b:
+			c.draw_circle(p, 5.0, m[2])
+		else:
+			c.draw_line(p, camera.unproject_position(b), m[2], 2.0)
 
 
 ## A still reference around the crosshair: a ring, a pointer toward "down" (where

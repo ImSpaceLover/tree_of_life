@@ -70,7 +70,7 @@ tools/screenshots.sh screenshots
 | Tab | World and comfort settings |
 | F3 | Collision view: the surface physics feels, as a green wireframe (and your collision sphere in third person) |
 | F5 / F10 | Save / load (`user://world.tol`). The game also autosaves on quit. |
-| F9 | Console: type a command, such as `teleport`, `param`, `time`, `preset`, `model`, `cull` or `bench` |
+| F9 | Console: type a command, such as `teleport`, `param`, `time`, `preset`, `spawn spider`, `order`, `gait`, `model`, `cull` or `bench` |
 
 ## Slower machines
 
@@ -94,6 +94,7 @@ Free flight and the grapple change speed gently: flight eases up to its set spee
 ```
 crates/h3-space/    H³/H² maths: Lorentz matrices, binary tiling, RNG, Position/Frame
 crates/h3-engine/   minimal game kernel: fixed tick, entities, commands, events, saves, replay
+crates/h3-sim/      how creatures move: a body on legs whose feet stay where they are put
 crates/h3-terrain/  generation, distance field, edits and baking, streaming, meshing, gravity
 crates/h3-cli/      headless runner: probes, scenarios, console
 core/               h3core: player, world facade and debug views (plain Rust, unit-tested)
@@ -129,6 +130,8 @@ web/                the original WebGL prototype, kept for reference
 **Engine** (`crates/h3-engine/`). The minimal game kernel under the world facade: no terrain, no Godot, no content. Entities live at hyperbolic positions and terrain is whatever a `TerrainQuery` says it is, so the same kernel can drive the game, the headless runner and, later, a server. It runs on a fixed tick: intents arrive as commands, are flushed at tick boundaries in a fixed order, and the results come back out as events. Entity handles carry generations, so a freed slot's stale references read dead instead of aliasing a new entity; a spatial hash answers "what is nearby" with exact hyperbolic bounds. Entity saves keep every handle valid, dead ones included, and replays record the commands of each tick.
 
 **Models** (`gd/src/models.rs`, `godot/shaders/hyper_model.gdshader`). Creatures and props are ordinary Godot scenes in metres: skeletons, animations and inverse kinematics run in a flat space of their own, which is exact enough for anything smaller than a few metres. A `LocalFrame` (`crates/h3-space/src/local.rs`) says where that flat space touches H³, and the shader bends each vertex, already skinned, into place. The rule is that Godot nodes never see a hyperbolic coordinate: what comes from the terrain, such as where a foot lands, is turned into the model's metres first. `model res://models/proto_spider.glb` in the console places one in front of you.
+
+**Creatures** (`crates/h3-sim/src/walker.rs`, `core/src/world/creatures.rs`). A spider's feet are points of the world: the body moves, and a leg that falls behind steps to a new foothold while the other group stands. If the legs can't keep up, the body waits for them. The walk is worked out on the tick, without Godot; the bridge only gives each creature a model, and Godot's inverse kinematics pulls the legs to the feet. `spawn spider` puts one ahead of you, `order <m/s> <rad/s>` sends them on, and `gait on` shows body axes and feet. `h3-cli probe gait` walks one round branches of 1, 3 and 220 m and the default trunk. Creatures, you and your place are part of the save.
 
 **Culling** (`crates/h3-space/src/cull.rs`, `gd/src/culling.rs`). Every mesh carries a hyperbolic ball around its vertices. The sides of the view are planes of H³ through the camera, so one product per side tells whether a ball is outside. On average about one triangle in seven is drawn. `cull freeze` in the console keeps the current verdict while you look around, with the balls drawn green (kept) and red (culled).
 

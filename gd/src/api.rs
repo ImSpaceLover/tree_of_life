@@ -180,6 +180,9 @@ pub(crate) fn console(hw: &mut HyperWorld, line: GString) -> GString {
     if let ["model", args @ ..] = words.as_slice() {
         return GString::from(hw.model_command(args).as_str());
     }
+    if let ["gait", args @ ..] = words.as_slice() {
+        return GString::from(hw.gait_command(args).as_str());
+    }
     if let ["cull", args @ ..] = words.as_slice() {
         return GString::from(hw.cull_command(args).as_str());
     }

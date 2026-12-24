@@ -39,11 +39,17 @@ jobs:
       - name: Spider test (animation, feet on the bark)
         run: tools/smoke.sh tests/spider_test.gd
 
+      - name: Creature test (a spider walks, its feet stay put)
+        run: tools/smoke.sh tests/creature_test.gd
+
       - name: Culling test
         run: tools/smoke.sh tests/cull_test.gd
 
       - name: Presets and bench
         run: tools/smoke.sh tests/bench_test.gd
+
+      - name: Gait (no foot slides, no leg is overstretched)
+        run: cargo run --release -p h3-cli -- probe gait
 
       - name: Steam Deck triangle budget
         run: cargo run --release -p h3-cli -- probe deck
