@@ -4,7 +4,7 @@
 //! ```text
 //! # scenarios/cylinder_smoke.scn
 //! seed = 7
-//! world = cylinder          # default | cylinder | hyperplane
+//! world = cylinder          # default | cylinder | sphere | hyperplane
 //! ticks = 600
 //! spawn = 1 0.0 0.0 12.0    # kind (or `spider`) + half-space coords (x y z)
 //! at = 100 damage 5.0       # dig <r> | fill <r> | damage <amount>
@@ -24,7 +24,7 @@ use h3core::lorentz::to_h;
 use h3core::params::WorldParams;
 use h3core::testworld::TestWorld;
 use h3core::tiling::Cell;
-use h3core::world::{kind_named, FrameInput, World, MAX_CYLINDER_M, MIN_CYLINDER_M};
+use h3core::world::{kind_named, FrameInput, World};
 use std::time::Instant;
 
 /// One `at = <tick> …` command.
@@ -49,7 +49,7 @@ fn tok<'a>(
 pub struct Scenario {
     pub seed: u32,
     pub world: TestWorld,
-    /// `radius = <metres>`: the test cylinder's radius; its default if absent.
+    /// `radius = <metres>`: the cylinder's or the sphere's radius; its usual one if absent.
     pub radius: Option<f64>,
     pub ticks: u64,
     /// `spawn = <kind> <x> <y> <z>` lines, in file order; all spawn at tick 0.
@@ -71,6 +71,7 @@ impl Scenario {
             at: vec![],
         };
         let mut seen = [false; 3]; // seed, world, ticks
+        let mut radius = None;
         for (idx, raw) in text.lines().enumerate() {
             let line = idx + 1;
             let raw = match raw.find('#') {
@@ -99,15 +100,7 @@ impl Scenario {
                     seen[1] = true;
                 }
                 "radius" => {
-                    let r: f64 = val
-                        .parse()
-                        .map_err(|_| format!("line {line}: bad radius `{val}`"))?;
-                    if !(MIN_CYLINDER_M..=MAX_CYLINDER_M).contains(&r) {
-                        return Err(format!(
-                            "line {line}: radius must be {MIN_CYLINDER_M} to {MAX_CYLINDER_M} metres"
-                        ));
-                    }
-                    sc.radius = Some(r);
+                    radius = Some((line, val.to_string()));
                 }
                 "ticks" => {
                     sc.ticks = val
@@ -190,6 +183,10 @@ impl Scenario {
             if !seen[i] {
                 return Err(format!("missing required key `{name}`"));
             }
+        }
+        if let Some((line, typed)) = radius {
+            let r = sc.world.parse_radius(&typed);
+            sc.radius = Some(r.map_err(|e| format!("line {line}: {e}"))?);
         }
         Ok(sc)
     }
@@ -286,7 +283,7 @@ fn params_of(sc: &Scenario) -> WorldParams {
     WorldParams {
         seed: sc.seed,
         test: sc.world,
-        test_radius: sc.radius.map_or(p.test_radius, |m| m / p.r_meters),
+        test_radius: sc.world.radius(sc.radius, p.r_meters),
         ..p
     }
 }
@@ -385,8 +382,14 @@ mod tests {
     fn errors_name_the_line() {
         let e = Scenario::parse("seed = 1\nworld = cylinder\nticks = 5\nbogus = 3\n").unwrap_err();
         assert!(e.contains("line 4"), "{e}");
-        let e = Scenario::parse("seed = 1\nworld = sphere\nticks = 5\n").unwrap_err();
+        let e = Scenario::parse("seed = 1\nworld = cube\nticks = 5\n").unwrap_err();
         assert!(e.contains("line 2"), "{e}");
+        let e =
+            Scenario::parse("seed = 1\nradius = 3\nworld = hyperplane\nticks = 5\n").unwrap_err();
+        assert!(
+            e.contains("line 2: the hyperplane world has no radius"),
+            "{e}"
+        );
         let e = Scenario::parse("seed = 1\nworld = cylinder\n").unwrap_err();
         assert!(e.contains("ticks"), "{e}");
         let e =

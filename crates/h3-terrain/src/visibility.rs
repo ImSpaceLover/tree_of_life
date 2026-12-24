@@ -61,14 +61,19 @@ pub fn candidate_slots(
     heap.push(Item(slot_d(start), start));
     let mut out = vec![];
     let mut visits = 0;
-    while let Some(Item(_d, s)) = heap.pop() {
+    while let Some(Item(d, s)) = heap.pop() {
         visits += 1;
         if visits > max_visits {
             break;
         }
         let (root, exists) = seed_of(params, s);
         if exists {
-            let dr = hdist(p, &chart_map(s, cell).apply(&root));
+            let dr = if params.test.is_whole() {
+                // it fills its box, wherever the root is
+                d
+            } else {
+                hdist(p, &chart_map(s, cell).apply(&root))
+            };
             if dr < root_lim {
                 out.push(SlotCand { slot: s, d: dr });
             }

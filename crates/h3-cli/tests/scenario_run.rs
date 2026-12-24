@@ -47,7 +47,7 @@ fn shipped_scenario_is_stable() {
 #[test]
 fn bad_file_exits_2() {
     let path = std::env::temp_dir().join("h3-cli-bad-scenario.scn");
-    std::fs::write(&path, "seed = 1\nworld = sphere\nticks = 5\n").unwrap();
+    std::fs::write(&path, "seed = 1\nworld = cube\nticks = 5\n").unwrap();
     let out = run_scenario(path.to_str().unwrap());
     assert_eq!(out.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&out.stderr).contains("line 2"));

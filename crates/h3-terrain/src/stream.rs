@@ -18,6 +18,7 @@ use crate::terrain::{Ctx, Terrain};
 use crate::tiling::*;
 use crate::tree::generate;
 use crate::visibility::{candidate_slots, SlotCand, VISIBLE_REACH};
+use crate::voxel::NodeKey;
 use rayon::prelude::*;
 use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
@@ -208,6 +209,11 @@ pub struct Streamer {
     /// terrain at any distance, so what you dig stays dug from far away.
     edited: HashMap<(Cell, usize), Vec<Cell>>,
     tube_from: Option<(Cell, V4)>,
+    /// What a sphere or plane world shows out to the view distance, and where that was
+    /// worked out.
+    whole_cells: Vec<Cell>,
+    whole_from: Option<(Cell, V4)>,
+    whole_view: f64,
     tube_dirty: bool,
     /// Voxel chunks: selection, nearest-first meshing, what is on screen.
     pub(crate) terrain: Terrain,
@@ -255,6 +261,9 @@ impl Streamer {
             tube_draw: vec![],
             edited: HashMap::new(),
             tube_from: None,
+            whole_cells: vec![],
+            whole_from: None,
+            whole_view: 0.0,
             tube_dirty: true,
             terrain: Terrain::new(),
             tick: 0,
@@ -477,6 +486,8 @@ impl Streamer {
         self.cands.clear();
         self.tube_draw.clear();
         self.edited.clear();
+        self.whole_cells.clear();
+        self.whole_from = None;
         self.stats.covered = 0.0;
         self.index = Self::new_index(&self.params, &self.edits);
         self.cand_dirty = true;
@@ -551,6 +562,12 @@ impl Streamer {
             let lim = (self.params.view + VISIBLE_REACH)
                 .max(self.params.voxel_range + SOLID_REACH + FIELD_MARGIN + 0.3)
                 .max(near + 0.3);
+            let lim = if self.params.test.is_whole() {
+                // slots matter as far as their boxes are seen, and no further
+                self.params.view.max(self.others_far + 1.0) + 0.3
+            } else {
+                lim
+            };
             self.cands = candidate_slots(&self.params, cell, &p, lim, 200_000);
             self.tube_dirty = true;
             self.snap_dirty = true;
@@ -596,6 +613,7 @@ impl Streamer {
             let params = &self.params;
             let made: Vec<Solid> = missing.par_iter().map(|s| generate(params, *s)).collect();
             let new_slots: Vec<Cell> = made.iter().map(|t| t.slot).collect();
+            self.whole_from = None;
             for t in made {
                 self.solids.insert(t.slot, Arc::new(t));
             }
@@ -615,7 +633,14 @@ impl Streamer {
         let todo: Vec<Cell> = self
             .cands
             .iter()
-            .filter(|c| c.d < lim && !self.index.is_indexed(c.slot))
+            .filter(|c| !self.index.is_indexed(c.slot))
+            .filter(|c| {
+                c.d < lim
+                    || self
+                        .solids
+                        .get(&c.slot)
+                        .is_some_and(|t| t.whole().is_some())
+            })
             .map(|c| c.slot)
             .collect();
         // indexing is cheap (tens of ms for every solid in range), so do it all now:
@@ -742,6 +767,12 @@ impl Streamer {
                 }
             }
         }
+        if Self::moved(&self.whole_from, cell, &p, 0.1) || self.whole_view != view {
+            (self.whole_from, self.whole_view) = (Some((cell, p)), view);
+            self.whole_cells = self.cells_of_whole(cell, &p, view);
+            self.terrain.select_dirty |= !self.whole_cells.is_empty();
+        }
+        forced.extend(self.whole_cells.iter().map(|&c| (c, view)));
         let mut ctx = Ctx {
             index: &mut self.index,
             solids: &self.solids,
@@ -770,6 +801,29 @@ impl Streamer {
         self.stats.nodes_empty = self.terrain.empty();
         self.stats.jobs_in_flight = self.terrain.in_flight();
         self.stats.lmax = lmax;
+    }
+
+    /// The cells within `view` that the surface of a sphere or plane world may cross.
+    /// It has no tubes to be seen by from afar, so these get coarse terrain instead.
+    fn cells_of_whole(&self, cell: Cell, p: &V4, view: f64) -> Vec<Cell> {
+        let Some(whole) = self
+            .solids
+            .get(&block_of(cell, SLOT))
+            .and_then(|t| t.whole())
+            .map(|w| w.transformed(&chart_map(block_of(cell, SLOT), cell)))
+        else {
+            return vec![];
+        };
+        let (d, _, q) = whole.closest(p);
+        let foot = exp_map(p, &toward(p, &q), d.abs() - whole.r0);
+        if (d - whole.r0).abs() >= view {
+            return vec![];
+        }
+        let root = NodeKey::root(Cell::default());
+        let (mid, r) = (root.center(), root.radius());
+        let near = |c: Cell| whole.sdf(&chart_map(c, cell).apply(&mid)).abs() < r;
+        let ph = to_half(p);
+        crate::field::cells_from(cell, &foot, |c| cell_dist(ph, cell, c) < view && near(c))
     }
 
     /// Terrain fields near the player, and gravity sources around it.
@@ -822,6 +876,13 @@ impl Streamer {
                 continue;
             };
             let m = chart_map(t.slot, cell);
+            if let Some(whole) = t.whole() {
+                // the same one from every slot: the nearest has the most digits
+                if gravity.is_empty() {
+                    gravity.push(whole.transformed(&m));
+                }
+                continue;
+            }
             let mut from = vec![chart_map(cell, t.slot).apply(&p)];
             from.extend(self.snap_others.iter().map(|o| o.in_chart(t.slot)));
             for cap in &t.caps {

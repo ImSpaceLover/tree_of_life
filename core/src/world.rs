@@ -20,7 +20,7 @@ use crate::player::{FieldQuery, Input, Mode, Player};
 use crate::solid::spawn_slot;
 use crate::stream::{Cmd, Out, Snapshot, StreamStats, Streamer};
 pub use crate::stream::{Draw, MeshEvent, MeshKind};
-use crate::testworld::{TestWorld, CYL_R};
+use crate::testworld::TestWorld;
 use crate::tiling::*;
 use crate::tree::generate;
 pub use creatures::{kind_named, Shown, KIND_SPIDER};
@@ -156,6 +156,20 @@ pub const ACTIVE_RADIUS: f64 = 2.0;
 /// bodies oscillating around the boundary do not flap.
 pub const DORMANT_RADIUS: f64 = 2.2;
 
+/// A body's frame `height` (R) from `p` in the direction `up`, looking along `ahead`.
+fn standing(p: &V4, up: &V4, ahead: &V4, height: f64) -> M4 {
+    let at = exp_map(p, up, height);
+    let up = lin(p, height.sinh(), up, height.cosh());
+    let back = scale(ahead, -1.0);
+    let right = complete_basis(&at, &[up, back])[2];
+    let mut f = M4::from_cols([right, up, back, at]);
+    if f.det() < 0.0 {
+        f.set_col(0, &scale(&right, -1.0));
+    }
+    reorth(&mut f);
+    f
+}
+
 /// The parameters a `SetParam` command may change, with the values that make a
 /// world: outside them it hangs, falls apart or fills with NaN.
 pub const PARAM_RANGES: [(&str, f64, f64); 8] = [
@@ -168,9 +182,6 @@ pub const PARAM_RANGES: [(&str, f64, f64); 8] = [
     ("voxel_m", 0.25, 32.0),
     ("time_scale", 0.0, MAX_TIME_SCALE),
 ];
-/// The test cylinder's radius may be this small and this big (metres).
-pub const MIN_CYLINDER_M: f64 = 1.0;
-pub const MAX_CYLINDER_M: f64 = 400.0;
 /// The fastest the world runs.
 pub const MAX_TIME_SCALE: f64 = 8.0;
 
@@ -501,15 +512,17 @@ impl World {
         )
     }
 
-    /// Put the player on the sunlit side of the spawn solid's main chain — and
-    /// bring the body back (F3): the old body entity, dead from a fall or
-    /// replaced by this call, is freed and a fresh handle takes its place, the
-    /// camera snaps to the body, and the streamer follows. Called by the
-    /// respawn key, the console's `respawn`, the death timer, `World::new` and
-    /// `World::load`.
-    pub fn respawn(&mut self) {
+    /// Where you start: 25 m above the ground, looking along it.
+    fn start(&self) -> (Cell, M4) {
         let slot = spawn_slot();
         let t = generate(&self.built(), slot);
+        let height = 25.0 / self.params.r_meters;
+        if t.whole().is_some() {
+            // a sphere or a plane passes through the start, level there
+            let up = toward(&ORIGIN, &LIGHT);
+            let ahead = snorm(&tangent_at(&ORIGIN, &[0.0, 1.0, 0.0, 0.0]));
+            return (Cell::default(), standing(&ORIGIN, &up, &ahead, height));
+        }
         let ch = t
             .chains
             .iter()
@@ -532,16 +545,17 @@ impl World {
             ),
         ));
         let u = snorm(&orth_to(&tangent_at(&p0, &LIGHT), &tdir));
-        let d = r + 25.0 / self.params.r_meters;
-        let p = lin(&p0, d.cosh(), &u, d.sinh());
-        let up = lin(&p0, d.sinh(), &u, d.cosh());
-        let back = scale(&tdir, -1.0);
-        let right = complete_basis(&p, &[up, back])[2];
-        let mut f = M4::from_cols([right, up, back, p]);
-        if f.det() < 0.0 {
-            f.set_col(0, &scale(&right, -1.0));
-        }
-        reorth(&mut f);
+        (slot, standing(&p0, &u, &tdir, r + height))
+    }
+
+    /// Put the player on the sunlit side of the spawn solid's main chain — and
+    /// bring the body back (F3): the old body entity, dead from a fall or
+    /// replaced by this call, is freed and a fresh handle takes its place, the
+    /// camera snaps to the body, and the streamer follows. Called by the
+    /// respawn key, the console's `respawn`, the death timer, `World::new` and
+    /// `World::load`.
+    pub fn respawn(&mut self) {
+        let (slot, f) = self.start();
         let mode = self.player.mode;
         let fly = self.player.fly_speed;
         self.player = Player::new(slot, f);
@@ -689,9 +703,7 @@ impl World {
     /// start over at its spawn. `radius_m` is the test cylinder's radius in metres.
     pub fn enter_world(&mut self, test: TestWorld, radius_m: Option<f64>) {
         self.params.test = test;
-        self.params.test_radius = radius_m.map_or(CYL_R, |m| {
-            m.clamp(MIN_CYLINDER_M, MAX_CYLINDER_M) / self.params.r_meters
-        });
+        self.params.test_radius = test.radius(radius_m, self.params.r_meters);
         self.clear_edits();
         self.clear_lamps();
         self.drop_creatures();

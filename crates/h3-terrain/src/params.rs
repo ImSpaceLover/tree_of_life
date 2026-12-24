@@ -105,7 +105,7 @@ pub struct WorldParams {
     /// Which synthetic world to build instead of the tree rules; scenarios set
     /// it, the game leaves it at `Default`. Not saved with edits.
     pub test: TestWorld,
-    /// The test cylinder's radius (R). Thin ones are where curvature under a
+    /// The test cylinder's or sphere's radius (R). Thin cylinders are where curvature under a
     /// creature's feet shows; at the default it is flat to anything smaller than
     /// a house.
     pub test_radius: f64,

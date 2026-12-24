@@ -17,13 +17,17 @@
 //! the generated ones — digging does not change gravity, so "down" stays steady in
 //! tunnels. Each chain contributes once, from its closest capsule.
 //!
+//! The test worlds' ball and half-space pull as hard as a main limb at their surface,
+//! whatever their size, and follow Gauss's law from there: `sinh² r / sinh² d` around a
+//! ball, `1 / cosh² d` above a plane.
+//!
 //! [`GravityModifier`] is the thin runtime layer: a global scale on the summed
 //! pull, which spells and the console can set. Point and area sources (planets,
 //! sheets) come later as entities; this module is the shared profile library
 //! they will draw from.
 
 use crate::lorentz::*;
-use crate::solid::Capsule;
+use crate::solid::{Capsule, CapsuleKind};
 
 /// Branches farther than this outside their surface (R) are ignored.
 pub const CUTOFF: f64 = 2.5;
@@ -87,6 +91,10 @@ pub fn axis_gravity(caps: &[Capsule], p: &V4, girth: f64, g_main: f64) -> V4 {
         let Some((d, r, q, g_rel)) = best else {
             continue;
         };
+        if caps[i - 1].kind != CapsuleKind::Tube {
+            acc = lin(&acc, 1.0, &whole_pull(&caps[i - 1], p), g_main * g_rel);
+            continue;
+        }
         if d - r > CUTOFF || d < 1e-12 || r <= 0.0 {
             continue;
         }
@@ -94,6 +102,30 @@ pub fn axis_gravity(caps: &[Capsule], p: &V4, girth: f64, g_main: f64) -> V4 {
         acc = lin(&acc, 1.0, &toward(p, &q), g);
     }
     tangent_at(p, &acc)
+}
+
+/// The pull of a ball or half-space at `p`, 1 at its surface.
+fn whole_pull(c: &Capsule, p: &V4) -> V4 {
+    let (d, _, _) = c.closest(p);
+    if c.kind == CapsuleKind::Plane {
+        // the plane's normal, carried to `p`: the way straight up from it
+        let up = snorm(&tangent_at(p, &c.n0));
+        return scale(&up, -1.0 / d.max(0.0).cosh().powi(2));
+    }
+    if d < 1e-9 {
+        return [0.0; 4];
+    }
+    // what is inside a radius, by volume
+    let inside = |x: f64| {
+        if x < 1e-3 {
+            x.powi(3) * 4.0 / 3.0
+        } else {
+            (2.0 * x).sinh() - 2.0 * x
+        }
+    };
+    let mass = inside(d.min(c.r0)) / inside(c.r0);
+    let g = mass * (c.r0.sinh() / d.sinh()).powi(2);
+    scale(&toward(p, &c.a), g)
 }
 
 #[cfg(test)]

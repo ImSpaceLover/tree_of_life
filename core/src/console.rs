@@ -32,8 +32,7 @@ use crate::player::Mode;
 use crate::testworld::TestWorld;
 use crate::world::{
     creatures::{MAX_AHEAD, MAX_TURN},
-    kind_named, World, ACTIVE_RADIUS, KIND_SPIDER, MAX_CYLINDER_M, MAX_TIME_SCALE, MIN_CYLINDER_M,
-    PARAM_RANGES, RESPAWN_DELAY_S,
+    kind_named, World, ACTIVE_RADIUS, KIND_SPIDER, MAX_TIME_SCALE, PARAM_RANGES, RESPAWN_DELAY_S,
 };
 use h3_engine::commands::Command;
 use h3_sim::walker::Order;
@@ -41,7 +40,7 @@ use h3_sim::walker::Order;
 const USAGE: &str = "usage: teleport <u> <v> <w> | spawn <kind | spider> [u v w] \
      | order <ahead> <turn> | order off | damage <amount> \
      | kill | param <name> <value> | fly | walk | respawn | spectator | time <scale> \
-     | entities | events | world <default|cylinder|hyperplane> [radius] \
+     | entities | events | world <default|cylinder|sphere|hyperplane> [radius] \
      | preset <pc|deck>";
 
 /// Run one console line against `world`; the answer is exactly one line.
@@ -130,22 +129,20 @@ fn usage(what: &str) -> String {
     format!("error: {what} — {USAGE}")
 }
 
-/// `world <name> [cylinder radius in metres]`: a test world, or back to the trees.
+/// `world <name> [radius in metres]`: a test world, or back to the trees.
 fn enter_world(world: &mut World, args: &[&str]) -> String {
     let (name, radius) = match args {
         [name] => (name, None),
-        [name, r] => match r.parse::<f64>() {
-            Ok(v) if (MIN_CYLINDER_M..=MAX_CYLINDER_M).contains(&v) => (name, Some(v)),
-            _ => {
-                return format!(
-                    "error: the radius must be {MIN_CYLINDER_M} to {MAX_CYLINDER_M} metres"
-                )
-            }
-        },
-        _ => return usage("world takes a name and, for the cylinder, a radius"),
+        [name, r] => (name, Some(r)),
+        _ => return usage("world takes a name and, for the cylinder and the sphere, a radius"),
     };
     let Some(test) = TestWorld::parse(name) else {
-        return format!("error: unknown world `{name}` — default, cylinder or hyperplane");
+        return format!("error: unknown world `{name}` — default, cylinder, sphere or hyperplane");
+    };
+    let radius = match radius.map(|r| test.parse_radius(r)) {
+        None => None,
+        Some(Ok(r)) => Some(r),
+        Some(Err(e)) => return format!("error: {e}"),
     };
     world.enter_world(test, radius);
     format!("entered the {name} world")
@@ -585,7 +582,9 @@ mod tests {
         let mut w = World::new(params());
         for bad in [
             "world",
-            "world sphere",
+            "world cube",
+            "world sphere 1",
+            "world hyperplane 3",
             "world cylinder 0",
             "world cylinder x",
         ] {
@@ -604,6 +603,20 @@ mod tests {
         let q = w.query();
         assert!(q.sample(&f.to_h([0.0, -3.0, 0.0])).unwrap() < 0.0);
         assert!(q.sample(&f.to_h([0.0, -9.0, 0.0])).unwrap() > 0.0);
+        // the start is on top of the others, and you stay standing there
+        for line in ["world sphere 50", "world sphere", "world hyperplane"] {
+            assert!(run(&mut w, line).starts_with("entered"), "{line}");
+            run_until(&mut w, FrameInput::default(), 20, |w| w.player.grounded);
+            assert!(w.player.grounded, "{line}: not landed");
+            let at = w.player.home_distance();
+            for _ in 0..120 {
+                w.update(1.0 / 60.0, &FrameInput::default());
+            }
+            let slid = (w.player.home_distance() - at).abs() * w.params.r_meters;
+            assert!(slid < 0.1, "{line}: slid {slid} m");
+            let g = w.player.gravity_ms2;
+            assert!((g - 9.8).abs() < 0.4, "{line}: {g} m/s²");
+        }
         assert_eq!(run(&mut w, "world default"), "entered the default world");
         assert_eq!(w.params.test, TestWorld::Default);
     }

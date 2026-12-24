@@ -37,7 +37,21 @@ pub struct Ball {
     pub hue: f64,
 }
 
-/// A tapered capsule around a geodesic segment, in some cell's chart.
+/// What a [`Capsule`] is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CapsuleKind {
+    /// A tapered tube around a geodesic segment.
+    #[default]
+    Tube,
+    /// A ball of radius `r0` around `a`.
+    Ball,
+    /// Everything on the far side of the geodesic plane with unit normal `n0`, the
+    /// points `p` with `mdot(p, n0) < 0`.
+    Plane,
+}
+
+/// A tapered capsule around a geodesic segment, in some cell's chart. The test worlds
+/// also use it for whole balls and half-spaces: see [`CapsuleKind`].
 #[derive(Clone, Copy, Debug)]
 pub struct Capsule {
     pub a: V4,
@@ -63,6 +77,7 @@ pub struct Capsule {
     pub g_rel: f64,
     /// The solid's bark tint, so voxel terrain takes the same color as its tube.
     pub tint: f64,
+    pub kind: CapsuleKind,
 }
 
 impl Capsule {
@@ -91,9 +106,55 @@ impl Capsule {
             chain: 0,
             g_rel: 0.0,
             tint: 1.0,
+            kind: CapsuleKind::Tube,
+        }
+    }
+    /// A ball of radius `r` around `c`.
+    pub fn ball(c: V4, r: f64) -> Capsule {
+        let c = hnorm(&c);
+        let [t0, n0, m0] = complete_basis(&c, &[]);
+        Capsule {
+            a: c,
+            b: c,
+            r0: r,
+            r1: r,
+            len: 0.0,
+            t0,
+            n0,
+            m0,
+            s0: 0.0,
+            rref: r,
+            chain: 0,
+            g_rel: 0.0,
+            tint: 1.0,
+            kind: CapsuleKind::Ball,
+        }
+    }
+    /// The half-space behind the plane with unit normal `n`.
+    pub fn half_space(n: V4) -> Capsule {
+        Capsule {
+            n0: n,
+            kind: CapsuleKind::Plane,
+            ..Capsule::ball(ORIGIN, 0.0)
         }
     }
     pub fn transformed(&self, m: &M4) -> Capsule {
+        match self.kind {
+            CapsuleKind::Tube => {}
+            CapsuleKind::Ball => {
+                return Capsule {
+                    chain: self.chain,
+                    g_rel: self.g_rel,
+                    tint: self.tint,
+                    ..Capsule::ball(m.apply(&self.a), self.r0)
+                }
+            }
+            CapsuleKind::Plane => {
+                let mut c = *self;
+                c.n0 = snorm(&m.apply(&self.n0));
+                return c;
+            }
+        }
         let a = hnorm(&m.apply(&self.a));
         let b = hnorm(&m.apply(&self.b));
         let mut c = *self;
@@ -105,9 +166,19 @@ impl Capsule {
         c.len = hdist(&a, &b);
         c
     }
-    /// Closest point on the axis: (distance to axis, parameter t ∈ [0, len], closest point).
+    /// Closest point on the axis: (distance to axis, parameter t ∈ [0, len], closest
+    /// point). For a half-space the plane stands in for the axis, and the distance is
+    /// negative behind it.
     #[inline]
     pub fn closest(&self, p: &V4) -> (f64, f64, V4) {
+        match self.kind {
+            CapsuleKind::Tube => {}
+            CapsuleKind::Ball => return (hdist(p, &self.a), 0.0, self.a),
+            CapsuleKind::Plane => {
+                let s = mdot(p, &self.n0);
+                return (s.asinh(), 0.0, hnorm(&lin(p, 1.0, &self.n0, -s)));
+            }
+        }
         let al = -mdot(p, &self.a);
         let be = mdot(p, &self.t0);
         let t = (be / al)
@@ -173,6 +244,14 @@ pub struct Solid {
 /// The slot the player spawns in: the order-`SLOT` block around the origin.
 pub fn spawn_slot() -> Cell {
     block_of(Cell::new(0, 0, 0), SLOT)
+}
+
+impl Solid {
+    /// The one shape a sphere or plane world is made of. Every slot has the same one,
+    /// in its own chart, and answers for it in its own cells only.
+    pub fn whole(&self) -> Option<&Capsule> {
+        self.caps.first().filter(|c| c.kind != CapsuleKind::Tube)
+    }
 }
 
 /// Which order-`CHUNK` block contains `p` (given in the chart of `slot`).

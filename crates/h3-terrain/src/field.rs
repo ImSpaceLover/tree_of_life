@@ -9,7 +9,8 @@
 use crate::bake::{Baker, CellEdits};
 use crate::edits::EditOp;
 use crate::lorentz::*;
-use crate::solid::{Capsule, Solid};
+use crate::params::SLOT;
+use crate::solid::{Capsule, CapsuleKind, Solid};
 use crate::tiling::*;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
@@ -89,7 +90,7 @@ impl CellField {
             if g > f + BLEND {
                 continue;
             }
-            if g < 0.05 + 0.1 * r {
+            if g < 0.05 + 0.1 * r && c.kind == CapsuleKind::Tube {
                 g -= r * bark(c, p, t);
             }
             f = smin(f, g, blend_width(r));
@@ -108,8 +109,22 @@ impl CellField {
             }
         }
         let (_, c) = best?;
+        if c.kind != CapsuleKind::Tube {
+            return Some(self.patch_color(p, c.tint));
+        }
         let (_, t, _) = c.closest(p);
         Some(crate::mesh::bark_color(c.radius_at(t), c.tint).map(|x| x * TUBE_BARK_SHADE))
+    }
+    /// Large smooth shapes are checkered, about a tenth of R to a patch, or nothing on
+    /// them would show how far you go.
+    fn patch_color(&self, p: &V4, tint: f64) -> [f32; 3] {
+        let [u, v, w] = to_half(p);
+        let odd = [u, v, w.log2()]
+            .iter()
+            .fold(0, |n, x| n + (x * 8.0).floor() as i64)
+            .rem_euclid(2);
+        let k = if odd == 1 { 1.25 } else { 0.8 };
+        crate::mesh::bark_color(1.0, tint * k)
     }
     /// The least and the most `eval_base` can be within `radius` of `p`.
     ///
@@ -146,8 +161,14 @@ fn bark(c: &Capsule, p: &V4, t: f64) -> f64 {
 /// The cells whose boxes come within `radius` of `p` (given in the chart of `c0`).
 pub fn cells_near(c0: Cell, p: &V4, radius: f64) -> Vec<Cell> {
     let (start, m) = locate(c0, p);
-    let q = m.apply(p);
-    let ph = to_half(&q);
+    let ph = to_half(&m.apply(p));
+    cells_from(c0, p, |n| cell_dist(ph, start, n) < radius)
+}
+
+/// The cell `p` is in (given in the chart of `c0`) and all that `wanted` ones lead to
+/// from there, nearest neighbours first.
+pub fn cells_from(c0: Cell, p: &V4, wanted: impl Fn(Cell) -> bool) -> Vec<Cell> {
+    let (start, _) = locate(c0, p);
     let mut seen: HashSet<Cell> = HashSet::new();
     let mut out = vec![];
     let mut queue = VecDeque::new();
@@ -169,7 +190,7 @@ pub fn cells_near(c0: Cell, p: &V4, radius: f64) -> Vec<Cell> {
             }
         }
         for n in nb {
-            if seen.insert(n) && cell_dist(ph, start, n) < radius {
+            if seen.insert(n) && wanted(n) {
                 queue.push_back(n);
             }
         }
@@ -187,6 +208,9 @@ fn caps_of(
     cell: Cell,
 ) -> Vec<Capsule> {
     let mut caps = vec![];
+    if let Some(whole) = solids.get(&block_of(cell, SLOT)).and_then(|t| t.whole()) {
+        return vec![whole.transformed(&chart_map(block_of(cell, SLOT), cell))];
+    }
     if let Some(list) = by_cell.get(&cell) {
         let mut maps: HashMap<Cell, M4> = HashMap::new();
         for (slot, ci) in list {
@@ -267,6 +291,14 @@ impl FieldIndex {
     pub fn add_solid(&mut self, solid: &Solid) -> Vec<Cell> {
         if !self.indexed.insert(solid.slot) {
             return vec![];
+        }
+        if solid.whole().is_some() {
+            // `caps_of` finds it; only what was read too early is out of date
+            let mut touched: Vec<Cell> = self.cache.keys().cloned().collect();
+            touched.retain(|c| block_of(*c, SLOT) == solid.slot);
+            self.invalidate(&touched);
+            self.bake.changed(&touched);
+            return touched;
         }
         let mut touched: HashSet<Cell> = HashSet::new();
         for (ci, c) in solid.caps.iter().enumerate() {
