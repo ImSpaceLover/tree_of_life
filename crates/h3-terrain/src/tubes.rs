@@ -679,6 +679,9 @@ mod tests {
         up: V4,
         has: HashSet<u64>,
         draws: Vec<Draw>,
+        /// What stays behind and has to be kept loaded, and the last physics snapshot.
+        others: Vec<Position>,
+        snap: Option<Arc<crate::stream::Snapshot>>,
     }
 
     impl Trip {
@@ -696,6 +699,8 @@ mod tests {
                 up: m.apply(&scale(&toward(&p0, &cap.a), -1.0)),
                 has: HashSet::new(),
                 draws: vec![],
+                others: vec![],
+                snap: None,
             }
         }
         /// Go `by` (R) away from the branch, or back.
@@ -711,10 +716,11 @@ mod tests {
                 cell: self.cell,
                 p: self.p,
                 speed_m_s: 0.0,
-                others: vec![],
+                others: self.others.clone(),
             });
             self.s.handle(Cmd::Uploaded(std::mem::take(&mut self.acks)));
-            let out = self.s.step();
+            let mut out = self.s.step();
+            self.snap = out.snapshot.take().or(self.snap.take());
             for e in &out.events {
                 if let MeshEvent::Remove { id } = e {
                     self.has.remove(id);
@@ -883,6 +889,67 @@ mod tests {
             }
             assert!(trip.s.tubes.near.contains(&k.0));
         }
+    }
+
+    /// However far off a dug branch is, something of it is drawn: terrain takes the place
+    /// of its bark all the way to the view distance.
+    #[test]
+    fn a_dug_branch_is_there_from_afar() {
+        let p = WorldParams {
+            voxel_m: 20.0,
+            ..params(5.5)
+        };
+        let t = generate(&p, spawn_slot());
+        let cap = *t.caps.iter().max_by(|a, b| a.r0.total_cmp(&b.r0)).unwrap();
+        let (ec, em) = locate(spawn_slot(), &exp_map(&cap.a, &cap.n0, cap.r0));
+        let at = em.apply(&exp_map(&cap.a, &cap.n0, cap.r0));
+        let mut trip = Trip::new(p, 10_000);
+        let dig = EditOp::ball(ec, at, 0.001, EditMode::Dig);
+        trip.s.handle(Cmd::SetEdits(vec![dig]));
+        for by in [2.0, 2.6] {
+            trip.go(by);
+            trip.settle();
+            while !trip.s.settled() {
+                trip.frame();
+            }
+            let cells = trip.s.edited_cells();
+            assert!(!cells.is_empty());
+            let (vox, _) = trip.s.terrain.draws();
+            let there = vox.iter().filter(|v| cells.contains(&v.1)).count();
+            assert!(there > 0, "{by} R further off there is nothing of it");
+        }
+    }
+
+    /// A body or a creature left behind keeps the trees around it loaded, and not every
+    /// tree between here and there.
+    #[test]
+    fn someone_left_behind_loads_only_what_is_around_them() {
+        let mut trip = Trip::new(params(3.0), 10_000);
+        trip.settle();
+        let alone = trip.s.trees_wanted();
+        let left = Position::new(trip.cell, trip.p);
+        trip.others = vec![left];
+        trip.go(2.2);
+        trip.frame();
+        let n = trip.s.trees_wanted();
+        assert!(
+            n < 3 * alone + 500,
+            "{n} trees wanted, {alone} without them"
+        );
+        trip.settle();
+        let snap = trip.snap.as_ref().expect("a snapshot");
+        assert!(snap.complete);
+        assert!(snap.fields.contains_key(&left.cell));
+        // the branch they stand on still pulls at them
+        let here = left.in_chart(snap.center);
+        let near = |c: &crate::solid::Capsule| c.sdf(&here) < 0.1;
+        assert!(snap.gravity.iter().any(near), "nothing holds them");
+        // going round them matters as much as going away
+        let round = locate(left.cell, &exp_map(&left.p, &trip.up, -0.5));
+        let q = round.1.apply(&exp_map(&left.p, &trip.up, -0.5));
+        trip.others = vec![Position::new(round.0, q)];
+        trip.frame();
+        assert!(trip.s.chosen_for(&trip.others), "chosen for the old place");
     }
 
     /// A new view distance or preset replaces the meshes, and none is left over.

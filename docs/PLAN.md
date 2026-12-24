@@ -401,9 +401,9 @@ worst view is 0.87 M; its frame times have not been measured on a slower
 machine.
 
 **Measured with level of detail for trees** (`lod.rs`, `tubes.rs`): the view
-is 5.5 R instead of 4 R; 2.9 M triangles loaded, 0.6 M drawn on average and
-2.6 M in the worst view; first full view in 8.6 s. The low preset sees 4 R
-instead of 2 R and draws 1.1 M in its worst view (budget 1.5 M).
+is 5.5 R instead of 4 R; 2.8 M triangles loaded, 0.6 M drawn on average and
+2.5 M in the worst view; first full view in 8.4 s. The low preset sees 4 R
+instead of 2 R and draws 1.0 M in its worst view (budget 1.5 M).
 
 **Models** (found in M2): Godot skins and solves inverse kinematics before our
 vertex shader, so creatures are ordinary Godot scenes in metres.

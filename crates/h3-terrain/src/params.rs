@@ -84,8 +84,8 @@ impl Default for RulesA {
     }
 }
 
-/// The farthest (R) that terrain is ever built, where it has to be: for what was dug, and
-/// for the worlds of one whole shape. A dug hole is far under a pixel by then.
+/// The farthest (R) that a world of one whole shape is shown, since it is terrain all the
+/// way.
 pub const TERRAIN_SIGHT: f64 = 4.0;
 
 /// Everything that defines a world besides the edits.

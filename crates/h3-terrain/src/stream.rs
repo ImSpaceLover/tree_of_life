@@ -16,7 +16,7 @@ use crate::params::*;
 use crate::solid::{spawn_slot, Capsule, Solid};
 use crate::terrain::{Ctx, Terrain};
 use crate::tiling::*;
-use crate::tree::generate;
+use crate::tree::{generate, seed_of};
 use crate::tubes::{self, Suspects, Tubes};
 use crate::visibility::{candidate_slots, rooted_within, SlotCand, VISIBLE_REACH};
 use crate::voxel::NodeKey;
@@ -35,7 +35,8 @@ const SNAP_FIELD_RADIUS: f64 = 0.3;
 /// moves before its fields are looked up again.
 const SNAP_OTHER_RADIUS: f64 = 0.12;
 const SNAP_OTHER_MOVE: f64 = 0.04;
-/// Dug trees are loaded, and their holes drawn, when rooted this near (R).
+/// Dug trees are loaded, and their holes drawn, when rooted this near (R). Those farther
+/// out are drawn whole: by then a hole is far under a pixel.
 const DUG_REACH: f64 = TERRAIN_SIGHT + VISIBLE_REACH;
 
 /// Size the rayon pool from `H3_WORKERS` once, if it is set (`h3-cli --workers`).
@@ -189,9 +190,10 @@ pub struct Streamer {
     speed_at: Instant,
     have_pos: bool,
     others: Vec<Position>,
-    /// How far (R) the farthest of `others` is, and was when `cands` was chosen.
+    /// How far (R) the farthest of `others` is.
     others_far: f64,
-    cands_far: f64,
+    /// Where they were when `cands` was chosen.
+    cands_others: Vec<Position>,
     solids: HashMap<Cell, Arc<Solid>>,
     /// Trees to generate in full, nearest first: what physics, terrain and gravity
     /// around the player need, and dug ones.
@@ -249,7 +251,7 @@ impl Streamer {
             have_pos: false,
             others: vec![],
             others_far: 0.0,
-            cands_far: 0.0,
+            cands_others: vec![],
             solids: HashMap::new(),
             cands: vec![],
             slots: vec![],
@@ -544,6 +546,12 @@ impl Streamer {
         }
     }
 
+    /// Whether one of `others` came, went or moved further than `by` since `before`.
+    fn others_moved(&self, before: &[Position], by: f64) -> bool {
+        let pairs = || self.others.iter().zip(before);
+        self.others.len() != before.len() || pairs().any(|(a, b)| a.dist(b) > by)
+    }
+
     fn voxel_range(&self) -> f64 {
         self.params.voxel_range * (1.0 - self.speed_m_s / 2000.0).clamp(0.5, 1.0)
     }
@@ -564,12 +572,12 @@ impl Streamer {
         let near = self.field_reach();
         if self.cand_dirty
             || Self::moved(&self.cand_from, cell, &p, 0.2)
-            || (self.others_far - self.cands_far).abs() > 0.2
+            || self.others_moved(&self.cands_others, 0.2)
         {
             self.cand_dirty = false;
-            self.cands_far = self.others_far;
+            self.cands_others = self.others.clone();
             self.cand_from = Some((cell, p));
-            self.choose_solids(near);
+            self.choose_solids();
             self.tubes.look_again();
             self.snap_dirty = true;
             // forget solids that are no longer candidates (with some slack)
@@ -652,8 +660,8 @@ impl Streamer {
     }
 
     /// Find the trees around, and which of them are needed in full: those that reach what
-    /// physics (within `near`), terrain and gravity look at, and dug ones in sight.
-    fn choose_solids(&mut self, near: f64) {
+    /// physics, terrain and gravity look at, and dug ones in sight.
+    fn choose_solids(&mut self) {
         let (cell, p) = (self.cell, self.p);
         if self.params.test.is_whole() {
             // slots matter as far as their boxes are seen, and no further
@@ -662,9 +670,12 @@ impl Streamer {
             self.slots.clear();
             return;
         }
-        let full = (self.params.voxel_range + SOLID_REACH + FIELD_MARGIN + 0.3)
-            .max(near + 0.3)
-            .max(self.gravity_reach() + 0.2);
+        // these trees matter to anyone who stands somewhere, and stay the same while they
+        // move 0.2 R
+        let around = (SNAP_FIELD_RADIUS.max(SNAP_OTHER_RADIUS) + SOLID_REACH + FIELD_MARGIN)
+            .max(self.pull_reach())
+            + 0.3;
+        let full = around.max(self.params.voxel_range + SOLID_REACH + FIELD_MARGIN + 0.3);
         let seen = self.params.view + VISIBLE_REACH;
         let mut slots = rooted_within(&self.params, cell, &p, full.max(seen).max(DUG_REACH));
         self.cands = slots
@@ -678,11 +689,36 @@ impl Streamer {
             .collect();
         slots.truncate(slots.partition_point(|c| c.d < seen));
         self.slots = slots;
+        // a place of its own for each of `others`: one that held them all would grow like
+        // e^2d, to tens of thousands of trees. Those close together share one.
+        const SHARE: f64 = 0.1;
+        let at = Position::new(cell, p);
+        let mut places = vec![at];
+        let mut known: HashSet<Cell> = self.cands.iter().map(|c| c.slot).collect();
+        for o in &self.others {
+            if places.iter().any(|q| q.dist(o) < SHARE) {
+                continue;
+            }
+            places.push(*o);
+            for c in rooted_within(&self.params, o.cell, &o.p, around + SHARE) {
+                if known.insert(c.slot) {
+                    let root = Position::new(c.slot, seed_of(&self.params, c.slot).0);
+                    let d = at.dist(&root);
+                    self.cands.push(SlotCand { slot: c.slot, d });
+                }
+            }
+        }
+        self.cands.sort_by(|a, b| a.d.total_cmp(&b.d));
     }
 
-    /// Trees rooted within this distance (R) can pull at the player and at `others`.
+    /// Trees rooted within this distance (R) of someone can pull at them.
+    fn pull_reach(&self) -> f64 {
+        SOLID_REACH + CUTOFF.min(1.5) + self.params.rules.girth
+    }
+
+    /// Trees rooted within this distance (R) can pull at the player or at `others`.
     fn gravity_reach(&self) -> f64 {
-        self.others_far + SOLID_REACH + CUTOFF.min(1.5) + self.params.rules.girth + 0.3
+        self.others_far + self.pull_reach() + 0.3
     }
 
     fn update_tubes(&mut self) {
@@ -708,7 +744,7 @@ impl Streamer {
         let lmax = Terrain::finest_level(self.params.r_meters, self.params.voxel_m, self.speed_m_s);
         // cells of edited chaines get chunks out to the view distance
         let ph0 = to_half(&p);
-        let view = self.params.view.min(TERRAIN_SIGHT);
+        let view = self.params.sight();
         let mut forced: Vec<(Cell, f64)> = vec![];
         let mut seen: HashSet<Cell> = HashSet::new();
         for list in self.edited.values() {
@@ -780,12 +816,7 @@ impl Streamer {
     /// Terrain fields near the player, and gravity sources around it.
     fn make_snapshot(&mut self) -> Option<Arc<Snapshot>> {
         let (cell, p) = (self.cell, self.p);
-        let others_moved = self.others.len() != self.snap_others.len()
-            || self
-                .others
-                .iter()
-                .zip(&self.snap_others)
-                .any(|(a, b)| a.dist(b) > SNAP_OTHER_MOVE);
+        let others_moved = self.others_moved(&self.snap_others, SNAP_OTHER_MOVE);
         let lim = self.field_reach();
         let complete = !self.cand_dirty
             && self
@@ -925,6 +956,15 @@ impl Streamer {
     }
     pub(crate) fn dug_pieces(&self) -> Vec<(Cell, usize)> {
         self.edited.keys().cloned().collect()
+    }
+    pub(crate) fn edited_cells(&self) -> HashSet<Cell> {
+        self.edited.values().flatten().cloned().collect()
+    }
+    pub(crate) fn trees_wanted(&self) -> usize {
+        self.cands.len()
+    }
+    pub(crate) fn chosen_for(&self, others: &[Position]) -> bool {
+        self.cands_others.as_slice() == others
     }
     pub(crate) fn known_meshes(&self) -> HashSet<u64> {
         let t = &self.terrain;

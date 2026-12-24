@@ -124,8 +124,11 @@ fn next_ring(ch: &Chain, k: usize, end: usize, tol: impl Fn(usize) -> f64) -> us
         least = least.min(tol(j - 1));
         let t = toward(a, &ch.pts[j]);
         let long = ch.s[j] - ch.s[k];
+        // the edges are geodesics: between two rings they come nearer to the axis
+        let (from, to) = (ch.rs[k].tanh(), ch.rs[j].tanh());
         let fits = (k + 1..j).all(|i| {
-            let r = ch.rs[k] + (ch.rs[j] - ch.rs[k]) * (ch.s[i] - ch.s[k]) / long;
+            let x = ch.s[i] - ch.s[k];
+            let r = ((from * (long - x).sinh() + to * x.sinh()) / long.sinh()).atanh();
             off_line(&ch.pts[i], a, &t) + (ch.rs[i] - r).abs() <= least
         });
         if !fits {
@@ -345,5 +348,56 @@ fn far_mesh(
     Drawn {
         any: look.any,
         good_for: if look.any { v.margin } else { look.missing },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::solid::spawn_slot;
+    use crate::tree::generate;
+
+    /// The straight edges of a stretch of tube are geodesics, which come nearer to the axis
+    /// in the middle. They too stay as close to the limb as was asked for.
+    #[test]
+    fn long_stretches_keep_their_thickness() {
+        let params = WorldParams::default();
+        let mut skipped = 0;
+        for slot in (-3..=3).flat_map(|i| (-3..=3).map(move |j| (i, j))) {
+            let s = spawn_slot();
+            let t = generate(&params, Cell::new(s.i + slot.0, s.j + slot.1, s.k));
+            for (ch, d) in t
+                .chains
+                .iter()
+                .flat_map(|c| [1.0, 2.0, 3.0, 5.0].map(|d| (c, d)))
+            {
+                let tol = params.detail * f64::sinh(d);
+                let (mut k, end) = (0, ch.pts.len() - 1);
+                while k < end {
+                    let j = next_ring(ch, k, end, |_| tol);
+                    let a = &ch.pts[k];
+                    let along = toward(a, &ch.pts[j]);
+                    let side = complete_basis(a, &[along])[1];
+                    let from = exp_map(a, &side, ch.rs[k]);
+                    let to = exp_map(&ch.pts[j], &side, ch.rs[j]);
+                    let (dir, long) = (toward(&from, &to), hdist(&from, &to));
+                    for i in k + 1..j {
+                        // the point of the edge beside point i
+                        let x = |q: &V4| (mdot(q, &along) / -mdot(q, a)).atanh();
+                        let want = x(&ch.pts[i]);
+                        let edge = (0..=400)
+                            .map(|n| exp_map(&from, &dir, long * n as f64 / 400.0))
+                            .min_by(|p, q| (x(p) - want).abs().total_cmp(&(x(q) - want).abs()))
+                            .unwrap();
+                        let thick = off_line(&edge, a, &along);
+                        let off = off_line(&ch.pts[i], a, &along) + (ch.rs[i] - thick).abs();
+                        assert!(off < 1.1 * tol + 1e-4, "{off} off at {d} R, {tol} allowed");
+                        skipped += 1;
+                    }
+                    k = j;
+                }
+            }
+        }
+        assert!(skipped > 200, "only {skipped} points were left out");
     }
 }
