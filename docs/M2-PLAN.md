@@ -2,8 +2,7 @@
 
 A step-by-step plan for an implementing agent. Do the tasks in order. Each
 task lists its goal, the facts it builds on (with paths), the change, its
-tests and when it's done. One commit per task on the M2 branch. Amended
-after `docs/PLAN-REVIEW.md` (P1–P9), which has the reasons.
+tests and when it's done. One commit per task on the M2 branch.
 
 ## Why M2
 - M3 needs a spider: an animated, rigged mesh that stands on curved
@@ -439,4 +438,4 @@ Every commit:
 - **Not done:** GitNexus impact and `detect-changes`. The indexer could not be
   run in this environment.
 - **A thin test branch found a bug** of the M1 kernel: a new world could stand
-  on the old one's ground (`docs/M1-REVIEW.md`, B16).
+  on the old one's ground. Fixed; messages now carry an epoch.

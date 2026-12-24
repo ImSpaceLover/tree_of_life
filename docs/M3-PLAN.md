@@ -2,8 +2,7 @@
 
 A step-by-step plan for an implementing agent, in two parts: **M3a**, a
 spider that walks, and **M3b**, a spider that decides where to. Do the
-tasks in order, one commit each. Reasons for the split are in
-`docs/PLAN-REVIEW.md` (W2).
+tasks in order, one commit each.
 
 ## Why M3
 - It is the first thing in the world that isn't you. Everything M4 needs a
@@ -17,7 +16,7 @@ tasks in order, one commit each. Reasons for the split are in
   interest run on it. The body doesn't: `World::update` steps it once per
   frame in substeps of at most 1/120 s, so two frame rates give two paths.
 - **Active entities** keep the ground around them loaded, up to 2 R from
-  you; dormant ones don't tick (`docs/M1-REVIEW.md`, B3 and B4).
+  you; dormant ones don't tick.
 - **Queries** answer Hit, Miss or NotLoaded (`h3-engine/query.rs`), and
   `World::query()` gives the drawn surface, edits included.
 - **`LocalFrame`** (`h3-space/local.rs`): metres, y up, −z ahead.

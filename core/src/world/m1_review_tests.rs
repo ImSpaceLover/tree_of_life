@@ -1,5 +1,4 @@
-//! Regression tests for the bugs found in `docs/M1-REVIEW.md`; each test names
-//! its finding.
+//! Regression tests for the bugs (B1 to B16) that a review of M1 found.
 
 use super::*;
 use crate::camera::{DEATH_BACK_M, DEATH_RISE_M};

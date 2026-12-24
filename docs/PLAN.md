@@ -51,8 +51,6 @@
 - **Detailed plans,** all finished: `docs/M0-M1-TASKS.md`,
   `docs/M1-FIXES.md`, `docs/M2-PLAN.md` (models + culling) and
   `docs/M3-PLAN.md` (one spider).
-- **Reviews:** `docs/M1-REVIEW.md`, `docs/PROJECT-REVIEW.md` and
-  `docs/PLAN-REVIEW.md`.
 - **Generation is frozen until M6:** the golden fingerprints may not change
   before old generator versions can be kept.
 
@@ -60,6 +58,18 @@
 - 100 creatures with IK on the Deck (decided by M4's probe; fallback: fewer
   far IK legs).
 - Every generator version kept forever (guarded by golden hashes).
+
+**Known weak points,** not in any milestone yet:
+- The console's `teleport` doesn't wait for the ground. Hold the body still
+  while the ground answers NotLoaded.
+- `cells_near` stops at 4,000 cells without a word, and exists twice
+  (`field.rs`, `interest.rs`); it belongs in `h3-space`.
+- `versions` and `key_versions` in `terrain.rs` never shrink while you play,
+  and `invalidate_region` searches every chunk.
+- `H3_SLOW_MESH_MS` slows meshing in release builds too. Move it behind the
+  `dev` feature.
+- A sleeping creature wakes only within 0.3 R (the interest region), so the
+  2 R rule decides only when it sleeps again.
 
 ## Ground rules
 1. One home per concept.

@@ -3,7 +3,7 @@
 The step-by-step tasks of M0 and M1, moved here unchanged from
 `docs/PLAN.md` once both were done. They are history: test counts, line
 numbers and branch names were true when they were written. What M1 became
-is in `docs/M1-FIXES.md` and `docs/M1-REVIEW.md`.
+is in `docs/M1-FIXES.md`.
 
 ## M0 tasks (zero-ambiguity)
 **Constraints:**
