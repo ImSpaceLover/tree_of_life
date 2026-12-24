@@ -9,7 +9,7 @@
 - Goal: modules for development and modding. The tools that catch errors
   come before the features.
 - Core fact: H³. Position = (cell, V4); motion = a Lorentz matrix; no
-  global grid or "up". Objects under ~50 m are flat to 0.04% (R = 1 km):
+  global grid or "up". Objects under ~50 m are flat to 0.04% (R = 1 km; the default is 2 km since M3):
   author and simulate them in a local flat frame, place them
   hyperbolically.
 

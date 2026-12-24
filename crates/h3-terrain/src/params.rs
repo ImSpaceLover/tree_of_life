@@ -138,9 +138,10 @@ impl WorldParams {
     /// Set what depends on the machine, and nothing else.
     pub fn use_preset(&mut self, preset: Preset) {
         (self.view, self.voxel_range, self.voxel_m, self.mesh_workers) = match preset {
-            Preset::Pc => (4.0, 1.0, 1.0, 0),
-            // 8 threads share their power with the GPU: leave it some
-            Preset::Deck => (2.0, 0.5, 2.0, 3),
+            Preset::Pc => (4.0, 0.5, 1.0, 0),
+            // 8 threads share their power
+            // with the GPU: leave it some
+            Preset::Deck => (2.0, 0.25, 2.0, 3),
         };
     }
     /// These settings, but with what the generated world was built from (`seed`,
@@ -160,12 +161,12 @@ impl WorldParams {
 impl Default for WorldParams {
     fn default() -> Self {
         WorldParams {
-            r_meters: 1000.0,
+            r_meters: 2000.0,
             seed: 7,
             rules: RulesA::default(),
             view: 4.0,
             surface_g: 9.8,
-            voxel_range: 1.0,
+            voxel_range: 0.5,
             voxel_m: 1.0,
             test: TestWorld::default(),
             test_radius: crate::testworld::CYL_R,

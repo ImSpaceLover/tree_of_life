@@ -45,7 +45,7 @@ const SETTINGS := [
 	["density", "Trees per region", 0.1, 1.0, 0.05, false, ""],
 	["view", "View distance (R)", 1.5, 5.5, 0.1, false, ""],
 	["surface_g", "Surface gravity (main limbs)", 0.5, 30.0, 0.1, false, "m/s²"],
-	["voxel_range", "Voxel terrain range (R)", 0.4, 1.6, 0.05, false, ""],
+	["voxel_range", "Voxel terrain range (R)", 0.1, 1.6, 0.05, false, ""],
 	["voxel_m", "Finest voxel size", 0.5, 8.0, 0.25, false, "m"],
 	["seed", "Seed", 0.0, 9999.0, 1.0, false, ""],
 ]

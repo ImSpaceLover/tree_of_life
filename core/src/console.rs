@@ -573,7 +573,7 @@ mod tests {
         }
         assert_eq!(
             run(&mut w, "preset deck"),
-            "preset deck: view 2 R, voxels to 0.5 R, finest 2 m"
+            "preset deck: view 2 R, voxels to 0.25 R, finest 2 m"
         );
         assert_eq!(w.params.mesh_workers, 3);
         run(&mut w, "preset pc");
