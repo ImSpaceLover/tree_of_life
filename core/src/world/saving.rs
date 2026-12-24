@@ -3,7 +3,6 @@
 //! terrain.
 
 use super::*;
-use crate::edits::LoadError;
 use h3_engine::save::{self, read_position, write_position, Reader, SavedState};
 use h3_space::frame::EDGE;
 use h3_space::local::LocalFrame;
@@ -138,15 +137,22 @@ impl World {
     }
 }
 
+/// Why this part can't be used.
+#[derive(Debug)]
+pub(super) enum Unread {
+    /// Written by a newer version of the game.
+    Newer(u32),
+    Damaged,
+}
+
 /// Read and check. None for a save from before there was such a part.
-pub(super) fn read_living(bytes: &[u8]) -> Result<Option<Living>, LoadError> {
+pub(super) fn read_living(bytes: &[u8]) -> Result<Option<Living>, Unread> {
     if bytes.is_empty() {
         return Ok(None);
     }
     read(bytes).map(Some).map_err(|e| match e {
-        save::LoadError::Truncated => LoadError::Truncated,
-        save::LoadError::UnknownVersion(v) => LoadError::UnsupportedFormat(v),
-        _ => LoadError::Corrupt,
+        save::LoadError::UnknownVersion(v) if v > VERSION => Unread::Newer(v),
+        _ => Unread::Damaged,
     })
 }
 
@@ -239,7 +245,7 @@ mod tests {
         run(&mut w, 1);
         let bytes = w.save();
         let mut v = small_branch(3.0);
-        assert!(v.load(&bytes).unwrap());
+        assert_eq!(v.load(&bytes), Ok(Loaded::Whole));
         assert_eq!(v.engine_tick(), w.engine_tick());
         assert_eq!(v.fingerprint(), w.fingerprint());
         assert_eq!(v.player.frame.0, w.player.frame.0);
@@ -275,7 +281,7 @@ mod tests {
         assert!(!f.pos().in_world());
         w.engine.store.set_pos(e, f.pos());
         let bytes = w.save();
-        assert!(small_branch(3.0).load(&bytes).unwrap());
+        assert_eq!(small_branch(3.0).load(&bytes), Ok(Loaded::Whole));
     }
 
     #[test]
@@ -296,7 +302,7 @@ mod tests {
     #[test]
     fn a_format_3_save_still_loads() {
         let mut w = World::new(quick());
-        assert!(w.load(FORMAT3).unwrap());
+        assert_eq!(w.load(FORMAT3), Ok(Loaded::Whole));
         assert_eq!((w.edits().len(), w.lamps().count()), (20, 1));
         assert!(!w.is_dead());
         assert!(w.player.home_distance() < 1e-6, "at the spawn");
@@ -305,26 +311,36 @@ mod tests {
     /// Whatever is cut off or damaged is refused, never a panic, and the world stays
     /// as it was.
     #[test]
-    fn damaged_saves_change_nothing() {
+    fn damaged_saves_keep_what_they_can() {
         let mut w = small_branch(3.0);
+        w.add_lamp(Lamp {
+            cell: w.player.cell,
+            pos: w.player.pos(),
+        });
         spider(&mut w);
         let good = w.save();
         let before = w.fingerprint();
         for n in 0..good.len() {
             assert!(w.load(&good[..n]).is_err(), "cut at {n}");
         }
+        assert_eq!(w.fingerprint(), before, "a cut save changes nothing");
         let living = w.save_living().len();
-        let mut refused = 0;
+        let mut damaged = vec![];
         for i in good.len() - living..good.len() {
             let mut bad = good.clone();
             bad[i] ^= 0xff;
             if edits::load(&bad).is_ok_and(|l| read_living(&l.tail).is_err()) {
-                assert!(w.load(&bad).is_err());
-                refused += 1;
+                damaged.push(bad);
             }
         }
-        assert!(refused > living / 4, "{refused} of {living}");
-        assert_eq!(w.fingerprint(), before);
-        assert!(w.load(&good).is_ok());
+        assert!(damaged.len() > living / 4, "{} of {living}", damaged.len());
+        // your work survives damage to who was where
+        for bad in [&damaged[4], &damaged[damaged.len() / 2]] {
+            w.clear_lamps();
+            assert_eq!(w.load(bad), Ok(Loaded::TerrainOnly));
+            assert_eq!(w.lamps().count(), 1);
+            assert!(!w.is_dead() && w.body_pos().in_world());
+        }
+        assert_eq!(w.load(&good), Ok(Loaded::Whole));
     }
 }

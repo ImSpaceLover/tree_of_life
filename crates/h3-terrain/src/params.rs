@@ -134,15 +134,27 @@ impl Preset {
     }
 }
 
+/// Voxel terrain to 1 km, but no more than 1 R of it and no less than a quarter: how
+/// much there is grows with R, not with metres.
+fn usual_voxel_range(r_meters: f64) -> f64 {
+    (1000.0 / r_meters).clamp(0.25, 1.0)
+}
+
 impl WorldParams {
     /// Set what depends on the machine, and nothing else.
     pub fn use_preset(&mut self, preset: Preset) {
+        let range = usual_voxel_range(self.r_meters);
         (self.view, self.voxel_range, self.voxel_m, self.mesh_workers) = match preset {
-            Preset::Pc => (4.0, 0.5, 1.0, 0),
-            // 8 threads share their power
-            // with the GPU: leave it some
-            Preset::Deck => (2.0, 0.25, 2.0, 3),
+            Preset::Pc => (4.0, range, 1.0, 0),
+            // 8 threads share their power with the GPU: leave it some
+            Preset::Deck => (2.0, 0.5 * range, 2.0, 3),
         };
+    }
+    /// Change the curvature radius (metres) and keep the voxel range what it was in
+    /// metres, as far as that is sensible.
+    pub fn set_scale(&mut self, r_meters: f64) {
+        self.voxel_range *= usual_voxel_range(r_meters) / usual_voxel_range(self.r_meters);
+        self.r_meters = r_meters;
     }
     /// These settings, but with what the generated world was built from (`seed`,
     /// `rules`, `test`) taken from `built`: new generation settings only make sense
@@ -188,12 +200,24 @@ mod tests {
             ..WorldParams::default()
         };
         let mut p = start.clone();
+        p.use_preset(Preset::Pc);
+        let start = p.clone();
         p.use_preset(Preset::Deck);
         assert_ne!(p, start);
         assert_eq!(p.with_generation_of(&start), p);
         assert_eq!((p.r_meters, p.surface_g), (500.0, 5.0));
-        // the defaults are the PC preset
         p.use_preset(Preset::Pc);
         assert_eq!(p, start);
+        // the defaults are the PC preset
+        let mut p = WorldParams::default();
+        p.use_preset(Preset::Pc);
+        assert_eq!(p, WorldParams::default());
+        // another scale and back keeps your own voxel range
+        p.voxel_range = 0.4;
+        p.set_scale(1000.0);
+        assert!((p.voxel_range - 0.8).abs() < 1e-12);
+        p.set_scale(50.0);
+        p.set_scale(2000.0);
+        assert!((p.voxel_range - 0.4).abs() < 1e-12);
     }
 }

@@ -26,7 +26,7 @@
 //! what was wrong; nothing here panics.
 
 use crate::frame::Position;
-use crate::lorentz::{to_h, to_half};
+use crate::lorentz::to_half;
 use crate::params::Preset;
 use crate::player::Mode;
 use crate::testworld::TestWorld;
@@ -177,11 +177,9 @@ fn teleport(world: &mut World, args: &[&str]) -> String {
     }
     // chart coordinates of the player's current cell; `rechart` lands values
     // outside the cell's box in the cell that contains them
-    let mut at = Position::new(world.player.cell, to_h(u, v, w));
-    if !at.in_world() {
+    let Some(at) = Position::from_half(world.player.cell, [u, v, w]) else {
         return PAST_THE_EDGE.to_string();
-    }
-    at.rechart();
+    };
     if world.is_dead() {
         // the body stays where it fell; only the spectating camera moves
         world.teleport_camera_to(at);
@@ -210,12 +208,10 @@ fn spawn(world: &mut World, args: &[&str]) -> String {
         if w <= 0.0 {
             return "error: the third coordinate (`w`) must be positive".to_string();
         }
-        let mut at = Position::new(world.player.cell, to_h(u, v, w));
-        if !at.in_world() {
-            return PAST_THE_EDGE.to_string();
+        match Position::from_half(world.player.cell, [u, v, w]) {
+            Some(at) => at,
+            None => return PAST_THE_EDGE.to_string(),
         }
-        at.rechart();
-        at
     } else if kind == KIND_SPIDER {
         // not where you stand
         match world.stand_ahead(4.0, 0.0) {
@@ -333,6 +329,11 @@ fn param(world: &mut World, args: &[&str]) -> String {
     }
     if !(lo..=hi).contains(&value) {
         return format!("error: {name} must be {lo}..{hi}");
+    }
+    if name == "time_scale" {
+        // a frozen world has no ticks to apply it on
+        world.time_scale = value;
+        return format!("param {name} = {value}");
     }
     world.enqueue(Command::SetParam {
         name: name.to_string(),
@@ -522,7 +523,7 @@ mod tests {
             ("spawn 3 0.5 0.5 1.5", "spawn queued: kind 3"),
             ("damage 10", "damage queued: 10 on the player"),
             ("param girth 0.2", "param girth = 0.2 queued"),
-            ("param time_scale 2", "param time_scale = 2 queued"),
+            ("param time_scale 2", "param time_scale = 2"),
             (
                 "teleport 0.5 0.5 1.5",
                 "teleported to (0.500, 0.500, 1.500)",
@@ -631,5 +632,35 @@ mod tests {
         ] {
             assert_eq!(run(&mut w, line), PAST_THE_EDGE, "{line}");
         }
+    }
+
+    /// Far teleports inside the world land where they should, and a frozen world can
+    /// be let go by either command.
+    #[test]
+    fn far_teleports_arrive() {
+        let mut w = World::new(params());
+        for line in [
+            "0.5 0.5 1e-5",
+            "30000 10000 1.3",
+            "20000 9000 1",
+            "-1e5 0.5 0.5",
+            "0.5 0.5 1e6",
+        ] {
+            let from = w.player.cell;
+            let v: Vec<f64> = line.split(' ').map(|x| x.parse().unwrap()).collect();
+            let want = Position::from_half(from, [v[0], v[1], v[2]]).unwrap();
+            let out = run(&mut w, &format!("teleport {line}"));
+            assert!(out.starts_with("teleported"), "{line}: {out}");
+            assert!(
+                w.body_pos().dist(&want) < 1e-6,
+                "{line}: {:?}",
+                w.body_pos()
+            );
+            run(&mut w, "respawn");
+        }
+        run(&mut w, "param time_scale 0");
+        assert_eq!(w.time_scale, 0.0);
+        run(&mut w, "param time_scale 1");
+        assert_eq!(w.time_scale, 1.0);
     }
 }

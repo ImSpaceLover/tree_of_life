@@ -150,11 +150,11 @@ impl Camera {
     pub fn spectate(&mut self, at: Position, r_m: f64, dt: f64) {
         let cell = self.frame.cell;
         let p = self.frame.m.col(3);
-        let at_p = at.in_chart(cell);
-        // Look at the death point from here, keeping the current up as upright
-        // as it allows; the back axis then points away from it. At the moment
-        // of death the camera can sit exactly on the death point; then there is
-        // nothing to aim at yet, and the drift below starts the move.
+        let at_p = at.far_in_chart(cell); // a teleport may have taken the camera far
+                                          // Look at the death point from here, keeping the current up as upright
+                                          // as it allows; the back axis then points away from it. At the moment
+                                          // of death the camera can sit exactly on the death point; then there is
+                                          // nothing to aim at yet, and the drift below starts the move.
         if hdist(&p, &at_p) > 1e-6 {
             let dir = toward(&p, &at_p);
             let up = snorm(&orth_to(&self.frame.m.col(1), &dir));

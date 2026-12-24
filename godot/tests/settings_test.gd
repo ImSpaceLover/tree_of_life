@@ -86,6 +86,20 @@ func _run() -> void:
 	_check(w.hud()["edits"] == edits, "%d edits, not %d" % [w.hud()["edits"], edits])
 	_check(await _land(), "landing back home")
 
+	# nothing on the way loses them
+	print(await hud._console_line("world default"))
+	await _frames(3)
+	_check(w.hud()["edits"] == edits, "`world default` among the trees removed the edits")
+	hud._save()
+	for i in 20:
+		w.inject_input({"dig": true})
+	await _frames(25)
+	edits = w.hud()["edits"]
+	await _pick_world(2)
+	hud._load()
+	await _frames(3)
+	_check(w.hud()["world"] == "default" and w.hud()["edits"] == edits, "Load in a test world lost the newest digs")
+
 	# the digging cursor
 	var box: CheckBox = hud._comfort_ui["dig_cursor"]
 	_check(w.get_setting("dig_cursor") == 1.0, "the cursor starts on")
@@ -128,6 +142,29 @@ func _run() -> void:
 	await _frames(2)
 	_check(not hud.panel_open(), "typing opened the panel")
 	hud.toggle_console()
+	# the settings can't be locked behind a mouse button
+	hud._bind_ui["settings"].pressed.emit()
+	var click := InputEventMouseButton.new()
+	click.button_index = MOUSE_BUTTON_LEFT
+	click.pressed = true
+	Input.parse_input_event(click)
+	await _frames(2)
+	_check(Controls.codes("settings") == [KEY_O], "a mouse button took the settings")
+	await _tap(KEY_ESCAPE)
+	# a printing key both opens and closes the console, and so does Esc
+	hud._bind_ui["console"].pressed.emit()
+	await _tap(KEY_QUOTELEFT)
+	for closing in [KEY_QUOTELEFT, KEY_ESCAPE]:
+		for code in [KEY_QUOTELEFT, closing]:
+			var k := InputEventKey.new()
+			k.physical_keycode = code
+			k.unicode = 96 if code == KEY_QUOTELEFT else 0
+			k.pressed = true
+			Input.parse_input_event(k)
+			await _frames(2)
+			_check(hud._console_open == (code == KEY_QUOTELEFT and not hud._console.has_meta("seen")), "console after key %d" % code)
+			hud._console.set_meta("seen", true)
+		hud._console.remove_meta("seen")
 	hud._bind_ui["dig"].pressed.emit()
 	await _tap(KEY_F)
 	_check(hud._toast.text.contains("Free flight"), "a shared key is mentioned: " + hud._toast.text)

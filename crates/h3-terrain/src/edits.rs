@@ -232,6 +232,10 @@ pub enum LoadError {
     Corrupt,
 }
 
+/// The biggest edit (R) a save may hold: more than the widest brush in the smallest
+/// world makes (24 m at R = 20 m).
+const MAX_RADIUS: f64 = 10.0;
+
 /// Whether `p` can be a point of a chart: finite and on the hyperboloid.
 fn valid_point(p: &V4) -> bool {
     p.iter().all(|x| x.is_finite()) && p[3] > 0.0 && (mdot(p, p) + 1.0).abs() < 1e-3 * p[3] * p[3]
@@ -327,7 +331,7 @@ pub fn load(data: &[u8]) -> Result<Loaded, LoadError> {
             Shape::Ball => true,
             Shape::Box { axes, half } => axes.iter().flatten().chain(half).all(|x| x.is_finite()),
         };
-        if !valid_point(&center) || !(0.0..=1.0).contains(&c[4]) || !whole {
+        if !valid_point(&center) || !(0.0..=MAX_RADIUS).contains(&c[4]) || !whole {
             return Err(LoadError::Corrupt);
         }
         edits.push(EditOp {

@@ -189,7 +189,7 @@ fn world_streams_lands_meshes_digs_and_saves() {
     let bytes = w.save();
     let n = w.edits().len();
     let mut w2 = World::new(params());
-    assert!(w2.load(&bytes).unwrap());
+    assert_eq!(w2.load(&bytes), Ok(Loaded::Whole));
     assert_eq!(w2.edits().len(), n);
 }
 
@@ -1398,5 +1398,110 @@ fn the_light_is_right_far_out() {
         }
         let onward = -s[2];
         assert!((onward + (d as f64).tanh()).abs() < 1e-6, "{d} R: {onward}");
+    }
+}
+
+/// Out at 30 R, a spectator whose body respawns at the start comes along, whole, and
+/// the save made then is a good one. The lamp at home stays when you place one here.
+#[test]
+fn respawning_from_far_away_keeps_the_camera_whole() {
+    let mut w = World::new(params());
+    let idle = FrameInput::default();
+    let home = Lamp {
+        cell: w.player.cell,
+        pos: w.player.pos(),
+    };
+    w.add_lamp(home);
+    for half in [
+        [3e4, 1e4, 1.0],
+        [5e3, -4e5, 1.0],
+        [0.9, -1.7, 2e-9],
+        [-0.3, 0.8, 1e-12],
+    ] {
+        let at = Position::from_half(Cell::new(0, 0, 0), half).unwrap();
+        assert!(at.from_start() > 16.0);
+        w.teleport_to(at);
+        w.player.mode = Mode::Fly;
+        w.update(TICK_S, &idle);
+        assert!(w.body_pos().dist(&at) < 0.1);
+        assert!(
+            w.lights_camera(15).is_empty(),
+            "the lamp at home shines here"
+        );
+        w.toggle_spectator();
+        w.respawn();
+        w.update(TICK_S, &idle);
+        assert!(w.eye().dist(&w.body_pos()) <= DORMANT_RADIUS + 1e-6);
+        crate::lorentz::check_lorentz(&w.camera.frame.m);
+        assert!(w.camera.frame.m.0.iter().all(|x| x.is_finite()));
+        let bytes = w.save();
+        assert_eq!(w.load(&bytes), Ok(Loaded::Whole));
+        w.toggle_spectator();
+    }
+}
+
+/// In open sky there is no ground to wait for.
+#[test]
+fn loading_far_from_any_branch_is_quick() {
+    let mut w = World::new(params());
+    w.player.mode = Mode::Fly;
+    let mut tried = 0;
+    for n in 0..40 {
+        let u = 3.0 * (n as f64 * 1.7).sin();
+        let v = 3.0 * (n as f64 * 2.3).cos();
+        let at = Position::from_half(Cell::new(0, 0, 0), [u, v, 1.0 + 0.3 * n as f64]).unwrap();
+        w.teleport_to(at);
+        w.sync_streamer();
+        if !w.snap.complete || !w.snap.gravity.is_empty() {
+            continue;
+        }
+        tried += 1;
+        let t0 = Instant::now();
+        let bytes = w.save();
+        assert_eq!(w.load(&bytes), Ok(Loaded::Whole));
+        assert!(t0.elapsed() < Duration::from_secs(5), "{:?}", t0.elapsed());
+        if tried == 3 {
+            break;
+        }
+    }
+    assert!(tried > 0, "every place had a branch near");
+}
+
+/// A save from the smallest world, with its widest scoop in it.
+#[test]
+fn a_big_scoop_in_a_small_world_loads() {
+    let mut w = World::new(WorldParams {
+        r_meters: 20.0,
+        ..params()
+    });
+    w.enqueue(Command::Dig {
+        at: w.body_pos(),
+        radius: 24.0 / 20.0,
+    });
+    w.update(2.0 * TICK_S, &FrameInput::default());
+    assert_eq!(w.edits().len(), 1);
+    let bytes = w.save();
+    assert_eq!(w.load(&bytes), Ok(Loaded::Whole));
+    assert_eq!(w.edits().len(), 1);
+}
+
+/// From far out no direction makes the lamp at home look near.
+#[test]
+fn a_lamp_at_home_is_far_from_far_away() {
+    let mut w = World::new(params());
+    let home = Lamp {
+        cell: w.player.cell,
+        pos: w.player.pos(),
+    };
+    w.add_lamp(home);
+    assert_eq!(w.lights_camera(15).len(), 1);
+    // down past the lamp, and a little to every side of that
+    let [x, y, _] = to_half(&home.pos);
+    for n in 0..200 {
+        let a = n as f64 * 2.4;
+        let r = 0.02 * n as f64;
+        let half = [x + r * a.cos(), y + r * a.sin(), 1e-10 * (1.0 + n as f64)];
+        w.teleport_to(Position::from_half(home.cell, half).unwrap());
+        assert!(w.lights_camera(15).is_empty(), "it shines at {half:?}");
     }
 }

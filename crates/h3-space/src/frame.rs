@@ -27,6 +27,25 @@ impl Position {
     pub fn new(cell: Cell, p: V4) -> Position {
         Position { cell, p }
     }
+    /// The point with these half-space coordinates in the chart of `cell`, in the cell
+    /// it falls in, however far away that is. None past the edge of the world.
+    pub fn from_half(cell: Cell, at: [f64; 3]) -> Option<Position> {
+        let start = half_in([0.0, 0.0, 1.0], Cell::new(0, 0, 0), cell);
+        let near_enough = at[2] > 0.0 && half_dist(at, start) <= EDGE;
+        if !near_enough {
+            return None;
+        }
+        let (mut c, mut h) = (cell, at);
+        for _ in 0..8 {
+            if inside_cell(h) {
+                break;
+            }
+            let next = cell_at(c, h);
+            h = half_in(h, c, next);
+            c = next;
+        }
+        Some(Position::new(c, to_h(h[0], h[1], h[2])))
+    }
     /// This point in the chart of cell `c`.
     pub fn in_chart(&self, c: Cell) -> V4 {
         chart_map(self.cell, c).apply(&self.p)
@@ -41,8 +60,7 @@ impl Position {
     pub fn dist(&self, o: &Position) -> f64 {
         let a = to_half(&self.p);
         let b = half_in(to_half(&o.p), o.cell, self.cell);
-        let square: f64 = (0..3).map(|i| (a[i] - b[i]).powi(2)).sum();
-        2.0 * (square / (4.0 * a[2] * b[2])).sqrt().asinh()
+        half_dist(a, b)
     }
     /// Move to the cell that contains the point, if it left its own.
     pub fn rechart(&mut self) {
@@ -53,8 +71,8 @@ impl Position {
     }
 }
 
-/// `1 + cosh d` past which transported axes are rounding noise (d ≈ 12 R).
-const TRANSPORT_MAX: f64 = 1e5;
+/// How far (R) axes are carried; past that they would be rounding noise.
+const TRANSPORT_MAX: f64 = 10.0;
 
 /// An orientation in H³: a cell and a Lorentz matrix whose last column is the origin's image.
 #[derive(Clone, Copy, Debug)]
@@ -98,9 +116,9 @@ impl Frame {
     pub fn move_to(&mut self, to: &Position) {
         let m = chart_map(self.cell, to.cell).mul(&self.m);
         let (p, q) = (m.col(3), hnorm(&to.p));
+        let near = self.pos().dist(to) < TRANSPORT_MAX;
         self.cell = to.cell;
-        let k = 1.0 - mdot(&p, &q); // 1 + cosh d
-        self.m = if k.is_finite() && k < TRANSPORT_MAX {
+        self.m = if near {
             let e = |i: usize| transport(&p, &q, &m.col(i));
             M4::from_cols([e(0), e(1), e(2), q])
         } else {
@@ -343,6 +361,44 @@ mod tests {
         let nowhere = [to_h(0.0, 0.0, 1e-300), [f64::NAN; 4], to_h(1e200, 0.0, 1.0)];
         for p in nowhere {
             assert!(!Position::new(Cell::default(), p).in_world());
+        }
+    }
+
+    /// A place given in half-space coordinates is found exactly, near and far.
+    #[test]
+    fn far_places_are_found() {
+        let here = Cell::new(21, 13, 1);
+        let mut far = 0.0f64;
+        for u in [0.5, -3.0, 300.0, 2e4, -3e5, 1e6] {
+            for w in [1e-6, 1e-3, 0.5, 1.5, 40.0, 1e4] {
+                let half = [u, 0.3 * u, w];
+                let Some(p) = Position::from_half(here, half) else {
+                    continue;
+                };
+                assert!(inside_cell(to_half(&p.p)), "{p:?}");
+                assert!((mdot(&p.p, &p.p) + 1.0).abs() < 1e-9);
+                let start = Position::new(Cell::new(0, 0, 0), ORIGIN);
+                let want = half_dist(half, half_in([0.0, 0.0, 1.0], start.cell, here));
+                assert!((p.dist(&start) - want).abs() < 1e-9);
+                let mut f = Frame {
+                    cell: Cell::new(0, 0, 0),
+                    m: M4::IDENTITY,
+                };
+                f.move_to(&p);
+                assert!(f.pos().dist(&p) < 1e-6, "{} R off", f.pos().dist(&p));
+                check_lorentz(&f.m);
+                far = far.max(want);
+            }
+        }
+        assert!(far > 28.0, "only tried {far} R");
+        let nowhere = [
+            [0.0, 0.0, 1e-300],
+            [1e300, 0.0, 1.0],
+            [f64::NAN, 0.0, 1.0],
+            [0.5, 0.5, -1.0],
+        ];
+        for h in nowhere {
+            assert!(Position::from_half(here, h).is_none());
         }
     }
 }

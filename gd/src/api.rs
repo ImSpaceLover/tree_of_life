@@ -6,7 +6,7 @@ use godot::classes::{Camera3D, DirAccess, FileAccess, Os, ProjectSettings, Shade
 use godot::global::Error;
 use godot::prelude::*;
 use h3core::player::Input as PlayerInput;
-use h3core::world::FrameInput;
+use h3core::world::{FrameInput, Loaded};
 
 pub(crate) fn attach(hw: &mut HyperWorld, camera: Gd<Camera3D>, sky: Gd<ShaderMaterial>) {
     hw.camera = Some(camera);
@@ -222,8 +222,9 @@ pub(crate) fn load_world(hw: &mut HyperWorld, path: GString) -> GString {
         hw.world.params.test = test;
     }
     match loaded {
-        Ok(true) => "".into(),
-        Ok(false) => "Loaded, but the save was made with older generation rules, so the terrain under your edits may differ.".into(),
+        Ok(Loaded::Whole) => "".into(),
+        Ok(Loaded::TerrainOnly) => "Loaded your terrain, but where you and the creatures were is damaged: you are at the spawn.".into(),
+        Ok(Loaded::OlderRules) => "Loaded, but the save was made with older generation rules, so the terrain under your edits may differ.".into(),
         Err(e) => GString::from(format!("Could not read the save: {e:?}").as_str()),
     }
 }

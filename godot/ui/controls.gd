@@ -44,13 +44,19 @@ static func setup() -> void:
 		if not InputMap.has_action(a[0]):
 			InputMap.add_action(a[0])
 		var codes = cfg.get_value("controls", a[0], a[2])
-		if not (codes is Array) or codes.is_empty() or not codes.all(_usable):
+		if not (codes is Array) or codes.is_empty() or not codes.all(_usable) or (codes.min() < KEY_SPACE and not can_be_mouse(a[0])):
 			codes = a[2]
 		_bind(a[0], codes)
 
 
 static func _usable(code) -> bool:
 	return code is int and _event(code) != null
+
+
+## The HUD's own actions need keys: on a mouse button they would act on every click in
+## the settings, with no way to click them back.
+static func can_be_mouse(action: String) -> bool:
+	return action not in ["settings", "save", "load", "console"]
 
 
 static func _bind(action: String, codes: Array) -> void:

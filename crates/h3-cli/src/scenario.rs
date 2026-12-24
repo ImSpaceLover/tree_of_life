@@ -20,7 +20,6 @@ use h3_engine::commands::Command;
 use h3_engine::events::Event;
 use h3_engine::tick::TICK_S;
 use h3core::frame::Position;
-use h3core::lorentz::to_h;
 use h3core::params::WorldParams;
 use h3core::testworld::TestWorld;
 use h3core::tiling::Cell;
@@ -293,8 +292,10 @@ fn run_scenario(sc: &Scenario) {
     let mut world = World::new(params_of(sc));
     crate::use_scripts(&mut world);
     for (kind, x, y, z) in &sc.spawns {
-        let mut at = Position::new(Cell::default(), to_h(*x, *y, *z));
-        at.rechart();
+        let Some(at) = Position::from_half(Cell::default(), [*x, *y, *z]) else {
+            eprintln!("spawn {kind} {x} {y} {z}: past the edge of the world");
+            continue;
+        };
         world.enqueue(Command::Spawn { kind: *kind, at });
     }
     let input = FrameInput::default();

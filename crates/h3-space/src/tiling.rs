@@ -117,10 +117,21 @@ pub fn block_dist(ph: [f64; 3], from: Cell, b: Cell, z0f: f64, z1f: f64) -> f64 
     box_dist(ph, x0, y0, sig, sig * z0f, sig * z1f)
 }
 
+/// Hyperbolic distance between half-space points of one chart, exact near and far.
+pub fn half_dist(a: [f64; 3], b: [f64; 3]) -> f64 {
+    let square: f64 = (0..3).map(|i| (a[i] - b[i]).powi(2)).sum();
+    2.0 * (square / (4.0 * a[2] * b[2])).sqrt().asinh()
+}
+
 /// The cell containing a point given in the chart of `cell`, with the point
 /// re-expressed in that cell's chart. Exact dyadic arithmetic on the indices.
 pub fn locate(cell: Cell, p: &V4) -> (Cell, M4) {
-    let [u, v, w] = to_half(p);
+    let next = cell_at(cell, to_half(p));
+    (next, chart_map(cell, next))
+}
+
+/// The cell containing a point given in half-space coordinates of `cell`'s chart.
+pub fn cell_at(cell: Cell, [u, v, w]: [f64; 3]) -> Cell {
     let n = w.log2().floor() as i64;
     let shift = |i: i64, x: f64| -> i64 {
         if n >= 0 {
@@ -133,8 +144,7 @@ pub fn locate(cell: Cell, p: &V4) -> (Cell, M4) {
             (i << e) + (x * pow2(e)).floor() as i64
         }
     };
-    let next = Cell::new(shift(cell.i, u), shift(cell.j, v), cell.k + n);
-    (next, chart_map(cell, next))
+    Cell::new(shift(cell.i, u), shift(cell.j, v), cell.k + n)
 }
 
 /// Whether half-space chart coordinates lie inside the cell `[0,1)² × [1,2)`.

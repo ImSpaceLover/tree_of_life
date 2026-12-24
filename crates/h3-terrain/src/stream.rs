@@ -112,7 +112,7 @@ impl StreamStats {
     pub fn covered_at(&self, cell: Cell, p: &V4) -> f64 {
         match self.covered_from {
             Some((c, q)) if self.covered > 0.0 => {
-                (self.covered - hdist(&chart_map(c, cell).apply(&q), p)).max(0.0)
+                (self.covered - Position::new(c, q).dist(&Position::new(cell, *p))).max(0.0)
             }
             _ => 0.0,
         }
@@ -439,10 +439,11 @@ impl Streamer {
         }
         let mut newly = false;
         for op in ops {
-            let c = chart_map(op.cell, slot).apply(&op.center);
-            if hdist(&c, &t.root) > SOLID_REACH + 0.6 + op.radius {
+            let at = Position::new(op.cell, op.center);
+            if at.dist(&Position::new(slot, t.root)) > SOLID_REACH + 0.6 + op.radius {
                 continue;
             }
+            let c = at.in_chart(slot);
             for (pi, pc) in t.pieces.iter().enumerate() {
                 if self.edited.contains_key(&(slot, pi)) {
                     continue;
@@ -529,7 +530,7 @@ impl Streamer {
 
     fn moved(from: &Option<(Cell, V4)>, cell: Cell, p: &V4, by: f64) -> bool {
         match from {
-            Some((c, q)) => hdist(&chart_map(*c, cell).apply(q), p) > by,
+            Some((c, q)) => Position::new(*c, *q).dist(&Position::new(cell, *p)) > by,
             None => true,
         }
     }

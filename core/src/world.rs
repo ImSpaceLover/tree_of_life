@@ -170,6 +170,17 @@ fn standing(p: &V4, up: &V4, ahead: &V4, height: f64) -> M4 {
     f
 }
 
+/// What came back from a save.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Loaded {
+    Whole,
+    /// Made with other generation rules: the edits are there, the trees under them may
+    /// differ, and you are at the spawn.
+    OlderRules,
+    /// Who was where is damaged; the terrain, edits and lamps are not.
+    TerrainOnly,
+}
+
 /// The parameters a `SetParam` command may change, with the values that make a
 /// world: outside them it hangs, falls apart or fills with NaN.
 pub const PARAM_RANGES: [(&str, f64, f64); 8] = [
@@ -387,10 +398,8 @@ impl World {
                 Ok(out) => {
                     self.absorb(out);
                     let snap = &self.snap;
-                    if snap.complete
-                        && snap.fields.contains_key(&self.body_pos().cell)
-                        && !snap.gravity.is_empty()
-                    {
+                    // in open sky nothing pulls: gravity is not a sign of ground
+                    if snap.complete && snap.fields.contains_key(&self.body_pos().cell) {
                         return;
                     }
                 }
@@ -497,7 +506,7 @@ impl World {
     fn camera_leads(&self) -> bool {
         self.is_dead() || self.is_spectating()
     }
-    fn body_pos(&self) -> Position {
+    pub(crate) fn body_pos(&self) -> Position {
         Position::new(self.player.cell, self.player.pos())
     }
     /// The settings the generated world was built from, with the live ones on top.
@@ -637,8 +646,12 @@ impl World {
         if !matches!(self.camera.mode, CamMode::Spectator { .. }) {
             let return_mode = Box::new(self.camera.mode.clone());
             // keep looking where you look: the pitch carries over
-            let up = chart_map(self.shown.cell, self.camera.frame.cell).apply(&self.shown.m.col(1));
-            let pitch = self.camera.pitch_from(&up);
+            let pitch = if self.camera.frame.pos().dist(&self.shown.pos()) < DORMANT_RADIUS {
+                let up = chart_map(self.shown.cell, self.camera.frame.cell);
+                self.camera.pitch_from(&up.apply(&self.shown.m.col(1)))
+            } else {
+                0.0 // far from where you died: "up" there says nothing here
+            };
             self.camera.mode = CamMode::Spectator { return_mode, pitch };
             return true;
         }
@@ -680,7 +693,13 @@ impl World {
         let cam = Position::new(self.camera.frame.cell, self.camera.frame.m.col(3));
         let body = Position::new(self.player.cell, self.player.pos());
         let d = cam.dist(&body);
-        if d > DORMANT_RADIUS {
+        if d > 2.0 * DORMANT_RADIUS {
+            // the body jumped (respawn, teleport): go to it
+            self.camera.frame = self.body_at();
+            if let CamMode::Spectator { pitch, .. } = &mut self.camera.mode {
+                *pitch = 0.0;
+            }
+        } else if d > DORMANT_RADIUS {
             let cp = self.camera.frame.m.col(3);
             let bp = body.in_chart(self.camera.frame.cell);
             let dir = toward(&cp, &bp);
@@ -758,7 +777,9 @@ impl World {
         let (cell, pos) = (self.player.cell, self.player.pos());
         let key = (Arc::as_ptr(&self.snap) as usize, self.edits.len());
         let moved = match self.debug.from {
-            Some((c, q)) => hdist(&chart_map(c, cell).apply(&q), &pos) > DEBUG_MOVE_M / r_m,
+            Some((c, q)) => {
+                Position::new(c, q).dist(&Position::new(cell, pos)) > DEBUG_MOVE_M / r_m
+            }
             None => true,
         };
         if !moved && key == self.debug.key {
@@ -819,10 +840,11 @@ impl World {
         let r_m = self.params.r_meters;
         let Some(q) = self.aim() else { return };
         let cell = self.player.cell;
+        let here = Position::new(cell, q);
         let near = self
             .lamps
             .iter()
-            .position(|(l, _)| hdist(&chart_map(l.cell, cell).apply(&l.pos), &q) < 3.0 / r_m);
+            .position(|(l, _)| Position::new(l.cell, l.pos).dist(&here) < 3.0 / r_m);
         if let Some(i) = near {
             let (_, id) = self.lamps.remove(i);
             self.events.push(MeshEvent::Remove { id });
@@ -834,16 +856,15 @@ impl World {
     /// The nearest lamps (up to `max`) as lights in camera coordinates.
     pub fn lights_camera(&self, max: usize) -> Vec<Light> {
         let view = self.view();
-        let p = self.camera.frame.m.col(3);
+        let eye = self.camera.frame.pos();
         let range = LAMP_RANGE_M / self.params.r_meters;
         let mut ls: Vec<(f64, V4)> = self
             .lamps
             .iter()
-            .map(|(l, _)| {
-                let q = chart_map(l.cell, self.render_cell()).apply(&l.pos);
-                (hdist(&p, &q), q)
-            })
+            .map(|(l, _)| Position::new(l.cell, l.pos))
+            .map(|l| (l.dist(&eye), l))
             .filter(|(d, _)| *d < range + 0.1)
+            .map(|(d, l)| (d, l.in_chart(eye.cell)))
             .collect();
         ls.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
         ls.into_iter()
@@ -859,12 +880,19 @@ impl World {
     /// creatures and everything else alive are where they were. Returns whether the
     /// save was made with the current generation rules; if not, you are back at the
     /// spawn. A save that can't be read changes nothing.
-    pub fn load(&mut self, data: &[u8]) -> Result<bool, edits::LoadError> {
+    ///
+    /// If only the part about who was where is damaged, the terrain with all your
+    /// digging loads and you are at the spawn.
+    pub fn load(&mut self, data: &[u8]) -> Result<Loaded, edits::LoadError> {
         let l = edits::load(data)?;
-        let living = saving::read_living(&l.tail)?;
+        let (living, damaged) = match saving::read_living(&l.tail) {
+            Ok(living) => (living, false),
+            Err(saving::Unread::Newer(v)) => return Err(edits::LoadError::UnsupportedFormat(v)),
+            Err(saving::Unread::Damaged) => (None, true),
+        };
         let same_ground = l.gen_version == GEN_VERSION;
         self.params.seed = l.seed;
-        self.params.r_meters = l.r_meters;
+        self.params.set_scale(l.r_meters);
         let mut rules = self.params.rules.clone();
         rules.girth = l.rules.girth;
         rules.branching = l.rules.branching;
@@ -886,7 +914,11 @@ impl World {
             None => self.respawn(),
         }
         self.wait_for_ground(Duration::from_secs(30));
-        Ok(same_ground)
+        Ok(match (damaged, same_ground) {
+            (true, _) => Loaded::TerrainOnly,
+            (false, false) => Loaded::OlderRules,
+            (false, true) => Loaded::Whole,
+        })
     }
     pub fn clear_edits(&mut self) {
         self.edits.clear();

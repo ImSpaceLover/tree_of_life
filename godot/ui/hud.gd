@@ -362,6 +362,9 @@ func _finish_binding(event: InputEvent) -> void:
 	var code := Controls.code_of(event)
 	if event is InputEventKey and event.physical_keycode == KEY_ESCAPE:
 		_binding = ""
+	elif code != 0 and code < KEY_SPACE and not Controls.can_be_mouse(action):
+		_say("This one needs a key: a mouse button would keep you from using the settings.")
+		return
 	elif code != 0:
 		_binding = ""
 		Controls.rebind(action, code)
@@ -436,6 +439,10 @@ func _save() -> void:
 
 
 func _load() -> void:
+	if _world_shown != "default":
+		# first the trees as you left them: they may be newer than the save
+		_go_to_world("default")
+		return
 	var msg: String = world.load_world(SAVE_PATH)
 	_say(msg if msg != "" else "Loaded.")
 	_show_settings()
@@ -462,8 +469,11 @@ func _input(event: InputEvent) -> void:
 	if _binding != "":
 		get_viewport().set_input_as_handled()
 		_finish_binding(event)
-	elif _console_open and event is InputEventKey and event.unicode != 0:
-		pass  # typing
+	elif _console_open and event is InputEventKey and event.physical_keycode == KEY_ESCAPE:
+		toggle_console()
+		get_viewport().set_input_as_handled()
+	elif _console_open and event is InputEventKey and _is_typing(event):
+		pass
 	elif event.is_action("settings"):
 		toggle_panel()
 		get_viewport().set_input_as_handled()
@@ -474,6 +484,13 @@ func _input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 	elif event.is_action("load"):
 		_load()
+
+
+## Whether a key writes something a command may hold. Others, such as `, still do what
+## they are bound to while the console is open.
+func _is_typing(event: InputEventKey) -> bool:
+	var c := char(event.unicode).to_lower() if event.unicode != 0 else ""
+	return c != "" and c in "abcdefghijklmnopqrstuvwxyz0123456789 .-_/"
 
 
 func toggle_panel() -> void:
@@ -547,6 +564,8 @@ func _console_line(text: String) -> String:
 			var msg: String = world.load_world(AUTOSAVE)
 			_show_settings()
 			return msg if msg != "" else "back among your trees"
+		elif here == "default" and words[1] == "default":
+			return "you are among your trees already"
 	var answer: String = world.console(text)
 	if words.size() > 1 and words[0] == "world":
 		var there: String = world.hud()["world"]

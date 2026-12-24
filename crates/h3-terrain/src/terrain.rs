@@ -17,6 +17,7 @@
 //!   bark can be hidden inside that radius and shown beyond it.
 
 use crate::field::{CellField, FieldIndex};
+use crate::frame::Position;
 use crate::lorentz::*;
 use crate::mesh::MeshData;
 use crate::solid::Solid;
@@ -497,7 +498,7 @@ impl Terrain {
         }
         // choose chunks at most ~8 times a second, and only after moving 5 m
         let moved = match self.selected_from {
-            Some((c, q)) => hdist(&chart_map(c, cell).apply(&q), p) > 0.005,
+            Some((c, q)) => Position::new(c, q).dist(&Position::new(cell, *p)) > 0.005,
             None => true,
         };
         if self.select_dirty || (moved && self.selected_at.elapsed().as_secs_f64() > 0.12) {
