@@ -390,8 +390,7 @@ fn b15_the_spectator_looks_like_the_body_does() {
     let mut w = landed();
     w.player.pitch = -1.0;
     w.update(1.0 / 60.0, &FrameInput::default());
-    let up = w.player.frame.col(1);
-    let cell = w.player.cell;
+    let (cell, up) = (w.shown.cell, w.shown.m.col(1));
     w.time_scale = 0.0;
     w.toggle_spectator();
     let mut f = FrameInput::default();

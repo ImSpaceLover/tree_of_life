@@ -66,23 +66,27 @@ pub fn toward(p: &V4, q: &V4) -> V4 {
 pub fn exp_map(p: &V4, u: &V4, s: f64) -> V4 {
     lin(p, s.cosh(), u, s.sinh())
 }
-/// Remove the component along the spacelike unit vector `e`.
-#[inline]
 /// Carry the tangent `v` at `p` along the geodesic to `q` (parallel transport).
 pub fn transport(p: &V4, q: &V4, v: &V4) -> V4 {
     let k = 1.0 - mdot(p, q); // 1 + cosh d
     lin(v, 1.0, &add(p, q), mdot(v, q) / k)
 }
+/// Remove the component along the spacelike unit vector `e`.
+#[inline]
 pub fn orth_to(v: &V4, e: &V4) -> V4 {
     lin(v, 1.0, e, -mdot(v, e))
 }
 /// Tangent at `p` pointing toward `q`, scaled to the geodesic distance (log map).
 pub fn log_map(p: &V4, q: &V4) -> V4 {
-    let d = hdist(p, q);
-    if d < 1e-12 {
-        return [0.0; 4];
+    // from the difference, which stays exact however close the two are
+    let w = lin(q, 1.0, p, -1.0);
+    let k = (0.5 * mdot(&w, &w)).max(0.0); // cosh d − 1
+    let sinh = (k * (k + 2.0)).sqrt();
+    let v = lin(&w, 1.0, p, -k);
+    if sinh < 1e-6 {
+        return v;
     }
-    scale(&toward(p, q), d)
+    scale(&v, sinh.asinh() / sinh)
 }
 
 /// Upper half-space (x, y, z>0) → hyperboloid. (0,0,1) maps to the origin.

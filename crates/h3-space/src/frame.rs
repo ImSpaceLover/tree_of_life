@@ -92,6 +92,29 @@ impl Frame {
         reorth(&mut self.m);
         self.rechart();
     }
+    /// How the axes of `to` are turned from this frame's, once carried there: a
+    /// rotation in this frame's own coordinates.
+    pub fn turn_to(&self, to: &Frame) -> M4 {
+        let mut f = *self;
+        f.move_to(&to.pos());
+        chart_map(f.cell, to.cell).mul(&f.m).linv().mul(&to.m)
+    }
+    /// The frame a share `k` (0..1) of the way from this one to `to`: along the
+    /// geodesic, turning evenly.
+    pub fn between(&self, to: &Frame, k: f64) -> Frame {
+        if k <= 0.0 {
+            return *self;
+        }
+        if k >= 1.0 {
+            return *to;
+        }
+        let (axis, angle) = rot_axis_angle(&self.turn_to(to));
+        let at = self.exp(self.log(&to.pos()).map(|x| x * k));
+        let mut f = *self;
+        f.m = f.m.mul(&rot(axis, angle * k));
+        f.move_to(&at);
+        f
+    }
     pub fn rechart(&mut self) {
         if let Some((c, m)) = rechart(self.cell, &self.m.col(3)) {
             self.m = m.mul(&self.m);
@@ -168,6 +191,48 @@ mod tests {
             }
             let d = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
             assert!((f.pos().dist(&q) - d).abs() < 1e-9);
+        }
+    }
+
+    fn frame_at(p: V4) -> Frame {
+        let b = complete_basis(&p, &[]);
+        let m = M4::from_cols([b[0], b[1], b[2], p]);
+        Frame {
+            cell: Cell::new(3, -2, 1),
+            m,
+        }
+    }
+
+    /// A body at rest creeps by less than rounding can tell; the way there must be
+    /// short, not NaN.
+    #[test]
+    fn log_is_exact_for_the_smallest_steps() {
+        for p in [to_h(0.4, 0.6, 1.3), to_h(0.01, 0.99, 1.98)] {
+            let f = frame_at(p);
+            for k in 0..60 {
+                let d = 10f64.powf(-(k as f64) / 3.0);
+                let v = [0.6 * d, 0.0, -0.8 * d];
+                let back = f.log(&f.exp(v));
+                let off = (0..3).map(|i| (back[i] - v[i]).abs()).fold(0.0, f64::max);
+                assert!(off < 1e-14 + 1e-9 * d, "{v:?} came back as {back:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn between_two_frames() {
+        let f = frame_at(to_h(0.4, 0.6, 1.3));
+        for (d, a) in [(0.3, 1.2), (1e-3, 0.01), (1e-10, 1e-10), (0.0, 0.0)] {
+            let mut to = f;
+            to.m = to.m.mul(&rot([0.6, 0.0, 0.8], a));
+            to.move_to(&f.exp([d, 0.0, 0.0]));
+            for k in [0.0, 0.25, 0.5, 1.0] {
+                let g = f.between(&to, k);
+                check_lorentz(&g.m);
+                assert!((g.pos().dist(&f.pos()) - k * d).abs() < 1e-7, "{d} {k}");
+                let turned = rot_axis_angle(&f.turn_to(&g)).1;
+                assert!((turned - k * a).abs() < 1e-7, "{turned} of {a} at {k}");
+            }
         }
     }
 }

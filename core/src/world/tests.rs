@@ -310,7 +310,7 @@ fn third_person_camera_sits_behind_you_outside_the_terrain() {
     // back to first person: the camera is at your eyes again
     w.third_person = false;
     run(&mut w, 1, f);
-    assert!(hdist(&w.view().linv().col(3), &w.player.pos()) * w.params.r_meters < 1e-3);
+    assert!(w.camera.frame.pos().dist(&w.shown.pos()) * w.params.r_meters < 1e-3);
 }
 
 #[test]
@@ -679,6 +679,60 @@ fn stale_body_handle_is_inert() {
     assert!(w.is_dead(), "the fresh handle did not kill");
 }
 
+/// A world whose body has landed on a field that stops changing.
+///
+/// Both runs must begin from one settled world, on a field that stops
+/// changing. Two things couple the field to the wall clock: the drop to
+/// the ground, during which each frame's physics collides against the
+/// snapshot from the last sync, and the streamer's solid generation,
+/// which is capped per step — so the indexed solids (and with them the
+/// collision field and the gravity sources) at the moment of landing
+/// depend on how loaded the machine is, enough to straddle the digest's
+/// 1 mm quantisation step on a slope that never quite stops sliding.
+/// So freeze the body at the spawn (time scale 0) and stream until every
+/// candidate solid is generated and indexed: the fall below covers only
+/// 0.025 R, well inside the distance that would re-cast the candidates,
+/// so it lands on that one static field, at a deterministic tick. The
+/// scenario is then the only frame-rate variable. Every frame ends with
+/// the scenario runner's streamer sync, so the field is rebuilt from the
+/// body's position, not the streamer's wall-clock: two runs of one script
+/// agree. The scenario is inert to the one-tick lag a frame rate adds
+/// between noticing a queued command and its due tick applying it — the
+/// spawn is static, the damage a fixed amount, the dig a 1 cm scoop —
+/// and the field is static while the body slides, so identical substeps
+/// give an identical hash.
+fn settled() -> World {
+    let mut w = World::new(params());
+    let f = FrameInput::default();
+    // Freeze at the spawn and stream the field to a complete, static
+    // state before the body moves.
+    w.time_scale = 0.0;
+    let mut frames = 0;
+    while !(w.stats.candidates > 0 && w.stats.solids >= w.stats.candidates) && frames < 4000 {
+        w.update(1.0 / 60.0, &f);
+        w.sync_streamer();
+        upload_all(&mut w);
+        std::thread::sleep(Duration::from_millis(1));
+        frames += 1;
+    }
+    assert!(
+        w.stats.candidates > 0 && w.stats.solids >= w.stats.candidates,
+        "the field never finished streaming: {:?}",
+        w.stats
+    );
+    // Release the fall onto the static field; it is tick-driven, so the
+    // landing is deterministic.
+    w.time_scale = 1.0;
+    let mut frames = 0;
+    while !w.player.grounded && frames < 7200 {
+        w.update(1.0 / 60.0, &f);
+        w.sync_streamer();
+        frames += 1;
+    }
+    assert!(w.player.grounded, "the body never settled: {:?}", w.stats);
+    w
+}
+
 /// F4: the same scripted scenario — a spawn, a damage and a dig, each
 /// keyed on engine ticks — fingerprints the same at frame dt 1/30 (two
 /// ticks per frame) and 1/120 (one tick every two frames): commands fire
@@ -687,55 +741,9 @@ fn stale_body_handle_is_inert() {
 /// how many ticks a frame carries, not what the ticks do.
 #[test]
 fn scenario_fingerprint_is_frame_rate_independent() {
-    // Both runs must begin from one settled world, on a field that stops
-    // changing. Two things couple the field to the wall clock: the drop to
-    // the ground, during which each frame's physics collides against the
-    // snapshot from the last sync, and the streamer's solid generation,
-    // which is capped per step — so the indexed solids (and with them the
-    // collision field and the gravity sources) at the moment of landing
-    // depend on how loaded the machine is, enough to straddle the digest's
-    // 1 mm quantisation step on a slope that never quite stops sliding.
-    // So freeze the body at the spawn (time scale 0) and stream until every
-    // candidate solid is generated and indexed: the fall below covers only
-    // 0.025 R, well inside the distance that would re-cast the candidates,
-    // so it lands on that one static field, at a deterministic tick. The
-    // scenario is then the only frame-rate variable. Every frame ends with
-    // the scenario runner's streamer sync, so the field is rebuilt from the
-    // body's position, not the streamer's wall-clock: two runs of one script
-    // agree. The scenario is inert to the one-tick lag a frame rate adds
-    // between noticing a queued command and its due tick applying it — the
-    // spawn is static, the damage a fixed amount, the dig a 1 cm scoop —
-    // and the field is static while the body slides, so identical substeps
-    // give an identical hash.
     fn scenario(dt: f64) -> (u64, u64) {
-        let mut w = World::new(params());
+        let mut w = settled();
         let f = FrameInput::default();
-        // Freeze at the spawn and stream the field to a complete, static
-        // state before the body moves.
-        w.time_scale = 0.0;
-        let mut frames = 0;
-        while !(w.stats.candidates > 0 && w.stats.solids >= w.stats.candidates) && frames < 4000 {
-            w.update(1.0 / 60.0, &f);
-            w.sync_streamer();
-            upload_all(&mut w);
-            std::thread::sleep(Duration::from_millis(1));
-            frames += 1;
-        }
-        assert!(
-            w.stats.candidates > 0 && w.stats.solids >= w.stats.candidates,
-            "the field never finished streaming: {:?}",
-            w.stats
-        );
-        // Release the fall onto the static field; it is tick-driven, so the
-        // landing is deterministic.
-        w.time_scale = 1.0;
-        let mut frames = 0;
-        while !w.player.grounded && frames < 7200 {
-            w.update(1.0 / 60.0, &f);
-            w.sync_streamer();
-            frames += 1;
-        }
-        assert!(w.player.grounded, "the body never settled: {:?}", w.stats);
         let base = w.engine_tick();
         let mut spawned = false;
         let mut damaged = false;
@@ -1234,4 +1242,76 @@ fn entity_in_an_unloaded_cell_is_dormant() {
     assert!(!w.engine.store.is_active(e), "activated by itself");
     let p1 = w.engine.store.pos(e).unwrap();
     assert!(p0.dist(&p1) < 1e-6, "a dormant entity moved");
+}
+
+/// Walks for `ticks` ticks at `fps`, jumping once; returns the world.
+fn walk(fps: f64, ticks: u64) -> World {
+    let mut w = settled();
+    let end = w.engine_tick() + ticks;
+    let mut f = FrameInput::default();
+    f.player.forward = 1.0;
+    f.player.jump = true;
+    while w.engine_tick() < end {
+        // the last frame may not carry more ticks than are left
+        let left = (end - w.engine_tick()) as f64 * TICK_S - w.engine.clock.phase() * TICK_S;
+        w.update((1.0 / fps).min(left + 1e-9), &f);
+        f.player.jump = false;
+        w.sync_streamer();
+    }
+    assert_eq!(w.engine_tick(), end);
+    w
+}
+
+/// M3 T2: what the body does doesn't depend on the frame rate, to the last bit.
+#[test]
+fn walking_is_the_same_at_every_frame_rate() {
+    let runs: Vec<World> = std::thread::scope(|s| {
+        let runs = [30.0, 60.0, 144.0].map(|fps| s.spawn(move || walk(fps, 240)));
+        runs.map(|r| r.join().unwrap()).into()
+    });
+    let went = runs[0].player.home_distance() * runs[0].params.r_meters;
+    assert!(went > 20.0, "it only got {went} m");
+    for w in &runs[1..] {
+        assert_eq!(w.player.cell, runs[0].player.cell);
+        assert_eq!(w.player.frame.to_f32(), runs[0].player.frame.to_f32());
+        assert_eq!(w.player.pos(), runs[0].player.pos());
+        assert_eq!(w.fingerprint(), runs[0].fingerprint());
+    }
+}
+
+/// M3 T2: between ticks the body on screen is on its way: it moves in every frame,
+/// about as far as the frame is long.
+#[test]
+fn a_fast_screen_shows_the_body_moving_every_frame() {
+    let mut w = walk(144.0, 60);
+    let mut f = FrameInput::default();
+    f.player.forward = 1.0;
+    let r_m = w.params.r_meters;
+    for third_person in [false, true] {
+        w.third_person = third_person;
+        run(&mut w, 60, f);
+        for _ in 0..60 {
+            let (from, eye) = (w.shown, w.camera.frame.pos());
+            w.update(1.0 / 144.0, &f);
+            let step = from.log(&w.shown.pos()).map(|x| x * r_m * 144.0);
+            assert!((-9.0..-4.0).contains(&step[2]), "{step:?} m/s");
+            let seen = eye.dist(&w.camera.frame.pos()) * r_m * 144.0;
+            assert!((3.0..12.0).contains(&seen), "the eye went {seen} m/s");
+        }
+    }
+}
+
+/// M3 T2: a press in a frame that carries no tick still counts, once.
+#[test]
+fn a_press_between_ticks_is_not_lost() {
+    let mut w = settled();
+    let f = FrameInput::default();
+    let mut press = f;
+    press.player.toggle_fly = true;
+    w.update(TICK_S / 4.0, &press);
+    assert_eq!(w.player.mode, crate::player::Mode::Walk, "no tick yet");
+    for _ in 0..12 {
+        w.update(TICK_S / 4.0, &f);
+    }
+    assert_eq!(w.player.mode, crate::player::Mode::Fly);
 }

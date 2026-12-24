@@ -98,9 +98,6 @@ pub struct Player {
     pub surface: Option<f64>,
     /// Gravity felt at the last step (m/s²).
     pub gravity_ms2: f64,
-    /// How "up" turned to follow gravity during the last step (a body-local
-    /// rotation), so a camera can follow that turn more slowly.
-    pub up_turn: M4,
 }
 
 fn len3(v: [f64; 3]) -> f64 {
@@ -141,7 +138,6 @@ impl Player {
             grounded: false,
             surface: None,
             gravity_ms2: 0.0,
-            up_turn: M4::IDENTITY,
         }
     }
     /// Current speed in m/s, in either mode.
@@ -261,7 +257,6 @@ impl Player {
     pub fn step(&mut self, dt: f64, input: &Input, f: &mut dyn FieldQuery, r_m: f64) {
         use tuning::*;
         let m = |x: f64| x / r_m; // meters → R
-        self.up_turn = M4::IDENTITY;
         self.look(input);
         if input.toggle_fly {
             // keep your momentum across the switch; each mode then eases it as usual
@@ -345,7 +340,6 @@ impl Player {
                 let rate = if self.grounded { 6.0 } else { 3.0 } * strength;
                 let turn = ang * (1.0 - (-dt * rate).exp());
                 self.rotate_body(axis, turn);
-                self.up_turn = self.up_turn.mul(&rot(axis, turn));
             }
         }
         // walking happens in the plane of the ground under you

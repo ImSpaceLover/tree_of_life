@@ -10,7 +10,7 @@
 use std::collections::BTreeMap;
 
 use crate::commands::Command;
-use crate::entities::Store;
+use crate::entities::{Entity, Store};
 
 /// A recorded script: a seed and the commands scripted for each tick.
 #[derive(Default)]
@@ -61,12 +61,20 @@ impl Replay {
     /// None`) hashes as [`HEALTH_NONE`]. Two runs that agree here agree on
     /// everything the engine holds.
     pub fn fingerprint(tick: u64, store: &Store) -> u64 {
+        Replay::fingerprint_of(tick, store, |_| true)
+    }
+
+    /// The same, of only the entities `counts` picks.
+    pub fn fingerprint_of(tick: u64, store: &Store, counts: impl Fn(Entity) -> bool) -> u64 {
         let mut h = 0xcbf29ce484222325u64;
         for b in tick.to_le_bytes() {
             h ^= b as u64;
             h = h.wrapping_mul(0x100000001b3);
         }
         store.each(&mut |e| {
+            if !counts(e) {
+                return;
+            }
             for b in e
                 .slot()
                 .to_le_bytes()
@@ -124,7 +132,7 @@ fn fnv_f(h: &mut u64, x: f64) {
 mod tests {
     use super::*;
     use crate::commands::CommandQueue;
-    use crate::entities::Entity;
+
     use h3_space::frame::Position;
     use h3_space::lorentz::to_h;
     use h3_space::tiling::Cell;

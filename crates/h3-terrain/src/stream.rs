@@ -953,7 +953,12 @@ mod tests {
         let p = m.apply(&exp_map(&c.a, &c.n0, c.r0 + 0.002));
         let mut front = FakeFront::new(200);
         let (mut acks, mut busy) = (vec![], 0);
-        for f in 0..4000 {
+        // long, for a machine busy with other tests; on its own it takes seconds
+        let end = Instant::now() + Duration::from_secs(120);
+        for f in 0.. {
+            if Instant::now() > end {
+                break;
+            }
             s.handle(Cmd::Pos {
                 cell,
                 p,

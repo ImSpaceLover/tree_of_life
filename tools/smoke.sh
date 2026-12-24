@@ -15,4 +15,4 @@ export XDG_DATA_HOME="$HOME_DIR"
 timeout 600 "$GODOT" --path godot --headless --script "res://$SCRIPT" 2>&1 | tee "$HOME_DIR/log"
 # a script that does not parse, or stops half way, still exits 0
 grep -q "SMOKE OK" "$HOME_DIR/log"
-! grep -q "SCRIPT ERROR\|SMOKE FAILED" "$HOME_DIR/log"
+! grep -q "SCRIPT ERROR\|SMOKE FAILED\|\[panic " "$HOME_DIR/log"

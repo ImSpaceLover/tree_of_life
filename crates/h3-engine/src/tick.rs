@@ -4,8 +4,9 @@
 /// One tick of the deterministic kernel, in seconds.
 pub const TICK_S: f64 = 1.0 / 60.0;
 
-/// The most ticks one frame yields at normal speed.
-pub const MAX_TICKS: u64 = 2;
+/// The most ticks one frame yields at normal speed: the front end caps a frame at
+/// 0.05 s, so 20 frames a second still run at full speed.
+pub const MAX_TICKS: u64 = 3;
 
 /// Counts whole ticks from wall-clock deltas.
 ///
@@ -38,6 +39,11 @@ impl Clock {
         due
     }
 
+    /// How far the clock is into the next tick (0..1).
+    pub fn phase(&self) -> f64 {
+        (self.acc / TICK_S).clamp(0.0, 1.0)
+    }
+
     /// Ticks counted so far; monotonic.
     pub fn tick(&self) -> u64 {
         self.tick
@@ -49,28 +55,29 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_slow_frame_yields_two_ticks() {
+    fn a_slow_frame_yields_three_ticks() {
         let mut c = Clock::default();
-        // 0.05 s is three ticks' worth, but a slow frame yields at most
-        // two; the third tick's time clamps away instead of spiralling.
-        assert_eq!(c.advance(0.05), 2);
-        assert_eq!(c.advance(0.05), 2);
-        assert_eq!(c.advance(0.05), 2);
-        assert_eq!(c.tick(), 6);
+        // 0.1 s is six ticks' worth, but a slow frame yields at most three; the
+        // rest clamps away instead of spiralling.
+        assert_eq!(c.advance(0.1), 3);
+        assert_eq!(c.advance(0.1), 3);
+        assert_eq!(c.advance(0.1), 3);
+        assert_eq!(c.tick(), 9);
     }
 
     #[test]
     fn a_big_jump_clamps() {
         let mut c = Clock::default();
-        assert!(c.advance(1.0) <= 2);
-        assert_eq!(c.advance(1.0), 2);
-        assert!(c.tick() <= 4);
+        assert_eq!(c.advance(1.0), MAX_TICKS);
+        assert_eq!(c.advance(1.0), MAX_TICKS);
+        assert_eq!(c.tick(), 2 * MAX_TICKS);
     }
 
     #[test]
     fn sub_tick_time_is_never_lost() {
         let mut c = Clock::default();
         assert_eq!(c.advance(TICK_S / 2.0), 0);
+        assert_eq!(c.phase(), 0.5);
         // the two halves add up to exactly one tick
         assert_eq!(c.advance(TICK_S / 2.0), 1);
         assert_eq!(c.advance(0.0), 0);

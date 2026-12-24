@@ -135,6 +135,8 @@ pub enum Life {
         at: Position,
     },
 }
+/// Physics steps of the body in one tick.
+const BODY_STEPS: usize = 2;
 /// How long (s) the body stays dead before it respawns on its own.
 pub const RESPAWN_DELAY_S: f64 = 3.0;
 /// The radius (R) of the area each entity keeps loaded: the streamer's
@@ -173,6 +175,8 @@ pub const MAX_TIME_SCALE: f64 = 8.0;
 #[derive(Default)]
 struct Engine {
     clock: Clock,
+    /// The tick being worked on: the clock counts all of a frame's ticks at once.
+    now: u64,
     store: Store,
     spatial: SpatialHash,
     interest: Interest,
@@ -226,6 +230,11 @@ pub struct World {
     camera: Camera,
     /// Whether the body is alive.
     pub life: Life,
+    /// Where the body was a tick ago, and where it is on screen: between the two.
+    last: Frame,
+    shown: Frame,
+    /// Keys that act once, pressed since the last tick.
+    pressed: Input,
     /// For the comfort vignette: the last position and smoothed velocity (tangent).
     motion: Option<(Cell, V4, V4)>,
     /// How much the view is moving in ways your body doesn't feel (0..1).
@@ -241,15 +250,26 @@ impl Drop for World {
     }
 }
 
+/// A frame for everything `respawn` is about to place.
+fn spawn_frame() -> Frame {
+    Frame {
+        cell: spawn_slot(),
+        m: M4::IDENTITY,
+    }
+}
+
 impl World {
     /// The engine's fixed-tick count: the scenario runner fingerprints against it.
     pub fn engine_tick(&self) -> u64 {
         self.engine.clock.tick()
     }
     /// Deterministic fingerprint of the entity store at the current tick: two
-    /// runs of the same scenario agree iff the worlds agreed all along.
+    /// runs of the same scenario agree iff the worlds agreed all along. The camera is
+    /// left out: it moves by the frame, not by the tick.
     pub fn fingerprint(&self) -> u64 {
-        Replay::fingerprint(self.engine.clock.tick(), &self.engine.store)
+        Replay::fingerprint_of(self.engine.clock.tick(), &self.engine.store, |e| {
+            e != self.engine.camera
+        })
     }
     /// The body's entity handle; commands that target "the player" use it.
     pub fn player_entity(&self) -> Entity {
@@ -312,16 +332,16 @@ impl World {
             stats: Stats::default(),
             third_person: false,
             camera: Camera {
-                frame: Frame {
-                    cell: spawn_slot(),
-                    m: M4::IDENTITY,
-                },
+                frame: spawn_frame(),
                 lag: M4::IDENTITY,
                 boom: 0.0,
                 drift_s: 0.0,
                 mode: CamMode::Follow,
             },
             life: Life::Alive,
+            last: spawn_frame(),
+            shown: spawn_frame(),
+            pressed: Input::default(),
             motion: None,
             comfort: 0.0,
         };
@@ -526,7 +546,7 @@ impl World {
             self.camera
                 .snap(&self.player, self.params.r_meters, self.third_person);
         }
-        self.motion = None;
+        self.body_jumped();
         // A fresh body entity: free the old handle — dead from a fall, or
         // replaced by this respawn — so a stale handle can never touch the new
         // body, then spawn the new one at the player's feet.
@@ -568,7 +588,7 @@ impl World {
             self.camera
                 .snap(&self.player, self.params.r_meters, self.third_person);
         }
-        self.motion = None;
+        self.body_jumped();
         let pos = Position::new(self.player.cell, self.player.pos());
         self.engine.store.set_pos(self.engine.body, pos);
         self.engine.spatial.move_to(self.engine.body, pos);
@@ -593,8 +613,7 @@ impl World {
         if !matches!(self.camera.mode, CamMode::Spectator { .. }) {
             let return_mode = Box::new(self.camera.mode.clone());
             // keep looking where you look: the pitch carries over
-            let up = chart_map(self.player.cell, self.camera.frame.cell)
-                .apply(&self.player.frame.col(1));
+            let up = chart_map(self.shown.cell, self.camera.frame.cell).apply(&self.shown.m.col(1));
             let pitch = self.camera.pitch_from(&up);
             self.camera.mode = CamMode::Spectator { return_mode, pitch };
             return true;
@@ -775,11 +794,7 @@ impl World {
     /// Place a lamp just off the surface under the cursor, or remove one near it.
     fn toggle_lamp(&mut self) {
         let r_m = self.params.r_meters;
-        let hit = {
-            let mut f = self.field();
-            self.player.trace(&mut f, 40.0 / r_m, 0.05 / r_m, 0.1 / r_m)
-        };
-        let Some((q, _)) = hit else { return };
+        let Some(q) = self.aim() else { return };
         let cell = self.player.cell;
         let near = self
             .lamps
@@ -1107,7 +1122,7 @@ impl World {
     fn body_died(&mut self) {
         let at = Position::new(self.player.cell, self.player.pos());
         self.life = Life::Dead {
-            tick: self.engine.clock.tick(),
+            tick: self.engine.now,
             at,
         };
         // Death does not choose the spectator's mode (F4): a spectator stays
@@ -1176,95 +1191,53 @@ impl World {
             let _ = self.tx.send(Cmd::SetParams(live.clone()));
             self.sent_params = live;
         }
-        // queued intents apply at the tick boundary, in fixed order, once per
-        // due tick, so a replay of N ticks applies them whatever the frame
-        // rate; with an empty queue this changes nothing.
         let speed = self.time_scale.max(1.0);
         let due = self
             .engine
             .clock
             .advance_up_to(dt, (MAX_TICKS as f64 * speed).ceil() as u64);
-        for _ in 0..due {
-            self.apply_commands();
-        }
         let r_m = self.params.r_meters;
         if input.respawn {
             self.respawn();
         }
-        // the death timer (F3): after RESPAWN_DELAY_S of engine ticks the body
-        // comes back on its own
-        if let Life::Dead { tick, .. } = self.life {
-            if self.engine.clock.tick() >= tick + (RESPAWN_DELAY_S / TICK_S).ceil() as u64 {
-                self.respawn();
-            }
+        // Spectator (F4): the camera flies on its own, and the body gets no
+        // movement input — it stands, or falls if time runs.
+        let spectating = self.is_spectating();
+        let frozen = dt <= 0.0;
+        let mut pin = if spectating {
+            Input::default()
+        } else {
+            input.player
+        };
+        if !self.is_dead() {
+            self.look(&pin);
+        }
+        (pin.yaw, pin.pitch) = (0.0, 0.0);
+        // a press in a frame without a tick waits for the next one; in a world
+        // that stands still it is lost
+        if frozen || spectating || self.is_dead() {
+            self.pressed = Input::default();
+        } else {
+            self.pressed.jump |= pin.jump;
+            self.pressed.hook |= pin.hook;
+            self.pressed.toggle_fly |= pin.toggle_fly;
+        }
+        let first = self.engine.clock.tick() - due + 1;
+        for tick in first..first + due {
+            self.tick(tick, &mut pin);
         }
         // While dead the body is frozen: no step, no sculpt, no grapple. The
         // camera spectates the death point instead (below), and the streamer
         // follows it (send_pos).
         let dead = self.is_dead();
-        // Spectator (F4): the camera flies on its own, and the body gets no
-        // movement input — it stands, or falls if time runs.
-        let spectating = self.is_spectating();
-        let frozen = dt <= 0.0;
         // The buttons reach the world only through a living body, in a world that
         // runs, seen through its own eyes.
         let acts = !dead && !spectating && !frozen;
-        // physics on the snapshot of the field
-        // fixed-length substeps (at most 1/120 s), so a slow frame can't tunnel —
-        // and neither can a sped-up one
-        let sub = (dt * 120.0).ceil().clamp(1.0, 8.0 * speed) as usize;
-        let mut gravity_turn = 0.0;
-        let mut pin = input.player;
-        if spectating {
-            pin = Input::default();
-        }
-        if frozen && !dead {
-            // not even a zero-length step: it would still push out of the ground
-            // and round the frame, and the body would creep
-            self.player.look(&pin);
-        }
-        for s in 0..if dead || frozen { 0 } else { sub } {
-            if s > 0 {
-                pin.yaw = 0.0;
-                pin.pitch = 0.0;
-                pin.jump = false;
-                pin.hook = false;
-                pin.toggle_fly = false;
-            }
-            let snap = self.snap.clone();
-            let seen = snap.ops_seen.min(self.edits.ops.len());
-            let h = self.grid_step();
-            refresh_grid(
-                &self.grid,
-                (Arc::as_ptr(&snap) as usize, self.edits.len(), h.to_bits()),
-            );
-            let grid = Some((h, &self.grid));
-            let mut f = SnapField {
-                snap: &snap,
-                overlay: &self.edits.ops[seen..],
-                grav: self.grav_mod,
-                girth: self.pull().0,
-                g_main: self.pull().1,
-                grid,
-                safe: self.safe_step(),
-            };
-            self.player.step(dt / sub as f64, &pin, &mut f, r_m);
-            self.player.rechart();
-            // the camera does not take gravity's turn of "up" yet (third person)
-            let g = self.player.up_turn;
-            gravity_turn += rot_axis_angle(&g).1;
-            if self.third_person {
-                let p = rot([1.0, 0.0, 0.0], self.player.pitch);
-                self.camera.lag = p.linv().mul(&g.linv()).mul(&p).mul(&self.camera.lag);
-            }
-        }
-        // the body entity follows the body this same tick: the body's own
-        // move and dig stay same-tick, the plan's one exception
-        if !dead {
-            let at = Position::new(self.player.cell, self.player.pos());
-            self.engine.store.set_pos(self.engine.body, at);
-            self.engine.spatial.move_to(self.engine.body, at);
-        }
+        let gravity_turn = if dead || frozen {
+            0.0
+        } else {
+            self.show_body()
+        };
         if input.set_home && !dead && !spectating {
             self.player.set_home();
         }
@@ -1279,11 +1252,7 @@ impl World {
         if acts && (input.dig || input.fill) && self.edit_cooldown <= 0.0 {
             self.edit_cooldown = SCULPT_TICK_S;
             let brush = self.brush_m * input.brush_scale.max(0.1);
-            let hit = {
-                let mut f = self.field();
-                self.player.trace(&mut f, 40.0 / r_m, 0.05 / r_m, 0.1 / r_m)
-            };
-            if let Some((q, _)) = hit {
+            if let Some(q) = self.aim() {
                 let b = brush / r_m;
                 let op = self.sculpt(&q, b, input.dig);
                 self.edits.push(op);
@@ -1330,6 +1299,119 @@ impl World {
         self.stats.frame_ms = self.stats.phase_ms[0];
     }
 
+    /// Turn the view: at once, not on the tick. The body's last place and the one on
+    /// screen turn along, so what is between them doesn't swing.
+    fn look(&mut self, input: &Input) {
+        self.player.look(input);
+        if input.yaw != 0.0 {
+            let turn = rot([0.0, 1.0, 0.0], input.yaw);
+            self.last.m = self.last.m.mul(&turn);
+            self.shown.m = self.shown.m.mul(&turn);
+        }
+    }
+
+    /// One tick of the world: what was asked for, then the body.
+    fn tick(&mut self, tick: u64, input: &mut Input) {
+        // queued intents apply at the tick boundary, in fixed order, so a replay of
+        // N ticks applies them whatever the frame rate
+        self.engine.now = tick;
+        self.apply_commands();
+        // the death timer (F3): after RESPAWN_DELAY_S of engine ticks the body
+        // comes back on its own
+        if let Life::Dead { tick: died, .. } = self.life {
+            if tick >= died + (RESPAWN_DELAY_S / TICK_S).ceil() as u64 {
+                self.respawn();
+            }
+        }
+        self.last = self.body_at();
+        if self.is_dead() {
+            return;
+        }
+        let pressed = std::mem::take(&mut self.pressed);
+        (input.jump, input.hook, input.toggle_fly) =
+            (pressed.jump, pressed.hook, pressed.toggle_fly);
+        for _ in 0..BODY_STEPS {
+            self.step_body(TICK_S / BODY_STEPS as f64, input);
+            (input.jump, input.hook, input.toggle_fly) = (false, false, false);
+        }
+        // the body entity follows the body this same tick: the body's own
+        // move and dig stay same-tick, the plan's one exception
+        let at = self.body_pos();
+        self.engine.store.set_pos(self.engine.body, at);
+        self.engine.spatial.move_to(self.engine.body, at);
+    }
+
+    /// Move the body by `dt`, against the snapshot of the field.
+    fn step_body(&mut self, dt: f64, input: &Input) {
+        let snap = self.snap.clone();
+        let seen = snap.ops_seen.min(self.edits.ops.len());
+        let h = self.grid_step();
+        refresh_grid(
+            &self.grid,
+            (Arc::as_ptr(&snap) as usize, self.edits.len(), h.to_bits()),
+        );
+        let mut f = SnapField {
+            snap: &snap,
+            overlay: &self.edits.ops[seen..],
+            grav: self.grav_mod,
+            girth: self.pull().0,
+            g_main: self.pull().1,
+            grid: Some((h, &self.grid)),
+            safe: self.safe_step(),
+        };
+        self.player.step(dt, input, &mut f, self.params.r_meters);
+        self.player.rechart();
+    }
+
+    /// Move the body on screen to where it is by now, between its last tick and this
+    /// one. Returns how far (radians) gravity turned it on the way.
+    fn show_body(&mut self) -> f64 {
+        let to = self
+            .last
+            .between(&self.body_at(), self.engine.clock.phase());
+        let g = self.shown.turn_to(&to);
+        self.shown = to;
+        // the camera does not take gravity's turn of "up" yet (third person)
+        if self.third_person {
+            let p = rot([1.0, 0.0, 0.0], self.player.pitch);
+            self.camera.lag = p.linv().mul(&g.linv()).mul(&p).mul(&self.camera.lag);
+        }
+        rot_axis_angle(&g).1
+    }
+
+    /// The body's frame as of the last tick.
+    fn body_at(&self) -> Frame {
+        Frame {
+            cell: self.player.cell,
+            m: self.player.frame,
+        }
+    }
+
+    /// The body jumped (respawn, teleport): it is shown where it is, not on its way.
+    fn body_jumped(&mut self) {
+        self.last = self.body_at();
+        self.shown = self.last;
+        self.motion = None;
+    }
+
+    /// The body as it is on screen.
+    fn seen(&self) -> Player {
+        let mut p = self.player.clone();
+        p.cell = self.shown.cell;
+        p.frame = self.shown.m;
+        p
+    }
+
+    /// The point of the terrain you look at (in the body's chart).
+    fn aim(&self) -> Option<V4> {
+        let r_m = self.params.r_meters;
+        let mut f = self.field();
+        let (q, _) = self
+            .seen()
+            .trace(&mut f, 40.0 / r_m, 0.05 / r_m, 0.1 / r_m)?;
+        Some(chart_map(self.shown.cell, self.player.cell).apply(&q))
+    }
+
     /// Camera → render cell chart: the view matrix of the camera's own frame.
     /// While alive the render cell is the player's, so this is the same view as
     /// before; while the camera spectates a death, the world is drawn in the
@@ -1371,7 +1453,8 @@ impl World {
             grid: Some((h, &self.grid)),
             safe: self.safe_step(),
         };
-        let cell = self.player.cell;
+        let body = self.seen();
+        let cell = body.cell;
         // How far (R) from `p` along `dir` the camera can go before it comes
         // within `CAM_PAD_M` of the terrain.
         let clear = move |p: V4, dir: V4, max: f64| -> f64 {
@@ -1388,14 +1471,9 @@ impl World {
             }
             s.min(max)
         };
-        let unfelt_turn = self.camera.follow(
-            &self.player,
-            r_m,
-            real_dt,
-            gravity_turn,
-            third_person,
-            clear,
-        );
+        let unfelt_turn =
+            self.camera
+                .follow(&body, r_m, real_dt, gravity_turn, third_person, clear);
         self.update_comfort(real_dt, dt, unfelt_turn);
     }
 
@@ -1408,7 +1486,7 @@ impl World {
             return;
         }
         let r_m = self.params.r_meters;
-        let (cell, p) = (self.player.cell, self.player.pos());
+        let (cell, p) = (self.shown.cell, self.shown.m.col(3));
         let mut accel = 0.0;
         let mut vel = [0.0; 4];
         if let Some((pc, pp, pv)) = self.motion {
@@ -1489,8 +1567,8 @@ impl World {
             0.0
         };
         (away * r_m > AVATAR_HIDE_M).then(|| {
-            chart_map(self.player.cell, self.render_cell())
-                .mul(&self.player.frame)
+            chart_map(self.shown.cell, self.render_cell())
+                .mul(&self.shown.m)
                 .to_f32()
         })
     }
@@ -1552,14 +1630,10 @@ impl World {
             return None;
         }
         let r_m = self.params.r_meters;
-        let (q, _) = {
-            let mut f = self.field();
-            self.player
-                .trace(&mut f, 40.0 / r_m, 0.05 / r_m, 0.1 / r_m)?
-        };
+        let q = self.aim()?;
         let b = self.brush_m * brush_scale.max(0.1) / r_m;
         let (c, rad) = self.scoop(&q, b, true);
-        Some((self.view().apply(&c), rad))
+        Some((self.in_camera(&c), rad))
     }
 
     /// Tell the streamer which meshes the front end has uploaded. A voxel mesh is
@@ -1590,18 +1664,19 @@ impl World {
             - 0.005)
             .max(0.0)
     }
+    /// A point of the body's chart in camera coordinates.
+    fn in_camera(&self, q: &V4) -> V4 {
+        let to = chart_map(self.player.cell, self.render_cell());
+        self.view().apply(&to.apply(q))
+    }
     /// Brush target in camera coordinates, if the cursor is on a surface in reach
     /// (and the brush works: see [`World::brush_camera`]).
     pub fn brush_target(&mut self) -> Option<V4> {
         if self.camera_leads() {
             return None;
         }
-        let r_m = self.params.r_meters;
-        let mut f = self.field();
-        let (q, _) = self
-            .player
-            .trace(&mut f, 40.0 / r_m, 0.05 / r_m, 0.1 / r_m)?;
-        Some(self.view().apply(&q))
+        let q = self.aim()?;
+        Some(self.in_camera(&q))
     }
     /// Surface distance (R) and outward normal in body coordinates, for debugging.
     pub fn surface_normal_local(&mut self) -> (f64, [f64; 3]) {
@@ -1624,10 +1699,7 @@ impl World {
     }
     /// Grapple anchor in camera coordinates, if attached.
     pub fn grapple_in_camera(&self) -> Option<V4> {
-        self.player.grapple.map(|g| {
-            let q = chart_map(self.player.cell, self.render_cell()).apply(&g.anchor);
-            self.view().apply(&q)
-        })
+        self.player.grapple.map(|g| self.in_camera(&g.anchor))
     }
 }
 
