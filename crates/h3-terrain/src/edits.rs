@@ -224,6 +224,13 @@ pub enum LoadError {
     NotASave,
     UnsupportedFormat(u32),
     Truncated,
+    /// The bytes parse, but hold values no world can have.
+    Corrupt,
+}
+
+/// Whether `p` can be a point of a chart: finite and on the hyperboloid.
+fn valid_point(p: &V4) -> bool {
+    p.iter().all(|x| x.is_finite()) && p[3] > 0.0 && (mdot(p, p) + 1.0).abs() < 1e-3 * p[3] * p[3]
 }
 
 pub struct Loaded {
@@ -258,6 +265,15 @@ pub fn load(data: &[u8]) -> Result<Loaded, LoadError> {
         *v = f64::from_le_bytes(take(8)?.try_into().unwrap());
     }
     let [r_meters, girth, branching, foliage, density] = head;
+    // wide enough for every world that was ever saved, but not for damaged bytes
+    let ok = (1.0..=1e6).contains(&r_meters)
+        && (1e-3..=1.0).contains(&girth)
+        && [branching, foliage, density]
+            .iter()
+            .all(|x| (0.0..=10.0).contains(x));
+    if !ok {
+        return Err(LoadError::Corrupt);
+    }
     let rules = RulesA {
         girth,
         branching,
@@ -297,9 +313,17 @@ pub fn load(data: &[u8]) -> Result<Loaded, LoadError> {
         } else {
             Shape::Ball
         };
+        let center = [c[0], c[1], c[2], c[3]];
+        let whole = match &shape {
+            Shape::Ball => true,
+            Shape::Box { axes, half } => axes.iter().flatten().chain(half).all(|x| x.is_finite()),
+        };
+        if !valid_point(&center) || !(0.0..=1.0).contains(&c[4]) || !whole {
+            return Err(LoadError::Corrupt);
+        }
         edits.push(EditOp {
             cell: Cell::new(i[0], i[1], i[2]),
-            center: [c[0], c[1], c[2], c[3]],
+            center,
             radius: c[4],
             mode,
             shape,
@@ -316,6 +340,9 @@ pub fn load(data: &[u8]) -> Result<Loaded, LoadError> {
             let mut p = [0f64; 4];
             for v in p.iter_mut() {
                 *v = f64::from_le_bytes(take(8)?.try_into().unwrap());
+            }
+            if !valid_point(&p) {
+                return Err(LoadError::Corrupt);
             }
             lamps.push(Lamp {
                 cell: Cell::new(i[0], i[1], i[2]),
@@ -402,6 +429,36 @@ mod tests {
         let l1 = load(&v1).unwrap();
         assert_eq!(l1.edits.ops, vec![op]);
         assert!(l1.lamps.is_empty());
+    }
+
+    #[test]
+    fn damaged_saves_are_refused() {
+        let params = WorldParams::default();
+        let mut e = EditLayer::default();
+        e.push(EditOp::ball(
+            Cell::new(3, -4, 2),
+            to_h(0.3, 0.4, 1.5),
+            0.004,
+            EditMode::Dig,
+        ));
+        let good = save(&params, &e, &[]);
+        assert!(load(&good).is_ok());
+        let r_meters = 4 + 4 + 8 + 4;
+        let center = r_meters + 5 * 8 + 4 + 3 * 8;
+        let radius = center + 4 * 8;
+        for (at, v) in [
+            (r_meters, 0.0),
+            (r_meters, f64::NAN),
+            (r_meters + 8, -0.2),
+            (center, f64::INFINITY),
+            (center, 40.0),
+            (radius, f64::NAN),
+            (radius, 1e9),
+        ] {
+            let mut bad = good.clone();
+            bad[at..at + 8].copy_from_slice(&f64::to_le_bytes(v));
+            assert_eq!(load(&bad).err(), Some(LoadError::Corrupt), "{v} at {at}");
+        }
     }
 
     #[test]

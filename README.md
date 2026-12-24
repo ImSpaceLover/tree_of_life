@@ -37,10 +37,14 @@ Steam Deck-like profile:
 cargo run --release -p h3-cli -- probe all --workers 3
 ```
 
-Run the scripted smoke test in Godot. It lands, digs, grapples, saves and reloads; `--shots` saves screenshots to `user://`.
+Run the scripted smoke test in Godot (Linux; it downloads the pinned Godot if needed). It lands, digs, grapples, saves, reloads, dies and respawns. `smoke.sh` draws nothing and takes about a minute; `screenshots.sh` also saves pictures.
 
 ```bash
-godot --path godot --script res://tests/smoke_test.gd -- --shots
+tools/smoke.sh
+```
+
+```bash
+tools/screenshots.sh screenshots
 ```
 
 ## Controls
@@ -65,7 +69,8 @@ godot --path godot --script res://tests/smoke_test.gd -- --shots
 | H / R | Set home here / go back to spawn |
 | Tab | World and comfort settings |
 | F3 | Collision view: the surface physics feels, as a green wireframe (and your collision sphere in third person) |
-| F5 / F9 | Save / load (`user://world.tol`). The game also autosaves on quit. |
+| F5 / F10 | Save / load (`user://world.tol`). The game also autosaves on quit. |
+| F9 | Console: type a command, such as `teleport`, `spawn`, `param`, `time`, `kill` or `spectator` |
 
 ## Comfort
 
@@ -84,7 +89,7 @@ Free flight and the grapple change speed gently: flight eases up to its set spee
 crates/h3-space/    H³/H² maths: Lorentz matrices, binary tiling, RNG, Position/Frame
 crates/h3-engine/   minimal game kernel: fixed tick, entities, commands, events, saves, replay
 crates/h3-terrain/  generation, distance field, edits and baking, streaming, meshing, gravity
-crates/h3-cli/      headless runner for probes and benchmarks
+crates/h3-cli/      headless runner: probes, scenarios, console
 core/               h3core: player, world facade and debug views (plain Rust, unit-tested)
 gd/                 tree_of_life_gd: the Godot extension (HyperWorld node)
 godot/              the Godot project: scene, shaders, HUD, smoke test
@@ -115,7 +120,7 @@ web/                the original WebGL prototype, kept for reference
 
 **Light and caves** (`godot/shaders/hyper.gdshader`). Lighting is done in our own shader: sky light from the ideal point, a headlamp spotlight, and up to 15 nearby lamps. Lights fall off as `1 / sinh² d` (a sphere's area in H³ grows like sinh², the hyperbolic inverse-square law), which at cave scale is the familiar falloff. Caves can only exist where you dug, since the generated branches are solid, so when a voxel node is meshed each vertex records how deep it lies below the original surface; sky and ambient light fade from 2 m to 14 m deep, and deep tunnels are dark until you bring a light. Lights don't cast shadows yet. Lamps are saved with the world (save format 2; older saves still load).
 
-**Engine** (`crates/h3-engine/`). The minimal game kernel under the world facade: no terrain, no Godot, no content. Entities live at hyperbolic positions and terrain is whatever a `TerrainQuery` says it is, so the same kernel can drive the game, the headless runner and, later, a server. It runs on a fixed tick: intents arrive as commands, are flushed at tick boundaries in a fixed order, and the results come back out as events. Entity handles carry generations, so a freed slot's stale references read dead instead of aliasing a new entity; a spatial hash answers "what is nearby" with exact hyperbolic bounds. Saves and replays record the command stream, so a world can be rebuilt deterministically.
+**Engine** (`crates/h3-engine/`). The minimal game kernel under the world facade: no terrain, no Godot, no content. Entities live at hyperbolic positions and terrain is whatever a `TerrainQuery` says it is, so the same kernel can drive the game, the headless runner and, later, a server. It runs on a fixed tick: intents arrive as commands, are flushed at tick boundaries in a fixed order, and the results come back out as events. Entity handles carry generations, so a freed slot's stale references read dead instead of aliasing a new entity; a spatial hash answers "what is nearby" with exact hyperbolic bounds. Entity saves keep every handle valid, dead ones included, and replays record the commands of each tick.
 
 **Physics** (`core/src/player.rs`). The player's frame is moved by boosts, so drifting is geodesic motion. "Up" turns smoothly against gravity, at a rate that drops when gravity is weak. Collision, walking, digging and the grapple use the edited terrain field, so tunnels you dig are solid to walk in. Edits reach physics the frame you make them. Like games that collide against the mesh they draw, physics feels the terrain as drawn: the field is sampled at the corners of the finest chunk grid and blended between them, the same surface marching cubes builds, so you never stand in visible wood at the rounded edges of a dug hole. The player moves in pieces of at most a fifth of the body's size, each followed by several push-out passes, and physics runs in fixed 1/120 s substeps, so fast moves and slow frames can't tunnel into walls. F3 shows the collision surface as a wireframe, meshed on a background thread from the same queries. The grapple sphere-traces the field, then reels you toward the anchor and lets go near the surface so gravity lands you.
 
@@ -127,6 +132,6 @@ web/                the original WebGL prototype, kept for reference
 
 ## Rendering notes
 
-- Each mesh instance carries its chart → player-chart matrix as instance uniforms, re-sent only when the player changes cell. The player-chart → camera matrix is one material uniform per frame.
+- All meshes of a cell share a material that holds the cell's chart → camera-chart matrix, re-sent only when the camera changes cell. The camera-chart → camera matrix is one global uniform per frame.
 - Godot's culling and transforms are not used: positions are hyperboloid vectors and every instance has a huge custom AABB. The visibility search does the culling.
 - The project uses the Forward+ renderer.

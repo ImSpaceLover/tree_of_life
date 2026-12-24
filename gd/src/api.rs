@@ -2,7 +2,8 @@
 
 use crate::HyperWorld;
 use godot::classes::file_access::ModeFlags;
-use godot::classes::{Camera3D, FileAccess, ShaderMaterial};
+use godot::classes::{Camera3D, DirAccess, FileAccess, ShaderMaterial};
+use godot::global::Error;
 use godot::prelude::*;
 use h3core::player::Input as PlayerInput;
 use h3core::world::FrameInput;
@@ -150,12 +151,22 @@ pub(crate) fn clear_edits(hw: &mut HyperWorld) {
     hw.world.clear_edits();
 }
 
+/// Write next to the old save and swap at the end, so a crash or a full disk
+/// half way never costs the save that was there.
 pub(crate) fn save_world(hw: &HyperWorld, path: GString) -> bool {
-    let bytes = hw.world.save();
-    match FileAccess::open(&path, ModeFlags::WRITE) {
-        Some(mut f) => f.store_buffer(&PackedByteArray::from(bytes.as_slice())),
-        None => false,
+    let bytes = PackedByteArray::from(hw.world.save().as_slice());
+    let tmp = GString::from(format!("{path}.tmp").as_str());
+    {
+        let Some(mut f) = FileAccess::open(&tmp, ModeFlags::WRITE) else {
+            return false;
+        };
+        f.store_buffer(&bytes);
+        f.flush();
+        if f.get_error() != Error::OK {
+            return false;
+        }
     }
+    DirAccess::rename_absolute(&tmp, &path) == Error::OK
 }
 
 /// Run one console line; the answer is exactly one line, errors included.
