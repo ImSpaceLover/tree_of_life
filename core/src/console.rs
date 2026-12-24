@@ -5,15 +5,20 @@
 //!
 //! ```text
 //! teleport <u> <v> <w>   move the player in its cell's chart
-//! spawn <kind> [u v w]   queue a spawn at the player's feet, or in the chart
+//! spawn <kind> [u v w]   queue a spawn at the player's feet, or in the chart; the
+//!                        kind is a number or `spider`, which appears ahead of you
+//! order <ahead> <turn>   send every creature on (m/s, rad/s to the left)
+//! order off              let them decide for themselves again
 //! damage <amount>        queue damage on the player entity
 //! kill                   kill the body: the camera spectates its death point
 //! param <name> <value>   queue a world parameter change
 //! fly | walk             set the player's movement mode
 //! respawn                back to the spawn solid
-//! time <scale>           time scale, 0.1..8 (clamped); slows or speeds the world
+//! spectator              let the camera fly on its own, or bring it back
+//! time <scale>           time scale, 0..8 (clamped); 0 freezes the world
 //! entities               every entity, with its active/dormant flag
 //! events                 how many engine events are pending
+//! preset <pc | deck>     view distance and detail for a machine
 //! ```
 //!
 //! Everything that changes the tick (spawn, damage, param) is queued and
@@ -21,28 +26,22 @@
 //! what was wrong; nothing here panics.
 
 use crate::frame::Position;
-use crate::lorentz::{to_h, to_half};
+use crate::lorentz::to_half;
+use crate::params::Preset;
 use crate::player::Mode;
-use crate::world::{World, ACTIVE_RADIUS, RESPAWN_DELAY_S};
+use crate::testworld::TestWorld;
+use crate::world::{
+    creatures::{MAX_AHEAD, MAX_TURN},
+    kind_named, World, ACTIVE_RADIUS, KIND_SPIDER, MAX_TIME_SCALE, PARAM_RANGES, RESPAWN_DELAY_S,
+};
 use h3_engine::commands::Command;
+use h3_sim::walker::Order;
 
-/// The parameter names `param` accepts. This list must mirror the match in
-/// [`World::set_param`](crate::world), so a queued command is never silently
-/// dropped.
-pub const PARAM_NAMES: [&str; 8] = [
-    "r_meters",
-    "surface_g",
-    "grav_scale",
-    "girth",
-    "view",
-    "voxel_range",
-    "voxel_m",
-    "time_scale",
-];
-
-const USAGE: &str = "usage: teleport <u> <v> <w> | spawn <kind> [u v w] | damage <amount> \
+const USAGE: &str = "usage: teleport <u> <v> <w> | spawn <kind | spider> [u v w] \
+     | order <ahead> <turn> | order off | damage <amount> \
      | kill | param <name> <value> | fly | walk | respawn | spectator | time <scale> \
-     | entities | events";
+     | entities | events | world <default|cylinder|sphere|hyperplane> [radius] \
+     | preset <pc|deck>";
 
 /// Run one console line against `world`; the answer is exactly one line.
 pub fn run(world: &mut World, line: &str) -> String {
@@ -54,6 +53,7 @@ pub fn run(world: &mut World, line: &str) -> String {
     match cmd {
         "teleport" => teleport(world, &args),
         "spawn" => spawn(world, &args),
+        "order" => order(world, &args),
         "damage" => damage(world, &args),
         "kill" => {
             if !args.is_empty() {
@@ -100,6 +100,21 @@ pub fn run(world: &mut World, line: &str) -> String {
             }
             entities(world)
         }
+        "world" => enter_world(world, &args),
+        "preset" => match args.as_slice() {
+            [name] => match Preset::parse(name) {
+                Some(p) => {
+                    world.params.use_preset(p);
+                    let p = &world.params;
+                    format!(
+                        "preset {name}: view {} R, voxels to {} R, finest {} m",
+                        p.view, p.voxel_range, p.voxel_m
+                    )
+                }
+                None => format!("error: unknown preset `{name}` — pc or deck"),
+            },
+            _ => usage("preset takes a name"),
+        },
         "events" => {
             if !args.is_empty() {
                 return usage("events takes no arguments");
@@ -112,6 +127,25 @@ pub fn run(world: &mut World, line: &str) -> String {
 
 fn usage(what: &str) -> String {
     format!("error: {what} — {USAGE}")
+}
+
+/// `world <name> [radius in metres]`: a test world, or back to the trees.
+fn enter_world(world: &mut World, args: &[&str]) -> String {
+    let (name, radius) = match args {
+        [name] => (name, None),
+        [name, r] => (name, Some(r)),
+        _ => return usage("world takes a name and, for the cylinder and the sphere, a radius"),
+    };
+    let Some(test) = TestWorld::parse(name) else {
+        return format!("error: unknown world `{name}` — default, cylinder, sphere or hyperplane");
+    };
+    let radius = match radius.map(|r| test.parse_radius(r)) {
+        None => None,
+        Some(Ok(r)) => Some(r),
+        Some(Err(e)) => return format!("error: {e}"),
+    };
+    world.enter_world(test, radius);
+    format!("entered the {name} world")
 }
 
 /// Three finite numbers, each a valid argument on its own.
@@ -128,6 +162,8 @@ fn parse3(args: &[&str]) -> Result<[f64; 3], String> {
     Ok(out)
 }
 
+const PAST_THE_EDGE: &str = "error: that is past the edge of the world";
+
 fn teleport(world: &mut World, args: &[&str]) -> String {
     if args.len() != 3 {
         return usage("teleport takes three chart coordinates");
@@ -141,8 +177,9 @@ fn teleport(world: &mut World, args: &[&str]) -> String {
     }
     // chart coordinates of the player's current cell; `rechart` lands values
     // outside the cell's box in the cell that contains them
-    let mut at = Position::new(world.player.cell, to_h(u, v, w));
-    at.rechart();
+    let Some(at) = Position::from_half(world.player.cell, [u, v, w]) else {
+        return PAST_THE_EDGE.to_string();
+    };
     if world.is_dead() {
         // the body stays where it fell; only the spectating camera moves
         world.teleport_camera_to(at);
@@ -157,9 +194,11 @@ fn spawn(world: &mut World, args: &[&str]) -> String {
     if args.is_empty() || args.len() > 4 {
         return usage("spawn takes a kind and optionally three chart coordinates");
     }
-    let kind: u32 = match args[0].parse() {
-        Ok(k) => k,
-        Err(_) => return format!("error: bad kind `{}` — expected a number", args[0]),
+    let Some(kind) = kind_named(args[0]) else {
+        return format!(
+            "error: bad kind `{}` — expected spider or a number",
+            args[0]
+        );
     };
     let at = if args.len() == 4 {
         let [u, v, w] = match parse3(&args[1..]) {
@@ -169,9 +208,16 @@ fn spawn(world: &mut World, args: &[&str]) -> String {
         if w <= 0.0 {
             return "error: the third coordinate (`w`) must be positive".to_string();
         }
-        let mut at = Position::new(world.player.cell, to_h(u, v, w));
-        at.rechart();
-        at
+        match Position::from_half(world.player.cell, [u, v, w]) {
+            Some(at) => at,
+            None => return PAST_THE_EDGE.to_string(),
+        }
+    } else if kind == KIND_SPIDER {
+        // not where you stand
+        match world.stand_ahead(4.0, 0.0) {
+            Some(f) => f.anchor.pos(),
+            None => return "error: no ground ahead of you".to_string(),
+        }
     } else {
         // the player's feet
         Position::new(world.player.cell, world.player.pos())
@@ -183,6 +229,24 @@ fn spawn(world: &mut World, args: &[&str]) -> String {
         format!("spawn queued: kind {kind} (dormant: {d:.1} R from player)")
     } else {
         format!("spawn queued: kind {kind}")
+    }
+}
+
+/// `order <ahead> <turn>`: what all creatures do until `order off`.
+fn order(world: &mut World, args: &[&str]) -> String {
+    if args == ["off"] {
+        world.order_creatures(None);
+        return "creatures decide for themselves".to_string();
+    }
+    let v: Vec<f64> = args.iter().filter_map(|a| a.parse().ok()).collect();
+    match (args.len(), v.as_slice()) {
+        (2, &[ahead, turn]) if ahead.abs() <= MAX_AHEAD && turn.abs() <= MAX_TURN => {
+            world.order_creatures(Some(Order { ahead, turn }));
+            format!("creatures: {ahead} m/s ahead, turning {turn} rad/s")
+        }
+        _ => format!(
+            "error: order takes `off`, or a speed up to {MAX_AHEAD} m/s and a turn up to {MAX_TURN} rad/s"
+        ),
     }
 }
 
@@ -250,18 +314,26 @@ fn param(world: &mut World, args: &[&str]) -> String {
         return usage("param takes a name and a value");
     }
     let (name, value) = (args[0], args[1]);
-    if !PARAM_NAMES.contains(&name) {
+    let Some(&(_, lo, hi)) = PARAM_RANGES.iter().find(|p| p.0 == name) else {
         return format!(
             "error: unknown param `{name}` — known params: {}",
-            PARAM_NAMES.join(", ")
+            PARAM_RANGES.map(|p| p.0).join(", ")
         );
-    }
+    };
     let value: f64 = match value.parse() {
         Ok(v) => v,
         Err(_) => return format!("error: bad value `{value}` — expected a number"),
     };
     if !value.is_finite() {
         return "error: the value must be finite".to_string();
+    }
+    if !(lo..=hi).contains(&value) {
+        return format!("error: {name} must be {lo}..{hi}");
+    }
+    if name == "time_scale" {
+        // a frozen world has no ticks to apply it on
+        world.time_scale = value;
+        return format!("param {name} = {value}");
     }
     world.enqueue(Command::SetParam {
         name: name.to_string(),
@@ -293,7 +365,7 @@ fn time(world: &mut World, args: &[&str]) -> String {
     if !scale.is_finite() {
         return "error: the scale must be finite".to_string();
     }
-    let clamped = scale.clamp(0.0, 8.0);
+    let clamped = scale.clamp(0.0, MAX_TIME_SCALE);
     world.time_scale = clamped;
     if clamped != scale {
         format!("time scale {clamped} (clamped from {scale})")
@@ -451,7 +523,7 @@ mod tests {
             ("spawn 3 0.5 0.5 1.5", "spawn queued: kind 3"),
             ("damage 10", "damage queued: 10 on the player"),
             ("param girth 0.2", "param girth = 0.2 queued"),
-            ("param time_scale 2", "param time_scale = 2 queued"),
+            ("param time_scale 2", "param time_scale = 2"),
             (
                 "teleport 0.5 0.5 1.5",
                 "teleported to (0.500, 0.500, 1.500)",
@@ -487,5 +559,108 @@ mod tests {
         let out = run(&mut w, "respawn");
         assert_eq!(out, "respawned");
         assert!(!w.is_dead(), "respawn did not bring the body back");
+    }
+
+    /// `world cylinder 3` builds a branch of that radius under your feet, and
+    /// `world default` brings the trees back.
+    #[test]
+    fn preset_sets_view_and_detail() {
+        let mut w = World::new(params());
+        for bad in ["preset", "preset toaster", "preset pc deck"] {
+            assert!(run(&mut w, bad).starts_with("error:"), "{bad}");
+        }
+        assert_eq!(
+            run(&mut w, "preset deck"),
+            "preset deck: view 2 R, voxels to 0.25 R, finest 2 m"
+        );
+        assert_eq!(w.params.mesh_workers, 3);
+        run(&mut w, "preset pc");
+        assert_eq!((w.params.view, w.params.mesh_workers), (4.0, 0));
+    }
+
+    #[test]
+    fn world_enters_a_test_world_and_leaves_it() {
+        let mut w = World::new(params());
+        for bad in [
+            "world",
+            "world cube",
+            "world sphere 1",
+            "world hyperplane 3",
+            "world cylinder 0",
+            "world cylinder x",
+        ] {
+            assert!(run(&mut w, bad).starts_with("error:"), "{bad}");
+        }
+        assert_eq!(
+            run(&mut w, "world cylinder 3"),
+            "entered the cylinder world"
+        );
+        assert_eq!(w.params.test, TestWorld::Cylinder);
+        run_until(&mut w, FrameInput::default(), 20, |w| w.player.grounded);
+        assert!(w.player.grounded, "landed on the cylinder");
+        // 3 m down is the axis, 3 m further the open air on the other side
+        use h3_engine::query::TerrainQuery;
+        let f = w.stand_ahead(1.0, 0.0).expect("ground");
+        let q = w.query();
+        assert!(q.sample(&f.to_h([0.0, -3.0, 0.0])).unwrap() < 0.0);
+        assert!(q.sample(&f.to_h([0.0, -9.0, 0.0])).unwrap() > 0.0);
+        // the start is on top of the others, and you stay standing there
+        for line in ["world sphere 50", "world sphere", "world hyperplane"] {
+            assert!(run(&mut w, line).starts_with("entered"), "{line}");
+            run_until(&mut w, FrameInput::default(), 20, |w| w.player.grounded);
+            assert!(w.player.grounded, "{line}: not landed");
+            let at = w.player.home_distance();
+            for _ in 0..120 {
+                w.update(1.0 / 60.0, &FrameInput::default());
+            }
+            let slid = (w.player.home_distance() - at).abs() * w.params.r_meters;
+            assert!(slid < 0.1, "{line}: slid {slid} m");
+            let g = w.player.gravity_ms2;
+            assert!((g - 9.8).abs() < 0.4, "{line}: {g} m/s²");
+        }
+        assert_eq!(run(&mut w, "world default"), "entered the default world");
+        assert_eq!(w.params.test, TestWorld::Default);
+    }
+
+    #[test]
+    fn nothing_goes_past_the_edge() {
+        let mut w = World::new(params());
+        for line in [
+            "teleport 0.5 0.5 1e-300",
+            "teleport 1e300 0 1",
+            "spawn 7 0.5 0.5 1e40",
+        ] {
+            assert_eq!(run(&mut w, line), PAST_THE_EDGE, "{line}");
+        }
+    }
+
+    /// Far teleports inside the world land where they should, and a frozen world can
+    /// be let go by either command.
+    #[test]
+    fn far_teleports_arrive() {
+        let mut w = World::new(params());
+        for line in [
+            "0.5 0.5 1e-5",
+            "30000 10000 1.3",
+            "20000 9000 1",
+            "-1e5 0.5 0.5",
+            "0.5 0.5 1e6",
+        ] {
+            let from = w.player.cell;
+            let v: Vec<f64> = line.split(' ').map(|x| x.parse().unwrap()).collect();
+            let want = Position::from_half(from, [v[0], v[1], v[2]]).unwrap();
+            let out = run(&mut w, &format!("teleport {line}"));
+            assert!(out.starts_with("teleported"), "{line}: {out}");
+            assert!(
+                w.body_pos().dist(&want) < 1e-6,
+                "{line}: {:?}",
+                w.body_pos()
+            );
+            run(&mut w, "respawn");
+        }
+        run(&mut w, "param time_scale 0");
+        assert_eq!(w.time_scale, 0.0);
+        run(&mut w, "param time_scale 1");
+        assert_eq!(w.time_scale, 1.0);
     }
 }

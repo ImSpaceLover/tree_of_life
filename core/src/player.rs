@@ -5,6 +5,7 @@
 
 use crate::lorentz::*;
 use crate::tiling::*;
+use h3_space::frame::{Frame, Position, EDGE};
 
 /// The world as physics sees it.
 pub trait FieldQuery {
@@ -98,9 +99,6 @@ pub struct Player {
     pub surface: Option<f64>,
     /// Gravity felt at the last step (m/s²).
     pub gravity_ms2: f64,
-    /// How "up" turned to follow gravity during the last step (a body-local
-    /// rotation), so a camera can follow that turn more slowly.
-    pub up_turn: M4,
 }
 
 fn len3(v: [f64; 3]) -> f64 {
@@ -141,7 +139,6 @@ impl Player {
             grounded: false,
             surface: None,
             gravity_ms2: 0.0,
-            up_turn: M4::IDENTITY,
         }
     }
     /// Current speed in m/s, in either mode.
@@ -204,10 +201,31 @@ impl Player {
         self.home = (self.cell, self.pos());
     }
     pub fn home_distance(&self) -> f64 {
-        hdist(
-            &self.pos(),
-            &chart_map(self.home.0, self.cell).apply(&self.home.1),
-        )
+        let home = Position::new(self.home.0, self.home.1);
+        Position::new(self.cell, self.pos()).dist(&home)
+    }
+
+    /// Whether you are as far out as the world goes.
+    pub fn at_edge(&self) -> bool {
+        Position::new(self.cell, self.pos()).from_start() > EDGE - 0.01
+    }
+
+    /// At the world's edge you glide along it.
+    pub fn hold_in_world(&mut self) {
+        let mut f = Frame {
+            cell: self.cell,
+            m: self.frame,
+        };
+        let Some(way) = f.hold_in_world() else {
+            return;
+        };
+        (self.cell, self.frame) = (f.cell, f.m);
+        for v in [&mut self.vel, &mut self.fly_vel] {
+            let out = (v[0] * way[0] + v[1] * way[1] + v[2] * way[2]).min(0.0);
+            for (x, w) in v.iter_mut().zip(way) {
+                *x -= out * w;
+            }
+        }
     }
 
     /// Surface distance and outward normal (body-local), by central differences.
@@ -249,15 +267,19 @@ impl Player {
         None
     }
 
-    /// Advance one step. `r_m` is the curvature radius in meters.
-    pub fn step(&mut self, dt: f64, input: &Input, f: &mut dyn FieldQuery, r_m: f64) {
-        use tuning::*;
-        let m = |x: f64| x / r_m; // meters → R
-        self.up_turn = M4::IDENTITY;
+    /// Turn the view and nothing else.
+    pub fn look(&mut self, input: &Input) {
         if input.yaw != 0.0 {
             self.rotate_body([0.0, 1.0, 0.0], input.yaw);
         }
         self.pitch = (self.pitch + input.pitch).clamp(-1.55, 1.55);
+    }
+
+    /// Advance one step. `r_m` is the curvature radius in meters.
+    pub fn step(&mut self, dt: f64, input: &Input, f: &mut dyn FieldQuery, r_m: f64) {
+        use tuning::*;
+        let m = |x: f64| x / r_m; // meters → R
+        self.look(input);
         if input.toggle_fly {
             // keep your momentum across the switch; each mode then eases it as usual
             if self.mode == Mode::Walk {
@@ -340,7 +362,6 @@ impl Player {
                 let rate = if self.grounded { 6.0 } else { 3.0 } * strength;
                 let turn = ang * (1.0 - (-dt * rate).exp());
                 self.rotate_body(axis, turn);
-                self.up_turn = self.up_turn.mul(&rot(axis, turn));
             }
         }
         // walking happens in the plane of the ground under you

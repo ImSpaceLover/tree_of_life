@@ -290,21 +290,21 @@ fn grad_to_normal(u: f64, v: f64, t: f64, g: [f64; 3]) -> V4 {
     snorm(&tangent_at(&p, &w))
 }
 
-/// Whether a node can contain surface (cheap test against capsules and edits).
+/// Whether a node can contain surface: the field's bounds over it, or edits in it.
 pub fn node_may_have_surface(fields: &HashMap<Cell, Arc<CellField>>, key: &NodeKey) -> bool {
     let Some(f) = fields.get(&key.cell) else {
         return false;
     };
-    let c = key.center();
-    let r = key.radius() + BLEND + 0.002;
-    let rough = f.rough(&c);
     if f.edits
         .as_ref()
         .is_some_and(|e| e.touches_node(key.level, key.x, key.y, key.z))
     {
         return true;
     }
-    rough.abs() < r + 0.05 * r.max(0.2)
+    // chunks on a cell's border also read their neighbours' capsules, which come in
+    // another order there: a little more room for what that does to blending
+    let (lo, hi) = f.bounds(&key.center(), key.radius() + 0.002);
+    lo <= 0.0 && hi >= 0.0
 }
 
 /// Mesh one node. Vertices are in the node's cell chart.
@@ -540,6 +540,93 @@ mod tests {
             .map(|c| (c, Arc::new(CellField::baked(c, vec![], &[op], 0, 0.05))))
             .collect();
         Arc::new(map)
+    }
+
+    /// The default world around the start, as the streamer indexes it.
+    fn default_world() -> (
+        crate::field::FieldIndex,
+        HashMap<Cell, Arc<crate::solid::Solid>>,
+    ) {
+        let params = crate::params::WorldParams::default();
+        let mut index = crate::field::FieldIndex::new(crate::stream::FIELD_MARGIN);
+        let mut solids = HashMap::new();
+        let home = crate::solid::spawn_slot();
+        for (a, b) in [(0, 0), (1, 0), (0, 1), (-1, 0), (0, -1), (1, 1)] {
+            let t = Arc::new(crate::tree::generate(&params, home.offset(a, b)));
+            index.add_solid(&t);
+            solids.insert(t.slot, t);
+        }
+        (index, solids)
+    }
+
+    /// A chunk that is skipped would have been empty, and the field inside a chunk
+    /// stays within the bounds that decide it. Bark, blending, tapers and chunks on
+    /// cell borders included.
+    #[test]
+    fn a_skipped_chunk_has_no_surface() {
+        let (mut index, solids) = default_world();
+        let mut rng = h3_space::rng::Rng::new(3);
+        let mut cells: Vec<Cell> = solids
+            .values()
+            .flat_map(|t| t.caps.iter().step_by(9).map(|c| locate(t.slot, &c.a).0))
+            .collect();
+        cells.sort_by_key(|c| (c.k, c.i, c.j));
+        cells.dedup();
+        let (mut skipped, mut kept) = (0, 0);
+        for n in 0..9000 {
+            let cell = cells[(rng.next() * cells.len() as f64) as usize];
+            let mut key = NodeKey::root(cell);
+            // down to a random size, staying close to the surface
+            let depth = (n % 6) + 1;
+            let fields: HashMap<Cell, Arc<CellField>> = owner_cells(cell)
+                .into_iter()
+                .map(|c| (c, index.cell_field(&solids, c)))
+                .collect();
+            let f = fields[&cell].clone();
+            for _ in 0..depth {
+                let kids = key.children();
+                let close = kids
+                    .iter()
+                    .min_by(|a, b| {
+                        let d = |k: &NodeKey| f.eval_base(&k.center()).abs();
+                        d(a).total_cmp(&d(b))
+                    })
+                    .unwrap();
+                key = if rng.next() < 0.75 {
+                    *close
+                } else {
+                    kids[(rng.next() * 8.0) as usize]
+                };
+            }
+            let (lo, hi) = f.bounds(&key.center(), key.radius() + 0.002);
+            let (u, v, t, s) = key.extent();
+            for _ in 0..8 {
+                let p = point(u + s * rng.next(), v + s * rng.next(), t + s * rng.next());
+                let x = f.eval_base(&p);
+                assert!(lo <= x && x <= hi, "{x} outside {lo}..{hi} in {key:?}");
+                // at one point nothing but bark and blending is left
+                let (lo, hi) = f.bounds(&p, 0.0);
+                assert!(lo <= x + 1e-12 && x <= hi + 1e-12, "{x} outside {lo}..{hi}");
+            }
+            if node_may_have_surface(&fields, &key) {
+                kept += 1;
+                continue;
+            }
+            skipped += 1;
+            let m = mesh_node(&NodeJob {
+                key,
+                fields: Arc::new(fields),
+                n: 16,
+                skirt: 2.0,
+                color: [1.0; 3],
+                cave: (0.0, 0.0),
+            });
+            assert_eq!(m.tris(), 0, "skipped a surface in {key:?}");
+        }
+        assert!(
+            kept > 1000 && skipped > 1000,
+            "{kept} kept, {skipped} skipped"
+        );
     }
 
     #[test]

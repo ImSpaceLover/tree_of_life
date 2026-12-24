@@ -1,0 +1,133 @@
+//! Creatures on screen: a model for every one that stands somewhere, placed by the
+//! walker's frame. `res://creatures/creatures.gd` poses them.
+
+use crate::HyperWorld;
+use godot::prelude::*;
+use h3core::world::{Entity, FootState, KIND_SPIDER};
+use std::collections::HashMap;
+
+#[derive(Default)]
+pub(crate) struct Creatures {
+    /// The model of each creature.
+    models: HashMap<Entity, i64>,
+    /// What the scripts see; one entry per creature, all in the same order.
+    ids: PackedInt64Array,
+    speeds: PackedFloat32Array,
+    feet: PackedVector4Array,
+    /// Draw foot targets and body axes.
+    marks: bool,
+}
+
+fn scene_of(kind: u32) -> Option<&'static str> {
+    match kind {
+        KIND_SPIDER => Some("res://models/proto_spider.glb"),
+        _ => None,
+    }
+}
+
+impl HyperWorld {
+    /// Models follow the creatures: new ones get one, those that are gone or out of
+    /// view range lose theirs.
+    pub(crate) fn update_creatures(&mut self) {
+        let eye = self.world.eye();
+        let view = self.world.params.view;
+        let shown: Vec<_> = self
+            .world
+            .creatures()
+            .filter(|c| c.frame.anchor.pos().dist(&eye) < view)
+            .collect();
+        let mut had = std::mem::take(&mut self.creatures.models);
+        let (mut ids, mut speeds, mut feet) = (vec![], vec![], vec![]);
+        for c in shown {
+            // `model clear` may have taken it
+            let old = had.remove(&c.entity);
+            let old = old.filter(|id| self.models.all.contains_key(id));
+            let made = old.or_else(|| self.add_model(scene_of(c.kind)?, c.frame).ok());
+            let Some(id) = made else { continue };
+            if let Some(m) = self.models.all.get_mut(&id) {
+                m.frame = c.frame;
+            }
+            self.creatures.models.insert(c.entity, id);
+            ids.push(id);
+            speeds.push(c.speed as f32);
+            for (p, state) in c.feet {
+                let w = match state {
+                    FootState::Hanging => 0.0,
+                    FootState::Planted => 1.0,
+                    FootState::Stepping => 2.0,
+                };
+                feet.push(Vector4::new(p[0] as f32, p[1] as f32, p[2] as f32, w));
+            }
+        }
+        for id in had.into_values() {
+            self.remove_model(id);
+        }
+        self.creatures.ids = PackedInt64Array::from(ids);
+        self.creatures.speeds = PackedFloat32Array::from(speeds);
+        self.creatures.feet = PackedVector4Array::from(feet);
+    }
+
+    pub(crate) fn creatures_info(&self) -> VarDictionary {
+        let c = &self.creatures;
+        let mut d = VarDictionary::new();
+        d.set("time_scale", self.world.time_scale);
+        d.set("models", &c.ids);
+        d.set("speeds", &c.speeds);
+        d.set("feet", &c.feet);
+        d
+    }
+
+    /// Points to draw over the picture (`gait on`), as [from, to, color] in scene space;
+    /// a dot where both ends are the same.
+    pub(crate) fn creature_marks(&self) -> VarArray {
+        let mut out = VarArray::new();
+        if !self.creatures.marks {
+            return out;
+        }
+        let groups = [
+            Color::from_rgb(1.0, 0.75, 0.2),
+            Color::from_rgb(0.3, 0.8, 1.0),
+        ];
+        let (view, cell) = (self.world.view(), self.world.render_cell());
+        for c in self.world.creatures() {
+            let at = |p: [f64; 3]| {
+                let q = c.frame.to_h(p).in_chart(cell);
+                HyperWorld::to_scene(&view.apply(&q))
+            };
+            let mut add = |a: [f64; 3], b: [f64; 3], color: Color| {
+                out.push(&varray![at(a), at(b), color].to_variant());
+            };
+            for (axis, color) in [
+                ([0.8, 0.0, 0.0], Color::from_rgb(1.0, 0.2, 0.2)),
+                ([0.0, 0.8, 0.0], Color::from_rgb(0.2, 1.0, 0.2)),
+                ([0.0, 0.0, -0.8], Color::from_rgb(0.3, 0.4, 1.0)),
+            ] {
+                add([0.0; 3], axis, color);
+            }
+            for (n, (p, state)) in c.feet.iter().enumerate() {
+                let group = self.world.gait().legs[n].group;
+                let color = match state {
+                    FootState::Hanging => Color::from_rgb(1.0, 0.0, 0.0),
+                    FootState::Stepping => groups[group % 2].with_alpha(0.4),
+                    FootState::Planted => groups[group % 2],
+                };
+                add(*p, *p, color);
+            }
+        }
+        out
+    }
+
+    /// The console's `gait` command.
+    pub(crate) fn gait_command(&mut self, args: &[&str]) -> String {
+        match args {
+            ["on"] => self.creatures.marks = true,
+            ["off"] => self.creatures.marks = false,
+            _ => return "error: usage: gait <on | off>".to_string(),
+        }
+        format!(
+            "gait view {}: {} creatures",
+            args[0],
+            self.creatures.ids.len()
+        )
+    }
+}

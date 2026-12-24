@@ -6,13 +6,13 @@
 //! * [`TestWorld::Cylinder`] — a constant-radius geodesic through each
 //!   slot's root: a straight branch to walk on, with the declared surface
 //!   gravity pulling toward its axis.
-//! * [`TestWorld::Hyperplane`] — the surface of a sphere of radius 2.5 R
-//!   centred 2.5 R from the origin (at `to_h(0, 0, e^2.5)`), so the sphere
-//!   passes through the origin and its apex sits 5 R up at `to_h(0, 0, e^5)`.
-//!   Every slot holds a copy of the same global sphere (chart maps are
-//!   isometries), plus a short helper chain at the centre so `respawn` has
-//!   a chain to stand on; the helper is deep inside and never felt from the
-//!   surface.
+//! * [`TestWorld::Sphere`] — a sphere with its top at the start.
+//! * [`TestWorld::Hyperplane`] — a flat (geodesic) plane through the start, at right
+//!   angles to the light, solid below: straight lines between points on it
+//!   stay on it.
+//!
+//! The last two are one shape for the whole world. Every slot's solid holds it whole
+//! and answers for it in its own cells only, so copies never add up.
 //!
 //! The default path is untouched: `generate` branches here only when
 //! `params.test != Default`, so golden hashes and probes stay bit-identical.
@@ -20,7 +20,7 @@
 use crate::lorentz::*;
 use crate::params::*;
 use crate::rng::{hash_n, Rng};
-use crate::solid::{build_caps, build_pieces, make_chain, Capsule, Solid};
+use crate::solid::{build_caps, build_pieces, make_chain, spawn_slot, Capsule, Solid};
 use crate::tiling::*;
 
 /// Which synthetic world a slot's solid is built as.
@@ -31,7 +31,9 @@ pub enum TestWorld {
     Default,
     /// A constant-radius cylinder through every slot's root.
     Cylinder,
-    /// A sphere of radius 2.5 R through the origin (see the module docs).
+    /// A sphere to walk around.
+    Sphere,
+    /// A flat plane, solid below.
     Hyperplane,
 }
 
@@ -41,6 +43,7 @@ impl TestWorld {
         match self {
             TestWorld::Default => "default",
             TestWorld::Cylinder => "cylinder",
+            TestWorld::Sphere => "sphere",
             TestWorld::Hyperplane => "hyperplane",
         }
     }
@@ -49,26 +52,53 @@ impl TestWorld {
         match name {
             "default" => Some(TestWorld::Default),
             "cylinder" => Some(TestWorld::Cylinder),
+            "sphere" => Some(TestWorld::Sphere),
             "hyperplane" => Some(TestWorld::Hyperplane),
             _ => None,
         }
     }
+    /// Whether the world is one shape rather than a solid per slot.
+    pub fn is_whole(self) -> bool {
+        matches!(self, TestWorld::Sphere | TestWorld::Hyperplane)
+    }
+    /// The smallest and the biggest radius (metres) that may be asked for, if this
+    /// world has one.
+    pub fn radii_m(self) -> Option<(f64, f64)> {
+        match self {
+            TestWorld::Cylinder => Some((1.0, 400.0)),
+            TestWorld::Sphere => Some((3.0, 10_000.0)),
+            _ => None,
+        }
+    }
+    /// The radius (R) it is built with: the one asked for, or the usual one.
+    pub fn radius(self, metres: Option<f64>, r_meters: f64) -> f64 {
+        let (usual, most) = match self {
+            TestWorld::Sphere => (SPHERE_R, 5.0),
+            _ => (CYL_R, 1.0),
+        };
+        let (min, max) = self.radii_m().unwrap_or((0.0, f64::MAX));
+        metres.map_or(usual, |m| (m.clamp(min, max) / r_meters).min(most))
+    }
+    /// A radius (metres) as typed.
+    pub fn parse_radius(self, typed: &str) -> Result<f64, String> {
+        let Some((min, max)) = self.radii_m() else {
+            return Err(format!("the {} world has no radius", self.name()));
+        };
+        match typed.parse::<f64>() {
+            Ok(r) if (min..=max).contains(&r) => Ok(r),
+            _ => Err(format!("the radius must be {min} to {max} metres")),
+        }
+    }
 }
 
-/// Cylinder radius (R): the tree's default girth, so the test world feels
+/// Default cylinder radius (R): the tree's default girth, so the test world feels
 /// like walking a trunk.
-const CYL_R: f64 = 0.22;
+pub const CYL_R: f64 = 0.22;
 /// Half the cylinder's length (R); the whole chain stays within
 /// `SOLID_REACH` of the root.
 const CYL_HALF: f64 = 1.5;
-/// Hyperplane sphere: radius and centre distance from the origin (R). The
-/// centre is the timelike point `to_h(0, 0, e^2.5)`, so the sphere passes
-/// through the origin and its apex is 5 R up at `to_h(0, 0, e^5)`.
-const PLANE_R: f64 = 2.5;
-/// The respawn helper chain at the sphere's centre: short and thin, deep
-/// inside, never felt from the surface.
-const HUB_R: f64 = 0.05;
-const HUB_HALF: f64 = 0.2;
+/// Default sphere radius (R).
+const SPHERE_R: f64 = 0.5;
 
 /// A mostly-horizontal tangent at `p`, tilted a little toward the light.
 /// The cylinder's axis: mostly horizontal so the tube reads as a walkable
@@ -92,8 +122,10 @@ fn solid_tint(params: &WorldParams, slot: Cell) -> f64 {
 }
 
 /// A one-capsule solid: a straight, constant-radius chain of length
-/// `2·CYL_HALF` through the slot's root.
+/// `2·CYL_HALF` through the slot's root. Whatever its radius, its surface pulls as
+/// hard as the default one's.
 fn cylinder(params: &WorldParams, slot: Cell, root: &V4) -> Solid {
+    let r = params.test_radius;
     let axis = tilted_axis(root);
     let pts = vec![
         exp_map(root, &axis, -CYL_HALF),
@@ -101,77 +133,71 @@ fn cylinder(params: &WorldParams, slot: Cell, root: &V4) -> Solid {
     ];
     let mut solid = Solid {
         slot,
-        chains: vec![make_chain(pts, vec![CYL_R; 2]).expect("two distinct points")],
+        chains: vec![make_chain(pts, vec![r; 2]).expect("two distinct points")],
         balls: vec![],
         caps: vec![],
         pieces: vec![],
         tint: solid_tint(params, slot),
         root: *root,
-        g_rel: 1.0,
+        g_rel: CYL_R.tanh() / r.tanh(),
     };
     build_caps(&mut solid);
     build_pieces(&mut solid);
     solid
 }
 
-/// The hyperplane solid: the surface of the global sphere of radius
-/// `PLANE_R` centred 2.5 R from the origin, expressed in this slot's chart,
-/// plus the short helper chain at the centre. The sphere is one hand-built
-/// degenerate capsule (a == b): its signed distance is exactly
-/// `hdist(p, centre) − PLANE_R`, the field of a hyperbolic sphere.
-fn hyperplane(params: &WorldParams, slot: Cell) -> Solid {
-    // Cell (0,0,0)'s chart is global half-space coordinates, and chart maps
-    // are isometries, so mapping the global centre into this slot gives the
-    // same global sphere in every slot's chart.
-    let centre = chart_map(Cell::default(), slot).apply(&to_h(0.0, 0.0, PLANE_R.exp()));
-    let axis = tilted_axis(&centre);
-    let pts = vec![
-        exp_map(&centre, &axis, -HUB_HALF),
-        exp_map(&centre, &axis, HUB_HALF),
-    ];
-    let mut solid = Solid {
+/// A solid that is one whole shape, the same in every slot (see `Solid::whole`).
+fn whole(params: &WorldParams, slot: Cell, root: &V4, mut shape: Capsule) -> Solid {
+    shape.chain = 1;
+    shape.g_rel = 1.0;
+    shape.tint = solid_tint(params, spawn_slot());
+    Solid {
         slot,
-        chains: vec![make_chain(pts, vec![HUB_R; 2]).expect("two distinct points")],
+        chains: vec![],
         balls: vec![],
-        caps: vec![],
+        caps: vec![shape],
         pieces: vec![],
-        tint: solid_tint(params, slot),
-        // the centre: edits on the sphere surface are 2.5 R from it, well
-        // inside the edit-cull reach of `generate`'s tree
-        root: centre,
+        tint: shape.tint,
+        root: *root,
         g_rel: 1.0,
+    }
+}
+
+/// A sphere with its top at the start.
+fn sphere(params: &WorldParams, slot: Cell, root: &V4) -> Solid {
+    let r = params.test_radius;
+    let centre = chart_map(Cell::default(), slot).apply(&to_h(0.0, 0.0, (-r).exp()));
+    whole(params, slot, root, Capsule::ball(centre, r))
+}
+
+/// The unit normal, away from the ground, of the plane through the start at right
+/// angles to the light, in the chart of `slot`. In half-space it is the unit hemisphere
+/// around the origin. Far out its terms are huge and nearly cancel, so they are summed
+/// as whole numbers.
+fn plane_normal(slot: Cell) -> V4 {
+    // around (-i, -j) in the slot's chart, with radius 2^-k
+    let rho = pow2(-slot.k);
+    let (i, j) = (slot.i as f64, slot.j as f64);
+    // |centre|² − radius²
+    let power = if (-60..=0).contains(&slot.k) {
+        let (i, j) = (slot.i as i128, slot.j as i128);
+        (i * i + j * j - (1i128 << (-2 * slot.k))) as f64
+    } else {
+        i * i + j * j - rho * rho
     };
-    build_caps(&mut solid);
-    // The sphere capsule, hand-built: `build_caps` only sweeps chains. Its
-    // chain id sits next to the helper's so the two never collide.
-    let base = hash_n(0, &[slot.i, slot.j, slot.k]) as u64;
-    let mut sphere = Capsule::new(
-        centre,
-        centre,
-        PLANE_R,
-        PLANE_R,
-        [0.0, 1.0, 0.0, 0.0],
-        0.0,
-        PLANE_R,
-    );
-    // `centre` sits on the hyperboloid only to within rounding, so `Capsule::new`
-    // can see a tiny positive length and build a near-zero tangent from it; snap
-    // the capsule to the exact degenerate sphere it is meant to be, whose
-    // closest point is its centre for every input, and rebuild the frame the
-    // same way `Capsule::new` would for a true `a == b`.
-    sphere.len = 0.0;
-    sphere.t0 = complete_basis(&sphere.a, &[])[0];
-    sphere.n0 = snorm(&orth_to(
-        &tangent_at(&sphere.a, &[0.0, 1.0, 0.0, 0.0]),
-        &sphere.t0,
-    ));
-    sphere.m0 = complete_basis(&sphere.a, &[sphere.t0, sphere.n0])[2];
-    sphere.chain = (base << 20) ^ 1;
-    sphere.g_rel = solid.g_rel;
-    sphere.tint = solid.tint;
-    solid.caps.push(sphere);
-    build_pieces(&mut solid);
-    solid
+    // mdot(p, n) = (|x − centre|² + z² − radius²) / (2 z radius) = sinh(height)
+    let k = 0.5 / rho;
+    [
+        2.0 * i * k,
+        2.0 * j * k,
+        (1.0 - power) * k,
+        -(1.0 + power) * k,
+    ]
+}
+
+/// A flat plane: everything below the geodesic plane at right angles to the light.
+fn hyperplane(params: &WorldParams, slot: Cell, root: &V4) -> Solid {
+    whole(params, slot, root, Capsule::half_space(plane_normal(slot)))
 }
 
 /// The solid for one slot of a test world. Called from `generate` only when
@@ -179,7 +205,8 @@ fn hyperplane(params: &WorldParams, slot: Cell) -> Solid {
 pub fn synthetic(params: &WorldParams, slot: Cell, root: V4) -> Solid {
     match params.test {
         TestWorld::Cylinder => cylinder(params, slot, &root),
-        TestWorld::Hyperplane => hyperplane(params, slot),
+        TestWorld::Sphere => sphere(params, slot, &root),
+        TestWorld::Hyperplane => hyperplane(params, slot, &root),
         TestWorld::Default => unreachable!("generate branches on params.test != Default"),
     }
 }
@@ -188,7 +215,6 @@ pub fn synthetic(params: &WorldParams, slot: Cell, root: V4) -> Solid {
 mod tests {
     use super::*;
     use crate::field::FieldIndex;
-    use crate::solid::spawn_slot;
     use crate::stream::FIELD_MARGIN;
     use std::collections::HashMap;
     use std::sync::Arc;
@@ -260,42 +286,80 @@ mod tests {
         }
     }
 
+    /// Heights above the ground, worked out from the start, at places all around it.
+    fn heights(world: TestWorld, height: impl Fn(&V4) -> f64) {
+        let p = params(world);
+        for d in [0.0, 0.1, 0.7, 2.0, 5.0] {
+            for n in 0..40 {
+                let t = n as f64 * 0.7;
+                let z = (n as f64 * 0.37).sin();
+                let s = (1.0 - z * z).sqrt();
+                let dir = [s * t.cos(), s * t.sin(), z, 0.0];
+                let at = exp_map(&ORIGIN, &dir, d);
+                let (cell, m) = locate(Cell::default(), &at);
+                let slot = block_of(cell, SLOT);
+                let solid = Arc::new(crate::tree::generate(&p, slot));
+                let mut idx = FieldIndex::new(FIELD_MARGIN);
+                idx.add_solid(&solid);
+                let got = idx.eval(&HashMap::from([(slot, solid)]), cell, &m.apply(&at));
+                let want = height(&at).min(crate::field::FAR);
+                // it levels off a little before FAR
+                let ok = (got - want).abs() < if want < 3.9 { 1e-6 } else { 1e-2 };
+                assert!(ok, "{d} R out: {got}, not {want}");
+            }
+        }
+    }
+
     #[test]
-    fn hyperplanes_are_the_same_global_sphere() {
-        let p = params(TestWorld::Hyperplane);
-        let centre0 = to_h(0.0, 0.0, PLANE_R.exp());
-        for &(i, j, k) in &[(0, 0, 6), (1, 0, 6), (0, 0, 3), (-2, 3, 5)] {
-            let slot = Cell::new(i, j, k);
-            let s = crate::tree::generate(&p, slot);
-            assert_caps_valid(&s);
-            assert_eq!(s.caps.len(), 2, "helper chain + sphere");
-            let sphere = s.caps.iter().find(|c| c.len == 0.0).unwrap();
-            // the centre is the global one, mapped into this slot's chart
-            let want = chart_map(Cell::default(), slot).apply(&centre0);
-            assert!(hdist(&sphere.a, &want) < 1e-9);
-            // the sphere passes through the global origin and its apex at
-            // `to_h(0, 0, e^5)`: both are exactly PLANE_R from the centre, in
-            // this slot's chart (chart maps are isometries)
-            let to_slot = chart_map(Cell::default(), slot);
-            let origin = to_slot.apply(&ORIGIN);
-            assert!(
-                (hdist(&origin, &sphere.a) - PLANE_R).abs() < 1e-9,
-                "sphere misses the origin"
-            );
-            let apex = to_slot.apply(&to_h(0.0, 0.0, (2.0 * PLANE_R).exp()));
-            assert!(
-                (hdist(&apex, &sphere.a) - PLANE_R).abs() < 1e-9,
-                "sphere misses its apex"
-            );
-            // the field at the origin is the sphere's: 0 before bark noise
-            let mut idx = FieldIndex::new(FIELD_MARGIN);
-            idx.add_solid(&s);
-            let d = idx.eval(
-                &HashMap::from([(slot, Arc::new(s.clone()))]),
-                Cell::default(),
-                &ORIGIN,
-            );
-            assert!(d.abs() < 0.05, "origin field {d}");
+    fn the_sphere_is_one_sphere() {
+        let r = params(TestWorld::Sphere).test_radius;
+        let centre = to_h(0.0, 0.0, (-r).exp());
+        assert!((hdist(&ORIGIN, &centre) - r).abs() < 1e-12);
+        heights(TestWorld::Sphere, |p| hdist(p, &centre) - r);
+    }
+
+    #[test]
+    fn the_hyperplane_is_flat() {
+        let up = toward(&ORIGIN, &LIGHT);
+        heights(TestWorld::Hyperplane, |p| mdot(p, &up).asinh());
+        // geodesics between points of it stay on it, however far out
+        let mut f = crate::frame::Frame {
+            cell: Cell::default(),
+            m: {
+                let [a, b, c] = complete_basis(&ORIGIN, &[up]);
+                M4::from_cols([b, a, c, ORIGIN])
+            },
+        };
+        for _ in 0..30 {
+            f.m = f.m.mul(&boost([0.8, 0.0, 0.6], 1.0));
+            f.rechart();
+            let slot = block_of(f.cell, SLOT);
+            let ground = crate::tree::generate(&params(TestWorld::Hyperplane), slot);
+            let ground = ground
+                .whole()
+                .unwrap()
+                .transformed(&chart_map(slot, f.cell));
+            let h = ground.sdf(&f.m.col(3));
+            assert!(h.abs() < 1e-3, "{h} R off the plane");
+            assert!((mdot(&ground.n0, &ground.n0) - 1.0).abs() < 1e-6);
+        }
+    }
+
+    #[test]
+    fn whole_shapes_pull_down_at_full_strength() {
+        for world in [TestWorld::Sphere, TestWorld::Hyperplane] {
+            let s = crate::tree::generate(&params(world), spawn_slot());
+            let m = chart_map(spawn_slot(), Cell::default());
+            let cap = s.whole().unwrap().transformed(&m);
+            let up = toward(&ORIGIN, &LIGHT);
+            let pull = |h: f64| {
+                let p = exp_map(&ORIGIN, &up, h);
+                let g = crate::gravity::axis_gravity(&[cap], &p, 0.22, 1.0);
+                -mdot(&g, &toward(&p, &LIGHT))
+            };
+            assert!((pull(1e-9) - 1.0).abs() < 1e-6, "{world:?}: {}", pull(1e-9));
+            assert!(pull(0.3) < 0.95 && pull(0.3) > 0.0);
+            assert!(pull(-0.05) > 0.5, "down is down inside too");
         }
     }
 

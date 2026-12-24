@@ -11,7 +11,7 @@
 //! A block of order `m` is a cell at level `K ≡ m−1 (mod m)` plus its descendants
 //! `m−1` levels down. Blocks of one order tile space.
 
-use crate::lorentz::{sim_mat, to_half, M4, V4};
+use crate::lorentz::{sim_mat, to_h, to_half, M4, V4};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
 pub struct Cell {
@@ -58,6 +58,24 @@ fn chart_shift(ai: i64, bi: i64, d: i64) -> f64 {
     }
 }
 
+/// Half-space coordinates `ph` in the chart of `a`, in the chart of `b`. Unlike a matrix
+/// from `chart_map` this keeps its digits however far apart the cells are.
+pub fn half_in(ph: [f64; 3], a: Cell, b: Cell) -> [f64; 3] {
+    let d = a.k - b.k;
+    let lam = pow2(d);
+    [
+        ph[0] * lam + chart_shift(a.i, b.i, d),
+        ph[1] * lam + chart_shift(a.j, b.j, d),
+        ph[2] * lam,
+    ]
+}
+
+/// Where the world starts (the point (0, 0, 1) of cell (0, 0, 0)) in the chart of `c`.
+pub fn start_in(c: Cell) -> V4 {
+    let lam = pow2(-c.k);
+    to_h(chart_shift(0, c.i, -c.k), chart_shift(0, c.j, -c.k), lam)
+}
+
 /// Lorentz matrix taking coordinates in the chart of cell `a` to the chart of cell `b`.
 pub fn chart_map(a: Cell, b: Cell) -> M4 {
     let d = a.k - b.k;
@@ -99,10 +117,21 @@ pub fn block_dist(ph: [f64; 3], from: Cell, b: Cell, z0f: f64, z1f: f64) -> f64 
     box_dist(ph, x0, y0, sig, sig * z0f, sig * z1f)
 }
 
+/// Hyperbolic distance between half-space points of one chart, exact near and far.
+pub fn half_dist(a: [f64; 3], b: [f64; 3]) -> f64 {
+    let square: f64 = (0..3).map(|i| (a[i] - b[i]).powi(2)).sum();
+    2.0 * (square / (4.0 * a[2] * b[2])).sqrt().asinh()
+}
+
 /// The cell containing a point given in the chart of `cell`, with the point
 /// re-expressed in that cell's chart. Exact dyadic arithmetic on the indices.
 pub fn locate(cell: Cell, p: &V4) -> (Cell, M4) {
-    let [u, v, w] = to_half(p);
+    let next = cell_at(cell, to_half(p));
+    (next, chart_map(cell, next))
+}
+
+/// The cell containing a point given in half-space coordinates of `cell`'s chart.
+pub fn cell_at(cell: Cell, [u, v, w]: [f64; 3]) -> Cell {
     let n = w.log2().floor() as i64;
     let shift = |i: i64, x: f64| -> i64 {
         if n >= 0 {
@@ -115,8 +144,7 @@ pub fn locate(cell: Cell, p: &V4) -> (Cell, M4) {
             (i << e) + (x * pow2(e)).floor() as i64
         }
     };
-    let next = Cell::new(shift(cell.i, u), shift(cell.j, v), cell.k + n);
-    (next, chart_map(cell, next))
+    Cell::new(shift(cell.i, u), shift(cell.j, v), cell.k + n)
 }
 
 /// Whether half-space chart coordinates lie inside the cell `[0,1)² × [1,2)`.

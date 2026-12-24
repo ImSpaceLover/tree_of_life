@@ -2,14 +2,29 @@
 
 use crate::HyperWorld;
 use godot::classes::file_access::ModeFlags;
-use godot::classes::{Camera3D, FileAccess, ShaderMaterial};
+use godot::classes::{Camera3D, DirAccess, FileAccess, Os, ProjectSettings, ShaderMaterial};
+use godot::global::Error;
 use godot::prelude::*;
 use h3core::player::Input as PlayerInput;
-use h3core::world::FrameInput;
+use h3core::world::{FrameInput, Loaded};
 
 pub(crate) fn attach(hw: &mut HyperWorld, camera: Gd<Camera3D>, sky: Gd<ShaderMaterial>) {
     hw.camera = Some(camera);
     hw.sky = Some(sky);
+    if let Some(dir) = scripts_dir() {
+        hw.world.watch_scripts(dir);
+    }
+}
+
+/// Creatures' scripts that can be changed while the game runs: `content/creatures` next
+/// to the project, or next to the game. Without it the built-in ones are used.
+fn scripts_dir() -> Option<std::path::PathBuf> {
+    let project = ProjectSettings::singleton().globalize_path("res://");
+    let game = Os::singleton().get_executable_path().get_base_dir();
+    let project = format!("{project}../content/creatures");
+    let game = format!("{game}/content/creatures");
+    let mut all = [project, game].into_iter().map(std::path::PathBuf::from);
+    all.find(|d| d.is_dir())
 }
 
 pub(crate) fn brush_target(hw: &mut HyperWorld) -> Variant {
@@ -33,6 +48,8 @@ pub(crate) fn get_setting(hw: &HyperWorld, name: GString) -> f64 {
         "voxel_m" => p.voxel_m,
         "seed" => p.seed as f64,
         "third_person" => hw.world.third_person as i32 as f64,
+        "dig_cursor" => hw.dig_cursor as i32 as f64,
+        "test_radius_m" => p.test_radius * p.r_meters,
         _ => 0.0,
     }
 }
@@ -82,6 +99,10 @@ pub(crate) fn set_setting(hw: &mut HyperWorld, name: GString, value: f64) -> boo
         }
         "third_person" => {
             hw.world.third_person = value > 0.5;
+            false
+        }
+        "dig_cursor" => {
+            hw.dig_cursor = value > 0.5;
             false
         }
         _ => false,
@@ -150,17 +171,42 @@ pub(crate) fn clear_edits(hw: &mut HyperWorld) {
     hw.world.clear_edits();
 }
 
+/// Write next to the old save and swap at the end, so a crash or a full disk
+/// half way never costs the save that was there.
 pub(crate) fn save_world(hw: &HyperWorld, path: GString) -> bool {
-    let bytes = hw.world.save();
-    match FileAccess::open(&path, ModeFlags::WRITE) {
-        Some(mut f) => f.store_buffer(&PackedByteArray::from(bytes.as_slice())),
-        None => false,
+    // a test world must not take the place of the real one
+    if hw.world.params.test != h3core::testworld::TestWorld::Default {
+        return false;
     }
+    let bytes = PackedByteArray::from(hw.world.save().as_slice());
+    let tmp = GString::from(format!("{path}.tmp").as_str());
+    {
+        let Some(mut f) = FileAccess::open(&tmp, ModeFlags::WRITE) else {
+            return false;
+        };
+        f.store_buffer(&bytes);
+        f.flush();
+        if f.get_error() != Error::OK {
+            return false;
+        }
+    }
+    DirAccess::rename_absolute(&tmp, &path) == Error::OK
 }
 
 /// Run one console line; the answer is exactly one line, errors included.
 pub(crate) fn console(hw: &mut HyperWorld, line: GString) -> GString {
-    GString::from(h3core::console::run(&mut hw.world, &line.to_string()).as_str())
+    let line = line.to_string();
+    let words: Vec<&str> = line.split_whitespace().collect();
+    if let ["model", args @ ..] = words.as_slice() {
+        return GString::from(hw.model_command(args).as_str());
+    }
+    if let ["gait", args @ ..] = words.as_slice() {
+        return GString::from(hw.gait_command(args).as_str());
+    }
+    if let ["cull", args @ ..] = words.as_slice() {
+        return GString::from(hw.cull_command(args).as_str());
+    }
+    GString::from(h3core::console::run(&mut hw.world, &line).as_str())
 }
 
 pub(crate) fn load_world(hw: &mut HyperWorld, path: GString) -> GString {
@@ -169,15 +215,16 @@ pub(crate) fn load_world(hw: &mut HyperWorld, path: GString) -> GString {
     };
     let len = f.get_length() as i64;
     let bytes = f.get_buffer(len);
-    match hw.world.load(bytes.as_slice()) {
-        Ok(true) => {
-            hw.world.respawn();
-            "".into()
-        }
-        Ok(false) => {
-            hw.world.respawn();
-            "Loaded, but the save was made with older generation rules, so the terrain under your edits may differ.".into()
-        }
+    // saves are made in the real world, so that is where they are loaded
+    let test = std::mem::take(&mut hw.world.params.test);
+    let loaded = hw.world.load(bytes.as_slice());
+    if loaded.is_err() {
+        hw.world.params.test = test;
+    }
+    match loaded {
+        Ok(Loaded::Whole) => "".into(),
+        Ok(Loaded::TerrainOnly) => "Loaded your terrain, but where you and the creatures were is damaged: you are at the spawn.".into(),
+        Ok(Loaded::OlderRules) => "Loaded, but the save was made with older generation rules, so the terrain under your edits may differ.".into(),
         Err(e) => GString::from(format!("Could not read the save: {e:?}").as_str()),
     }
 }

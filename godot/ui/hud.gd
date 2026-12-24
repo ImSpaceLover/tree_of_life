@@ -5,6 +5,8 @@ extends CanvasLayer
 ## keep in sync with the extension.
 
 const SAVE_PATH := "user://world.tol"
+# written on quit and before a test world takes the place of the trees
+const AUTOSAVE := "user://autosave.tol"
 const COMFORT_PATH := "user://comfort.cfg"
 
 var world: Node
@@ -24,8 +26,22 @@ var _vignette: ColorRect
 var _death: ColorRect
 var _death_label: Label
 # comfort settings, kept in COMFORT_PATH between runs
-var _comfort := {"fov": 100.0, "vignette": 0.6, "horizon": true, "third_person": false}
+var _comfort := {"fov": 100.0, "vignette": 0.6, "horizon": true, "dig_cursor": true, "third_person": false}
 var _comfort_ui := {}
+# what the machine can take, as a console `preset`; empty until you choose one
+var _preset := ""
+var _preset_ui: OptionButton
+var _bench_running := false
+# the world you are in, by its console name, as the panel shows it
+var _world_shown := ""
+var _world_ui: OptionButton
+var _world_radius: Array
+# the list of controls, and the action waiting for its new key
+var _controls: PanelContainer
+var _bind_ui := {}
+var _binding := ""
+var _save_button: Button
+var _load_button: Button
 # the console (F9): a command line, its answers and the engine's event feed
 var _console: PanelContainer
 var _console_input: LineEdit
@@ -39,9 +55,9 @@ const SETTINGS := [
 	["branching", "Branching", 0.0, 1.0, 0.05, false, ""],
 	["foliage", "Foliage", 0.0, 1.0, 0.05, false, ""],
 	["density", "Trees per region", 0.1, 1.0, 0.05, false, ""],
-	["view", "View distance (R)", 2.5, 5.5, 0.1, false, ""],
+	["view", "View distance (R)", 1.5, 5.5, 0.1, false, ""],
 	["surface_g", "Surface gravity (main limbs)", 0.5, 30.0, 0.1, false, "m/s²"],
-	["voxel_range", "Voxel terrain range (R)", 0.4, 1.6, 0.05, false, ""],
+	["voxel_range", "Voxel terrain range (R)", 0.1, 1.6, 0.05, false, ""],
 	["voxel_m", "Finest voxel size", 0.5, 8.0, 0.25, false, "m"],
 	["seed", "Seed", 0.0, 9999.0, 1.0, false, ""],
 ]
@@ -54,7 +70,20 @@ const COMFORT_SLIDERS := [
 const COMFORT_TOGGLES := [
 	["third_person", "Third-person camera"],
 	["horizon", "Horizon ring around the crosshair"],
+	["dig_cursor", "Digging cursor on the terrain"],
 ]
+
+# name in the console, label
+const PRESETS := [["pc", "PC"], ["deck", "Steam Deck"]]
+
+# name in the console, label, smallest and biggest radius (m; 0 = it has none)
+const WORLDS := [
+	["default", "Trees", 0.0, 0.0],
+	["cylinder", "Test cylinder", 1.0, 400.0],
+	["sphere", "Test sphere", 3.0, 10000.0],
+	["hyperplane", "Test hyperplane", 0.0, 0.0],
+]
+const WORLD_RADIUS := ["radius", "Its radius", 1.0, 400.0, 1.0, true, "m"]
 
 const VIGNETTE_SHADER := """
 shader_type canvas_item;
@@ -118,7 +147,6 @@ func _ready() -> void:
 	add_child(box)
 
 	_hint = Label.new()
-	_hint.text = "Click to look · WASD move · Space jump/up · Shift down/sprint · F fly · V camera · E grapple (Q reel fast) · LMB dig · RMB fill · wheel speed/brush · Ctrl+wheel brush · T headlamp · L lamp · F3 collision view · H home · R respawn · Tab settings · F5 save · F9 console · F10 load"
 	_hint.add_theme_font_size_override("font_size", 12)
 	_hint.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
 	_hint.offset_top = -30
@@ -134,8 +162,15 @@ func _ready() -> void:
 	add_child(_toast)
 
 	_load_comfort()
+	# Steam sets this on a Deck; elsewhere the defaults are the PC preset already
+	if _preset == "" and OS.get_environment("SteamDeck") == "1":
+		world.console("preset deck")
+	elif _preset != "":
+		world.console("preset " + _preset)
 	_build_panel()
+	_build_controls()
 	_build_console()
+	_show_keys()
 	_apply_comfort()
 	world.events.connect(_on_world_events)
 
@@ -146,12 +181,14 @@ func _load_comfort() -> void:
 		return
 	for k in _comfort.keys():
 		_comfort[k] = cfg.get_value("comfort", k, _comfort[k])
+	_preset = cfg.get_value("graphics", "preset", "")
 
 
 func _save_comfort() -> void:
 	var cfg := ConfigFile.new()
 	for k in _comfort.keys():
 		cfg.set_value("comfort", k, _comfort[k])
+	cfg.set_value("graphics", "preset", _preset)
 	cfg.save(COMFORT_PATH)
 
 
@@ -159,6 +196,7 @@ func _apply_comfort() -> void:
 	camera.keep_aspect = Camera3D.KEEP_WIDTH
 	camera.fov = _comfort["fov"]
 	world.set_setting("third_person", 1.0 if _comfort["third_person"] else 0.0)
+	world.set_setting("dig_cursor", 1.0 if _comfort["dig_cursor"] else 0.0)
 
 
 func _add_slider(v: VBoxContainer, s: Array, value: float, on_change: Callable) -> Array:
@@ -187,15 +225,33 @@ func _add_slider(v: VBoxContainer, s: Array, value: float, on_change: Callable) 
 
 func _build_panel() -> void:
 	_panel = PanelContainer.new()
-	_panel.set_anchors_preset(Control.PRESET_TOP_RIGHT)
-	_panel.position = Vector2(-360, 12)
-	_panel.custom_minimum_size = Vector2(340, 0)
+	_panel.set_anchors_and_offsets_preset(Control.PRESET_RIGHT_WIDE)
+	_panel.offset_left = -372
+	_panel.offset_right = -12
+	_panel.offset_top = 12
+	_panel.offset_bottom = -44  # above the hint bar
 	_panel.visible = false
-	var v := VBoxContainer.new()
-	_panel.add_child(v)
+	var v := _scrolling(_panel)
 	var title := Label.new()
 	title.text = "World settings"
 	v.add_child(title)
+	_preset_ui = OptionButton.new()
+	_preset_ui.focus_mode = Control.FOCUS_NONE
+	for p in PRESETS:
+		_preset_ui.add_item("Made for: " + p[1])
+	_preset_ui.selected = 1 if world.get_setting("view") <= 2.0 else 0
+	_preset_ui.item_selected.connect(func(i: int): _console_line("preset " + PRESETS[i][0]))
+	v.add_child(_preset_ui)
+	_world_ui = OptionButton.new()
+	_world_ui.focus_mode = Control.FOCUS_NONE
+	for w in WORLDS:
+		_world_ui.add_item("World: " + w[1])
+	_world_ui.item_selected.connect(func(i: int): _go_to_world(WORLDS[i][0]))
+	v.add_child(_world_ui)
+	_world_radius = _add_slider(v, WORLD_RADIUS, 1.0, _show_value)
+	_world_radius[0].drag_ended.connect(func(changed: bool):
+		if changed:
+			_go_to_world("%s %s" % [_world_shown, _world_radius[0].value]))
 	for s in SETTINGS:
 		var pair := _add_slider(v, s, world.get_setting(s[0]), _on_setting)
 		_sliders[s[0]] = pair
@@ -220,9 +276,10 @@ func _build_panel() -> void:
 	var buttons := [
 		["Apply and regenerate", _apply],
 		["Back to spawn", func(): world.respawn()],
-		["Save (F5)", _save],
-		["Load (F10)", _load],
+		["Save", _save],
+		["Load", _load],
 		["Remove all edits", func(): world.clear_edits(); _say("Edits removed.")],
+		["Controls", func(): _controls.visible = not _controls.visible],
 	]
 	for b in buttons:
 		var btn := Button.new()
@@ -230,7 +287,115 @@ func _build_panel() -> void:
 		btn.pressed.connect(b[1])
 		btn.focus_mode = Control.FOCUS_NONE
 		v.add_child(btn)
+		if b[0] == "Save":
+			_save_button = btn
+		elif b[0] == "Load":
+			_load_button = btn
 	add_child(_panel)
+
+
+## A list in `parent` that scrolls when it is taller than the screen.
+func _scrolling(parent: Control) -> VBoxContainer:
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	parent.add_child(scroll)
+	var list := VBoxContainer.new()
+	list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(list)
+	return list
+
+
+func _build_controls() -> void:
+	_controls = PanelContainer.new()
+	_controls.set_anchors_and_offsets_preset(Control.PRESET_RIGHT_WIDE)
+	_controls.offset_left = -742
+	_controls.offset_right = -384  # beside the settings panel
+	_controls.offset_top = 44  # below the messages
+	_controls.offset_bottom = -44  # above the hint bar
+	_controls.visible = false
+	var v := VBoxContainer.new()
+	_controls.add_child(v)
+	var title := Label.new()
+	title.text = "Controls"
+	v.add_child(title)
+	var list := _scrolling(v)
+	for a in Controls.ACTIONS:
+		var row := HBoxContainer.new()
+		var name_l := Label.new()
+		name_l.text = a[1]
+		name_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(name_l)
+		var btn := Button.new()
+		btn.custom_minimum_size = Vector2(130, 0)
+		btn.focus_mode = Control.FOCUS_NONE
+		btn.pressed.connect(_start_binding.bind(a[0]))
+		row.add_child(btn)
+		list.add_child(row)
+		_bind_ui[a[0]] = btn
+	var reset := Button.new()
+	reset.text = "Back to the default controls"
+	reset.focus_mode = Control.FOCUS_NONE
+	reset.pressed.connect(func(): Controls.reset(); _show_keys())
+	v.add_child(reset)
+	add_child(_controls)
+
+
+## Put the keys in use everywhere they are named.
+func _show_keys() -> void:
+	for action in _bind_ui:
+		_bind_ui[action].text = Controls.key(action)
+	_hint.text = Controls.hint()
+	_save_button.text = "Save (%s)" % Controls.key("save")
+	_load_button.text = "Load (%s)" % Controls.key("load")
+
+
+func _start_binding(action: String) -> void:
+	_binding = action
+	_show_keys()
+	_bind_ui[action].text = "Press a key… (Esc)"
+
+
+## The next key or mouse button goes to the action that waits for one.
+func _finish_binding(event: InputEvent) -> void:
+	var action := _binding
+	var code := Controls.code_of(event)
+	if event is InputEventKey and event.physical_keycode == KEY_ESCAPE:
+		_binding = ""
+	elif code != 0 and code < KEY_SPACE and not Controls.can_be_mouse(action):
+		_say("This one needs a key: a mouse button would keep you from using the settings.")
+		return
+	elif code != 0:
+		_binding = ""
+		Controls.rebind(action, code)
+		var others := Controls.also_on(action, code)
+		if not others.is_empty():
+			_say("%s is also: %s" % [Controls.name_of(code), ", ".join(others)])
+	else:
+		_say("That can't be bound. Press another key, or Esc to leave it.")
+		return
+	_show_keys()
+
+
+func _go_to_world(name_and_radius: String) -> void:
+	var answer: String = await _console_line("world " + name_and_radius)
+	_say(answer.substr(0, 1).to_upper() + answer.substr(1).trim_suffix(".") + ".")
+
+
+## Bring the world picker in step with the world you are in.
+func _show_world(name: String) -> void:
+	_world_shown = name
+	for i in WORLDS.size():
+		var w: Array = WORLDS[i]
+		if w[0] == name:
+			_world_ui.selected = i
+			var sl: HSlider = _world_radius[0]
+			sl.get_parent().visible = w[3] > 0.0
+			if w[3] > 0.0:
+				sl.min_value = w[2]
+				sl.max_value = w[3]
+				sl.set_value_no_signal(world.get_setting("test_radius_m"))
+				_show_value(sl.value, WORLD_RADIUS, _world_radius[1])
 
 
 func _show_value(value: float, s: Array, val_l: Label) -> void:
@@ -267,12 +432,24 @@ func _apply() -> void:
 
 
 func _save() -> void:
+	if _world_shown != "default":
+		_say("Test worlds are not saved.")
+		return
 	_say("Saved." if world.save_world(SAVE_PATH) else "Could not write the save file.")
 
 
 func _load() -> void:
+	if _world_shown != "default":
+		# first the trees as you left them: they may be newer than the save
+		_go_to_world("default")
+		return
 	var msg: String = world.load_world(SAVE_PATH)
 	_say(msg if msg != "" else "Loaded.")
+	_show_settings()
+
+
+## Bring the sliders in step with the world.
+func _show_settings() -> void:
 	for s in SETTINGS:
 		var pair = _sliders[s[0]]
 		pair[0].set_value_no_signal(world.get_setting(s[0]))
@@ -287,22 +464,41 @@ func _say(text: String) -> void:
 # _input, not _unhandled_input: a focused slider would otherwise swallow Tab for
 # focus navigation, and the panel could no longer be closed.
 func _input(event: InputEvent) -> void:
-	if event is InputEventKey and event.pressed and not event.echo:
-		match event.physical_keycode:
-			KEY_TAB:
-				toggle_panel()
-				get_viewport().set_input_as_handled()
-			KEY_F5:
-				_save()
-			KEY_F9:
-				toggle_console()
-			KEY_F10:
-				_load()
+	if not (event is InputEventKey or event is InputEventMouseButton) or not event.pressed or event.is_echo():
+		return
+	if _binding != "":
+		get_viewport().set_input_as_handled()
+		_finish_binding(event)
+	elif _console_open and event is InputEventKey and event.physical_keycode == KEY_ESCAPE:
+		toggle_console()
+		get_viewport().set_input_as_handled()
+	elif _console_open and event is InputEventKey and _is_typing(event):
+		pass
+	elif event.is_action("settings"):
+		toggle_panel()
+		get_viewport().set_input_as_handled()
+	elif event.is_action("save"):
+		_save()
+	elif event.is_action("console"):
+		toggle_console()
+		get_viewport().set_input_as_handled()
+	elif event.is_action("load"):
+		_load()
+
+
+## Whether a key writes something a command may hold. Others, such as `, still do what
+## they are bound to while the console is open.
+func _is_typing(event: InputEventKey) -> bool:
+	var c := char(event.unicode).to_lower() if event.unicode != 0 else ""
+	return c != "" and c in "abcdefghijklmnopqrstuvwxyz0123456789 .-_/"
 
 
 func toggle_panel() -> void:
 	_panel.visible = not _panel.visible
 	if not _panel.visible:
+		_controls.visible = false
+		_binding = ""
+		_show_keys()
 		get_viewport().gui_release_focus()
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if _panel.visible else Input.MOUSE_MODE_CAPTURED
 
@@ -350,39 +546,83 @@ func toggle_console() -> void:
 
 
 func _on_console_submitted(text: String) -> void:
-	var answer: String = world.console(text)
-	_console_feed.add_text(answer + "\n")
 	_console_input.text = ""
+	_console_feed.add_text(await _console_line(text) + "\n")
+
+
+## Run a console line: the world's own commands, and what only the HUD can do.
+func _console_line(text: String) -> String:
+	var words := text.split(" ", false)
+	if words.size() > 0 and words[0] == "bench":
+		return await _bench("quick" in words)
+	if words.size() > 1 and words[0] == "world":
+		var here: String = world.hud()["world"]
+		if here == "default" and words[1] != "default":
+			if not world.save_world(AUTOSAVE):
+				return "error: your trees could not be saved first"
+		elif here != "default" and words[1] == "default" and FileAccess.file_exists(AUTOSAVE):
+			var msg: String = world.load_world(AUTOSAVE)
+			_show_settings()
+			return msg if msg != "" else "back among your trees"
+		elif here == "default" and words[1] == "default":
+			return "you are among your trees already"
+	var answer: String = world.console(text)
+	if words.size() > 1 and words[0] == "world":
+		var there: String = world.hud()["world"]
+		_show_world(there)
+		if there != "default" and not answer.begins_with("error"):
+			answer += "; your trees are saved, pick Trees to go back"
+	if words.size() == 2 and words[0] == "preset" and not answer.begins_with("error"):
+		_preset = words[1]
+		_preset_ui.selected = 1 if _preset == "deck" else 0
+		_save_comfort()
+		_show_settings()
+	return answer
+
+
+func _bench(quick: bool) -> String:
+	if _bench_running:
+		return "error: bench is running"
+	_bench_running = true
+	_console_feed.add_text("bench: about a minute, hands off...\n")
+	var result: String = await Bench.run(self, quick)
+	_bench_running = false
+	print(result)
+	return result
 
 
 func _on_world_events(batch: PackedStringArray) -> void:
 	for line in batch:
 		_console_feed.add_text(line + "\n")
+		if line.begins_with("script_failed "):
+			_say(line.trim_prefix("script_failed "))
 
 
 func _process(delta: float) -> void:
 	_hud = world.hud()
 	var h := _hud
-	# V toggles the camera in the extension; keep the checkbox and the saved setting in step
+	if h["world"] != _world_shown:
+		_show_world(h["world"])
+	# scripts can switch the camera too; keep the checkbox and the saved setting in step
 	if h["third_person"] != _comfort["third_person"]:
 		_comfort["third_person"] = h["third_person"]
 		_comfort_ui["third_person"].set_pressed_no_signal(h["third_person"])
 		_save_comfort()
 	_vignette.material.set_shader_parameter("amount", float(h["comfort"]) * float(_comfort["vignette"]))
 	# death (F3): the fade and the respawn countdown while the body is dead;
-	# the respawn key (R) is already handled by the extension
+	# the respawn key is already handled by the extension
 	var dead: bool = h["life"] == "dead"
 	_death.visible = dead
 	if dead:
-		_death_label.text = "Respawning in %d s — press R" % int(ceil(float(h["respawn_in"])))
+		_death_label.text = "Respawning in %d s — press %s" % [int(ceil(float(h["respawn_in"]))), Controls.key("respawn")]
 	var surf: float = h["surface_m"]
 	var speed_txt := "%8.1f m/s" % h["speed_m_s"]
 	if h["mode"] == "free flight":
 		speed_txt += " (set %.0f)" % h["fly_speed"]
-	_readout.text = "%s · gravity %.1f m/s²\nspeed     %s\nsurface   %s\nhome      %s\nfuel      %3d%%\nbrush     %6.1f m\ncell      %s\nsolids %d · voxel nodes %d/%d · jobs %d\n%.2fM tris · %d edits · core %.1f ms" % [
+	_readout.text = "%s · gravity %.1f m/s²\nspeed     %s\nsurface   %s\nhome      %s\nfuel      %3d%%\nbrush     %6.1f m\ncell      %s\nsolids %d · voxel nodes %d/%d (%d empty) · jobs %d\n%.2f of %.2fM tris · %d edits · core %.1f ms" % [
 		h["mode"], h["gravity"], speed_txt, _dist(surf) if surf >= 0.0 else "—", _dist(h["home_m"]),
-		int(h["fuel"] * 100.0), h["brush_m"], h["cell"], h["solids"], h["voxel_nodes"], h["voxel_targets"],
-		h["jobs"], h["triangles"] / 1.0e6, h["edits"], h["core_ms"]]
+		int(h["fuel"] * 100.0), h["brush_m"], h["cell"], h["solids"], h["voxel_nodes"], h["voxel_targets"], h["nodes_empty"],
+		h["jobs"], h["tris_drawn"] / 1.0e6, h["triangles"] / 1.0e6, h["edits"], h["core_ms"]]
 	if _toast_t > 0.0:
 		_toast_t -= delta
 		if _toast_t <= 0.0:
@@ -410,6 +650,7 @@ func draw_overlay(c: Control) -> void:
 	c.draw_arc(center, 4.0, 0.0, TAU, 16, col, 1.5)
 	if _comfort["horizon"]:
 		_draw_horizon(c, center)
+	_draw_gait(c)
 	# grapple rope: a geodesic is a straight line in the Klein model
 	if _hud.has("anchor_pos"):
 		var a: Vector3 = _hud["anchor_pos"]
@@ -433,6 +674,20 @@ func draw_overlay(c: Control) -> void:
 	var pts := PackedVector2Array([sp + Vector2(0, -7), sp + Vector2(6, 0), sp + Vector2(0, 7), sp + Vector2(-6, 0), sp + Vector2(0, -7)])
 	c.draw_polyline(pts, green, 1.5)
 	c.draw_string(ThemeDB.fallback_font, sp + Vector2(-40, 22), "HOME " + _dist(_hud["home_dist_m"]), HORIZONTAL_ALIGNMENT_CENTER, 80, 11, green)
+
+
+## `gait on`: every creature's body axes and feet, colored by the group they step in.
+func _draw_gait(c: Control) -> void:
+	for m in world.gait_marks():
+		var a: Vector3 = m[0]
+		var b: Vector3 = m[1]
+		if camera.is_position_behind(a) or camera.is_position_behind(b):
+			continue
+		var p := camera.unproject_position(a)
+		if a == b:
+			c.draw_circle(p, 5.0, m[2])
+		else:
+			c.draw_line(p, camera.unproject_position(b), m[2], 2.0)
 
 
 ## A still reference around the crosshair: a ring, a pointer toward "down" (where

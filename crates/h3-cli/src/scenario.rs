@@ -4,9 +4,9 @@
 //! ```text
 //! # scenarios/cylinder_smoke.scn
 //! seed = 7
-//! world = cylinder          # default | cylinder | hyperplane
+//! world = cylinder          # default | cylinder | sphere | hyperplane
 //! ticks = 600
-//! spawn = 1 0.0 0.0 12.0    # kind + half-space coords (x y z)
+//! spawn = 1 0.0 0.0 12.0    # kind (or `spider`) + half-space coords (x y z)
 //! at = 100 damage 5.0       # dig <r> | fill <r> | damage <amount>
 //! ```
 //!
@@ -20,11 +20,10 @@ use h3_engine::commands::Command;
 use h3_engine::events::Event;
 use h3_engine::tick::TICK_S;
 use h3core::frame::Position;
-use h3core::lorentz::to_h;
 use h3core::params::WorldParams;
 use h3core::testworld::TestWorld;
 use h3core::tiling::Cell;
-use h3core::world::{FrameInput, World};
+use h3core::world::{kind_named, FrameInput, World};
 use std::time::Instant;
 
 /// One `at = <tick> …` command.
@@ -49,6 +48,8 @@ fn tok<'a>(
 pub struct Scenario {
     pub seed: u32,
     pub world: TestWorld,
+    /// `radius = <metres>`: the cylinder's or the sphere's radius; its usual one if absent.
+    pub radius: Option<f64>,
     pub ticks: u64,
     /// `spawn = <kind> <x> <y> <z>` lines, in file order; all spawn at tick 0.
     pub spawns: Vec<(u32, f64, f64, f64)>,
@@ -63,11 +64,13 @@ impl Scenario {
         let mut sc = Scenario {
             seed: 0,
             world: TestWorld::Default,
+            radius: None,
             ticks: 0,
             spawns: vec![],
             at: vec![],
         };
         let mut seen = [false; 3]; // seed, world, ticks
+        let mut radius = None;
         for (idx, raw) in text.lines().enumerate() {
             let line = idx + 1;
             let raw = match raw.find('#') {
@@ -95,6 +98,9 @@ impl Scenario {
                         .ok_or_else(|| format!("line {line}: unknown world `{val}`"))?;
                     seen[1] = true;
                 }
+                "radius" => {
+                    radius = Some((line, val.to_string()));
+                }
                 "ticks" => {
                     sc.ticks = val
                         .parse()
@@ -105,9 +111,8 @@ impl Scenario {
                     let mut it = val.split_whitespace();
                     let what = "spawn needs `<kind> <x> <y> <z>`";
                     let coords = "bad spawn coords, need `<kind> <x> <y> <z>`";
-                    let kind = tok(&mut it, line, what)?
-                        .parse::<u32>()
-                        .ok()
+                    let kind = tok(&mut it, line, what)?.to_string();
+                    let kind = kind_named(&kind)
                         .ok_or_else(|| format!("line {line}: bad spawn kind, {coords}"))?;
                     let (x, y, z) = (
                         tok(&mut it, line, coords)?
@@ -178,6 +183,10 @@ impl Scenario {
                 return Err(format!("missing required key `{name}`"));
             }
         }
+        if let Some((line, typed)) = radius {
+            let r = sc.world.parse_radius(&typed);
+            sc.radius = Some(r.map_err(|e| format!("line {line}: {e}"))?);
+        }
         Ok(sc)
     }
 
@@ -191,6 +200,9 @@ impl Scenario {
             self.world.name(),
             self.ticks
         );
+        if let Some(r) = self.radius {
+            out.push_str(&format!("radius = {r}\n"));
+        }
         for (kind, x, y, z) in &self.spawns {
             out.push_str(&format!("spawn = {kind} {x} {y} {z}\n"));
         }
@@ -264,16 +276,26 @@ fn run(file: Option<&str>) -> i32 {
     0
 }
 
-fn run_scenario(sc: &Scenario) {
-    let params = WorldParams {
+/// The world a scenario asks for.
+fn params_of(sc: &Scenario) -> WorldParams {
+    let p = WorldParams::default();
+    WorldParams {
+        seed: sc.seed,
         test: sc.world,
-        ..WorldParams::default()
-    };
+        test_radius: sc.world.radius(sc.radius, p.r_meters),
+        ..p
+    }
+}
+
+fn run_scenario(sc: &Scenario) {
     // World::new already respawned the player and waited for ground.
-    let mut world = World::new(params);
+    let mut world = World::new(params_of(sc));
+    crate::use_scripts(&mut world);
     for (kind, x, y, z) in &sc.spawns {
-        let mut at = Position::new(Cell::default(), to_h(*x, *y, *z));
-        at.rechart();
+        let Some(at) = Position::from_half(Cell::default(), [*x, *y, *z]) else {
+            eprintln!("spawn {kind} {x} {y} {z}: past the edge of the world");
+            continue;
+        };
         world.enqueue(Command::Spawn { kind: *kind, at });
     }
     let input = FrameInput::default();
@@ -350,11 +372,25 @@ mod tests {
     }
 
     #[test]
+    fn the_world_follows_the_file() {
+        let sc = Scenario::parse("seed = 41\nworld = cylinder\nradius = 3\nticks = 1\n").unwrap();
+        let p = params_of(&sc);
+        assert!((p.test_radius * p.r_meters - 3.0).abs() < 1e-9);
+        assert_eq!((p.seed, p.test), (41, TestWorld::Cylinder));
+    }
+
+    #[test]
     fn errors_name_the_line() {
         let e = Scenario::parse("seed = 1\nworld = cylinder\nticks = 5\nbogus = 3\n").unwrap_err();
         assert!(e.contains("line 4"), "{e}");
-        let e = Scenario::parse("seed = 1\nworld = sphere\nticks = 5\n").unwrap_err();
+        let e = Scenario::parse("seed = 1\nworld = cube\nticks = 5\n").unwrap_err();
         assert!(e.contains("line 2"), "{e}");
+        let e =
+            Scenario::parse("seed = 1\nradius = 3\nworld = hyperplane\nticks = 5\n").unwrap_err();
+        assert!(
+            e.contains("line 2: the hyperplane world has no radius"),
+            "{e}"
+        );
         let e = Scenario::parse("seed = 1\nworld = cylinder\n").unwrap_err();
         assert!(e.contains("ticks"), "{e}");
         let e =

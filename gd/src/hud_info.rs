@@ -10,6 +10,7 @@ pub(crate) fn hud(hw: &mut HyperWorld) -> VarDictionary {
     let st = hw.world.stats.clone();
     let mut d = VarDictionary::new();
     let mode = match (pl.mode, pl.grounded, pl.surface) {
+        _ if pl.at_edge() => "the edge of the world",
         (Mode::Fly, _, _) => "free flight",
         (_, true, _) => "walking",
         _ if pl.gravity_ms2 > h3core::player::tuning::FELT_G => "falling to surface",
@@ -18,6 +19,7 @@ pub(crate) fn hud(hw: &mut HyperWorld) -> VarDictionary {
     let speed = pl.speed_m_s(r);
     d.set("fly_speed", pl.fly_speed);
     d.set("mode", mode);
+    d.set("world", hw.world.params.test.name());
     d.set("speed_m_s", speed);
     d.set("surface_m", pl.surface.map(|s| s * r).unwrap_or(-1.0));
     d.set("home_m", pl.home_distance() * r);
@@ -32,8 +34,13 @@ pub(crate) fn hud(hw: &mut HyperWorld) -> VarDictionary {
     d.set("brush_m", hw.world.brush_m * hw.brush_scale);
     d.set("solids", st.solids as i64);
     d.set("triangles", st.triangles as i64);
+    d.set("meshes", hw.culling.meshes as i64);
+    d.set("meshes_drawn", hw.culling.meshes_drawn as i64);
+    d.set("tris_drawn", hw.culling.tris_drawn as i64);
+    d.set("cull_ms", hw.culling.ms);
     d.set("voxel_nodes", st.voxel_nodes as i64);
     d.set("voxel_targets", st.voxel_targets as i64);
+    d.set("nodes_empty", st.nodes_empty as i64);
     d.set("jobs", st.jobs_in_flight as i64);
     d.set("edits", st.edits as i64);
     d.set("core_ms", st.frame_ms);

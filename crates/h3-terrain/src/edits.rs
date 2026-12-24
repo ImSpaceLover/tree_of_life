@@ -167,8 +167,9 @@ impl EditLayer {
 }
 
 const MAGIC: &[u8; 4] = b"TOL1";
-/// Save format: 1 = parameters and edits; 2 = also lamps; 3 = edits have shapes.
-const FORMAT: u32 = 3;
+/// Save format: 1 = parameters and edits; 2 = also lamps; 3 = edits have shapes; 4 = a
+/// tail for whatever else the world wants to keep.
+const FORMAT: u32 = 4;
 
 fn put_cell_point(b: &mut Vec<u8>, cell: Cell, p: &V4) {
     for v in [cell.i, cell.j, cell.k] {
@@ -179,8 +180,9 @@ fn put_cell_point(b: &mut Vec<u8>, cell: Cell, p: &V4) {
     }
 }
 
-/// Serialize the world's parameters, edits and lamps.
-pub fn save(params: &WorldParams, edits: &EditLayer, lamps: &[Lamp]) -> Vec<u8> {
+/// Serialize the world's parameters, edits and lamps, and `tail`, which only the
+/// caller understands.
+pub fn save(params: &WorldParams, edits: &EditLayer, lamps: &[Lamp], tail: &[u8]) -> Vec<u8> {
     let mut b = Vec::with_capacity(64 + edits.len() * 64);
     b.extend_from_slice(MAGIC);
     b.extend_from_slice(&FORMAT.to_le_bytes());
@@ -216,6 +218,8 @@ pub fn save(params: &WorldParams, edits: &EditLayer, lamps: &[Lamp]) -> Vec<u8> 
     for l in lamps {
         put_cell_point(&mut b, l.cell, &l.pos);
     }
+    b.extend_from_slice(&(tail.len() as u32).to_le_bytes());
+    b.extend_from_slice(tail);
     b
 }
 
@@ -224,6 +228,17 @@ pub enum LoadError {
     NotASave,
     UnsupportedFormat(u32),
     Truncated,
+    /// The bytes parse, but hold values no world can have.
+    Corrupt,
+}
+
+/// The biggest edit (R) a save may hold: more than the widest brush in the smallest
+/// world makes (24 m at R = 20 m).
+const MAX_RADIUS: f64 = 10.0;
+
+/// Whether `p` can be a point of a chart: finite and on the hyperboloid.
+fn valid_point(p: &V4) -> bool {
+    p.iter().all(|x| x.is_finite()) && p[3] > 0.0 && (mdot(p, p) + 1.0).abs() < 1e-3 * p[3] * p[3]
 }
 
 pub struct Loaded {
@@ -233,6 +248,8 @@ pub struct Loaded {
     pub rules: RulesA,
     pub edits: EditLayer,
     pub lamps: Vec<Lamp>,
+    /// What the caller of `save` added; empty before format 4.
+    pub tail: Vec<u8>,
 }
 
 /// Parse a save. The caller decides what to do if `gen_version` differs from the
@@ -240,7 +257,10 @@ pub struct Loaded {
 pub fn load(data: &[u8]) -> Result<Loaded, LoadError> {
     let mut at = 0usize;
     let mut take = |n: usize| -> Result<&[u8], LoadError> {
-        let s = data.get(at..at + n).ok_or(LoadError::Truncated)?;
+        let s = data
+            .get(at..)
+            .and_then(|d| d.get(..n))
+            .ok_or(LoadError::Truncated)?;
         at += n;
         Ok(s)
     };
@@ -253,17 +273,27 @@ pub fn load(data: &[u8]) -> Result<Loaded, LoadError> {
     }
     let gen_version = i64::from_le_bytes(take(8)?.try_into().unwrap());
     let seed = u32::from_le_bytes(take(4)?.try_into().unwrap());
-    let mut f =
-        || -> Result<f64, LoadError> { Ok(f64::from_le_bytes(take(8)?.try_into().unwrap())) };
-    let r_meters = f()?;
+    let mut head = [0f64; 5];
+    for v in head.iter_mut() {
+        *v = f64::from_le_bytes(take(8)?.try_into().unwrap());
+    }
+    let [r_meters, girth, branching, foliage, density] = head;
+    // wide enough for every world that was ever saved, but not for damaged bytes
+    let ok = (1.0..=1e6).contains(&r_meters)
+        && (1e-3..=1.0).contains(&girth)
+        && [branching, foliage, density]
+            .iter()
+            .all(|x| (0.0..=10.0).contains(x));
+    if !ok {
+        return Err(LoadError::Corrupt);
+    }
     let rules = RulesA {
-        girth: f()?,
-        branching: f()?,
-        foliage: f()?,
-        density: f()?,
+        girth,
+        branching,
+        foliage,
+        density,
         ..Default::default()
     };
-    drop(f);
     let n = u32::from_le_bytes(take(4)?.try_into().unwrap());
     let mut edits = EditLayer::default();
     for _ in 0..n {
@@ -296,9 +326,17 @@ pub fn load(data: &[u8]) -> Result<Loaded, LoadError> {
         } else {
             Shape::Ball
         };
+        let center = [c[0], c[1], c[2], c[3]];
+        let whole = match &shape {
+            Shape::Ball => true,
+            Shape::Box { axes, half } => axes.iter().flatten().chain(half).all(|x| x.is_finite()),
+        };
+        if !valid_point(&center) || !(0.0..=MAX_RADIUS).contains(&c[4]) || !whole {
+            return Err(LoadError::Corrupt);
+        }
         edits.push(EditOp {
             cell: Cell::new(i[0], i[1], i[2]),
-            center: [c[0], c[1], c[2], c[3]],
+            center,
             radius: c[4],
             mode,
             shape,
@@ -316,11 +354,19 @@ pub fn load(data: &[u8]) -> Result<Loaded, LoadError> {
             for v in p.iter_mut() {
                 *v = f64::from_le_bytes(take(8)?.try_into().unwrap());
             }
+            if !valid_point(&p) {
+                return Err(LoadError::Corrupt);
+            }
             lamps.push(Lamp {
                 cell: Cell::new(i[0], i[1], i[2]),
                 pos: p,
             });
         }
+    }
+    let mut tail = vec![];
+    if fmt >= 4 {
+        let n = u32::from_le_bytes(take(4)?.try_into().unwrap());
+        tail = take(n as usize)?.to_vec();
     }
     Ok(Loaded {
         gen_version,
@@ -329,6 +375,7 @@ pub fn load(data: &[u8]) -> Result<Loaded, LoadError> {
         rules,
         edits,
         lamps,
+        tail,
     })
 }
 
@@ -364,12 +411,13 @@ mod tests {
             cell: Cell::new(2, 3, -1),
             pos: to_h(0.5, 0.5, 1.5),
         }];
-        let bytes = save(&params, &e, &lamps);
+        let bytes = save(&params, &e, &lamps, b"tail");
         let l = load(&bytes).unwrap();
         assert_eq!(l.seed, params.seed);
         assert_eq!(l.gen_version, GEN_VERSION);
         assert_eq!(l.edits.ops, e.ops);
         assert_eq!(l.lamps, lamps);
+        assert_eq!(l.tail, b"tail");
         assert_eq!(
             load(&bytes[..bytes.len() - 3]).err(),
             Some(LoadError::Truncated)
@@ -388,8 +436,13 @@ mod tests {
         );
         let mut e = EditLayer::default();
         e.push(op);
+        // format 3 has no tail
+        let v4 = save(&params, &e, &[], &[]);
+        let mut v3 = v4[..v4.len() - 4].to_vec();
+        v3[4..8].copy_from_slice(&3u32.to_le_bytes());
+        let l3 = load(&v3).unwrap();
+        assert_eq!((l3.edits.ops, l3.tail), (vec![op], vec![]));
         // format 3 writes one shape byte after each op (0 = ball); drop it for format 2
-        let v3 = save(&params, &e, &[]);
         let op_end = 4 + 4 + 8 + 4 + 5 * 8 + 4 + 3 * 8 + 5 * 8 + 1;
         let mut v2 = [&v3[..op_end], &v3[op_end + 1..]].concat();
         v2[4..8].copy_from_slice(&2u32.to_le_bytes());
@@ -401,6 +454,36 @@ mod tests {
         let l1 = load(&v1).unwrap();
         assert_eq!(l1.edits.ops, vec![op]);
         assert!(l1.lamps.is_empty());
+    }
+
+    #[test]
+    fn damaged_saves_are_refused() {
+        let params = WorldParams::default();
+        let mut e = EditLayer::default();
+        e.push(EditOp::ball(
+            Cell::new(3, -4, 2),
+            to_h(0.3, 0.4, 1.5),
+            0.004,
+            EditMode::Dig,
+        ));
+        let good = save(&params, &e, &[], &[]);
+        assert!(load(&good).is_ok());
+        let r_meters = 4 + 4 + 8 + 4;
+        let center = r_meters + 5 * 8 + 4 + 3 * 8;
+        let radius = center + 4 * 8;
+        for (at, v) in [
+            (r_meters, 0.0),
+            (r_meters, f64::NAN),
+            (r_meters + 8, -0.2),
+            (center, f64::INFINITY),
+            (center, 40.0),
+            (radius, f64::NAN),
+            (radius, 1e9),
+        ] {
+            let mut bad = good.clone();
+            bad[at..at + 8].copy_from_slice(&f64::to_le_bytes(v));
+            assert_eq!(load(&bad).err(), Some(LoadError::Corrupt), "{v} at {at}");
+        }
     }
 
     #[test]

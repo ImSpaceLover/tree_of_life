@@ -462,7 +462,6 @@ pub struct Camera {
     `Spectate { at }` (death), not `Follow`.
   - `time 0.25`: the camera follow lag converges in the same real time as
     at `time 1`.
-      as at `time 1`.
 - Leave the 4d929a1 commit message about `Probe::Unreachable` alone
   (history isn't rewritten).
 - Compare CI's probe artifact with M0's numbers and note the result in the

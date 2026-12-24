@@ -8,6 +8,7 @@
 
 use crate::edits::{EditLayer, EditOp};
 use crate::field::{CellField, FieldIndex, BLEND};
+use crate::frame::Position;
 use crate::gravity::CUTOFF;
 use crate::lorentz::*;
 use crate::mesh::{mesh_piece, MeshData};
@@ -17,6 +18,7 @@ use crate::terrain::{Ctx, Terrain};
 use crate::tiling::*;
 use crate::tree::generate;
 use crate::visibility::{candidate_slots, SlotCand, VISIBLE_REACH};
+use crate::voxel::NodeKey;
 use rayon::prelude::*;
 use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
@@ -28,6 +30,10 @@ use std::time::{Duration, Instant};
 pub const FIELD_MARGIN: f64 = 0.12 + BLEND;
 /// Radius around the player whose cell fields go into the physics snapshot (R).
 const SNAP_FIELD_RADIUS: f64 = 0.3;
+/// The same around every other anchor (see `Cmd::Pos::others`), and how far one
+/// moves before its fields are looked up again.
+const SNAP_OTHER_RADIUS: f64 = 0.12;
+const SNAP_OTHER_MOVE: f64 = 0.04;
 /// Tubes are drawn slightly thinner than the terrain, so voxels cover them where
 /// both exist and tubes only show where voxels are missing.
 const TUBE_SCALE: f64 = 0.97;
@@ -83,6 +89,10 @@ pub struct StreamStats {
     pub tube_meshes: usize,
     pub voxel_nodes: usize,
     pub voxel_targets: usize,
+    /// Chunks looked at, left out, and meshed for nothing (`Terrain::considered`...).
+    pub nodes_considered: usize,
+    pub nodes_skipped: usize,
+    pub nodes_empty: usize,
     pub jobs_in_flight: usize,
     pub triangles: usize,
     pub loop_ms: f64,
@@ -102,7 +112,7 @@ impl StreamStats {
     pub fn covered_at(&self, cell: Cell, p: &V4) -> f64 {
         match self.covered_from {
             Some((c, q)) if self.covered > 0.0 => {
-                (self.covered - hdist(&chart_map(c, cell).apply(&q), p)).max(0.0)
+                (self.covered - Position::new(c, q).dist(&Position::new(cell, *p))).max(0.0)
             }
             _ => 0.0,
         }
@@ -121,6 +131,10 @@ pub struct Snapshot {
     pub ops_seen: usize,
     /// The cells in `fields` that hold edits.
     pub edited: Vec<Cell>,
+    /// Whether every solid that reaches these fields is in them. Right after a
+    /// start, a load or a long jump some are still being generated, and an empty
+    /// place only means "not known yet".
+    pub complete: bool,
 }
 
 pub enum Cmd {
@@ -128,6 +142,9 @@ pub enum Cmd {
         cell: Cell,
         p: V4,
         speed_m_s: f64,
+        /// Others that need the physics fields around them: the body while the
+        /// camera leads, and every active entity.
+        others: Vec<Position>,
     },
     /// A player's edit: applied, then small pieces it cut loose are found.
     Edit(EditOp),
@@ -157,6 +174,9 @@ pub struct Out {
     /// edit list and sends them back as `Cmd::AutoEdits`, so both lists keep the
     /// same order.
     pub auto_edits: Vec<EditOp>,
+    /// How many `SetEdits` and `Regenerate` commands this answers. What was sent
+    /// before the last one describes a world that is gone.
+    pub epoch: u64,
 }
 
 struct Built {
@@ -173,6 +193,10 @@ pub struct Streamer {
     speed_m_s: f64,
     speed_at: Instant,
     have_pos: bool,
+    others: Vec<Position>,
+    /// How far (R) the farthest of `others` is, and was when `cands` was chosen.
+    others_far: f64,
+    cands_far: f64,
     solids: HashMap<Cell, Arc<Solid>>,
     cands: Vec<SlotCand>,
     cand_from: Option<(Cell, V4)>,
@@ -185,12 +209,19 @@ pub struct Streamer {
     /// terrain at any distance, so what you dig stays dug from far away.
     edited: HashMap<(Cell, usize), Vec<Cell>>,
     tube_from: Option<(Cell, V4)>,
+    /// What a sphere or plane world shows out to the view distance, and where that was
+    /// worked out.
+    whole_cells: Vec<Cell>,
+    whole_from: Option<(Cell, V4)>,
+    whole_view: f64,
     tube_dirty: bool,
     /// Voxel chunks: selection, nearest-first meshing, what is on screen.
     pub(crate) terrain: Terrain,
     tick: u64,
     next_id: u64,
     snap_from: Option<(Cell, V4)>,
+    snap_others: Vec<Position>,
+    snap_complete: bool,
     snap_dirty: bool,
     events: Vec<MeshEvent>,
     auto_edits: Vec<EditOp>,
@@ -199,6 +230,8 @@ pub struct Streamer {
     islands_tx: Sender<(u64, Vec<EditOp>)>,
     islands_rx: Receiver<(u64, Vec<EditOp>)>,
     edit_gen: u64,
+    /// See `Out::epoch`.
+    epoch: u64,
     draws_dirty: bool,
     stats: StreamStats,
 }
@@ -215,6 +248,9 @@ impl Streamer {
             speed_m_s: 0.0,
             speed_at: Instant::now(),
             have_pos: false,
+            others: vec![],
+            others_far: 0.0,
+            cands_far: 0.0,
             solids: HashMap::new(),
             cands: vec![],
             cand_from: None,
@@ -225,17 +261,23 @@ impl Streamer {
             tube_draw: vec![],
             edited: HashMap::new(),
             tube_from: None,
+            whole_cells: vec![],
+            whole_from: None,
+            whole_view: 0.0,
             tube_dirty: true,
             terrain: Terrain::new(),
             tick: 0,
             next_id: 1,
             snap_from: None,
+            snap_others: vec![],
+            snap_complete: false,
             snap_dirty: true,
             events: vec![],
             auto_edits: vec![],
             islands_tx,
             islands_rx,
             edit_gen: 0,
+            epoch: 0,
             draws_dirty: true,
             stats: StreamStats::default(),
         }
@@ -300,7 +342,15 @@ impl Streamer {
 
     pub fn handle(&mut self, c: Cmd) {
         match c {
-            Cmd::Pos { cell, p, speed_m_s } => {
+            Cmd::Pos {
+                cell,
+                p,
+                speed_m_s,
+                others,
+            } => {
+                let at = Position::new(cell, p);
+                self.others_far = others.iter().map(|o| at.dist(o)).fold(0.0, f64::max);
+                self.others = others;
                 self.cell = cell;
                 self.p = p;
                 let dt = self.speed_at.elapsed().as_secs_f64();
@@ -389,10 +439,11 @@ impl Streamer {
         }
         let mut newly = false;
         for op in ops {
-            let c = chart_map(op.cell, slot).apply(&op.center);
-            if hdist(&c, &t.root) > SOLID_REACH + 0.6 + op.radius {
+            let at = Position::new(op.cell, op.center);
+            if at.dist(&Position::new(slot, t.root)) > SOLID_REACH + 0.6 + op.radius {
                 continue;
             }
+            let c = at.in_chart(slot);
             for (pi, pc) in t.pieces.iter().enumerate() {
                 if self.edited.contains_key(&(slot, pi)) {
                     continue;
@@ -426,6 +477,7 @@ impl Streamer {
     }
 
     fn regenerate(&mut self) {
+        self.epoch += 1;
         for b in self.tubes.values() {
             self.events.push(MeshEvent::Remove { id: b.id });
         }
@@ -435,6 +487,8 @@ impl Streamer {
         self.cands.clear();
         self.tube_draw.clear();
         self.edited.clear();
+        self.whole_cells.clear();
+        self.whole_from = None;
         self.stats.covered = 0.0;
         self.index = Self::new_index(&self.params, &self.edits);
         self.cand_dirty = true;
@@ -470,12 +524,13 @@ impl Streamer {
             snapshot,
             stats: self.stats.clone(),
             auto_edits: std::mem::take(&mut self.auto_edits),
+            epoch: self.epoch,
         }
     }
 
     fn moved(from: &Option<(Cell, V4)>, cell: Cell, p: &V4, by: f64) -> bool {
         match from {
-            Some((c, q)) => hdist(&chart_map(*c, cell).apply(q), p) > by,
+            Some((c, q)) => Position::new(*c, *q).dist(&Position::new(cell, *p)) > by,
             None => true,
         }
     }
@@ -484,13 +539,36 @@ impl Streamer {
         self.params.voxel_range * (1.0 - self.speed_m_s / 2000.0).clamp(0.5, 1.0)
     }
 
+    /// Solids rooted within this distance (R) of the player can reach the physics
+    /// fields around it and around `others`.
+    fn field_reach(&self) -> f64 {
+        let other = if self.others.is_empty() {
+            0.0
+        } else {
+            self.others_far + SNAP_OTHER_RADIUS
+        };
+        SNAP_FIELD_RADIUS.max(other) + SOLID_REACH + FIELD_MARGIN
+    }
+
     fn stream_solids(&mut self) {
         let (cell, p) = (self.cell, self.p);
-        if self.cand_dirty || Self::moved(&self.cand_from, cell, &p, 0.2) {
+        let near = self.field_reach();
+        if self.cand_dirty
+            || Self::moved(&self.cand_from, cell, &p, 0.2)
+            || (self.others_far - self.cands_far).abs() > 0.2
+        {
             self.cand_dirty = false;
+            self.cands_far = self.others_far;
             self.cand_from = Some((cell, p));
             let lim = (self.params.view + VISIBLE_REACH)
-                .max(self.params.voxel_range + SOLID_REACH + FIELD_MARGIN + 0.3);
+                .max(self.params.voxel_range + SOLID_REACH + FIELD_MARGIN + 0.3)
+                .max(near + 0.3);
+            let lim = if self.params.test.is_whole() {
+                // slots matter as far as their boxes are seen, and no further
+                self.params.view.max(self.others_far + 1.0) + 0.3
+            } else {
+                lim
+            };
             self.cands = candidate_slots(&self.params, cell, &p, lim, 200_000);
             self.tube_dirty = true;
             self.snap_dirty = true;
@@ -536,6 +614,7 @@ impl Streamer {
             let params = &self.params;
             let made: Vec<Solid> = missing.par_iter().map(|s| generate(params, *s)).collect();
             let new_slots: Vec<Cell> = made.iter().map(|t| t.slot).collect();
+            self.whole_from = None;
             for t in made {
                 self.solids.insert(t.slot, Arc::new(t));
             }
@@ -551,11 +630,18 @@ impl Streamer {
                 break;
             }
         }
-        let lim = self.params.voxel_range + SOLID_REACH + FIELD_MARGIN + 0.5;
+        let lim = (self.params.voxel_range + SOLID_REACH + FIELD_MARGIN + 0.5).max(near);
         let todo: Vec<Cell> = self
             .cands
             .iter()
-            .filter(|c| c.d < lim && !self.index.is_indexed(c.slot))
+            .filter(|c| !self.index.is_indexed(c.slot))
+            .filter(|c| {
+                c.d < lim
+                    || self
+                        .solids
+                        .get(&c.slot)
+                        .is_some_and(|t| t.whole().is_some())
+            })
             .map(|c| c.slot)
             .collect();
         // indexing is cheap (tens of ms for every solid in range), so do it all now:
@@ -682,6 +768,12 @@ impl Streamer {
                 }
             }
         }
+        if Self::moved(&self.whole_from, cell, &p, 0.1) || self.whole_view != view {
+            (self.whole_from, self.whole_view) = (Some((cell, p)), view);
+            self.whole_cells = self.cells_of_whole(cell, &p, view);
+            self.terrain.select_dirty |= !self.whole_cells.is_empty();
+        }
+        forced.extend(self.whole_cells.iter().map(|&c| (c, view)));
         let mut ctx = Ctx {
             index: &mut self.index,
             solids: &self.solids,
@@ -689,6 +781,7 @@ impl Streamer {
             events: &mut self.events,
             tick: self.tick,
         };
+        self.terrain.limit_workers(self.params.mesh_workers);
         if self.terrain.update(
             &mut ctx,
             cell,
@@ -704,21 +797,73 @@ impl Streamer {
         self.stats.covered_from = self.terrain.covered_from;
         self.stats.voxel_nodes = self.terrain.shown.len();
         self.stats.voxel_targets = self.terrain.targets.len();
+        self.stats.nodes_considered = self.terrain.considered;
+        self.stats.nodes_skipped = self.terrain.skipped;
+        self.stats.nodes_empty = self.terrain.empty();
         self.stats.jobs_in_flight = self.terrain.in_flight();
         self.stats.lmax = lmax;
+    }
+
+    /// The cells within `view` that the surface of a sphere or plane world may cross.
+    /// It has no tubes to be seen by from afar, so these get coarse terrain instead.
+    fn cells_of_whole(&self, cell: Cell, p: &V4, view: f64) -> Vec<Cell> {
+        let Some(whole) = self
+            .solids
+            .get(&block_of(cell, SLOT))
+            .and_then(|t| t.whole())
+            .map(|w| w.transformed(&chart_map(block_of(cell, SLOT), cell)))
+        else {
+            return vec![];
+        };
+        let (d, _, q) = whole.closest(p);
+        let foot = exp_map(p, &toward(p, &q), d.abs() - whole.r0);
+        if (d - whole.r0).abs() >= view {
+            return vec![];
+        }
+        let root = NodeKey::root(Cell::default());
+        let (mid, r) = (root.center(), root.radius());
+        let near = |c: Cell| whole.sdf(&chart_map(c, cell).apply(&mid)).abs() < r;
+        let ph = to_half(p);
+        crate::field::cells_from(cell, &foot, |c| cell_dist(ph, cell, c) < view && near(c))
     }
 
     /// Terrain fields near the player, and gravity sources around it.
     fn make_snapshot(&mut self) -> Option<Arc<Snapshot>> {
         let (cell, p) = (self.cell, self.p);
-        if !(self.snap_dirty || Self::moved(&self.snap_from, cell, &p, 0.08)) {
+        let others_moved = self.others.len() != self.snap_others.len()
+            || self
+                .others
+                .iter()
+                .zip(&self.snap_others)
+                .any(|(a, b)| a.dist(b) > SNAP_OTHER_MOVE);
+        let lim = self.field_reach();
+        let complete = !self.cand_dirty
+            && self
+                .cands
+                .iter()
+                .take_while(|c| c.d < lim)
+                .all(|c| self.index.is_indexed(c.slot));
+        if !(self.snap_dirty
+            || others_moved
+            || complete != self.snap_complete
+            || Self::moved(&self.snap_from, cell, &p, 0.08))
+        {
             return None;
         }
+        self.snap_complete = complete;
         self.snap_dirty = false;
+        self.snap_others = self.others.clone();
         self.snap_from = Some((cell, p));
         let mut fields = HashMap::new();
         for c in crate::field::cells_near(cell, &p, SNAP_FIELD_RADIUS) {
             fields.insert(c, self.index.cell_field(&self.solids, c));
+        }
+        for o in &self.snap_others {
+            for c in crate::field::cells_near(o.cell, &o.p, SNAP_OTHER_RADIUS) {
+                fields
+                    .entry(c)
+                    .or_insert_with(|| self.index.cell_field(&self.solids, c));
+            }
         }
         // gravity sources: every chain whose surface is within reach of gravity
         let reach = CUTOFF.min(1.5);
@@ -726,16 +871,24 @@ impl Streamer {
         for c in self
             .cands
             .iter()
-            .filter(|c| c.d < SOLID_REACH + reach + self.params.rules.girth + 0.3)
+            .filter(|c| c.d < self.others_far + SOLID_REACH + reach + self.params.rules.girth + 0.3)
         {
             let Some(t) = self.solids.get(&c.slot) else {
                 continue;
             };
             let m = chart_map(t.slot, cell);
-            let pl = chart_map(cell, t.slot).apply(&p);
+            if let Some(whole) = t.whole() {
+                // the same one from every slot: the nearest has the most digits
+                if gravity.is_empty() {
+                    gravity.push(whole.transformed(&m));
+                }
+                continue;
+            }
+            let mut from = vec![chart_map(cell, t.slot).apply(&p)];
+            from.extend(self.snap_others.iter().map(|o| o.in_chart(t.slot)));
             for cap in &t.caps {
                 let (mid, rb) = cap.bound();
-                if hdist(&pl, &mid) - rb < reach {
+                if from.iter().any(|q| hdist(q, &mid) - rb < reach) {
                     gravity.push(cap.transformed(&m));
                 }
             }
@@ -751,6 +904,7 @@ impl Streamer {
             gravity,
             ops_seen: self.edits.len(),
             edited,
+            complete,
         }))
     }
 
@@ -845,6 +999,48 @@ mod tests {
     use super::*;
     use crate::edits::EditMode;
 
+    /// The Deck preset leaves threads for the game: no more than it says mesh at once,
+    /// and the terrain still gets finished.
+    #[test]
+    fn meshing_keeps_to_its_thread_limit() {
+        let mut s = Streamer::new(WorldParams {
+            mesh_workers: 1,
+            voxel_range: 0.15,
+            view: 1.0,
+            ..WorldParams::default()
+        });
+        let t = generate(&s.params, spawn_slot());
+        let c = t.caps[t.caps.len() / 3];
+        let (cell, m) = locate(spawn_slot(), &exp_map(&c.a, &c.n0, c.r0 + 0.002));
+        let p = m.apply(&exp_map(&c.a, &c.n0, c.r0 + 0.002));
+        let mut front = FakeFront::new(200);
+        let (mut acks, mut busy) = (vec![], 0);
+        // long, for a machine busy with other tests; on its own it takes seconds
+        let end = Instant::now() + Duration::from_secs(120);
+        for f in 0.. {
+            if Instant::now() > end {
+                break;
+            }
+            s.handle(Cmd::Pos {
+                cell,
+                p,
+                speed_m_s: 0.0,
+                others: vec![],
+            });
+            s.handle(Cmd::Uploaded(std::mem::take(&mut acks)));
+            acks = front.frame(s.step().events);
+            for _ in 0..20 {
+                busy = busy.max(s.terrain.busy_workers());
+                std::thread::sleep(Duration::from_micros(100));
+            }
+            if f > 5 && s.terrain.in_flight() == 0 && s.terrain.settled() {
+                assert_eq!(busy, 1, "threads meshing at once");
+                return;
+            }
+        }
+        panic!("the terrain was never finished");
+    }
+
     #[test]
     fn edited_chaines_keep_voxels_far_away_and_lose_their_tube_bark() {
         let params = WorldParams {
@@ -868,6 +1064,7 @@ mod tests {
             cell,
             p: m.apply(&p),
             speed_m_s: 0.0,
+            others: vec![],
         });
         for _ in 0..200 {
             s.step();
@@ -895,6 +1092,7 @@ mod tests {
             cell: fc,
             p: fm.apply(&m.apply(&far)),
             speed_m_s: 0.0,
+            others: vec![],
         });
         for _ in 0..60 {
             s.step();
@@ -964,6 +1162,7 @@ mod tests {
                 cell,
                 p,
                 speed_m_s: if moving { 60.0 } else { 0.0 },
+                others: vec![],
             });
             s.handle(Cmd::Uploaded(std::mem::take(&mut acks)));
             let out = s.step();
@@ -1024,6 +1223,7 @@ mod tests {
                 cell,
                 p,
                 speed_m_s: 0.0,
+                others: vec![],
             });
             s.handle(Cmd::Uploaded(std::mem::take(&mut acks)));
             let out = s.step();
@@ -1056,6 +1256,7 @@ mod tests {
                     cell,
                     p,
                     speed_m_s: 60.0,
+                    others: vec![],
                 });
                 // every third frame: a dig rate whose batch backlog drains in
                 // well under the timeout even on a handful of workers
@@ -1089,6 +1290,7 @@ mod tests {
 pub mod probes {
     use super::*;
     use crate::edits::EditMode;
+    use crate::params::{Preset, DECK_MILLION_TRIS};
 
     fn say(args: std::fmt::Arguments<'_>) {
         if std::env::var_os("H3_PROBE_VERBOSE").is_some() {
@@ -1117,6 +1319,8 @@ pub mod probes {
         let (mut stand_min, mut stand_end) = (f64::INFINITY, 0.0);
         let (mut move_min, mut move_end) = (f64::INFINITY, 0.0);
         let mut frames = 0;
+        let mut full_s = -1.0;
+        let mut nodes = [0.0; 4];
         for frame in 0..(60 * 30) {
             let moving = frame >= 60 * 15;
             if moving {
@@ -1132,11 +1336,12 @@ pub mod probes {
                 cell,
                 p,
                 speed_m_s: if moving { 30.0 } else { 0.0 },
+                others: vec![],
             });
             s.handle(Cmd::Uploaded(std::mem::take(&mut acks)));
             let out = s.step();
             acks = front.frame(out.events);
-            let covered = s.stats.covered_at(cell, &p) * 1000.0;
+            let covered = s.stats.covered_at(cell, &p) * WorldParams::default().r_meters;
             if moving {
                 move_min = move_min.min(covered);
                 move_end = covered;
@@ -1145,6 +1350,17 @@ pub mod probes {
                 stand_end = covered;
             }
             frames += 1;
+            if full_s < 0.0 && frame > 5 && s.terrain.in_flight() == 0 && s.terrain.settled() {
+                full_s = t0.elapsed().as_secs_f64();
+                let n = &s.stats;
+                nodes = [
+                    n.nodes_considered,
+                    n.nodes_skipped,
+                    n.voxel_nodes,
+                    n.nodes_empty,
+                ]
+                .map(|x| x as f64);
+            }
             if frame % 30 == 0 {
                 say(format_args!(
                     "{:5.1}s {} covered {:6.1} m, targets {}, built {}, shown {}, pending {}, incoming {}, solids {}, upload queue {}",
@@ -1170,6 +1386,131 @@ pub mod probes {
             ("move_covered_min_m".into(), move_min),
             ("move_covered_end_m".into(), move_end),
             ("solids".into(), s.stats.solids as f64),
+            ("full_view_s".into(), full_s),
+            ("nodes_considered".into(), nodes[0]),
+            ("nodes_skipped".into(), nodes[1]),
+            ("nodes_meshed".into(), nodes[2]),
+            ("nodes_meshed_empty".into(), nodes[3]),
+        ]
+    }
+
+    /// How much of what is loaded a camera has to draw: from the bark, a little
+    /// above it and high up, looking eight ways and up, level and down, with the
+    /// game's default field of view.
+    pub fn culling() -> Vec<(String, f64)> {
+        cull_run(WorldParams::default())
+    }
+    /// The Deck preset's triangles, against its budget. Machines differ, triangles
+    /// don't: this is what can be judged anywhere.
+    pub fn deck() -> Vec<(String, f64)> {
+        let mut params = WorldParams::default();
+        params.use_preset(Preset::Deck);
+        let mut out = cull_run(params);
+        let worst = out
+            .iter()
+            .find(|(k, _)| k == "million_tris_drawn_worst")
+            .map_or(f64::INFINITY, |x| x.1);
+        out.push(("budget_million_tris".into(), DECK_MILLION_TRIS));
+        out.push((
+            "over_budget".into(),
+            (worst > DECK_MILLION_TRIS) as i32 as f64,
+        ));
+        out
+    }
+
+    fn cull_run(params: WorldParams) -> Vec<(String, f64)> {
+        use h3_space::cull::{Ball, Frustum};
+        let (view, r_m) = (params.view, params.r_meters);
+        let (tan_x, tan_y) = (
+            50f64.to_radians().tan(),
+            50f64.to_radians().tan() * 9.0 / 16.0,
+        );
+        let mut s = Streamer::new(params);
+        let t = generate(&s.params, spawn_slot());
+        let cap = *t.caps.iter().max_by(|a, b| a.r0.total_cmp(&b.r0)).unwrap();
+        let mid = hnorm(&add(&cap.a, &cap.b));
+        let mut front = FakeFront::new(200);
+        let mut meshes: HashMap<u64, (Ball, usize)> = HashMap::new();
+        let (mut kept, mut all, mut worst, mut views) = (0.0, 0.0, 0.0f64, 0);
+        let (mut most, mut us) = (0, 0.0);
+        for height in [2.0, 60.0, 600.0] {
+            let p0 = exp_map(&mid, &cap.n0, cap.r0 + height / r_m);
+            let (cell, m) = locate(spawn_slot(), &p0);
+            let (p, up) = (m.apply(&p0), m.apply(&toward(&p0, &mid)));
+            let (mut acks, mut draws) = (vec![], vec![]);
+            for f in 0..3000 {
+                s.handle(Cmd::Pos {
+                    cell,
+                    p,
+                    speed_m_s: 0.0,
+                    others: vec![],
+                });
+                s.handle(Cmd::Uploaded(std::mem::take(&mut acks)));
+                let out = s.step();
+                for e in &out.events {
+                    match e {
+                        MeshEvent::Add { id, data, .. } => {
+                            if let Some(b) = Ball::around(&data.pos) {
+                                meshes.insert(*id, (b, data.tris()));
+                            }
+                        }
+                        MeshEvent::Remove { id } => {
+                            meshes.remove(id);
+                        }
+                    }
+                }
+                draws = out.draws.unwrap_or(draws);
+                acks = front.frame(out.events);
+                if s.terrain.in_flight() == 0 && s.terrain.settled() && f > 5 {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let up = scale(&up, -1.0);
+            let [ahead, side] = {
+                let b = complete_basis(&p, &[up]);
+                [b[0], b[1]]
+            };
+            for yaw in 0..8 {
+                for pitch in [-0.6f64, 0.0, 0.6] {
+                    let a = yaw as f64 * std::f64::consts::FRAC_PI_4;
+                    let level = add(&scale(&ahead, a.cos()), &scale(&side, a.sin()));
+                    let look = add(&scale(&level, pitch.cos()), &scale(&up, pitch.sin()));
+                    let y = add(&scale(&up, pitch.cos()), &scale(&level, -pitch.sin()));
+                    let z = scale(&look, -1.0);
+                    let x = complete_basis(&p, &[y, z])[2];
+                    let cam = M4::from_cols([x, y, z, p]);
+                    let t0 = Instant::now();
+                    let f = Frustum::new(&cam.linv(), tan_x, tan_y, 0.02, view);
+                    let mut near: HashMap<Cell, Frustum> = HashMap::new();
+                    let (mut k, mut n) = (0, 0);
+                    for d in &draws {
+                        let Some((ball, tris)) = meshes.get(&d.id) else {
+                            continue;
+                        };
+                        let f = near
+                            .entry(d.cell)
+                            .or_insert_with(|| f.in_chart(&chart_map(d.cell, cell)));
+                        n += tris;
+                        k += tris * f.visible(ball) as usize;
+                    }
+                    us += t0.elapsed().as_secs_f64() * 1e6;
+                    kept += k as f64;
+                    all += n as f64;
+                    worst = worst.max(k as f64 / n.max(1) as f64);
+                    most = most.max(k);
+                    views += 1;
+                }
+            }
+            say(format_args!("{height} m: {} meshes", draws.len()));
+        }
+        vec![
+            ("visible_fraction".into(), kept / all),
+            ("visible_fraction_worst".into(), worst),
+            ("million_tris_loaded".into(), all / views as f64 / 1e6),
+            ("million_tris_drawn".into(), kept / views as f64 / 1e6),
+            ("million_tris_drawn_worst".into(), most as f64 / 1e6),
+            ("cull_us".into(), us / views as f64),
         ]
     }
 
@@ -1203,6 +1544,7 @@ pub mod probes {
                     cell,
                     p,
                     speed_m_s: 0.0,
+                    others: vec![],
                 });
                 s.handle(Cmd::Uploaded(std::mem::take(acks)));
                 let out = s.step();
@@ -1277,6 +1619,7 @@ pub mod probes {
                 cell,
                 p,
                 speed_m_s: 0.0,
+                others: vec![],
             });
             s.handle(Cmd::Uploaded(std::mem::take(&mut acks)));
             let t0 = Instant::now();
@@ -1356,6 +1699,7 @@ pub mod probes {
                 cell,
                 p,
                 speed_m_s: 0.0,
+                others: vec![],
             });
             s.handle(Cmd::Uploaded(std::mem::take(&mut acks)));
             let o = s.step();
@@ -1397,6 +1741,7 @@ pub mod probes {
                 cell,
                 p,
                 speed_m_s: 60.0,
+                others: vec![],
             });
             if frame < stop_dig_at && frame % 2 == 0 {
                 s.handle(Cmd::Edit(EditOp::ball(cell, p, 3.0 / r_m, EditMode::Dig)));

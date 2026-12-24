@@ -17,6 +17,7 @@
 //!   bark can be hidden inside that radius and shown beyond it.
 
 use crate::field::{CellField, FieldIndex};
+use crate::frame::Position;
 use crate::lorentz::*;
 use crate::mesh::MeshData;
 use crate::solid::Solid;
@@ -67,6 +68,9 @@ struct Job {
 struct QueueState {
     /// Waiting jobs, farthest first, so `pop` takes the nearest.
     jobs: Vec<Job>,
+    /// Workers meshing now, and how many may at once (0: all of them).
+    active: usize,
+    limit: usize,
     shutdown: bool,
 }
 
@@ -118,6 +122,10 @@ pub struct Terrain {
     pub covered_from: Option<(Cell, V4)>,
     /// The voxel range the targets were chosen with (R).
     range: f64,
+    /// Chunks the last selection looked at, and how many of them it left out
+    /// because no surface can be there.
+    pub considered: usize,
+    pub skipped: usize,
 }
 
 impl Drop for Terrain {
@@ -147,8 +155,11 @@ fn worker(queue: Arc<Queue>, done: Sender<(NodeKey, u64, MeshData)>) {
                 if st.shutdown {
                     return;
                 }
-                if let Some(j) = st.jobs.pop() {
-                    break j;
+                if st.limit == 0 || st.active < st.limit {
+                    if let Some(j) = st.jobs.pop() {
+                        st.active += 1;
+                        break j;
+                    }
                 }
                 st = queue.cv.wait(st).unwrap();
             }
@@ -157,6 +168,8 @@ fn worker(queue: Arc<Queue>, done: Sender<(NodeKey, u64, MeshData)>) {
         if let Some(ms) = slow_mesh_ms() {
             std::thread::sleep(Duration::from_secs_f64(ms / 1000.0));
         }
+        queue.state.lock().unwrap().active -= 1;
+        queue.cv.notify_one();
         if done.send((job.key, job.version, m)).is_err() {
             return;
         }
@@ -220,11 +233,27 @@ impl Terrain {
             covered: 0.0,
             covered_from: None,
             range: 0.0,
+            considered: 0,
+            skipped: 0,
         }
     }
 
     pub fn worker_count(&self) -> usize {
         self.workers.len()
+    }
+
+    /// Let at most `limit` workers mesh at once (0: all of them).
+    pub fn limit_workers(&self, limit: usize) {
+        let mut st = self.queue.state.lock().unwrap();
+        if st.limit != limit {
+            st.limit = limit;
+            self.queue.cv.notify_all();
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn busy_workers(&self) -> usize {
+        self.queue.state.lock().unwrap().active
     }
 
     /// Forget everything (rules or seed changed); the meshes leave the screen.
@@ -469,7 +498,7 @@ impl Terrain {
         }
         // choose chunks at most ~8 times a second, and only after moving 5 m
         let moved = match self.selected_from {
-            Some((c, q)) => hdist(&chart_map(c, cell).apply(&q), p) > 0.005,
+            Some((c, q)) => Position::new(c, q).dist(&Position::new(cell, *p)) > 0.005,
             None => true,
         };
         if self.select_dirty || (moved && self.selected_at.elapsed().as_secs_f64() > 0.12) {
@@ -530,6 +559,7 @@ impl Terrain {
         }
         let was_split: HashSet<NodeKey> = self.shown.iter().filter_map(|k| k.parent()).collect();
         let mut out = vec![];
+        (self.considered, self.skipped) = (0, 0);
         for (c, range) in cells {
             let f = ctx.index.cell_field(ctx.solids, c);
             if f.caps.is_empty() && f.edits.is_none() {
@@ -540,7 +570,9 @@ impl Terrain {
             let ph = to_half(&chart_map(cell, c).apply(p));
             let mut stack = vec![NodeKey::root(c)];
             while let Some(n) = stack.pop() {
+                self.considered += 1;
                 if !voxel::node_may_have_surface(&fields, &n) {
+                    self.skipped += 1;
                     continue;
                 }
                 let d = n.dist(ph);
@@ -733,6 +765,12 @@ impl Terrain {
             }
         }
         (out, tris)
+    }
+
+    /// Chunks on screen that were meshed for nothing: they hold no triangle.
+    pub fn empty(&self) -> usize {
+        let blank = |k: &&NodeKey| self.built.get(k).is_some_and(|b| b.tris == 0);
+        self.shown.iter().filter(blank).count()
     }
 
     /// Whether every wanted chunk is built at its current version.

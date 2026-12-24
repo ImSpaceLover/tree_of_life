@@ -12,6 +12,14 @@ func _initialize() -> void:
 	_run.call_deferred()
 
 
+## An assert that ends the run: a failed `assert` only stops the script, and the
+## game would go on until the timeout. Prints what failed; the exit code is 1.
+func _check(ok: bool, what: String) -> void:
+	if not ok:
+		printerr("SMOKE FAILED: ", what)
+		quit(1)
+
+
 func _frames(n: int) -> void:
 	for i in n:
 		await process_frame
@@ -38,8 +46,8 @@ func _run() -> void:
 			break
 	await _shot("ground")
 	var h0: Dictionary = w.hud()
-	assert(h0["mode"] == "walking", "player should have landed")
-	assert(h0["voxel_nodes"] > 0, "voxel terrain should be meshed")
+	_check(h0["mode"] == "walking", "player should have landed")
+	_check(h0["voxel_nodes"] > 0, "voxel terrain should be meshed")
 	print("orientation: ", w.debug_orientation())
 	# dig: look ahead and down, and hold the dig button with a big brush
 	await _hold({"pitch": -0.02}, 30)
@@ -50,7 +58,7 @@ func _run() -> void:
 	await _settle(w)
 	var e1: int = w.hud()["edits"]
 	print("edits %d -> %d" % [e0, e1])
-	assert(e1 > e0, "digging should add edits")
+	_check(e1 > e0, "digging should add edits")
 	await _shot("dig")
 	# lights: headlamp on, then a lamp placed in the shaft
 	await _hold({"headlamp": true}, 1)
@@ -60,12 +68,12 @@ func _run() -> void:
 	await _hold({"lamp": true}, 1)
 	await _frames(5)
 	print("lamps: ", w.hud()["lamps"])
-	assert(w.hud()["lamps"] == 1, "L should place a lamp")
+	_check(w.hud()["lamps"] == 1, "L should place a lamp")
 	await _shot("dig_lamp")
 	# collision view: the surface physics feels, as a green wireframe
 	await _hold({"collision_view": true}, 1)
 	await _frames(30)
-	assert(w.hud()["collision_view"], "F3 should turn the collision view on")
+	_check(w.hud()["collision_view"], "F3 should turn the collision view on")
 	await _shot("dig_collision_view")
 	await _hold({"collision_view": true}, 1)
 	# dig while flying
@@ -73,7 +81,7 @@ func _run() -> void:
 	var e2: int = w.hud()["edits"]
 	await _hold({"dig": true}, 20)
 	print("fly-dig edits %d -> %d" % [e2, w.hud()["edits"]])
-	assert(w.hud()["edits"] > e2, "digging should work in fly mode")
+	_check(w.hud()["edits"] > e2, "digging should work in fly mode")
 	await _hold({"toggle_fly": true}, 1)
 	# Tab closes the settings panel even after a slider took focus
 	var hud = main.hud
@@ -87,7 +95,7 @@ func _run() -> void:
 	Input.parse_input_event(tab)
 	await _frames(3)
 	print("panel open after Tab: ", hud.panel_open())
-	assert(not hud.panel_open(), "Tab should close the panel after a slider was used")
+	_check(not hud.panel_open(), "Tab should close the panel after a slider was used")
 	# fast flight: lag check
 	await _hold({"toggle_fly": true}, 1)
 	var worst := 0.0
@@ -120,7 +128,7 @@ func _run() -> void:
 			landed = true
 			break
 	print("after hook: ", w.hud()["mode"], " surface ", w.hud()["surface_m"])
-	assert(landed, "the grapple should reel the player back onto the surface")
+	_check(landed, "the grapple should reel the player back onto the surface")
 	w.set_gravity_now(9.8)
 	# view from above
 	await _hold({"toggle_fly": true}, 1)
@@ -133,7 +141,7 @@ func _run() -> void:
 	await _frames(60)
 	w.set_setting("third_person", 1.0)
 	await _frames(90)
-	assert(w.hud()["third_person"], "third-person camera should be on")
+	_check(w.hud()["third_person"], "third-person camera should be on")
 	await _settle(w)
 	await _shot("third_person")
 	w.set_setting("third_person", 0.0)
@@ -143,31 +151,31 @@ func _run() -> void:
 	# dark fade with the respawn countdown — and the console's respawn brings it back
 	print("kill: '", w.console("kill"), "'")
 	await _frames(10)
-	assert(w.is_dead(), "kill should kill the body")
-	assert(w.hud()["life"] == "dead", "the HUD should report death")
-	assert(w.respawn_in() > 0.0, "the death timer should be counting down")
+	_check(w.is_dead(), "kill should kill the body")
+	_check(w.hud()["life"] == "dead", "the HUD should report death")
+	_check(w.respawn_in() > 0.0, "the death timer should be counting down")
 	await _frames(60)
-	assert(w.is_dead(), "the body should still be dead after 1 s")
+	_check(w.is_dead(), "the body should still be dead after 1 s")
 	await _centre_not_black("dead")
 	await _shot("dead")
 	print("respawn: '", w.console("respawn"), "'")
-	assert(not w.is_dead(), "respawn should bring the body back")
-	assert(w.hud()["life"] == "alive", "the HUD should report life")
+	_check(not w.is_dead(), "respawn should bring the body back")
+	_check(w.hud()["life"] == "alive", "the HUD should report life")
 	await _frames(60)
 	await _centre_not_black("respawned")
 	await _shot("respawned")
 	# spectator (F4): the camera flies freely by the player's choice — on and
 	# back off again, landing on the body; the world keeps its mode either way
-	var spec_on := w.console("spectator")
+	var spec_on: String = w.console("spectator")
 	print("spectator: '", spec_on, "'")
-	assert(spec_on == "spectator on", "spectator should turn on")
+	_check(spec_on == "spectator on", "spectator should turn on")
 	await _frames(60)
 	await _shot("spectator")
-	var spec_off := w.console("spectator")
+	var spec_off: String = w.console("spectator")
 	print("spectator off: '", spec_off, "'")
-	assert(spec_off == "spectator off", "spectator should turn off")
+	_check(spec_off == "spectator off", "spectator should turn off")
 	await _frames(30)
-	assert(not w.is_dead(), "the body should still be alive")
+	_check(not w.is_dead(), "the body should still be alive")
 	await _centre_not_black("after spectator")
 	await _shot("after_spectator")
 	print("SMOKE OK")
@@ -190,8 +198,9 @@ func _settle(w) -> void:
 
 
 func _centre_not_black(name: String) -> void:
-	# the view dims but does not black out; skipped headless, where the
-	# viewport texture may not exist
+	# the view dims but does not black out
+	if DisplayServer.get_name() == "headless":
+		return  # nothing is drawn, so `frame_post_draw` never comes
 	await RenderingServer.frame_post_draw
 	var tex := root.get_texture()
 	if tex == null:
@@ -199,4 +208,4 @@ func _centre_not_black(name: String) -> void:
 	var img := tex.get_image()
 	var c := img.get_pixel(img.get_width() / 2, img.get_height() / 2)
 	print(name, " centre pixel: ", c)
-	assert(c.r + c.g + c.b > 0.05, "the %s view should not be black" % name)
+	_check(c.r + c.g + c.b > 0.05, "the %s view should not be black" % name)

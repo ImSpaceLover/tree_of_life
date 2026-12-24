@@ -7,24 +7,24 @@
 //! depends on the bounds, only completeness does (and the exactness test in
 //! the tests pins that down).
 //!
-//! The bounds: in the upper half-space, `cosh d = 1 + |p−q|² / (2·z_p·z_q)`,
-//! so the ball of hyperbolic radius `r` around `q` is exactly the Euclidean
-//! ball centred `(q.x, q.y, q.z·cosh r)` with radius `q.z·sinh r`. Hence a
-//! point within `r` of `q` has global `z ∈ [q.z·e^(−r), q.z·e^(r)]` and lies
-//! over the disc `|xy − q.xy| ≤ q.z·sinh r`; a cell can contain such a point
-//! only if its box meets both.
+//! The bound is the exact distance from the query to the cell's box, worked out
+//! in the query's own chart. Cell indices are only ever subtracted as integers:
+//! far from the start they outgrow a float's 53 bits, and a global coordinate
+//! would put entities in the wrong place.
 
 use std::collections::HashMap;
 
 use h3_space::frame::Position;
 use h3_space::lorentz::to_half;
-use h3_space::tiling::{pow2, Cell};
+use h3_space::tiling::{cell_dist, Cell};
 
 use crate::entities::{Entity, Store};
 
 #[derive(Default)]
 pub struct SpatialHash {
     buckets: HashMap<Cell, Vec<Entity>>,
+    /// The bucket each entity is in, so moving one never searches for it.
+    cell_of: HashMap<Entity, Cell>,
 }
 
 impl SpatialHash {
@@ -32,64 +32,47 @@ impl SpatialHash {
         SpatialHash::default()
     }
 
-    /// Buckets `e` at `at.cell`. The caller owns the invariant that an entity
-    /// sits in at most one bucket: use [`move_to`] to relocate, not a second
-    /// [`insert`].
-    pub fn insert(&mut self, e: Entity, at: Position) {
+    /// Buckets `e` by the cell that contains `at`. An entity sits in at most one
+    /// bucket: inserting it again moves it.
+    pub fn insert(&mut self, e: Entity, mut at: Position) {
+        at.rechart();
+        if self.cell_of.get(&e) == Some(&at.cell) {
+            return;
+        }
+        self.remove(e);
         self.buckets.entry(at.cell).or_default().push(e);
+        self.cell_of.insert(e, at.cell);
     }
 
     /// Unbuckets `e`; a no-op if it is not in the hash.
     pub fn remove(&mut self, e: Entity) {
-        let key = self
-            .buckets
-            .iter()
-            .find(|(_, v)| v.contains(&e))
-            .map(|(k, _)| *k);
-        if let Some(k) = key {
-            if let Some(v) = self.buckets.get_mut(&k) {
-                if let Some(i) = v.iter().position(|&x| x == e) {
-                    v.swap_remove(i);
-                }
-            }
-            if self.buckets.get(&k).is_some_and(Vec::is_empty) {
+        let Some(k) = self.cell_of.remove(&e) else {
+            return;
+        };
+        if let Some(v) = self.buckets.get_mut(&k) {
+            v.retain(|&x| x != e);
+            if v.is_empty() {
                 self.buckets.remove(&k);
             }
         }
     }
 
-    /// Relocates `e` to `at`, rebucketing by `at.cell`.
+    /// Relocates `e` to `at`.
     pub fn move_to(&mut self, e: Entity, at: Position) {
-        self.remove(e);
         self.insert(e, at);
     }
 
     /// All alive entities with `store.pos(e).dist(at) <= r`, sorted.
     ///
-    /// The bucket sweep may over-collect candidates but never misses one:
-    /// the bounds are conservative supersets of the ball, and every candidate
-    /// is exact-tested through the store, so dead entities and entities out
-    /// of range never appear.
+    /// The bucket sweep may over-collect candidates but never misses one, and
+    /// every candidate is exact-tested through the store, so dead entities and
+    /// entities out of range never appear.
     pub fn nearby(&self, store: &Store, at: &Position, r: f64) -> Vec<Entity> {
-        let q = global_half(at);
-        let z_lo = q[2] * (-r).exp();
-        let z_hi = q[2] * r.exp();
-        let rad = q[2] * r.sinh();
-        let (x0, x1) = (q[0] - rad, q[0] + rad);
-        let (y0, y1) = (q[1] - rad, q[1] + rad);
+        let ph = to_half(&at.p);
         let mut out = Vec::new();
         for (cell, ents) in &self.buckets {
-            // Radial: the cell's z band [2^k, 2^(k+1)) must meet [z_lo, z_hi].
-            let s = pow2(cell.k);
-            if s > z_hi || 2.0 * s < z_lo {
-                continue;
-            }
-            // Horizontal: the cell's xy box must meet the ball's footprint.
-            let cx0 = cell.i as f64 * s;
-            let cx1 = (cell.i as f64 + 1.0) * s;
-            let cy0 = cell.j as f64 * s;
-            let cy1 = (cell.j as f64 + 1.0) * s;
-            if cx1 < x0 || cx0 > x1 || cy1 < y0 || cy0 > y1 {
+            // the slack covers rounding at a box's edge
+            if cell_dist(ph, at.cell, *cell) > r + 1e-6 {
                 continue;
             }
             for &e in ents {
@@ -101,19 +84,6 @@ impl SpatialHash {
         out.sort();
         out
     }
-}
-
-/// A position in global half-space coordinates (`x = (u + i)·2^k` and so on).
-/// Positions are stored as cell + chart, never globally; the radius bounds
-/// need one common frame, and this is the chart→global map.
-fn global_half(at: &Position) -> [f64; 3] {
-    let [u, v, w] = to_half(&at.p);
-    let s = pow2(at.cell.k);
-    [
-        (u + at.cell.i as f64) * s,
-        (v + at.cell.j as f64) * s,
-        w * s,
-    ]
 }
 
 #[cfg(test)]
@@ -214,6 +184,23 @@ mod tests {
                 assert_eq!(m.get(&e), Some(&1), "entity not in exactly one bucket");
             }
         }
+    }
+
+    /// Cell indices past 2^53 (about 37 R below the start) still find neighbours.
+    #[test]
+    fn nearby_works_where_floats_run_out_of_digits() {
+        let mut store = Store::default();
+        let mut hash = SpatialHash::default();
+        let i = (1i64 << 57) + 3;
+        let a = Position::new(Cell::new(i, i, -57), h3_space::lorentz::to_h(0.9, 0.5, 1.5));
+        let b = Position::new(
+            Cell::new(i + 1, i, -57),
+            h3_space::lorentz::to_h(0.1, 0.5, 1.5),
+        );
+        let (ea, eb) = (store.spawn(0, a), store.spawn(0, b));
+        hash.insert(ea, a);
+        hash.insert(eb, b);
+        assert_eq!(hash.nearby(&store, &a, 0.2), vec![ea, eb]);
     }
 
     #[test]

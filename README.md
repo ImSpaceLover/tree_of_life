@@ -37,13 +37,19 @@ Steam Deck-like profile:
 cargo run --release -p h3-cli -- probe all --workers 3
 ```
 
-Run the scripted smoke test in Godot. It lands, digs, grapples, saves and reloads; `--shots` saves screenshots to `user://`.
+Run the scripted smoke test in Godot (Linux; it downloads the pinned Godot if needed). It lands, digs, grapples, saves, reloads, dies and respawns. `smoke.sh` draws nothing and takes about a minute; `screenshots.sh` also saves pictures.
 
 ```bash
-godot --path godot --script res://tests/smoke_test.gd -- --shots
+tools/smoke.sh
+```
+
+```bash
+tools/screenshots.sh screenshots
 ```
 
 ## Controls
+
+These are the defaults. **Controls** in the settings panel (Tab) binds the keys and mouse buttons anew (not Esc or the wheel; settings, console, save and load need a key); your choice is kept in `user://controls.cfg`.
 
 | Input | Action |
 |---|---|
@@ -63,9 +69,26 @@ godot --path godot --script res://tests/smoke_test.gd -- --shots
 | T | Headlamp on/off |
 | L | Place a lamp on the surface you're aiming at, or remove the one there |
 | H / R | Set home here / go back to spawn |
-| Tab | World and comfort settings |
+| Tab | World, comfort and control settings |
 | F3 | Collision view: the surface physics feels, as a green wireframe (and your collision sphere in third person) |
-| F5 / F9 | Save / load (`user://world.tol`). The game also autosaves on quit. |
+| F5 / F10 | Save / load (`user://world.tol`). The game also autosaves on quit. |
+| F9 | Console (Esc closes it): type a command, such as `teleport`, `param`, `time`, `preset`, `spawn spider`, `order`, `gait`, `model`, `cull` or `bench` |
+
+## Test worlds
+
+**World** in the settings panel swaps the trees for one plain shape, checkered so you can see how far you go. On the console it is `world <name> [radius in metres]`.
+
+- **Cylinder**: straight branches of one radius (1 to 400 m).
+- **Sphere**: a sphere you start on top of (3 m to 10 km).
+- **Hyperplane**: a flat plane, solid below. Lines that start out parallel on it drift apart: that is the curvature.
+
+Your trees are saved when you leave them and come back as they were when you pick **Trees** or press Load. Test worlds themselves are not saved.
+
+## Slower machines
+
+Pick **Made for: Steam Deck** in the settings panel (Tab), or type `preset deck` in the console. It shortens the view and the voxel range, makes the finest voxels 2 m and leaves threads free for the game; on a Steam Deck it is on by default. `preset pc` goes back. It never changes the world itself.
+
+`bench` in the console looks around, flies a fixed path and prints frame times, to compare machines or versions. It takes about a minute and ends back at the start.
 
 ## Comfort
 
@@ -74,6 +97,7 @@ The settings panel (Tab) has a **Comfort** section, saved in `user://comfort.cfg
 - **Third-person camera** (in this panel). The camera follows a few meters behind you and stays out of the terrain. When gravity turns "up" as you walk around a limb, the camera follows that turn slowly instead of turning with you.
 - **Field of view**, as a horizontal angle (100° by default).
 - **Darken edges when moving**: the edges of the screen darken while you move in ways your body doesn't feel: at speed, while speeding up or slowing down (including the grapple), and while the view turns without your mouse. 0 turns it off.
+- **Digging cursor**: the glowing ring and tint that show what the next scoop takes. Turn it off for a clear view.
 - **Horizon ring**: a ring around the crosshair with a pointer toward where gravity pulls and a horizon line across it, so there is always something still to look at.
 
 Free flight and the grapple change speed gently: flight eases up to its set speed (60 m/s by default) over about 1.5 s and eases back down when you let go, and the grapple accelerates you at most 20 m/s² and slows you down before the anchor.
@@ -83,8 +107,10 @@ Free flight and the grapple change speed gently: flight eases up to its set spee
 ```
 crates/h3-space/    H³/H² maths: Lorentz matrices, binary tiling, RNG, Position/Frame
 crates/h3-engine/   minimal game kernel: fixed tick, entities, commands, events, saves, replay
+crates/h3-script/   creatures' minds: sandboxed Luau scripts, senses in, an order out
+crates/h3-sim/      how creatures move: a body on legs whose feet stay where they are put
 crates/h3-terrain/  generation, distance field, edits and baking, streaming, meshing, gravity
-crates/h3-cli/      headless runner for probes and benchmarks
+crates/h3-cli/      headless runner: probes, scenarios, console
 core/               h3core: player, world facade and debug views (plain Rust, unit-tested)
 gd/                 tree_of_life_gd: the Godot extension (HyperWorld node)
 godot/              the Godot project: scene, shaders, HUD, smoke test
@@ -93,9 +119,9 @@ web/                the original WebGL prototype, kept for reference
 
 ## How it works
 
-**Geometry** (`crates/h3-space/src/lorentz.rs`). Points live on the hyperboloid model and isometries are 4×4 Lorentz matrices. The Klein model is the perspective divide by W, so geodesic triangles rasterize with an ordinary GPU pipeline. The shader (`godot/shaders/hyper.gdshader`) projects `(xyz·S, w)` with the camera's projection, so Godot's reversed-Z depth buffer keeps precision out to the edge of the Klein ball.
+**Geometry** (`crates/h3-space/src/lorentz.rs`). The curvature radius R is 2 km by default (a slider in the settings panel; saves keep their own). Points live on the hyperboloid model and isometries are 4×4 Lorentz matrices. The Klein model is the perspective divide by W, so geodesic triangles rasterize with an ordinary GPU pipeline. The shader (`godot/shaders/hyper.gdshader`) projects `(xyz·S, w)` with the camera's projection, so Godot's reversed-Z depth buffer keeps precision out to the edge of the Klein ball.
 
-**Grid** (`crates/h3-space/src/tiling.rs`). The world uses the 3D binary tiling of the upper half-space. Cell `(i, j, k)` spans `x, y ∈ [i·2^k, (i+1)·2^k]`, `z ∈ [2^k, 2^(k+1)]`. All cells are congruent, addresses are canonical by construction, and moving between cell charts is a half-space similarity computed with exact integer shifts. Positions are always a cell plus local coordinates, never global coordinates. A *block* of order *m* is a cell at level `K ≡ m−1 (mod m)` plus its descendants `m−1` levels down. Trees grow one per order-7 block (a *slot*, about 7R across).
+**Grid** (`crates/h3-space/src/tiling.rs`). The world uses the 3D binary tiling of the upper half-space. Cell `(i, j, k)` spans `x, y ∈ [i·2^k, (i+1)·2^k]`, `z ∈ [2^k, 2^(k+1)]`. All cells are congruent, addresses are canonical by construction, and moving between cell charts is a half-space similarity computed with exact integer shifts. Positions are always a cell plus local coordinates, never global coordinates. The world ends 32 R from where it starts, because cell numbers run out of 64 bits at about 41 R: there you glide along the edge, and the panel says so. A *block* of order *m* is a cell at level `K ≡ m−1 (mod m)` plus its descendants `m−1` levels down. Trees grow one per order-7 block (a *slot*, about 7R across).
 
 **Trees** (`crates/h3-terrain/src/tree.rs`, rules in `crates/h3-terrain/src/params.rs`). Generator A grows each branch as a turtle stepping along geodesics, turning by smooth noise and bending toward the sky's light point. Forks split the radius by the pipe model `r^2.5 = Σ rᵢ^2.5`. Near the edge of the allowed region (4R from the root, and the slot), limbs turn back and taper out, so no branch ends blunt. All rules are in `RulesA`. `GEN_VERSION` is mixed into every seed, so saves can tell which rules built their terrain.
 
@@ -105,7 +131,7 @@ web/                the original WebGL prototype, kept for reference
 
 **Voxels** (`crates/h3-terrain/src/voxel.rs`). Each cell holds an octree of chunks of 32³ cubes, sampled uniformly in `(u, v, log₂ w)` of the cell chart and meshed with marching cubes. The case table is generated at startup with a face-consistent rule for ambiguous faces, so neighboring cubes always agree. Every sample is evaluated in the chart of its owner cell (faces belong to the low side), so nodes that share a point get bit-identical values and same-resolution neighbors share their boundary vertices exactly. Where resolutions differ (level-of-detail changes, and every vertical cell boundary, where the binary tiling always meets 2:1), skirts hide the cracks.
 
-**Level of detail and loading order** (`crates/h3-terrain/src/terrain.rs`). Within the voxel range (1R by default), chunks split while closer than about twice their size, down to roughly the finest voxel size (1 m by default), with hysteresis. Like [Voxel Tools](https://voxel-tools.readthedocs.io/en/latest/overview/) does, terrain loads nearest first: the terrain has its own meshing threads, fed from a short queue that is re-sorted by distance every round, so the chunks closest to you (including ones you just edited) are always built next, and the front end uploads finished meshes nearest first too. Trees are indexed into the field as soon as they are generated, so nothing waits for far-off trees. A chunk's old mesh stays on screen until its replacement has been uploaded to the GPU (the front end confirms each upload), so terrain never blinks out while uploads lag behind meshing. Detail drops when moving fast, and comes back only after a few seconds of slower movement, so it does not flip back and forth. Meshing runs on worker threads. Voxel terrain is shaded flat, a facet per triangle (the face normal comes from screen-space derivatives in the shader), and each vertex takes the bark color of the nearest branch's tube mesh, lit the same way, so tubes and voxels match. Branches are also drawn as tapered tube meshes, slightly thinner than the terrain. Out to the distance where every voxel node is already built (shrunk by how far you have moved since), tube bark is hidden wherever the voxels there are fine enough to draw the branch; beyond that, wherever voxels are still loading, and on branches too thin for the local voxel size, the tubes show, so there are never holes. Tubes are split by order-4 block and culled when they would be only a few pixels wide. Built voxel meshes are kept in a cache, so coming back to an area does not rebuild it. Branches you have edited are the exception to tubes: their tube bark is dropped and their cells keep coarse voxel terrain out to the view distance, so what you dig away stays gone from far off.
+**Level of detail and loading order** (`crates/h3-terrain/src/terrain.rs`). Within the voxel range (1 km by default, but between 0.25R and 1R), chunks split while closer than about twice their size, down to roughly the finest voxel size (1 m by default), with hysteresis. A chunk is only built if bounds on the field inside it allow a surface there. Like [Voxel Tools](https://voxel-tools.readthedocs.io/en/latest/overview/) does, terrain loads nearest first: the terrain has its own meshing threads, fed from a short queue that is re-sorted by distance every round, so the chunks closest to you (including ones you just edited) are always built next, and the front end uploads finished meshes nearest first too. Trees are indexed into the field as soon as they are generated, so nothing waits for far-off trees. A chunk's old mesh stays on screen until its replacement has been uploaded to the GPU (the front end confirms each upload), so terrain never blinks out while uploads lag behind meshing. Detail drops when moving fast, and comes back only after a few seconds of slower movement, so it does not flip back and forth. Meshing runs on worker threads. Voxel terrain is shaded flat, a facet per triangle (the face normal comes from screen-space derivatives in the shader), and each vertex takes the bark color of the nearest branch's tube mesh, lit the same way, so tubes and voxels match. Branches are also drawn as tapered tube meshes, slightly thinner than the terrain. Out to the distance where every voxel node is already built (shrunk by how far you have moved since), tube bark is hidden wherever the voxels there are fine enough to draw the branch; beyond that, wherever voxels are still loading, and on branches too thin for the local voxel size, the tubes show, so there are never holes. Tubes are split by order-4 block and culled when they would be only a few pixels wide. Built voxel meshes are kept in a cache, so coming back to an area does not rebuild it. Branches you have edited are the exception to tubes: their tube bark is dropped and their cells keep coarse voxel terrain out to the view distance, so what you dig away stays gone from far off.
 
 **Edits and saves** (`crates/h3-terrain/src/edits.rs`, `crates/h3-terrain/src/bake.rs`). Digging and filling work like Astroneer's terrain tool: while you hold the button, the surface where you aim gives way (or builds up) gradually, about 12 times a second. Each step is a ball the size of the brush, set on the surface normal where you aim so that it reaches 35 cm into the surface (or bulges 35 cm out of it), so it takes a smooth, shallow dish centered on the crosshair from any angle and holding on carves deeper at about 4 m/s. A glowing ring on the terrain marks the edge of the next scoop (cyan, green while filling), with a faint tint over what it takes. Each step joins an ordered list of operations, which is what a save stores. As in Astroneer and Deep Rock Galactic, the terrain never re-reads that list: each edit is baked into stored field values at the finest terrain grid points near it (`crates/h3-terrain/src/bake.rs`), per cell, in sparse 8×8×8 bricks. An edit updates only the points within 4 m of its shape, and meshing, collision and the floating-piece search read one stored value per point, so the thousandth scoop in one spot costs the same as the first. Loading a save, or trees streaming in under old edits, bakes the affected cells again from the list. An edit is also local: only the chunks its shape reaches are rebuilt (typically four or five, not whole cells), they jump the meshing and upload queues, and they swap in together once all are ready (or after at most a second), so a dug hole never shows half old and half new terrain and neighbouring chunks never disagree at a seam. While edits keep coming, the ones made during a swap wait for the next one, so a held button shows a new step every tenth of a second or so. A save holds the seed, scale, rules, generator version and the operation list (save format 3 stores each operation's shape, so saves with boxes from earlier versions still load).
 
@@ -115,7 +141,15 @@ web/                the original WebGL prototype, kept for reference
 
 **Light and caves** (`godot/shaders/hyper.gdshader`). Lighting is done in our own shader: sky light from the ideal point, a headlamp spotlight, and up to 15 nearby lamps. Lights fall off as `1 / sinh² d` (a sphere's area in H³ grows like sinh², the hyperbolic inverse-square law), which at cave scale is the familiar falloff. Caves can only exist where you dug, since the generated branches are solid, so when a voxel node is meshed each vertex records how deep it lies below the original surface; sky and ambient light fade from 2 m to 14 m deep, and deep tunnels are dark until you bring a light. Lights don't cast shadows yet. Lamps are saved with the world (save format 2; older saves still load).
 
-**Engine** (`crates/h3-engine/`). The minimal game kernel under the world facade: no terrain, no Godot, no content. Entities live at hyperbolic positions and terrain is whatever a `TerrainQuery` says it is, so the same kernel can drive the game, the headless runner and, later, a server. It runs on a fixed tick: intents arrive as commands, are flushed at tick boundaries in a fixed order, and the results come back out as events. Entity handles carry generations, so a freed slot's stale references read dead instead of aliasing a new entity; a spatial hash answers "what is nearby" with exact hyperbolic bounds. Saves and replays record the command stream, so a world can be rebuilt deterministically.
+**Engine** (`crates/h3-engine/`). The minimal game kernel under the world facade: no terrain, no Godot, no content. Entities live at hyperbolic positions and terrain is whatever a `TerrainQuery` says it is, so the same kernel can drive the game, the headless runner and, later, a server. It runs on a fixed tick: intents arrive as commands, are flushed at tick boundaries in a fixed order, and the results come back out as events. Entity handles carry generations, so a freed slot's stale references read dead instead of aliasing a new entity; a spatial hash answers "what is nearby" with exact hyperbolic bounds. Entity saves keep every handle valid, dead ones included, and replays record the commands of each tick.
+
+**Models** (`gd/src/models.rs`, `godot/shaders/hyper_model.gdshader`). Creatures and props are ordinary Godot scenes in metres: skeletons, animations and inverse kinematics run in a flat space of their own, which is exact enough for anything smaller than a few metres. A `LocalFrame` (`crates/h3-space/src/local.rs`) says where that flat space touches H³, and the shader bends each vertex, already skinned, into place. The rule is that Godot nodes never see a hyperbolic coordinate: what comes from the terrain, such as where a foot lands, is turned into the model's metres first. `model res://models/proto_spider.glb` in the console places one in front of you.
+
+**Creatures** (`crates/h3-sim/src/walker.rs`, `core/src/world/creatures.rs`). A spider's feet are points of the world: the body moves, and a leg that falls behind steps to a new foothold while the other group stands. If the legs can't keep up, the body waits for them. The walk is worked out on the tick, without Godot; the bridge only gives each creature a model, and Godot's inverse kinematics pulls the legs to the feet. `spawn spider` puts one ahead of you, `order <m/s> <rad/s>` sends them on, and `gait on` shows body axes and feet. `h3-cli probe gait` walks one round branches of 1, 3 and 220 m and the default trunk. Creatures, you and your place are part of the save.
+
+**Minds** (`crates/h3-script/`, `core/src/world/minds.rs`, `content/creatures/`). What a creature wants is a Luau file: `spider.luau` wanders, comes for you within 25 m, round the branch if it has to, and gives up past 40 m. Save the file while the game runs and its creatures use the new one. A script sees metres in the creature's own frame, reaches no files and no clock, and is stopped when it runs too long. If it fails, the error with its line is shown once and the creature stands still. `order` overrides all minds, `order off` gives them back.
+
+**Culling** (`crates/h3-space/src/cull.rs`, `gd/src/culling.rs`). Every mesh carries a hyperbolic ball around its vertices. The sides of the view are planes of H³ through the camera, so one product per side tells whether a ball is outside. On average about one triangle in seven is drawn. `cull freeze` in the console keeps the current verdict while you look around, with the balls drawn green (kept) and red (culled).
 
 **Physics** (`core/src/player.rs`). The player's frame is moved by boosts, so drifting is geodesic motion. "Up" turns smoothly against gravity, at a rate that drops when gravity is weak. Collision, walking, digging and the grapple use the edited terrain field, so tunnels you dig are solid to walk in. Edits reach physics the frame you make them. Like games that collide against the mesh they draw, physics feels the terrain as drawn: the field is sampled at the corners of the finest chunk grid and blended between them, the same surface marching cubes builds, so you never stand in visible wood at the rounded edges of a dug hole. The player moves in pieces of at most a fifth of the body's size, each followed by several push-out passes, and physics runs in fixed 1/120 s substeps, so fast moves and slow frames can't tunnel into walls. F3 shows the collision surface as a wireframe, meshed on a background thread from the same queries. The grapple sphere-traces the field, then reels you toward the anchor and lets go near the surface so gravity lands you.
 
@@ -127,6 +161,6 @@ web/                the original WebGL prototype, kept for reference
 
 ## Rendering notes
 
-- Each mesh instance carries its chart → player-chart matrix as instance uniforms, re-sent only when the player changes cell. The player-chart → camera matrix is one material uniform per frame.
-- Godot's culling and transforms are not used: positions are hyperboloid vectors and every instance has a huge custom AABB. The visibility search does the culling.
+- All meshes of a cell share a material that holds the cell's chart → camera-chart matrix, re-sent only when the camera changes cell. The camera-chart → camera matrix is one global uniform per frame.
+- Godot's culling and transforms are not used: positions are hyperboloid vectors and every instance has a huge custom AABB. The visibility search decides what is loaded, and the culling above what is drawn.
 - The project uses the Forward+ renderer.

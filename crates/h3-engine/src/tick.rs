@@ -4,12 +4,16 @@
 /// One tick of the deterministic kernel, in seconds.
 pub const TICK_S: f64 = 1.0 / 60.0;
 
+/// The most ticks one frame yields at normal speed: the front end caps a frame at
+/// 0.05 s, so 20 frames a second still run at full speed.
+pub const MAX_TICKS: u64 = 3;
+
 /// Counts whole ticks from wall-clock deltas.
 ///
-/// `advance` feeds a frame delta and returns how many ticks are due. The
-/// accumulator clamps at `2·TICK_S`, so one slow frame yields at most two
-/// ticks: under heavy load the game lags behind wall-clock time instead of
-/// spiralling, and no tick is ever counted twice.
+/// `advance` feeds a frame delta and returns how many ticks are due. One slow
+/// frame yields at most `MAX_TICKS` ticks (`advance_up_to` takes another limit,
+/// for sped-up worlds): under heavy load the game lags behind wall-clock time
+/// instead of spiralling, and no tick is ever counted twice.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Clock {
     tick: u64,
@@ -17,15 +21,20 @@ pub struct Clock {
 }
 
 impl Clock {
-    /// Wall-clock seconds since the last advance → whole ticks due.
-    /// `acc` grows by `dt`, never exceeds `TICK_S`, so no tick is ever
-    /// skipped twice or lost (at most one spare tick per slow frame:
-    /// `acc` clamps at 2·TICK_S).
+    /// A clock that has counted `tick` ticks (a loaded world).
+    pub fn at(tick: u64) -> Clock {
+        Clock { tick, acc: 0.0 }
+    }
+
+    /// Seconds of world time since the last advance → whole ticks due, at most
+    /// `MAX_TICKS`.
     pub fn advance(&mut self, dt: f64) -> u64 {
-        self.acc += dt;
-        if self.acc > 2.0 * TICK_S {
-            self.acc = 2.0 * TICK_S;
-        }
+        self.advance_up_to(dt, MAX_TICKS)
+    }
+
+    /// The same, with at most `max` ticks due; time beyond that is dropped.
+    pub fn advance_up_to(&mut self, dt: f64, max: u64) -> u64 {
+        self.acc = (self.acc + dt).min(max as f64 * TICK_S);
         let mut due = 0;
         while self.acc >= TICK_S {
             self.acc -= TICK_S;
@@ -33,6 +42,11 @@ impl Clock {
             due += 1;
         }
         due
+    }
+
+    /// How far the clock is into the next tick (0..1).
+    pub fn phase(&self) -> f64 {
+        (self.acc / TICK_S).clamp(0.0, 1.0)
     }
 
     /// Ticks counted so far; monotonic.
@@ -46,28 +60,29 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_slow_frame_yields_two_ticks() {
+    fn a_slow_frame_yields_three_ticks() {
         let mut c = Clock::default();
-        // 0.05 s is three ticks' worth, but a slow frame yields at most
-        // two; the third tick's time clamps away instead of spiralling.
-        assert_eq!(c.advance(0.05), 2);
-        assert_eq!(c.advance(0.05), 2);
-        assert_eq!(c.advance(0.05), 2);
-        assert_eq!(c.tick(), 6);
+        // 0.1 s is six ticks' worth, but a slow frame yields at most three; the
+        // rest clamps away instead of spiralling.
+        assert_eq!(c.advance(0.1), 3);
+        assert_eq!(c.advance(0.1), 3);
+        assert_eq!(c.advance(0.1), 3);
+        assert_eq!(c.tick(), 9);
     }
 
     #[test]
     fn a_big_jump_clamps() {
         let mut c = Clock::default();
-        assert!(c.advance(1.0) <= 2);
-        assert_eq!(c.advance(1.0), 2);
-        assert!(c.tick() <= 4);
+        assert_eq!(c.advance(1.0), MAX_TICKS);
+        assert_eq!(c.advance(1.0), MAX_TICKS);
+        assert_eq!(c.tick(), 2 * MAX_TICKS);
     }
 
     #[test]
     fn sub_tick_time_is_never_lost() {
         let mut c = Clock::default();
         assert_eq!(c.advance(TICK_S / 2.0), 0);
+        assert_eq!(c.phase(), 0.5);
         // the two halves add up to exactly one tick
         assert_eq!(c.advance(TICK_S / 2.0), 1);
         assert_eq!(c.advance(0.0), 0);

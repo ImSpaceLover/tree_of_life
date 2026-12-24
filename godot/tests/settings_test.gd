@@ -1,0 +1,204 @@
+extends SceneTree
+## The settings panel: test worlds and the way back, the digging cursor, the controls.
+var main
+var w
+var hud
+var ok := true
+
+
+func _initialize() -> void:
+	main = load("res://main.tscn").instantiate()
+	root.add_child(main)
+	_run.call_deferred()
+
+
+func _check(good: bool, what: String) -> void:
+	if not good:
+		ok = false
+		print("SMOKE FAIL ", what)
+
+
+func _frames(n: int) -> void:
+	for i in n:
+		await process_frame
+
+
+func _press(code: int, down := true) -> void:
+	var k := InputEventKey.new()
+	k.physical_keycode = code as Key
+	k.keycode = code as Key
+	k.pressed = down
+	Input.parse_input_event(k)
+	await _frames(2)
+
+
+func _tap(code: int) -> void:
+	await _press(code)
+	await _press(code, false)
+
+
+func _land() -> bool:
+	var t0 := Time.get_ticks_msec()
+	while Time.get_ticks_msec() - t0 < 30000:
+		await process_frame
+		if w.hud()["mode"] == "walking":
+			return true
+	return false
+
+
+func _pick_world(i: int) -> void:
+	hud._world_ui.selected = i
+	hud._world_ui.item_selected.emit(i)
+	await _frames(3)
+
+
+func _run() -> void:
+	w = main.world
+	hud = main.hud
+	for line in ["param view 1.5", "param voxel_range 0.2", "param voxel_m 4"]:
+		w.console(line)
+	_check(await _land(), "landing on the trees")
+
+	# test worlds, and your trees as you left them
+	w.inject_input({"pitch": -0.9})
+	await _frames(3)
+	for i in 20:
+		w.inject_input({"dig": true})
+	await _frames(25)
+	var edits: int = w.hud()["edits"]
+	_check(edits > 0, "digging")
+	for i in [2, 3, 1]:
+		await _pick_world(i)
+		_check(w.hud()["world"] == hud.WORLDS[i][0], "world %d is %s" % [i, w.hud()["world"]])
+		_check(w.hud()["edits"] == 0, "edits came along")
+		_check(await _land(), "landing on the " + w.hud()["world"])
+		_check(hud._world_radius[0].get_parent().visible == (i != 3), "radius slider of world %d" % i)
+	await _pick_world(2)
+	hud._world_radius[0].value = 20.0
+	hud._world_radius[0].drag_ended.emit(true)
+	await _frames(3)
+	_check(absf(w.get_setting("test_radius_m") - 20.0) < 0.5, "radius %f" % w.get_setting("test_radius_m"))
+	_check(await _land(), "landing on a tiny planet")
+	hud._save()
+	_check(hud._toast.text.contains("not saved"), "a test world was saved")
+	await _pick_world(0)
+	_check(w.hud()["world"] == "default", "back to the trees")
+	_check(w.hud()["edits"] == edits, "%d edits, not %d" % [w.hud()["edits"], edits])
+	_check(await _land(), "landing back home")
+
+	# nothing on the way loses them
+	print(await hud._console_line("world default"))
+	await _frames(3)
+	_check(w.hud()["edits"] == edits, "`world default` among the trees removed the edits")
+	hud._save()
+	for i in 20:
+		w.inject_input({"dig": true})
+	await _frames(25)
+	edits = w.hud()["edits"]
+	await _pick_world(2)
+	hud._load()
+	await _frames(3)
+	_check(w.hud()["world"] == "default" and w.hud()["edits"] == edits, "Load in a test world lost the newest digs")
+
+	# the digging cursor
+	var box: CheckBox = hud._comfort_ui["dig_cursor"]
+	_check(w.get_setting("dig_cursor") == 1.0, "the cursor starts on")
+	box.button_pressed = false
+	_check(w.get_setting("dig_cursor") == 0.0, "the cursor goes")
+	hud._comfort["dig_cursor"] = true
+	hud._load_comfort()
+	_check(hud._comfort["dig_cursor"] == false, "the choice is kept")
+	box.button_pressed = true
+
+	# controls
+	hud.toggle_panel()
+	await _frames(2)
+	_check(hud._panel.get_global_rect().end.y <= hud._panel.get_viewport_rect().size.y, "the panel fits the screen")
+	hud._bind_ui["forward"].pressed.emit()
+	await _tap(KEY_ESCAPE)
+	_check(Controls.key("forward") == "W", "Esc leaves the key: " + Controls.key("forward"))
+	hud._bind_ui["forward"].pressed.emit()
+	await _tap(KEY_I)
+	_check(hud._bind_ui["forward"].text == "I", "the button says " + hud._bind_ui["forward"].text)
+	_check(hud._hint.text.contains("IASD move"), "hint: " + hud._hint.text)
+	await _press(KEY_I)
+	_check(Input.is_action_pressed("forward"), "I goes forward")
+	await _press(KEY_I, false)
+	await _press(KEY_W)
+	_check(not Input.is_action_pressed("forward"), "W no longer does")
+	await _press(KEY_W, false)
+	hud._bind_ui["settings"].pressed.emit()
+	await _tap(KEY_O)
+	_check(hud.panel_open(), "binding the key must not press it")
+	await _tap(KEY_O)
+	_check(not hud.panel_open(), "O closes the panel")
+	# typing in the console presses nothing
+	hud.toggle_console()
+	var o := InputEventKey.new()
+	o.physical_keycode = KEY_O
+	o.unicode = 111
+	o.pressed = true
+	Input.parse_input_event(o)
+	await _frames(2)
+	_check(not hud.panel_open(), "typing opened the panel")
+	hud.toggle_console()
+	# the settings can't be locked behind a mouse button
+	hud._bind_ui["settings"].pressed.emit()
+	var click := InputEventMouseButton.new()
+	click.button_index = MOUSE_BUTTON_LEFT
+	click.pressed = true
+	Input.parse_input_event(click)
+	await _frames(2)
+	_check(Controls.codes("settings") == [KEY_O], "a mouse button took the settings")
+	await _tap(KEY_ESCAPE)
+	# a printing key both opens and closes the console, and so does Esc
+	hud._bind_ui["console"].pressed.emit()
+	await _tap(KEY_QUOTELEFT)
+	for closing in [KEY_QUOTELEFT, KEY_ESCAPE]:
+		for code in [KEY_QUOTELEFT, closing]:
+			var k := InputEventKey.new()
+			k.physical_keycode = code
+			k.unicode = 96 if code == KEY_QUOTELEFT else 0
+			k.pressed = true
+			Input.parse_input_event(k)
+			await _frames(2)
+			_check(hud._console_open == (code == KEY_QUOTELEFT and not hud._console.has_meta("seen")), "console after key %d" % code)
+			hud._console.set_meta("seen", true)
+		hud._console.remove_meta("seen")
+	hud._bind_ui["dig"].pressed.emit()
+	await _tap(KEY_F)
+	_check(hud._toast.text.contains("Free flight"), "a shared key is mentioned: " + hud._toast.text)
+	# they are read again at the next start
+	InputMap.erase_action("forward")
+	Controls.setup()
+	_check(Controls.key("forward") == "I", "bindings are kept")
+	Controls.reset()
+	Controls.setup()
+	_check(Controls.codes("forward") == [KEY_W] and Controls.codes("dig") == [MOUSE_BUTTON_LEFT], "reset")
+	if "--shots" in OS.get_cmdline_user_args():
+		hud._show_keys()
+		hud.toggle_panel()
+		hud._controls.visible = true
+		await _frames(5)
+		await RenderingServer.frame_post_draw
+		root.get_texture().get_image().save_png("user://panel.png")
+		hud._panel.get_child(0).scroll_vertical = 10000
+		await _frames(3)
+		await RenderingServer.frame_post_draw
+		root.get_texture().get_image().save_png("user://panel_end.png")
+		if "--panel" in OS.get_cmdline_user_args():
+			quit()
+			return
+		hud.toggle_panel()
+		for line in ["param view 4", "param voxel_range 0.5", "param voxel_m 2"]:
+			w.console(line)
+		for i in [1, 2, 3]:
+			await _pick_world(i)
+			await _land()
+			var t0 := Time.get_ticks_msec()
+			while Time.get_ticks_msec() - t0 < 25000 and (Time.get_ticks_msec() - t0 < 4000 or w.hud()["jobs"] > 0 or w.hud()["uploads_pending"] > 0):
+				await process_frame
+			await RenderingServer.frame_post_draw
+			root.get_texture().get_image().save_png("user://world%d.png" % i)
+	print("SMOKE OK" if ok else "SMOKE FAILED")
+	quit(0 if ok else 1)

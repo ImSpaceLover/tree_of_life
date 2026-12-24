@@ -7,6 +7,15 @@
 mod console;
 mod scenario;
 
+/// Creatures' scripts as they are in the repository, if that is where we are; else the
+/// ones built in.
+fn use_scripts(world: &mut h3core::world::World) {
+    let dir = std::path::Path::new("content/creatures");
+    if dir.is_dir() {
+        world.watch_scripts(dir);
+    }
+}
+
 type Probe = (&'static str, fn() -> Vec<(String, f64)>);
 
 fn main() {
@@ -37,17 +46,28 @@ fn main() {
         ("edit", h3core::stream::probes::edit_latency),
         ("editslow", h3core::stream::probes::edit_walk_slow),
         ("visibility", h3core::visibility::probes::counts),
+        ("cull", h3core::stream::probes::culling),
+        ("deck", h3core::stream::probes::deck),
+        ("gait", h3core::world::creatures::probes::gait),
         ("flight", h3core::world::probes::fast_flight_main_thread),
     ];
     if which != "all" && !probes.iter().any(|(n, _)| *n == which) {
-        eprintln!("unknown probe {which}; known: loading, edit, editslow, visibility, flight, all");
+        eprintln!(
+            "unknown probe {which}; known: loading, edit, editslow, visibility, cull, deck, gait, flight, all"
+        );
         std::process::exit(2);
     }
+    let mut failed = false;
     for (name, f) in probes {
         if which == "all" || which == name {
             for (k, v) in f() {
                 println!("{name}.{k} {v:.3}");
+                failed |= (k == "over_budget" || k == "failed") && v > 0.0;
             }
         }
+    }
+    if failed {
+        eprintln!("a probe is over its budget or failed");
+        std::process::exit(1);
     }
 }

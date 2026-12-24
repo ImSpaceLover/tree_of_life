@@ -7,12 +7,16 @@
 //! by all meshes in that cell, re-sent only when the player changes cell), and what
 //! changes every frame (the player-chart → camera matrix, lights) is in global
 //! shader uniforms. Per-instance uniforms would overflow Godot's fixed-size buffer
-//! for them with thousands of meshes, and meshes past the limit draw wrongly. Godot's own transforms and culling are not
-//! used: positions are hyperboloid vectors and every instance gets a huge AABB.
+//! for them with thousands of meshes, and meshes past the limit draw wrongly. Godot's
+//! own transforms and culling are not used: positions are hyperboloid vectors, every
+//! instance gets a huge AABB, and `culling.rs` decides what is shown.
 
 mod api;
+mod creatures;
+mod culling;
 mod hud_info;
 mod meshes;
+mod models;
 
 use crate::meshes::Inst;
 use godot::classes::input::MouseMode;
@@ -38,6 +42,31 @@ unsafe impl ExtensionLibrary for TreeOfLife {}
 /// plane can stay at a comfortable value (Klein space is the unit ball).
 pub(crate) const KLEIN_SCALE: f32 = 1000.0;
 
+/// The input actions `read_input` knows; `ui/controls.gd` makes and binds them.
+const ACTIONS: [&str; 21] = [
+    "forward",
+    "back",
+    "left",
+    "right",
+    "up",
+    "down",
+    "sprint",
+    "brake",
+    "fly",
+    "grapple",
+    "reel_fast",
+    "dig",
+    "fill",
+    "brush_size",
+    "headlamp",
+    "lamp",
+    "set_home",
+    "respawn",
+    "spectator",
+    "pause",
+    "collision_view",
+];
+
 #[derive(GodotClass)]
 #[class(base = Node3D)]
 pub struct HyperWorld {
@@ -52,8 +81,8 @@ pub struct HyperWorld {
     pub(crate) charts_of: Option<Cell>,
     pub(crate) mouse: Vector2,
     pub(crate) wheel: f64,
-    pub(crate) prev_keys: HashSet<Key>,
-    pub(crate) edges: HashSet<Key>,
+    pub(crate) prev_keys: HashSet<&'static str>,
+    pub(crate) edges: HashSet<&'static str>,
     /// The console is open: it owns the keyboard, so `read_input` sends the
     /// world nothing but the brush size.
     pub(crate) console_open: bool,
@@ -61,6 +90,8 @@ pub struct HyperWorld {
     #[export]
     pub(crate) sensitivity: f64,
     pub(crate) brush_scale: f64,
+    /// Show on the terrain what the brush would take.
+    pub(crate) dig_cursor: bool,
     /// New meshes waiting for upload, and the per-frame upload budget.
     /// Meshes waiting for upload, farthest first: the nearest is popped next.
     pub(crate) uploads: Vec<(f32, u64, MeshData, bool)>,
@@ -73,6 +104,9 @@ pub struct HyperWorld {
     pub(crate) avatar_mat: Option<Gd<ShaderMaterial>>,
     /// Collision view in third person: your collision sphere as a wireframe.
     pub(crate) sphere: Option<(Rid, Rid, f64)>,
+    pub(crate) models: crate::models::Models,
+    pub(crate) culling: crate::culling::Culling,
+    pub(crate) creatures: crate::creatures::Creatures,
 }
 
 #[godot_api]
@@ -94,12 +128,16 @@ impl INode3D for HyperWorld {
             console_open: false,
             sensitivity: 0.0024,
             brush_scale: 1.0,
+            dig_cursor: true,
             uploads: Default::default(),
             upload_budget_ms: 3.0,
             injected: Default::default(),
             avatar: None,
             avatar_mat: None,
             sphere: None,
+            models: Default::default(),
+            culling: Default::default(),
+            creatures: Default::default(),
         }
     }
 
@@ -165,11 +203,16 @@ impl INode3D for HyperWorld {
             self.signals().events().emit(&batch);
         }
         self.apply_draws();
+        self.models.follow_scale(self.world.params.r_meters);
+        self.update_creatures();
+        self.cull();
         self.update_avatar();
         self.update_uniforms();
+        self.update_models();
     }
 
     fn exit_tree(&mut self) {
+        self.free_balls();
         let mut rs = RenderingServer::singleton();
         for (_, i) in self.insts.drain() {
             rs.free_rid(i.instance);
@@ -186,11 +229,11 @@ impl INode3D for HyperWorld {
 }
 
 impl HyperWorld {
-    fn key_down(&self, k: Key) -> bool {
-        self.prev_keys.contains(&k)
+    fn key_down(&self, k: &str) -> bool {
+        self.prev_keys.contains(k)
     }
-    fn key_edge(&self, k: Key) -> bool {
-        self.edges.contains(&k)
+    fn key_edge(&self, k: &str) -> bool {
+        self.edges.contains(k)
     }
 
     fn read_input(&mut self) -> FrameInput {
@@ -202,37 +245,16 @@ impl HyperWorld {
                 brush_scale: self.brush_scale,
                 ..Default::default()
             };
+            self.prev_keys.clear();
             self.mouse = Vector2::ZERO;
             self.wheel = 0.0;
             return f;
         }
         let captured = input.get_mouse_mode() == MouseMode::CAPTURED;
-        let watched = [
-            Key::W,
-            Key::A,
-            Key::S,
-            Key::D,
-            Key::SPACE,
-            Key::SHIFT,
-            Key::CTRL,
-            Key::X,
-            Key::Q,
-            Key::E,
-            Key::F,
-            Key::H,
-            Key::R,
-            Key::C,
-            Key::T,
-            Key::L,
-            Key::V,
-            Key::P,
-            Key::F3,
-        ];
-        let now: HashSet<Key> = if captured {
-            watched
-                .iter()
-                .cloned()
-                .filter(|k| input.is_physical_key_pressed(*k))
+        let now: HashSet<&'static str> = if captured {
+            ACTIONS
+                .into_iter()
+                .filter(|a| input.is_action_pressed(*a))
                 .collect()
         } else {
             HashSet::new()
@@ -242,41 +264,35 @@ impl HyperWorld {
         let axis = |a: bool, b: bool| (a as i32 - b as i32) as f64;
         let mut f = FrameInput::default();
         let p = &mut f.player;
-        p.right = axis(self.key_down(Key::D), self.key_down(Key::A));
-        p.forward = axis(self.key_down(Key::W), self.key_down(Key::S));
-        p.up = axis(
-            self.key_down(Key::SPACE),
-            self.key_down(Key::SHIFT) || self.key_down(Key::C),
-        );
+        p.right = axis(self.key_down("right"), self.key_down("left"));
+        p.forward = axis(self.key_down("forward"), self.key_down("back"));
+        p.up = axis(self.key_down("up"), self.key_down("down"));
         p.yaw = -(self.mouse.x as f64) * self.sensitivity;
         p.pitch = -(self.mouse.y as f64) * self.sensitivity;
-        p.jump = self.key_edge(Key::SPACE);
-        p.sprint = self.key_down(Key::SHIFT);
-        p.brake = self.key_down(Key::X);
-        p.hook = self.key_edge(Key::E);
-        p.reel_fast = self.key_down(Key::Q);
-        p.toggle_fly = self.key_edge(Key::F);
-        f.set_home = self.key_edge(Key::H);
-        f.respawn = self.key_edge(Key::R);
-        f.toggle_headlamp = self.key_edge(Key::T);
-        f.toggle_lamp = self.key_edge(Key::L);
-        if self.key_edge(Key::F3) {
+        p.jump = self.key_edge("up");
+        p.sprint = self.key_down("sprint");
+        p.brake = self.key_down("brake");
+        p.hook = self.key_edge("grapple");
+        p.reel_fast = self.key_down("reel_fast");
+        p.toggle_fly = self.key_edge("fly");
+        f.set_home = self.key_edge("set_home");
+        f.respawn = self.key_edge("respawn");
+        f.toggle_headlamp = self.key_edge("headlamp");
+        f.toggle_lamp = self.key_edge("lamp");
+        if self.key_edge("collision_view") {
             self.world.debug_collision = !self.world.debug_collision;
         }
-        if self.key_edge(Key::V) {
+        if self.key_edge("spectator") {
             self.world.toggle_spectator();
         }
-        if self.key_edge(Key::P) {
+        if self.key_edge("pause") {
             self.world.toggle_pause();
         }
-        if captured {
-            f.dig = input.is_mouse_button_pressed(MouseButton::LEFT);
-            f.fill = input.is_mouse_button_pressed(MouseButton::RIGHT);
-        }
+        f.dig = self.key_down("dig");
+        f.fill = self.key_down("fill");
         if self.wheel != 0.0 {
-            // Ctrl + wheel: brush size in any mode; wheel alone: flight speed when flying
-            let ctrl = input.is_key_pressed(Key::CTRL);
-            if self.world.player.mode == Mode::Fly && !ctrl {
+            // the wheel alone sets the flight speed when flying
+            if self.world.player.mode == Mode::Fly && !self.key_down("brush_size") {
                 self.world.player.fly_speed =
                     (self.world.player.fly_speed * (1.15f64).powf(self.wheel)).clamp(3.0, 20000.0);
             } else {
@@ -301,6 +317,70 @@ impl HyperWorld {
     #[func]
     fn console(&mut self, line: GString) -> GString {
         crate::api::console(self, line)
+    }
+
+    /// Place a scene (or "cube") on the ground `ahead` metres in front of the body and
+    /// `side` metres to its right. Returns the model's id, or 0.
+    #[func]
+    fn spawn_model(&mut self, path: GString, ahead: f64, side: f64) -> i64 {
+        match self.place_model(&path.to_string(), ahead, side) {
+            Ok(id) => id,
+            Err(e) => {
+                godot_warn!("{path}: {e}");
+                0
+            }
+        }
+    }
+
+    /// The creatures that have a model, for the script that poses them: `time_scale`
+    /// (0 = frozen), `models` (ids), `speeds` (m/s) and `feet`, eight each, in the model's metres; w is 0 for a foot
+    /// that hangs, 1 for one that stands and 2 for one that steps.
+    #[func]
+    fn creatures(&self) -> VarDictionary {
+        self.creatures_info()
+    }
+
+    /// What `gait on` draws over the picture: [from, to, color] in scene space.
+    #[func]
+    fn gait_marks(&self) -> VarArray {
+        self.creature_marks()
+    }
+
+    /// The root node of a model, for its animations; null if there is none.
+    #[func]
+    fn model_node(&self, id: i64) -> Option<Gd<Node3D>> {
+        self.models.all.get(&id).map(|m| m.root.clone())
+    }
+
+    #[func]
+    fn free_model(&mut self, id: i64) -> bool {
+        self.remove_model(id)
+    }
+
+    /// Walk a model over the ground: `ahead` metres, turning left by `turn` radians.
+    /// False (and it stays) if there is no ground there.
+    #[func]
+    fn step_model(&mut self, id: i64, ahead: f64, turn: f64) -> bool {
+        HyperWorld::step_model_on_ground(self, id, ahead, turn)
+    }
+
+    /// Where a model's feet touch the ground under their rest points (all in the
+    /// model's metres): xyz, and w = 1, or w = 0 where there is no ground.
+    #[func]
+    fn model_feet(&self, id: i64, rest: PackedVector3Array) -> PackedVector4Array {
+        self.feet_of(id, &rest)
+    }
+
+    /// How far above the ground (metres) a point of a model's space is; NAN if the
+    /// terrain there is not loaded.
+    #[func]
+    fn model_height(&self, id: i64, at: Vector3) -> f64 {
+        let p = crate::models::metres(at);
+        self.models
+            .all
+            .get(&id)
+            .and_then(|m| self.world.height_above_ground(&m.frame, p))
+            .unwrap_or(f64::NAN)
     }
 
     /// The HUD sets this while the console is open, so typing does not also
