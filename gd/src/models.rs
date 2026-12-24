@@ -187,8 +187,13 @@ impl HyperWorld {
     /// Add a scene as a model standing at `frame`.
     pub(crate) fn add_model(&mut self, path: &str, frame: LocalFrame) -> Result<i64, &'static str> {
         let root = load_root(path).ok_or("no such model")?;
+        Ok(self.add_root(root, frame))
+    }
+
+    /// Show a scene made in code at `frame`.
+    pub(crate) fn add_root(&mut self, root: Gd<Node3D>, frame: LocalFrame) -> i64 {
         self.base_mut().add_child(&root);
-        Ok(self.models.add(root, frame))
+        self.models.add(root, frame)
     }
 
     pub(crate) fn remove_model(&mut self, id: i64) -> bool {

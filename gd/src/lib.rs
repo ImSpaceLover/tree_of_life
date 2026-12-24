@@ -14,6 +14,7 @@
 mod api;
 mod creatures;
 mod culling;
+mod glows;
 mod hud_info;
 mod meshes;
 mod models;
@@ -43,7 +44,7 @@ unsafe impl ExtensionLibrary for TreeOfLife {}
 pub(crate) const KLEIN_SCALE: f32 = 1000.0;
 
 /// The input actions `read_input` knows; `ui/controls.gd` makes and binds them.
-const ACTIONS: [&str; 21] = [
+const ACTIONS: [&str; 23] = [
     "forward",
     "back",
     "left",
@@ -60,6 +61,8 @@ const ACTIONS: [&str; 21] = [
     "brush_size",
     "headlamp",
     "lamp",
+    "carry_lamp",
+    "sun",
     "set_home",
     "respawn",
     "spectator",
@@ -107,6 +110,7 @@ pub struct HyperWorld {
     pub(crate) models: crate::models::Models,
     pub(crate) culling: crate::culling::Culling,
     pub(crate) creatures: crate::creatures::Creatures,
+    pub(crate) glows: crate::glows::Glows,
 }
 
 #[godot_api]
@@ -138,6 +142,7 @@ impl INode3D for HyperWorld {
             models: Default::default(),
             culling: Default::default(),
             creatures: Default::default(),
+            glows: Default::default(),
         }
     }
 
@@ -180,6 +185,8 @@ impl INode3D for HyperWorld {
         frame.dig |= inj.dig;
         frame.toggle_headlamp |= inj.toggle_headlamp;
         frame.toggle_lamp |= inj.toggle_lamp;
+        frame.carry_lamp |= inj.carry_lamp;
+        frame.move_sun |= inj.move_sun;
         if inj.toggle_collision_view {
             self.world.debug_collision = !self.world.debug_collision;
         }
@@ -205,6 +212,7 @@ impl INode3D for HyperWorld {
         self.apply_draws();
         self.models.follow_scale(self.world.params.r_meters);
         self.update_creatures();
+        self.update_glows();
         self.cull();
         self.update_avatar();
         self.update_uniforms();
@@ -279,6 +287,8 @@ impl HyperWorld {
         f.respawn = self.key_edge("respawn");
         f.toggle_headlamp = self.key_edge("headlamp");
         f.toggle_lamp = self.key_edge("lamp");
+        f.carry_lamp = self.key_edge("carry_lamp");
+        f.move_sun = self.key_edge("sun");
         if self.key_edge("collision_view") {
             self.world.debug_collision = !self.world.debug_collision;
         }

@@ -2,13 +2,15 @@
 //! the creatures stood. It is the last part of the save (`edits::save`), opaque to the
 //! terrain.
 
+use super::lights::Ideal;
 use super::*;
 use h3_engine::save::{self, read_position, write_position, Reader, SavedState};
 use h3_space::frame::EDGE;
 use h3_space::local::LocalFrame;
 
 /// The version of this part. Bump it per change and keep reading the older ones.
-const VERSION: u32 = 1;
+/// 2: where the sun is.
+const VERSION: u32 = 2;
 
 /// The parts of a save that aren't terrain, read and checked but not yet in use.
 pub(super) struct Living {
@@ -17,6 +19,7 @@ pub(super) struct Living {
     /// None if you were dead: you come back at the spawn.
     you: Option<(Entity, Player)>,
     creatures: Vec<(Entity, Frame)>,
+    sun: Option<Ideal>,
 }
 
 fn write_frame(out: &mut Vec<u8>, f: &Frame) {
@@ -94,6 +97,15 @@ impl World {
             out.extend_from_slice(&e.0.to_le_bytes());
             write_frame(&mut out, &f);
         }
+        out.push(self.lights.sun.is_some() as u8);
+        if let Some(s) = self.lights.sun {
+            for x in [s.cell.i, s.cell.j, s.cell.k] {
+                out.extend_from_slice(&x.to_le_bytes());
+            }
+            for x in s.at {
+                out.extend_from_slice(&x.to_le_bytes());
+            }
+        }
         out
     }
 
@@ -112,6 +124,7 @@ impl World {
             self.engine.spatial.insert(e, at);
         }
         self.engine.store.set_active(self.engine.camera, true);
+        self.lights.sun = l.sun;
         let r_m = self.params.r_meters;
         self.creatures.set_down(
             l.creatures
@@ -201,11 +214,23 @@ fn read(bytes: &[u8]) -> Result<Living, save::LoadError> {
         there(is(e, KIND_SPIDER))?;
         creatures.push((e, read_frame(&mut r)?));
     }
+    let sun = if version >= 2 && r.take(1)?[0] != 0 {
+        let cell = Cell::new(r.i64()?, r.i64()?, r.i64()?);
+        // it was put there from a place in the world
+        there(known(&Position::new(cell, to_h(0.5, 0.5, 1.5))))?;
+        Some(Ideal {
+            cell,
+            at: [sane(r.f64()?, 1e9)?, sane(r.f64()?, 1e9)?],
+        })
+    } else {
+        None
+    };
     Ok(Living {
         state,
         camera,
         you,
         creatures,
+        sun,
     })
 }
 
@@ -216,6 +241,7 @@ mod tests {
     use h3_sim::walker::Order;
 
     const FORMAT3: &[u8] = include_bytes!("../../tests/data/world-format3.sav");
+    const LIVING1: &[u8] = include_bytes!("../../tests/data/world-living1.sav");
 
     fn quick() -> WorldParams {
         WorldParams {
@@ -306,6 +332,38 @@ mod tests {
         assert_eq!((w.edits().len(), w.lamps().count()), (20, 1));
         assert!(!w.is_dead());
         assert!(w.player.home_distance() < 1e-6, "at the spawn");
+    }
+
+    /// From before the sun could be moved.
+    #[test]
+    fn a_save_with_an_older_living_part_still_loads() {
+        let mut w = World::new(quick());
+        w.player.pitch = 0.3;
+        w.update(TICK_S, &FrameInput::default());
+        w.move_sun();
+        assert_eq!(w.load(LIVING1), Ok(Loaded::Whole));
+        assert_eq!(w.lamps().count(), 1);
+        assert_eq!(w.body_health(), Some(70.0));
+        assert!(w.player.home_distance() * w.params.r_meters < 1.0);
+        assert!(!w.sun_moved(), "that save has the sun in its place");
+        run(&mut w, 2);
+        assert_eq!(w.creatures().count(), 1);
+    }
+
+    #[test]
+    fn the_sun_stays_where_you_put_it() {
+        let mut w = small_branch(3.0);
+        w.player.pitch = 0.3;
+        run(&mut w, 1);
+        w.move_sun();
+        let sun = w.lights.sun;
+        assert!(sun.is_some());
+        let bytes = w.save();
+        w.sun_back();
+        assert_eq!(w.load(&bytes), Ok(Loaded::Whole));
+        assert_eq!(w.lights.sun, sun);
+        w.enter_world(TestWorld::Cylinder, Some(5.0));
+        assert!(!w.sun_moved(), "a new world has its own");
     }
 
     /// Whatever is cut off or damaged is refused, never a panic, and the world stays

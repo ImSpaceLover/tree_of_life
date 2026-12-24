@@ -128,6 +128,8 @@ pub(crate) fn inject_input(hw: &mut HyperWorld, input: VarDictionary) {
         brush_scale: f("brush"),
         toggle_headlamp: b("headlamp"),
         toggle_lamp: b("lamp"),
+        carry_lamp: b("carry_lamp"),
+        move_sun: b("sun"),
         toggle_collision_view: b("collision_view"),
         player: PlayerInput {
             hook: b("hook"),

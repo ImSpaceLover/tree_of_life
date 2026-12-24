@@ -28,6 +28,8 @@ pub(crate) fn hud(hw: &mut HyperWorld) -> VarDictionary {
     d.set("headlamp", hw.world.headlamp);
     d.set("collision_view", hw.world.debug_collision);
     d.set("lamps", hw.world.lamps().count() as i64);
+    d.set("holds_lamp", hw.world.holds_lamp());
+    d.set("sun_moved", hw.world.sun_moved());
     d.set("uploads_pending", hw.uploads.len() as i64);
     d.set("cell", format!("{},{},{}", pl.cell.i, pl.cell.j, pl.cell.k));
     d.set("grappled", pl.grapple.is_some());

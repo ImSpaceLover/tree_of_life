@@ -278,6 +278,7 @@ func _build_panel() -> void:
 		["Back to spawn", func(): world.respawn()],
 		["Save", _save],
 		["Load", _load],
+		["Put the sun back", func(): world.console("sun back")],
 		["Remove all edits", func(): world.clear_edits(); _say("Edits removed.")],
 		["Controls", func(): _controls.visible = not _controls.visible],
 	]
@@ -599,8 +600,11 @@ func _on_world_events(batch: PackedStringArray) -> void:
 
 
 func _process(delta: float) -> void:
+	var before := _hud
 	_hud = world.hud()
 	var h := _hud
+	if not before.is_empty():
+		_tell(before, h)
 	if h["world"] != _world_shown:
 		_show_world(h["world"])
 	# scripts can switch the camera too; keep the checkbox and the saved setting in step
@@ -628,6 +632,16 @@ func _process(delta: float) -> void:
 		if _toast_t <= 0.0:
 			_toast.text = ""
 	_overlay.queue_redraw()
+
+
+## Say what a key has just done where the picture alone may not.
+func _tell(before: Dictionary, now: Dictionary) -> void:
+	if now["sun_moved"] and not before["sun_moved"]:
+		_say("The sun is where you look. %s while you look at it puts it back." % Controls.key("sun"))
+	elif before["sun_moved"] and not now["sun_moved"]:
+		_say("The sun is back in its place.")
+	if now["holds_lamp"] and not before["holds_lamp"]:
+		_say("%s puts the lamp down." % Controls.key("carry_lamp"))
 
 
 func _dist(m: float) -> String:

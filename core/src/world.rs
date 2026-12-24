@@ -5,6 +5,7 @@
 
 pub mod creatures;
 mod field;
+pub mod lights;
 mod minds;
 mod placing;
 mod saving;
@@ -35,6 +36,7 @@ use h3_engine::replay::Replay;
 use h3_engine::spatial::SpatialHash;
 use h3_engine::tick::{Clock, MAX_TICKS, TICK_S};
 pub use h3_sim::walker::FootState;
+pub use lights::{Glow, Light, LAMP_COLOR, LAMP_RANGE_M};
 use std::cell::RefCell;
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::Arc;
@@ -52,15 +54,13 @@ pub struct FrameInput {
     pub toggle_headlamp: bool,
     /// Place a lamp at the brush target, or remove the one already there.
     pub toggle_lamp: bool,
+    /// Take the lamp you look at, or put down the one you hold.
+    pub carry_lamp: bool,
+    /// Put the sun where you look, or back in its place when you look at it.
+    pub move_sun: bool,
     /// Scripts only (the key is read by the front end): toggle the collision view.
     pub toggle_collision_view: bool,
 }
-
-/// Lamps glow warm and reach this far (meters).
-pub const LAMP_RANGE_M: f64 = 45.0;
-pub const LAMP_COLOR: [f32; 3] = [1.0, 0.72, 0.42];
-/// Mesh ids at and above this belong to lamps (made on the main thread).
-const LAMP_ID_BASE: u64 = 1 << 62;
 
 /// Mesh ids at and above this belong to the collision debug view.
 const DEBUG_ID_BASE: u64 = 1 << 61;
@@ -84,15 +84,6 @@ const AVATAR_HIDE_M: f64 = 1.2;
 
 /// How long (s) the comfort vignette takes to fade.
 const COMFORT_FADE_S: f64 = 0.7;
-
-/// A light for the shader, in camera coordinates.
-#[derive(Clone, Copy, Debug)]
-pub struct Light {
-    pub pos: V4,
-    pub color: [f32; 3],
-    /// Range in R.
-    pub range: f64,
-}
 
 #[derive(Clone, Debug, Default)]
 pub struct Stats {
@@ -241,8 +232,7 @@ pub struct World {
     sent_params: WorldParams,
     edit_cooldown: f64,
     pub headlamp: bool,
-    lamps: Vec<(Lamp, u64)>,
-    next_lamp_id: u64,
+    lights: lights::Lights,
     stream_draws: Vec<Draw>,
     stream_stats: StreamStats,
     grid: RefCell<GridCache>,
@@ -352,8 +342,7 @@ impl World {
             thread: Some(thread),
             edit_cooldown: 0.0,
             headlamp: false,
-            lamps: vec![],
-            next_lamp_id: LAMP_ID_BASE,
+            lights: lights::Lights::default(),
             stream_draws: vec![],
             stream_stats: StreamStats::default(),
             grid: RefCell::new(GridCache::default()),
@@ -725,6 +714,7 @@ impl World {
         self.params.test_radius = test.radius(radius_m, self.params.r_meters);
         self.clear_edits();
         self.clear_lamps();
+        self.sun_back();
         self.drop_creatures();
         self.regenerate();
         self.respawn();
@@ -735,11 +725,8 @@ impl World {
         &self.edits
     }
     pub fn save(&self) -> Vec<u8> {
-        let lamps: Vec<Lamp> = self.lamps.iter().map(|l| l.0).collect();
+        let lamps = self.lamps_to_save();
         edits::save(&self.built(), &self.edits, &lamps, &self.save_living())
-    }
-    pub fn lamps(&self) -> impl Iterator<Item = &Lamp> {
-        self.lamps.iter().map(|l| &l.0)
     }
     /// Keep the collision wireframe around you up to date: re-meshed on a thread
     /// whenever you moved a few meters or the field changed.
@@ -809,73 +796,6 @@ impl World {
         self.debug.making = Some(rx);
     }
 
-    fn add_lamp(&mut self, lamp: Lamp) {
-        let id = self.next_lamp_id;
-        self.next_lamp_id += 1;
-        let mut m = MeshData::default();
-        m.ball(
-            &lamp.pos,
-            0.3 / self.params.r_meters,
-            LAMP_COLOR,
-            crate::mesh::MAT_GLOW,
-            false,
-            0.0,
-            12,
-        );
-        self.events.push(MeshEvent::Add {
-            id,
-            kind: MeshKind::Tube,
-            data: m,
-            priority: 0.0,
-        });
-        self.lamps.push((lamp, id));
-    }
-    fn clear_lamps(&mut self) {
-        for (_, id) in self.lamps.drain(..) {
-            self.events.push(MeshEvent::Remove { id });
-        }
-    }
-    /// Place a lamp just off the surface under the cursor, or remove one near it.
-    fn toggle_lamp(&mut self) {
-        let r_m = self.params.r_meters;
-        let Some(q) = self.aim() else { return };
-        let cell = self.player.cell;
-        let here = Position::new(cell, q);
-        let near = self
-            .lamps
-            .iter()
-            .position(|(l, _)| Position::new(l.cell, l.pos).dist(&here) < 3.0 / r_m);
-        if let Some(i) = near {
-            let (_, id) = self.lamps.remove(i);
-            self.events.push(MeshEvent::Remove { id });
-        } else {
-            let pos = exp_map(&q, &toward(&q, &self.player.pos()), 0.6 / r_m);
-            self.add_lamp(Lamp { cell, pos });
-        }
-    }
-    /// The nearest lamps (up to `max`) as lights in camera coordinates.
-    pub fn lights_camera(&self, max: usize) -> Vec<Light> {
-        let view = self.view();
-        let eye = self.camera.frame.pos();
-        let range = LAMP_RANGE_M / self.params.r_meters;
-        let mut ls: Vec<(f64, V4)> = self
-            .lamps
-            .iter()
-            .map(|(l, _)| Position::new(l.cell, l.pos))
-            .map(|l| (l.dist(&eye), l))
-            .filter(|(d, _)| *d < range + 0.1)
-            .map(|(d, l)| (d, l.in_chart(eye.cell)))
-            .collect();
-        ls.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
-        ls.into_iter()
-            .take(max)
-            .map(|(_, q)| Light {
-                pos: view.apply(&q),
-                color: LAMP_COLOR,
-                range,
-            })
-            .collect()
-    }
     /// Load a save: its seed, scale and rules replace the current ones, and you, the
     /// creatures and everything else alive are where they were. Returns whether the
     /// save was made with the current generation rules; if not, you are back at the
@@ -901,6 +821,7 @@ impl World {
         self.params.rules = rules;
         self.edits = l.edits;
         self.clear_lamps();
+        self.sun_back();
         for lamp in l.lamps {
             self.add_lamp(lamp);
         }
@@ -1185,6 +1106,7 @@ impl World {
     /// already reported [`Event::Died`]; this unbuckets the body too, so
     /// nothing finds it again.
     fn body_died(&mut self) {
+        self.drop_lamp();
         let at = Position::new(self.player.cell, self.player.pos());
         self.life = Life::Dead {
             tick: self.engine.now,
@@ -1313,6 +1235,12 @@ impl World {
         if input.toggle_lamp && acts {
             self.toggle_lamp();
         }
+        if input.carry_lamp && acts {
+            self.carry_lamp();
+        }
+        if input.move_sun {
+            self.move_sun();
+        }
         // edits, in either mode; they apply to physics at once and stream to the terrain
         self.edit_cooldown -= dt;
         if acts && (input.dig || input.fill) && self.edit_cooldown <= 0.0 {
@@ -1347,12 +1275,7 @@ impl World {
         self.send_pos();
         self.draws.clear();
         self.draws.extend_from_slice(&self.stream_draws);
-        for (l, id) in &self.lamps {
-            self.draws.push(Draw {
-                id: *id,
-                cell: l.cell,
-            });
-        }
+        self.draws.extend(self.lights.draws());
         self.update_debug_view();
         if let Some((id, cell)) = self.debug.shown {
             self.draws.push(Draw { id, cell });
@@ -1713,7 +1636,7 @@ impl World {
     /// only drawn (and the mesh it replaces only removed) once it is uploaded, so
     /// terrain never blinks out while uploads lag behind meshing.
     pub fn mark_uploaded(&self, ids: Vec<u64>) {
-        let ids: Vec<u64> = ids.into_iter().filter(|&id| id < LAMP_ID_BASE).collect();
+        let ids: Vec<u64> = ids.into_iter().filter(|&id| !lights::is_lamp(id)).collect();
         if !ids.is_empty() {
             let _ = self.tx.send(Cmd::Uploaded(ids));
         }
@@ -1756,12 +1679,6 @@ impl World {
         let h = 0.3 / self.params.r_meters;
         let mut f = self.field();
         self.player.surface_normal(&mut f, h)
-    }
-    /// Direction of the sky's light point in camera coordinates (unit 3-vector).
-    pub fn sky_dir(&self) -> [f64; 3] {
-        let s = self.view().apply(&LIGHT);
-        let l = (s[0] * s[0] + s[1] * s[1] + s[2] * s[2]).sqrt();
-        [s[0] / l, s[1] / l, s[2] / l]
     }
     /// Home beacon in camera coordinates (Klein direction and distance in R).
     pub fn home_in_camera(&self) -> (V4, f64) {

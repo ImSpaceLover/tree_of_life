@@ -19,6 +19,7 @@
 //! entities               every entity, with its active/dormant flag
 //! events                 how many engine events are pending
 //! preset <pc | low>      view distance and detail for a machine
+//! sun <here | back>      put the sun where the camera looks, or back in its place
 //! ```
 //!
 //! Everything that changes the tick (spawn, damage, param) is queued and
@@ -41,7 +42,7 @@ const USAGE: &str = "usage: teleport <u> <v> <w> | spawn <kind | spider> [u v w]
      | order <ahead> <turn> | order off | damage <amount> \
      | kill | param <name> <value> | fly | walk | respawn | spectator | time <scale> \
      | entities | events | world <default|cylinder|sphere|hyperplane> [radius] \
-     | preset <pc|low>";
+     | preset <pc|low> | sun <here|back>";
 
 /// Run one console line against `world`; the answer is exactly one line.
 pub fn run(world: &mut World, line: &str) -> String {
@@ -101,6 +102,19 @@ pub fn run(world: &mut World, line: &str) -> String {
             entities(world)
         }
         "world" => enter_world(world, &args),
+        "sun" => match args.as_slice() {
+            ["here"] => {
+                // looking at it already is no reason to put it back
+                world.sun_back();
+                world.move_sun();
+                "the sun is where you look".to_string()
+            }
+            ["back"] => {
+                world.sun_back();
+                "the sun is back in its place".to_string()
+            }
+            _ => usage("sun takes `here` or `back`"),
+        },
         "preset" => match args.as_slice() {
             [name] => match Preset::parse(name) {
                 Some(p) => {
@@ -563,6 +577,20 @@ mod tests {
 
     /// `world cylinder 3` builds a branch of that radius under your feet, and
     /// `world default` brings the trees back.
+    #[test]
+    fn sun_goes_there_and_back() {
+        let mut w = World::new(params());
+        for bad in ["sun", "sun set", "sun here now"] {
+            assert!(run(&mut w, bad).starts_with("error:"), "{bad}");
+        }
+        for _ in 0..2 {
+            assert_eq!(run(&mut w, "sun here"), "the sun is where you look");
+            assert!(w.sun_moved() && w.sky_dir()[2] < -0.999);
+        }
+        assert_eq!(run(&mut w, "sun back"), "the sun is back in its place");
+        assert!(!w.sun_moved());
+    }
+
     #[test]
     fn preset_sets_view_and_detail() {
         let mut w = World::new(params());
