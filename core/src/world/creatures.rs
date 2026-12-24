@@ -10,6 +10,10 @@ use std::collections::BTreeMap;
 /// The entity kind of a spider.
 pub const KIND_SPIDER: u32 = 2;
 
+/// The fastest a creature can be told to go (m/s) and turn (rad/s).
+pub const MAX_AHEAD: f64 = 6.0;
+pub const MAX_TURN: f64 = 3.0;
+
 /// The kind called `name`: a number, or the name of a creature.
 pub fn kind_named(name: &str) -> Option<u32> {
     match name {
@@ -24,8 +28,8 @@ pub(super) struct Creatures {
     gait: Gait,
     /// Where loaded ones stood: they stand there again once the ground is known.
     waiting: BTreeMap<Entity, LocalFrame>,
-    /// What all of them are told to do.
-    order: Order,
+    /// What all of them are told to do, instead of what they want.
+    order: Option<Order>,
 }
 
 impl Default for Creatures {
@@ -34,7 +38,7 @@ impl Default for Creatures {
             walkers: BTreeMap::new(),
             waiting: BTreeMap::new(),
             gait: Gait::spider(),
-            order: Order::default(),
+            order: None,
         }
     }
 }
@@ -66,8 +70,8 @@ pub struct Shown {
 }
 
 impl World {
-    /// Tell every creature where to go.
-    pub fn order_creatures(&mut self, order: Order) {
+    /// Tell every creature where to go; None lets them decide again.
+    pub fn order_creatures(&mut self, order: Option<Order>) {
         self.creatures.order = order;
     }
 
@@ -97,7 +101,14 @@ impl World {
     pub(super) fn tick_creatures(&mut self) {
         let mut all = std::mem::take(&mut self.creatures);
         let store = &self.engine.store;
-        all.walkers.retain(|&e, _| store.alive(e));
+        let mut minds = std::mem::take(&mut self.minds);
+        all.walkers.retain(|&e, _| {
+            let alive = store.alive(e);
+            if !alive {
+                minds.forget(e);
+            }
+            alive
+        });
         all.waiting.retain(|&e, _| store.alive(e));
         for (&e, w) in &mut all.walkers {
             if !store.is_active(e) {
@@ -112,13 +123,21 @@ impl World {
         });
         let r_m = self.params.r_meters;
         let mut moved = vec![];
+        let mut errors = vec![];
         if !active.is_empty() {
             let ground = Ground(self.field());
             for (e, at) in active {
                 match all.walkers.get_mut(&e) {
                     Some(w) => {
                         w.set_scale(r_m);
-                        w.tick(&all.gait, &ground, all.order, TICK_S);
+                        let order = all.order.unwrap_or_else(|| {
+                            let sense = || self.senses(e, w);
+                            let now = self.engine.now;
+                            let (order, error) = minds.order(e, KIND_SPIDER, now, sense);
+                            errors.extend(error);
+                            order
+                        });
+                        w.tick(&all.gait, &ground, order, TICK_S);
                     }
                     None => {
                         let w = match all.waiting.get(&e) {
@@ -137,7 +156,11 @@ impl World {
             self.engine.store.set_pos(e, at);
             self.engine.spatial.move_to(e, at);
         }
+        for error in errors {
+            self.engine.bus.push(Event::ScriptFailed { error });
+        }
         self.creatures = all;
+        self.minds = minds;
     }
 
     /// Remove every creature: a new world has none.
@@ -150,6 +173,7 @@ impl World {
             }
         });
         for e in all {
+            self.minds.forget(e);
             self.engine.store.despawn(e);
             self.engine.spatial.remove(e);
         }
@@ -250,10 +274,10 @@ pub mod probes {
             // that is decided on a tick, and here only creatures get any
             w.engine.store.set_active(e, true);
             w.creatures.set_down(std::iter::once((e, start)));
-            w.order_creatures(Order {
+            w.order_creatures(Some(Order {
                 ahead: speed,
                 turn: 0.0,
-            });
+            }));
             let mut planted: Vec<Option<Position>> = vec![];
             let mut went = 0.0;
             for tick in 0..ticks {
@@ -322,7 +346,9 @@ pub(super) mod tests {
         w
     }
 
+    /// A spider ahead of you, told to stand still.
     pub fn spider(w: &mut World) -> Entity {
+        w.order_creatures(Some(Order::default()));
         let at = w.stand_ahead(3.0, 0.0).expect("ground ahead").anchor.pos();
         w.enqueue(Command::Spawn {
             kind: KIND_SPIDER,
@@ -350,10 +376,10 @@ pub(super) mod tests {
         let from = place(&w);
         run(&mut w, 60);
         assert!(from.dist(&place(&w)) * 1000.0 < 0.02, "it stands");
-        w.order_creatures(Order {
+        w.order_creatures(Some(Order {
             ahead: 1.5,
             turn: 0.0,
-        });
+        }));
         run(&mut w, 240);
         let went = from.dist(&place(&w)) * 1000.0;
         assert!(went > 3.0, "it went {went} m");
@@ -376,10 +402,10 @@ pub(super) mod tests {
     fn a_far_spider_sleeps_and_walks_on_later() {
         let mut w = small_branch(3.0);
         let e = spider(&mut w);
-        w.order_creatures(Order {
+        w.order_creatures(Some(Order {
             ahead: 1.5,
             turn: 0.0,
-        });
+        }));
         run(&mut w, 60);
         let home = w.body_pos();
         // 3 R away along the chart's w axis
@@ -409,10 +435,10 @@ pub(super) mod tests {
             let mut w = small_branch(3.0);
             // the drop to the ground is over; from here on every tick is the same
             spider(&mut w);
-            w.order_creatures(Order {
+            w.order_creatures(Some(Order {
                 ahead: 2.0,
                 turn: 0.3,
-            });
+            }));
             let last = w.engine_tick() + 180;
             while w.engine_tick() < last {
                 let left = (last - w.engine_tick()) as f64 - w.engine.clock.phase();

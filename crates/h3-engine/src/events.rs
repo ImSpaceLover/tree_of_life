@@ -36,6 +36,10 @@ pub enum Event {
     ParamRejected {
         name: String,
     },
+    /// A creature's script failed; the error starts with its file and line.
+    ScriptFailed {
+        error: String,
+    },
     AreaLoaded {
         cell: Cell,
     },
@@ -77,6 +81,7 @@ impl fmt::Display for Event {
             Event::Activated { e } => write!(f, "activated {}", e.0),
             Event::Dormant { e } => write!(f, "dormant {}", e.0),
             Event::CommandRejected { e, reason } => write!(f, "command_rejected {} {reason}", e.0),
+            Event::ScriptFailed { error } => write!(f, "script_failed {error}"),
             Event::ParamRejected { name } => write!(f, "param_rejected {name}"),
             Event::AreaLoaded { cell } => write!(f, "area_loaded {} {} {}", cell.i, cell.j, cell.k),
             Event::AreaUnloaded { cell } => {

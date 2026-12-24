@@ -5,6 +5,7 @@
 
 pub mod creatures;
 mod field;
+mod minds;
 mod placing;
 mod saving;
 
@@ -207,6 +208,7 @@ pub struct World {
     pub time_scale: f64,
     engine: Engine,
     creatures: creatures::Creatures,
+    minds: minds::Minds,
     edits: EditLayer,
     snap: Arc<Snapshot>,
     tx: Sender<Cmd>,
@@ -319,6 +321,7 @@ impl World {
             time_scale: 1.0,
             engine: Engine::default(),
             creatures: creatures::Creatures::default(),
+            minds: minds::Minds::default(),
             edits: EditLayer::default(),
             snap: Arc::new(Snapshot::default()),
             tx,
@@ -1200,6 +1203,7 @@ impl World {
         while let Ok(out) = self.rx.try_recv() {
             self.absorb(out);
         }
+        self.refresh_scripts();
         // generation settings wait for `regenerate`: sent on their own they would
         // mix new trees with old ones
         let live = self.built();

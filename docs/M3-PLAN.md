@@ -203,4 +203,20 @@ up; the fingerprint repeats.
 - Findings are filled in below.
 
 ## Findings
-- (to be filled in)
+- **Numbers** (`probe gait`, cylinders of 1, 3 and 220 m and the trunk): no
+  foot slides more than the 0.1 mm that distances are good to; the longest
+  leg is at 97% of its length; the worst walk makes 81% of the ordered way.
+- **Cost:** 45–200 µs per spider and tick on a busy cloud machine, so 100
+  of them would not fit a frame. It is nearly all ground probes. It was
+  250 µs until hits stopped being bisected 48 times. M4 needs far spiders
+  to walk with fewer probes. A thought costs 3.6 µs, ten times a second.
+- **The mind forgets on a save.** `self.memory` isn't stored, so a loaded
+  spider notices you again. Script state is saved with M5's format.
+- **Straight below you there is no "towards".** Walking at the target's
+  projection stops above it. The script goes on while that brings it
+  closer, and tries a quarter turn when it doesn't.
+- **"Told once"** is per script and message. The creature a script failed
+  for stands still until the file changes; others go on.
+- **`order`** is the console command (`walk` was the player's), `order off`
+  gives the creatures their minds back.
+- **T4 and T5** went in as one commit, T6 and T7 as another.

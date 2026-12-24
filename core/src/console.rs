@@ -8,6 +8,7 @@
 //! spawn <kind> [u v w]   queue a spawn at the player's feet, or in the chart; the
 //!                        kind is a number or `spider`, which appears ahead of you
 //! order <ahead> <turn>   send every creature on (m/s, rad/s to the left)
+//! order off              let them decide for themselves again
 //! damage <amount>        queue damage on the player entity
 //! kill                   kill the body: the camera spectates its death point
 //! param <name> <value>   queue a world parameter change
@@ -30,18 +31,15 @@ use crate::params::Preset;
 use crate::player::Mode;
 use crate::testworld::TestWorld;
 use crate::world::{
+    creatures::{MAX_AHEAD, MAX_TURN},
     kind_named, World, ACTIVE_RADIUS, KIND_SPIDER, MAX_CYLINDER_M, MAX_TIME_SCALE, MIN_CYLINDER_M,
     PARAM_RANGES, RESPAWN_DELAY_S,
 };
 use h3_engine::commands::Command;
 use h3_sim::walker::Order;
 
-/// The fastest a creature can be ordered to go (m/s) and turn (rad/s).
-const MAX_AHEAD: f64 = 6.0;
-const MAX_TURN: f64 = 3.0;
-
 const USAGE: &str = "usage: teleport <u> <v> <w> | spawn <kind | spider> [u v w] \
-     | order <ahead> <turn> | damage <amount> \
+     | order <ahead> <turn> | order off | damage <amount> \
      | kill | param <name> <value> | fly | walk | respawn | spectator | time <scale> \
      | entities | events | world <default|cylinder|hyperplane> [radius] \
      | preset <pc|deck>";
@@ -233,16 +231,20 @@ fn spawn(world: &mut World, args: &[&str]) -> String {
     }
 }
 
-/// `order <ahead> <turn>`: what all creatures do from now on.
+/// `order <ahead> <turn>`: what all creatures do until `order off`.
 fn order(world: &mut World, args: &[&str]) -> String {
+    if args == ["off"] {
+        world.order_creatures(None);
+        return "creatures decide for themselves".to_string();
+    }
     let v: Vec<f64> = args.iter().filter_map(|a| a.parse().ok()).collect();
     match (args.len(), v.as_slice()) {
         (2, &[ahead, turn]) if ahead.abs() <= MAX_AHEAD && turn.abs() <= MAX_TURN => {
-            world.order_creatures(Order { ahead, turn });
+            world.order_creatures(Some(Order { ahead, turn }));
             format!("creatures: {ahead} m/s ahead, turning {turn} rad/s")
         }
         _ => format!(
-            "error: order takes a speed up to {MAX_AHEAD} m/s and a turn up to {MAX_TURN} rad/s"
+            "error: order takes `off`, or a speed up to {MAX_AHEAD} m/s and a turn up to {MAX_TURN} rad/s"
         ),
     }
 }

@@ -2,7 +2,7 @@
 
 use crate::HyperWorld;
 use godot::classes::file_access::ModeFlags;
-use godot::classes::{Camera3D, DirAccess, FileAccess, ShaderMaterial};
+use godot::classes::{Camera3D, DirAccess, FileAccess, Os, ProjectSettings, ShaderMaterial};
 use godot::global::Error;
 use godot::prelude::*;
 use h3core::player::Input as PlayerInput;
@@ -11,6 +11,20 @@ use h3core::world::FrameInput;
 pub(crate) fn attach(hw: &mut HyperWorld, camera: Gd<Camera3D>, sky: Gd<ShaderMaterial>) {
     hw.camera = Some(camera);
     hw.sky = Some(sky);
+    if let Some(dir) = scripts_dir() {
+        hw.world.watch_scripts(dir);
+    }
+}
+
+/// Creatures' scripts that can be changed while the game runs: `content/creatures` next
+/// to the project, or next to the game. Without it the built-in ones are used.
+fn scripts_dir() -> Option<std::path::PathBuf> {
+    let project = ProjectSettings::singleton().globalize_path("res://");
+    let game = Os::singleton().get_executable_path().get_base_dir();
+    let project = format!("{project}../content/creatures");
+    let game = format!("{game}/content/creatures");
+    let mut all = [project, game].into_iter().map(std::path::PathBuf::from);
+    all.find(|d| d.is_dir())
 }
 
 pub(crate) fn brush_target(hw: &mut HyperWorld) -> Variant {

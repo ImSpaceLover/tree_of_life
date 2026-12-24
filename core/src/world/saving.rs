@@ -216,10 +216,10 @@ mod tests {
     fn a_save_brings_back_you_and_the_creatures() {
         let mut w = small_branch(3.0);
         let e = spider(&mut w);
-        w.order_creatures(Order {
+        w.order_creatures(Some(Order {
             ahead: 1.5,
             turn: 0.4,
-        });
+        }));
         w.player.pitch = -0.4;
         run(&mut w, 200);
         w.enqueue(Command::Damage {

@@ -5,4 +5,4 @@ edition = "2021"
 description = "Creatures' behaviour as sandboxed Luau scripts: senses in, an order out"
 
 [dependencies]
-mlua = { version = "0.12", features = ["luau", "vendored"] }
+mlua = { version = "0.12", features = ["luau", "vendored", "send"] }

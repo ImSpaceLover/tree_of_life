@@ -7,6 +7,15 @@
 mod console;
 mod scenario;
 
+/// Creatures' scripts as they are in the repository, if that is where we are; else the
+/// ones built in.
+fn use_scripts(world: &mut h3core::world::World) {
+    let dir = std::path::Path::new("content/creatures");
+    if dir.is_dir() {
+        world.watch_scripts(dir);
+    }
+}
+
 type Probe = (&'static str, fn() -> Vec<(String, f64)>);
 
 fn main() {

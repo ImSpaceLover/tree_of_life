@@ -408,6 +408,8 @@ func _bench(quick: bool) -> String:
 func _on_world_events(batch: PackedStringArray) -> void:
 	for line in batch:
 		_console_feed.add_text(line + "\n")
+		if line.begins_with("script_failed "):
+			_say(line.trim_prefix("script_failed "))
 
 
 func _process(delta: float) -> void:

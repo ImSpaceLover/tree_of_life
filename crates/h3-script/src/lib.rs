@@ -11,9 +11,9 @@
 //! ```
 
 use mlua::{Function, Lua, LuaOptions, StdLib, Table, Value, VmState};
-use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
-use std::rc::Rc;
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 /// Something a creature notices.
 #[derive(Clone, Debug, PartialEq)]
@@ -55,6 +55,16 @@ struct Now {
     random: u64,
 }
 
+/// Behind a lock only so that a world can move between threads.
+#[derive(Clone, Default)]
+struct Shared(Arc<Mutex<Now>>);
+
+impl Shared {
+    fn get(&self) -> MutexGuard<'_, Now> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
 /// A script, ready to run.
 pub struct Script {
     lua: Lua,
@@ -64,8 +74,8 @@ pub struct Script {
     world: Table,
     /// Each creature's `self.memory`.
     memory: BTreeMap<u64, Table>,
-    now: Rc<RefCell<Now>>,
-    left: Rc<Cell<u32>>,
+    now: Shared,
+    left: Arc<AtomicU32>,
 }
 
 /// The message of an error, with its file and line but without the stack.
@@ -106,16 +116,16 @@ impl Script {
         }
         lua.set_memory_limit(MEMORY)?;
         lua.sandbox(true)?;
-        let left = Rc::new(Cell::new(BUDGET));
+        let left = Arc::new(AtomicU32::new(BUDGET));
         let count = left.clone();
-        lua.set_interrupt(move |_| match count.get() {
+        lua.set_interrupt(move |_| match count.load(Relaxed) {
             0 => Err(mlua::Error::runtime("ran too long")),
             n => {
-                count.set(n - 1);
+                count.store(n - 1, Relaxed);
                 Ok(VmState::Continue)
             }
         });
-        let now = Rc::new(RefCell::new(Now::default()));
+        let now = Shared::default();
         let (me, world) = (lua.create_table()?, lua.create_table()?);
         offer(&lua, &me, &world, &now)?;
         let made: Table = lua.load(source).set_name(format!("={name}")).eval()?;
@@ -137,7 +147,7 @@ impl Script {
     }
 
     fn run(&mut self, id: u64, senses: Senses) -> mlua::Result<Decision> {
-        self.left.set(BUDGET);
+        self.left.store(BUDGET, Relaxed);
         let memory = match self.memory.get(&id) {
             Some(t) => t.clone(),
             None => {
@@ -148,7 +158,7 @@ impl Script {
         };
         self.me.set("memory", memory)?;
         self.world.set("tick", senses.tick)?;
-        *self.now.borrow_mut() = Now {
+        *self.now.get() = Now {
             random: id.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ senses.tick,
             senses,
             decision: Decision::default(),
@@ -158,7 +168,13 @@ impl Script {
         if let Ok(t) = self.me.get::<Table>("memory") {
             self.memory.insert(id, t);
         }
-        Ok(self.now.borrow().decision)
+        Ok(self.now.get().decision)
+    }
+
+    /// Whether creature `id` has something called `what` in mind.
+    pub fn remembers(&self, id: u64, what: &str) -> bool {
+        let m = self.memory.get(&id);
+        m.is_some_and(|m| m.contains_key(what).unwrap_or(false))
     }
 
     /// Creature `id` is gone.
@@ -176,10 +192,10 @@ fn number(x: f64, what: &str) -> mlua::Result<f64> {
 }
 
 /// The functions scripts can call.
-fn offer(lua: &Lua, me: &Table, world: &Table, now: &Rc<RefCell<Now>>) -> mlua::Result<()> {
+fn offer(lua: &Lua, me: &Table, world: &Table, now: &Shared) -> mlua::Result<()> {
     let n = now.clone();
     let walk = move |_: &Lua, (_, ahead, turn): (Table, f64, Option<f64>)| {
-        n.borrow_mut().decision = Decision {
+        n.get().decision = Decision {
             ahead: number(ahead, "the speed")?,
             turn: number(turn.unwrap_or(0.0), "the turn")?,
         };
@@ -187,7 +203,7 @@ fn offer(lua: &Lua, me: &Table, world: &Table, now: &Rc<RefCell<Now>>) -> mlua::
     };
     me.set("walk", lua.create_function(walk)?)?;
     let n = now.clone();
-    let speed = move |_: &Lua, _: Table| Ok(n.borrow().senses.speed);
+    let speed = move |_: &Lua, _: Table| Ok(n.get().senses.speed);
     me.set("speed", lua.create_function(speed)?)?;
 
     let place = |lua: &Lua, s: &Seen| {
@@ -204,7 +220,7 @@ fn offer(lua: &Lua, me: &Table, world: &Table, now: &Rc<RefCell<Now>>) -> mlua::
     let pos_of = move |lua: &Lua, (_, target): (Table, Table)| {
         // ids are strings to scripts: a number would lose digits
         let id: String = target.get("id")?;
-        let n = n.borrow();
+        let n = n.get();
         let seen = n.senses.near.iter().find(|s| s.id.to_string() == id);
         seen.map(|s| place(lua, s)).transpose()
     };
@@ -212,7 +228,7 @@ fn offer(lua: &Lua, me: &Table, world: &Table, now: &Rc<RefCell<Now>>) -> mlua::
 
     let n = now.clone();
     let nearby = move |lua: &Lua, radius: f64| {
-        let n = n.borrow();
+        let n = n.get();
         let mut near: Vec<(f64, &Seen)> = n
             .senses
             .near
@@ -234,7 +250,8 @@ fn offer(lua: &Lua, me: &Table, world: &Table, now: &Rc<RefCell<Now>>) -> mlua::
     let n = now.clone();
     let random = move |_: &Lua, ()| {
         // splitmix64
-        let r = &mut n.borrow_mut().random;
+        let mut n = n.get();
+        let r = &mut n.random;
         *r = r.wrapping_add(0x9e37_79b9_7f4a_7c15);
         let mut z = *r;
         z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);

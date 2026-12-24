@@ -48,9 +48,9 @@
   and snaps to the body on respawn (`docs/M1-FIXES.md` F3).
 - **GitNexus stays:** `CLAUDE.md`, `AGENTS.md` and the
   `.claude/skills/gitnexus-*` skills are part of the workflow.
-- **Detailed plans:** `docs/M2-PLAN.md` (models + culling) and
-  `docs/M3-PLAN.md` (one spider). Finished: `docs/M0-M1-TASKS.md`,
-  `docs/M1-FIXES.md`.
+- **Detailed plans,** all finished: `docs/M0-M1-TASKS.md`,
+  `docs/M1-FIXES.md`, `docs/M2-PLAN.md` (models + culling) and
+  `docs/M3-PLAN.md` (one spider).
 - **Reviews:** `docs/M1-REVIEW.md`, `docs/PROJECT-REVIEW.md` and
   `docs/PLAN-REVIEW.md`.
 - **Generation is frozen until M6:** the golden fingerprints may not change
@@ -59,8 +59,6 @@
 **Risks:**
 - 100 creatures with IK on the Deck (decided by M4's probe; fallback: fewer
   far IK legs).
-- mlua's vendored Luau build on Windows and Linux (checked in M3's first
-  week).
 - Every generator version kept forever (guarded by golden hashes).
 
 ## Ground rules
@@ -500,14 +498,14 @@ All of it behind the `dev` feature.
   - Prototypes: a rigged glTF spider (does skinning run before our
     shader?) and IK from code on 4.7.2.
   - Culling bounds; chunk skipping with bounds.
-- **M3a: one spider walks** (details: `docs/M3-PLAN.md`).
+- **M3a (done): one spider walks** (details: `docs/M3-PLAN.md`).
   - Bodies step on the tick; the camera interpolates.
   - Footholds, data-driven gait and body posture in Rust; IK in Godot.
   - The world save gets an engine section (entities, player).
   - Debug views: feet, groups.
   - Probe: a replayed loop around a thin cylinder and under it, with no
     foot sliding.
-- **M3b: the spider decides.**
+- **M3b (done): the spider decides.**
   - `h3-script` with Luau; the spider's wander/chase behaviour in Luau.
 - **A rough slice, a few days:** the spider can hurt you, one hard-coded
   bolt, a beacon home. What feels missing decides the order of M4–M8.

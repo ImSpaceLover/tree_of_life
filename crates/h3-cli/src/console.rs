@@ -34,6 +34,7 @@ pub fn cli() -> i32 {
     // World::new respawns the player and waits for ground; the default
     // params are the scenario default's test world.
     let mut world = World::new(WorldParams::default());
+    crate::use_scripts(&mut world);
     let input = FrameInput::default();
     let mut out = std::io::stdout();
     println!("console ready — type a command; an empty line prints the usage");

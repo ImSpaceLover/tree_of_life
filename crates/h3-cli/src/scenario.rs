@@ -294,6 +294,7 @@ fn params_of(sc: &Scenario) -> WorldParams {
 fn run_scenario(sc: &Scenario) {
     // World::new already respawned the player and waited for ground.
     let mut world = World::new(params_of(sc));
+    crate::use_scripts(&mut world);
     for (kind, x, y, z) in &sc.spawns {
         let mut at = Position::new(Cell::default(), to_h(*x, *y, *z));
         at.rechart();
