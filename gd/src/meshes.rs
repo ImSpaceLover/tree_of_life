@@ -2,10 +2,8 @@
 //! uniforms and the third-person body.
 
 use crate::{HyperWorld, KLEIN_SCALE};
-use godot::classes::input::MouseMode;
 use godot::classes::rendering_server::{ArrayFormat, PrimitiveType, ShadowCastingSetting};
-use godot::classes::{Input, RenderingServer, ShaderMaterial};
-use godot::global::MouseButton;
+use godot::classes::{RenderingServer, ShaderMaterial};
 use godot::obj::EngineBitfield;
 use godot::prelude::*;
 use h3core::cull::Ball;
@@ -372,9 +370,8 @@ impl HyperWorld {
             ),
             None => (Vector4::new(0.0, 0.0, 0.0, 1.0), 0.0),
         };
-        let input = Input::singleton();
-        let filling = input.get_mouse_mode() == MouseMode::CAPTURED
-            && input.is_mouse_button_pressed(MouseButton::RIGHT);
+        let br = if self.dig_cursor { br } else { 0.0 };
+        let filling = self.key_down("fill");
         rs.global_shader_parameter_set("hyp_brush", &bp.to_variant());
         rs.global_shader_parameter_set("hyp_brush_r", &br.to_variant());
         rs.global_shader_parameter_set(

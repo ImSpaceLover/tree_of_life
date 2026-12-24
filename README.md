@@ -49,6 +49,8 @@ tools/screenshots.sh screenshots
 
 ## Controls
 
+These are the defaults. **Controls** in the settings panel (Tab) binds the keys and mouse buttons anew (not Esc or the wheel); your choice is kept in `user://controls.cfg`.
+
 | Input | Action |
 |---|---|
 | Click | Capture the mouse (Esc releases it) |
@@ -67,10 +69,20 @@ tools/screenshots.sh screenshots
 | T | Headlamp on/off |
 | L | Place a lamp on the surface you're aiming at, or remove the one there |
 | H / R | Set home here / go back to spawn |
-| Tab | World and comfort settings |
+| Tab | World, comfort and control settings |
 | F3 | Collision view: the surface physics feels, as a green wireframe (and your collision sphere in third person) |
 | F5 / F10 | Save / load (`user://world.tol`). The game also autosaves on quit. |
 | F9 | Console: type a command, such as `teleport`, `param`, `time`, `preset`, `spawn spider`, `order`, `gait`, `model`, `cull` or `bench` |
+
+## Test worlds
+
+**World** in the settings panel swaps the trees for one plain shape, checkered so you can see how far you go. On the console it is `world <name> [radius in metres]`.
+
+- **Cylinder**: straight branches of one radius (1 to 400 m).
+- **Sphere**: a sphere you start on top of (3 m to 10 km).
+- **Hyperplane**: a flat plane, solid below. Lines that start out parallel on it drift apart: that is the curvature.
+
+Your trees are saved when you leave them and come back as they were when you pick **Trees**. Test worlds themselves are not saved.
 
 ## Slower machines
 
@@ -85,6 +97,7 @@ The settings panel (Tab) has a **Comfort** section, saved in `user://comfort.cfg
 - **Third-person camera** (in this panel). The camera follows a few meters behind you and stays out of the terrain. When gravity turns "up" as you walk around a limb, the camera follows that turn slowly instead of turning with you.
 - **Field of view**, as a horizontal angle (100° by default).
 - **Darken edges when moving**: the edges of the screen darken while you move in ways your body doesn't feel: at speed, while speeding up or slowing down (including the grapple), and while the view turns without your mouse. 0 turns it off.
+- **Digging cursor**: the glowing ring and tint that show what the next scoop takes. Turn it off for a clear view.
 - **Horizon ring**: a ring around the crosshair with a pointer toward where gravity pulls and a horizon line across it, so there is always something still to look at.
 
 Free flight and the grapple change speed gently: flight eases up to its set speed (60 m/s by default) over about 1.5 s and eases back down when you let go, and the grapple accelerates you at most 20 m/s² and slows you down before the anchor.

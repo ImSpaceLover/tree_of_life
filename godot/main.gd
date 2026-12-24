@@ -2,7 +2,8 @@ extends Node3D
 ## Builds the scene: a camera fixed at the origin (the world moves around it), the
 ## hyperbolic sky, the HyperWorld node from the Rust extension, and the HUD.
 
-const AUTOSAVE := "user://autosave.tol"
+const Hud := preload("res://ui/hud.gd")
+const AUTOSAVE := Hud.AUTOSAVE
 
 var world: Node
 var hud: CanvasLayer
@@ -39,6 +40,7 @@ func _ready() -> void:
 		add_child(layer)
 		return
 
+	Controls.setup()
 	world = ClassDB.instantiate("HyperWorld")
 	add_child(world)
 	world.attach(cam, sky_mat)
@@ -55,7 +57,7 @@ func _ready() -> void:
 	creatures.world = world
 	add_child(creatures)
 
-	hud = preload("res://ui/hud.gd").new()
+	hud = Hud.new()
 	hud.world = world
 	hud.camera = cam
 	add_child(hud)

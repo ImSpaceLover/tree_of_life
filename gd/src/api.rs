@@ -48,6 +48,8 @@ pub(crate) fn get_setting(hw: &HyperWorld, name: GString) -> f64 {
         "voxel_m" => p.voxel_m,
         "seed" => p.seed as f64,
         "third_person" => hw.world.third_person as i32 as f64,
+        "dig_cursor" => hw.dig_cursor as i32 as f64,
+        "test_radius_m" => p.test_radius * p.r_meters,
         _ => 0.0,
     }
 }
@@ -97,6 +99,10 @@ pub(crate) fn set_setting(hw: &mut HyperWorld, name: GString, value: f64) -> boo
         }
         "third_person" => {
             hw.world.third_person = value > 0.5;
+            false
+        }
+        "dig_cursor" => {
+            hw.dig_cursor = value > 0.5;
             false
         }
         _ => false,
@@ -209,7 +215,13 @@ pub(crate) fn load_world(hw: &mut HyperWorld, path: GString) -> GString {
     };
     let len = f.get_length() as i64;
     let bytes = f.get_buffer(len);
-    match hw.world.load(bytes.as_slice()) {
+    // saves are made in the real world, so that is where they are loaded
+    let test = std::mem::take(&mut hw.world.params.test);
+    let loaded = hw.world.load(bytes.as_slice());
+    if loaded.is_err() {
+        hw.world.params.test = test;
+    }
+    match loaded {
         Ok(true) => "".into(),
         Ok(false) => "Loaded, but the save was made with older generation rules, so the terrain under your edits may differ.".into(),
         Err(e) => GString::from(format!("Could not read the save: {e:?}").as_str()),

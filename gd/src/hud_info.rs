@@ -19,6 +19,7 @@ pub(crate) fn hud(hw: &mut HyperWorld) -> VarDictionary {
     let speed = pl.speed_m_s(r);
     d.set("fly_speed", pl.fly_speed);
     d.set("mode", mode);
+    d.set("world", hw.world.params.test.name());
     d.set("speed_m_s", speed);
     d.set("surface_m", pl.surface.map(|s| s * r).unwrap_or(-1.0));
     d.set("home_m", pl.home_distance() * r);

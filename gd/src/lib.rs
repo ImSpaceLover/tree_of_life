@@ -42,6 +42,31 @@ unsafe impl ExtensionLibrary for TreeOfLife {}
 /// plane can stay at a comfortable value (Klein space is the unit ball).
 pub(crate) const KLEIN_SCALE: f32 = 1000.0;
 
+/// The input actions `read_input` knows; `ui/controls.gd` makes and binds them.
+const ACTIONS: [&str; 21] = [
+    "forward",
+    "back",
+    "left",
+    "right",
+    "up",
+    "down",
+    "sprint",
+    "brake",
+    "fly",
+    "grapple",
+    "reel_fast",
+    "dig",
+    "fill",
+    "brush_size",
+    "headlamp",
+    "lamp",
+    "set_home",
+    "respawn",
+    "spectator",
+    "pause",
+    "collision_view",
+];
+
 #[derive(GodotClass)]
 #[class(base = Node3D)]
 pub struct HyperWorld {
@@ -56,8 +81,8 @@ pub struct HyperWorld {
     pub(crate) charts_of: Option<Cell>,
     pub(crate) mouse: Vector2,
     pub(crate) wheel: f64,
-    pub(crate) prev_keys: HashSet<Key>,
-    pub(crate) edges: HashSet<Key>,
+    pub(crate) prev_keys: HashSet<&'static str>,
+    pub(crate) edges: HashSet<&'static str>,
     /// The console is open: it owns the keyboard, so `read_input` sends the
     /// world nothing but the brush size.
     pub(crate) console_open: bool,
@@ -65,6 +90,8 @@ pub struct HyperWorld {
     #[export]
     pub(crate) sensitivity: f64,
     pub(crate) brush_scale: f64,
+    /// Show on the terrain what the brush would take.
+    pub(crate) dig_cursor: bool,
     /// New meshes waiting for upload, and the per-frame upload budget.
     /// Meshes waiting for upload, farthest first: the nearest is popped next.
     pub(crate) uploads: Vec<(f32, u64, MeshData, bool)>,
@@ -101,6 +128,7 @@ impl INode3D for HyperWorld {
             console_open: false,
             sensitivity: 0.0024,
             brush_scale: 1.0,
+            dig_cursor: true,
             uploads: Default::default(),
             upload_budget_ms: 3.0,
             injected: Default::default(),
@@ -201,11 +229,11 @@ impl INode3D for HyperWorld {
 }
 
 impl HyperWorld {
-    fn key_down(&self, k: Key) -> bool {
-        self.prev_keys.contains(&k)
+    fn key_down(&self, k: &str) -> bool {
+        self.prev_keys.contains(k)
     }
-    fn key_edge(&self, k: Key) -> bool {
-        self.edges.contains(&k)
+    fn key_edge(&self, k: &str) -> bool {
+        self.edges.contains(k)
     }
 
     fn read_input(&mut self) -> FrameInput {
@@ -217,37 +245,16 @@ impl HyperWorld {
                 brush_scale: self.brush_scale,
                 ..Default::default()
             };
+            self.prev_keys.clear();
             self.mouse = Vector2::ZERO;
             self.wheel = 0.0;
             return f;
         }
         let captured = input.get_mouse_mode() == MouseMode::CAPTURED;
-        let watched = [
-            Key::W,
-            Key::A,
-            Key::S,
-            Key::D,
-            Key::SPACE,
-            Key::SHIFT,
-            Key::CTRL,
-            Key::X,
-            Key::Q,
-            Key::E,
-            Key::F,
-            Key::H,
-            Key::R,
-            Key::C,
-            Key::T,
-            Key::L,
-            Key::V,
-            Key::P,
-            Key::F3,
-        ];
-        let now: HashSet<Key> = if captured {
-            watched
-                .iter()
-                .cloned()
-                .filter(|k| input.is_physical_key_pressed(*k))
+        let now: HashSet<&'static str> = if captured {
+            ACTIONS
+                .into_iter()
+                .filter(|a| input.is_action_pressed(*a))
                 .collect()
         } else {
             HashSet::new()
@@ -257,41 +264,35 @@ impl HyperWorld {
         let axis = |a: bool, b: bool| (a as i32 - b as i32) as f64;
         let mut f = FrameInput::default();
         let p = &mut f.player;
-        p.right = axis(self.key_down(Key::D), self.key_down(Key::A));
-        p.forward = axis(self.key_down(Key::W), self.key_down(Key::S));
-        p.up = axis(
-            self.key_down(Key::SPACE),
-            self.key_down(Key::SHIFT) || self.key_down(Key::C),
-        );
+        p.right = axis(self.key_down("right"), self.key_down("left"));
+        p.forward = axis(self.key_down("forward"), self.key_down("back"));
+        p.up = axis(self.key_down("up"), self.key_down("down"));
         p.yaw = -(self.mouse.x as f64) * self.sensitivity;
         p.pitch = -(self.mouse.y as f64) * self.sensitivity;
-        p.jump = self.key_edge(Key::SPACE);
-        p.sprint = self.key_down(Key::SHIFT);
-        p.brake = self.key_down(Key::X);
-        p.hook = self.key_edge(Key::E);
-        p.reel_fast = self.key_down(Key::Q);
-        p.toggle_fly = self.key_edge(Key::F);
-        f.set_home = self.key_edge(Key::H);
-        f.respawn = self.key_edge(Key::R);
-        f.toggle_headlamp = self.key_edge(Key::T);
-        f.toggle_lamp = self.key_edge(Key::L);
-        if self.key_edge(Key::F3) {
+        p.jump = self.key_edge("up");
+        p.sprint = self.key_down("sprint");
+        p.brake = self.key_down("brake");
+        p.hook = self.key_edge("grapple");
+        p.reel_fast = self.key_down("reel_fast");
+        p.toggle_fly = self.key_edge("fly");
+        f.set_home = self.key_edge("set_home");
+        f.respawn = self.key_edge("respawn");
+        f.toggle_headlamp = self.key_edge("headlamp");
+        f.toggle_lamp = self.key_edge("lamp");
+        if self.key_edge("collision_view") {
             self.world.debug_collision = !self.world.debug_collision;
         }
-        if self.key_edge(Key::V) {
+        if self.key_edge("spectator") {
             self.world.toggle_spectator();
         }
-        if self.key_edge(Key::P) {
+        if self.key_edge("pause") {
             self.world.toggle_pause();
         }
-        if captured {
-            f.dig = input.is_mouse_button_pressed(MouseButton::LEFT);
-            f.fill = input.is_mouse_button_pressed(MouseButton::RIGHT);
-        }
+        f.dig = self.key_down("dig");
+        f.fill = self.key_down("fill");
         if self.wheel != 0.0 {
-            // Ctrl + wheel: brush size in any mode; wheel alone: flight speed when flying
-            let ctrl = input.is_key_pressed(Key::CTRL);
-            if self.world.player.mode == Mode::Fly && !ctrl {
+            // the wheel alone sets the flight speed when flying
+            if self.world.player.mode == Mode::Fly && !self.key_down("brush_size") {
                 self.world.player.fly_speed =
                     (self.world.player.fly_speed * (1.15f64).powf(self.wheel)).clamp(3.0, 20000.0);
             } else {
