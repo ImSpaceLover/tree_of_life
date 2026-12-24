@@ -7,7 +7,7 @@ use godot::classes::{RenderingServer, ShaderMaterial};
 use godot::obj::EngineBitfield;
 use godot::prelude::*;
 use h3core::cull::Ball;
-use h3core::lorentz::{ORIGIN, V4};
+use h3core::lorentz::V4;
 use h3core::mesh::MeshData;
 use h3core::tiling::Cell;
 use h3core::world::{MeshEvent, MeshKind};
@@ -21,8 +21,8 @@ pub(crate) struct Inst {
     pub(crate) wanted: bool,
     /// It is shown: wanted, and not culled.
     pub(crate) visible: bool,
-    /// A ball around it, in `cell`'s chart.
-    pub(crate) ball: Ball,
+    /// Balls around its parts, in `cell`'s chart: it may be on screen if one is.
+    pub(crate) parts: Vec<Ball>,
     pub(crate) tris: usize,
 }
 
@@ -238,7 +238,7 @@ impl HyperWorld {
         };
         let t0 = std::time::Instant::now();
         let mut done = vec![];
-        while let Some((_, id, data, lines)) = self.uploads.pop() {
+        while let Some((_, id, mut data, lines)) = self.uploads.pop() {
             done.push(id);
             let mesh = self.make_mesh(&data, lines);
             let mut rs = RenderingServer::singleton();
@@ -259,7 +259,10 @@ impl HyperWorld {
                     cell: Cell::new(i64::MIN, 0, 0),
                     wanted: false,
                     visible: false,
-                    ball: Ball::around(&data.pos).unwrap_or(Ball::new(ORIGIN, 0.0)),
+                    parts: match std::mem::take(&mut data.parts) {
+                        p if p.is_empty() => Ball::around(&data.pos).into_iter().collect(),
+                        p => p,
+                    },
                     tris: data.tris(),
                 },
             );
@@ -329,7 +332,7 @@ impl HyperWorld {
         let proj = Projection::from_cols(v4(&v, 0), v4(&v, 1), v4(&v, 2), v4(&v, 3));
         let sky = self.world.sky_dir();
         let sky_v = Vector3::new(sky[0] as f32, sky[1] as f32, sky[2] as f32);
-        let view = self.world.params.view as f32;
+        let view = self.world.params.sight() as f32;
         let hide = self.world.tube_hide_distance() as f32;
         let mut rs = RenderingServer::singleton();
         rs.global_shader_parameter_set("hyp_view_m", &proj.to_variant());

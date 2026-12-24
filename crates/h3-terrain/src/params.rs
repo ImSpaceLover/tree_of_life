@@ -84,6 +84,10 @@ impl Default for RulesA {
     }
 }
 
+/// The farthest (R) that terrain is ever built, where it has to be: for what was dug, and
+/// for the worlds of one whole shape. A dug hole is far under a pixel by then.
+pub const TERRAIN_SIGHT: f64 = 4.0;
+
 /// Everything that defines a world besides the edits.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WorldParams {
@@ -93,6 +97,10 @@ pub struct WorldParams {
     pub rules: RulesA,
     /// View distance (R).
     pub view: f64,
+    /// The smallest angle (radians) worth drawing: branches and leaves with a smaller
+    /// radius on screen are left out, and what is drawn is off by no more than this
+    /// (see `crate::lod`). A pixel is about 0.0012 on a screen 1920 wide.
+    pub detail: f64,
     /// Surface gravity of a main limb (radius `girth`), in m/s²; thinner chains
     /// pull less (see `gravity::surface_scale`). Each chain pulls toward its own
     /// axis, strongest at its surface, zero on the axis. Read live at query time;
@@ -144,11 +152,24 @@ impl WorldParams {
     /// Set what depends on the machine, and nothing else.
     pub fn use_preset(&mut self, preset: Preset) {
         let range = usual_voxel_range(self.r_meters);
-        (self.view, self.voxel_range, self.voxel_m, self.mesh_workers) = match preset {
-            Preset::Pc => (4.0, range, 1.0, 0),
-            // 8 threads share their power with the GPU: leave it some
-            Preset::Low => (2.0, 0.5 * range, 2.0, 3),
+        (self.view, self.detail) = match preset {
+            Preset::Pc => (5.5, 0.001),
+            Preset::Low => (4.0, 0.002),
         };
+        (self.voxel_range, self.voxel_m, self.mesh_workers) = match preset {
+            Preset::Pc => (range, 1.0, 0),
+            // 8 threads share their power with the GPU: leave it some
+            Preset::Low => (0.5 * range, 2.0, 3),
+        };
+    }
+    /// How far (R) anything is really shown: a sphere or a plane is terrain all the way,
+    /// with nothing lighter to be seen by, so it ends sooner.
+    pub fn sight(&self) -> f64 {
+        if self.test.is_whole() {
+            self.view.min(TERRAIN_SIGHT)
+        } else {
+            self.view
+        }
     }
     /// Change the curvature radius (metres) and keep the voxel range what it was in
     /// metres, as far as that is sensible.
@@ -176,7 +197,8 @@ impl Default for WorldParams {
             r_meters: 2000.0,
             seed: 7,
             rules: RulesA::default(),
-            view: 4.0,
+            view: 5.5,
+            detail: 0.001,
             surface_g: 9.8,
             voxel_range: 0.5,
             voxel_m: 1.0,

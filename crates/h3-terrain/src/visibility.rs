@@ -5,7 +5,7 @@
 use crate::lorentz::*;
 use crate::params::*;
 use crate::tiling::*;
-use crate::tree::seed_of;
+use crate::tree::{seed_of, ROOT_BOX};
 use std::cmp::Ordering;
 use std::collections::{BinaryHeap, HashSet};
 
@@ -34,13 +34,71 @@ impl Ord for Item {
     }
 }
 
-/// How far from its root a solid's parts can still be seen. Chains taper and anything
-/// beyond about asinh(girth/0.01) ≈ 3.8R is under a pixel, so distant solids only
-/// matter near their roots.
+/// How far from its root a tree is looked for when it is only drawn. Limbs taper: what
+/// reaches farther out is thin, and at the edge of the view it is under a pixel.
 pub const VISIBLE_REACH: f64 = 2.5;
 
-/// Slots whose solid root lies within `root_lim` of the viewer at chart point `p` of
+/// Slots whose solid's root lies within `lim` of the viewer at chart point `p` of
 /// `cell`, sorted by that distance.
+///
+/// Roots lie in a small box of their slot (`tree::ROOT_BOX`), so per layer of slots
+/// the ones in question form a disc, and only those are asked for their root.
+pub fn rooted_within(params: &WorldParams, cell: Cell, p: &V4, lim: f64) -> Vec<SlotCand> {
+    let [x, y, z] = to_half(p);
+    let ([lo, hi], [low, high]) = ROOT_BOX;
+    let cosh = lim.cosh();
+    let mut out = vec![];
+    // layers whose boxes reach between the lowest and the highest point in range
+    let first = ((z * (-lim).exp() / high).log2().floor()) as i64 + cell.k;
+    let last = ((z * lim.exp() / low).log2().ceil()) as i64 + cell.k;
+    let top = |k: i64| block_of(Cell::new(0, 0, k), SLOT).k;
+    let mut k = top(first);
+    while k <= top(last) {
+        let sig = pow2(k - cell.k);
+        // cosh d = 1 + (h² + (z − w)²) / (2 z w): the widest reach h over the box's w
+        let w = (z * cosh).clamp(low * sig, high * sig);
+        let h2 = 2.0 * z * w * (cosh - 1.0) - (z - w) * (z - w);
+        if h2 >= 0.0 {
+            let h = h2.sqrt() / sig;
+            // the viewer in units of slots, from the slot over the cell's corner; whole
+            // numbers and fractions apart, so nothing is lost far from the origin
+            let split = |i: i64, x: f64| {
+                let n = k - cell.k;
+                if n >= 0 {
+                    let base = i >> n;
+                    (base, (i - (base << n)) as f64 / sig + x / sig)
+                } else {
+                    (i << -n, x / sig)
+                }
+            };
+            let ((i, u), (j, v)) = (split(cell.i, x), split(cell.j, y));
+            for a in (u - h - hi).ceil() as i64..=(u + h - lo).floor() as i64 {
+                let da = (a as f64 + lo - u).max(u - a as f64 - hi).max(0.0);
+                let hb = (h * h - da * da).max(0.0).sqrt();
+                for b in (v - hb - hi).ceil() as i64..=(v + hb - lo).floor() as i64 {
+                    let slot = Cell::new(i + a, j + b, k);
+                    let (root, exists) = seed_of(params, slot);
+                    if !exists {
+                        continue;
+                    }
+                    let r = to_half(&root);
+                    let at = [r[0] + a as f64, r[1] + b as f64, r[2]];
+                    let d = half_dist([u, v, z / sig], at);
+                    if d < lim {
+                        out.push(SlotCand { slot, d });
+                    }
+                }
+            }
+        }
+        k += SLOT;
+    }
+    out.sort_by(|a, b| a.d.total_cmp(&b.d));
+    out
+}
+
+/// Slots whose boxes (or, in a world of trees, roots) lie within `root_lim` of the viewer
+/// at chart point `p` of `cell`, nearest first: a search from slot to slot. It is for
+/// worlds of one whole shape, which fills its slot; trees have [`rooted_within`].
 pub fn candidate_slots(
     params: &WorldParams,
     cell: Cell,
@@ -132,6 +190,37 @@ mod tests {
     use super::*;
     use crate::solid::spawn_slot;
 
+    /// Counting discs layer by layer finds what the search from slot to slot finds, near
+    /// the origin and at the world's edge.
+    #[test]
+    fn both_searches_agree() {
+        let params = WorldParams::default();
+        for (cell, p) in [
+            (Cell::new(55, 58, 0), to_h(0.6, 0.45, 1.03)),
+            (Cell::new(-3, 7, 4), to_h(0.01, 0.99, 1.99)),
+            (Cell::new(0, 0, -9), to_h(0.5, 0.5, 1.5)),
+            (
+                Cell::new(1 << 44, -(1 << 43) + 12345, -44),
+                to_h(0.3, 0.2, 1.2),
+            ),
+            (Cell::new(0, -1, 40), to_h(0.3, 0.2, 1.7)),
+        ] {
+            for lim in [0.5, 3.0, 5.0] {
+                let set = |v: Vec<SlotCand>| {
+                    let mut v: Vec<_> = v
+                        .iter()
+                        .map(|c| (c.slot.k, c.slot.i, c.slot.j, (c.d * 1e6).round() as i64))
+                        .collect();
+                    v.sort();
+                    v
+                };
+                let search = set(candidate_slots(&params, cell, &p, lim, 2_000_000));
+                let discs = set(rooted_within(&params, cell, &p, lim));
+                assert_eq!(search, discs, "{cell:?} within {lim}");
+            }
+        }
+    }
+
     #[test]
     fn larger_range_never_loses_solids() {
         let params = WorldParams::default();
@@ -140,7 +229,7 @@ mod tests {
         let _ = spawn_slot();
         let mut prev: Vec<Cell> = vec![];
         for range in [2.9, 3.5, 4.2, 5.0, 5.5] {
-            let c = candidate_slots(&params, cell, &p, range + VISIBLE_REACH, 200_000);
+            let c = rooted_within(&params, cell, &p, range + VISIBLE_REACH);
             let set: HashSet<Cell> = c.iter().map(|x| x.slot).collect();
             for s in &prev {
                 assert!(set.contains(s), "range {range} lost slot {s:?}");
@@ -160,9 +249,9 @@ pub mod probes {
         let cell = Cell::new(55, 58, 0);
         let p = to_h(0.6, 0.45, 1.03);
         let mut out = vec![];
-        for range in [2.9, 4.0] {
+        for range in [2.9, 4.0, 5.5] {
             let t = std::time::Instant::now();
-            let c = candidate_slots(&params, cell, &p, range + VISIBLE_REACH, 200_000);
+            let c = rooted_within(&params, cell, &p, range + VISIBLE_REACH);
             let us = t.elapsed().as_secs_f64() * 1e6;
             eprintln!("range {range}: {} cands in {:?}", c.len(), t.elapsed());
             out.push((format!("cands_{range}"), c.len() as f64));

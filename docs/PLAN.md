@@ -22,7 +22,7 @@
   networking after the first slice.
 - **Preferred specs:** 30–60 fps at 1280×800 on a 4-core Zen 2 CPU and a GPU
   of ~1.6 TFLOPS.
-  - A low preset with ~2 R view distance and aggressive LOD.
+  - A low preset with a 4 R view (PC: 5.5 R) and coarser far trees.
   - CI checks its triangle budget.
 - **Death:** the satchel drops as a stash with a beacon; respawn at base;
   wands kept.
@@ -400,6 +400,11 @@ before); 1.1 M triangles drawn on average and 4.4 M in the worst view, out of
 worst view is 0.87 M; its frame times have not been measured on a slower
 machine.
 
+**Measured with level of detail for trees** (`lod.rs`, `tubes.rs`): the view
+is 5.5 R instead of 4 R; 2.9 M triangles loaded, 0.6 M drawn on average and
+2.6 M in the worst view; first full view in 8.6 s. The low preset sees 4 R
+instead of 2 R and draws 1.1 M in its worst view (budget 1.5 M).
+
 **Models** (found in M2): Godot skins and solves inverse kinematics before our
 vertex shader, so creatures are ordinary Godot scenes in metres.
 `TwoBoneIK3D` needs a pole node per leg, and its result can only be read in
@@ -411,8 +416,9 @@ vertex shader, so creatures are ordinary Godot scenes in metres.
    - Per-cell parameter caches.
    - Capsule BVH; SIMD.
    - GPU meshing.
-2. **Too many triangles far away.** Culling is done (M2); LOD by screen size
-   and impostors are not.
+2. **Too many triangles far away.** Culling (M2) and trees by screen size are
+   done. Not yet: coarser terrain than one cell, for spheres, planes and other
+   shapes that have no tubes (they end at 4 R).
 3. **Edit storms.** Merge per tick; a meshing budget; mana caps.
 4. **Liquids.**
 5. **Entities.** Grid cache; batched queries; far tick rates.

@@ -25,6 +25,10 @@ pub fn seed_of(params: &WorldParams, slot: Cell) -> (V4, bool) {
         spawn || params.test != TestWorld::Default || r.next() < params.rules.density,
     )
 }
+/// Where in its slot a root can be: the range of both horizontal half-space
+/// coordinates, and that of the height.
+pub const ROOT_BOX: ([f64; 2], [f64; 2]) = ([0.25, 0.75], [1.0 / 32.0, 6.0 / 32.0]);
+
 fn root_point(r: &mut Rng) -> V4 {
     to_h(
         0.25 + 0.5 * r.next(),
@@ -175,28 +179,30 @@ impl<'a> Grow<'a> {
     }
 }
 
-/// Generate the tree of a slot (empty if the slot has none). Deterministic.
-pub fn generate(params: &WorldParams, slot: Cell) -> Solid {
+/// A tree as it grows, before anything is built from it: enough to draw one that is far
+/// away. In the slot's chart.
+pub struct Growth {
+    pub root: V4,
+    pub tint: f64,
+    /// The points and radii of each limb, the trunk first.
+    pub limbs: Vec<(Vec<V4>, Vec<f64>)>,
+    pub balls: Vec<Ball>,
+}
+
+/// Grow the tree of a slot (nothing if the slot has none). Deterministic. Test worlds
+/// have no trees: see [`generate`].
+pub fn grow(params: &WorldParams, slot: Cell) -> Growth {
     let (root, exists) = seed_of(params, slot);
-    // Test worlds replace the tree rules entirely; the default path below is
-    // bit-identical to before (the branch is false there).
-    if params.test != TestWorld::Default {
-        return crate::testworld::synthetic(params, slot, root);
-    }
     let mut rng = Rng::new(hash_n(
         params.seed,
         &[slot.i, slot.j, slot.k, 65, GEN_VERSION],
     ));
     let tint = rng.range(0.9, 1.1);
-    let mut tree = Solid {
-        slot,
-        chains: vec![],
-        balls: vec![],
-        caps: vec![],
-        pieces: vec![],
-        tint,
+    let mut tree = Growth {
         root,
-        g_rel: 1.0,
+        tint,
+        limbs: vec![],
+        balls: vec![],
     };
     if !exists {
         return tree;
@@ -228,14 +234,36 @@ pub fn generate(params: &WorldParams, slot: Cell) -> Solid {
         let c = g.grow(p, t, r, depth, len, 1.3);
         g.chains.push(c);
     }
-    tree.balls = g.balls;
-    for (pts, rs) in g.chains {
-        if let Some(ch) = make_chain(pts, rs) {
-            tree.chains.push(ch);
-        }
+    (tree.limbs, tree.balls) = (g.chains, g.balls);
+    tree
+}
+
+/// Generate the solid of a slot (empty if the slot has none). Deterministic.
+pub fn generate(params: &WorldParams, slot: Cell) -> Solid {
+    // Test worlds replace the tree rules entirely.
+    if params.test != TestWorld::Default {
+        let (root, _) = seed_of(params, slot);
+        return crate::testworld::synthetic(params, slot, root);
     }
-    build_caps(&mut tree);
-    build_pieces(&mut tree);
+    let g = grow(params, slot);
+    let mut tree = Solid {
+        slot,
+        chains: g
+            .limbs
+            .into_iter()
+            .filter_map(|(pts, rs)| make_chain(pts, rs))
+            .collect(),
+        balls: g.balls,
+        caps: vec![],
+        pieces: vec![],
+        tint: g.tint,
+        root: g.root,
+        g_rel: 1.0,
+    };
+    if !tree.chains.is_empty() {
+        build_caps(&mut tree);
+        build_pieces(&mut tree);
+    }
     tree
 }
 

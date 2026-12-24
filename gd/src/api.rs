@@ -43,6 +43,7 @@ pub(crate) fn get_setting(hw: &HyperWorld, name: GString) -> f64 {
         "foliage" => p.rules.foliage,
         "density" => p.rules.density,
         "view" => p.view,
+        "detail" => p.detail,
         "surface_g" => p.surface_g,
         "voxel_range" => p.voxel_range,
         "voxel_m" => p.voxel_m,
@@ -79,6 +80,10 @@ pub(crate) fn set_setting(hw: &mut HyperWorld, name: GString, value: f64) -> boo
         }
         "view" => {
             p.view = value;
+            false
+        }
+        "detail" => {
+            p.detail = value;
             false
         }
         "surface_g" => {

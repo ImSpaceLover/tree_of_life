@@ -4,7 +4,9 @@
 //! renderer applies a per-mesh Lorentz matrix (chart → camera) and projects.
 
 use crate::lorentz::*;
-use crate::solid::{BallKind, Piece, Solid};
+use h3_space::cull::Ball as Around;
+
+use crate::solid::{Ball, BallKind, Piece, Solid};
 
 /// Material ids stored in `ex[2]`.
 pub const MAT_BARK: f32 = 0.0;
@@ -21,6 +23,14 @@ pub struct MeshData {
     /// (pattern along, pattern around, material, chain radius in R for tube bark)
     pub ex: Vec<[f32; 4]>,
     pub idx: Vec<i32>,
+    /// Balls around parts of it that together hold it all, to tell whether any of it is
+    /// in view. Empty: nobody has worked them out.
+    pub parts: Vec<Around>,
+}
+
+/// Segments around a ball of radius `r` (R) in full detail.
+pub(crate) fn round_sides(r: f64, most: usize) -> usize {
+    ((std::f64::consts::TAU * r.sinh() / 0.04).ceil() as usize).clamp(8, most)
 }
 
 impl MeshData {
@@ -39,7 +49,7 @@ impl MeshData {
         self.ex.push([ex[0], ex[1], ex[2], 0.0]);
         (self.pos.len() - 1) as i32
     }
-    fn grid(&mut self, base: i32, rows: usize, cols: usize) {
+    pub(crate) fn grid(&mut self, base: i32, rows: usize, cols: usize) {
         for r in 0..rows {
             for c in 0..cols {
                 let a = base + (r * (cols + 1) + c) as i32;
@@ -60,7 +70,7 @@ impl MeshData {
         seed: f64,
         max_lon: usize,
     ) {
-        let n_lon = ((std::f64::consts::TAU * r.sinh() / 0.04).ceil() as usize).clamp(8, max_lon);
+        let n_lon = round_sides(r, max_lon);
         self.ball_n(cen, r, c, mat, lumpy, seed, n_lon);
     }
     /// A sphere with `n_lon` segments around (for small things seen up close).
@@ -75,18 +85,45 @@ impl MeshData {
         seed: f64,
         n_lon: usize,
     ) {
+        let lumps = lumpy.then_some(seed);
+        self.ball_rings(cen, r, c, mat, lumps, n_lon, (n_lon / 2).max(4));
+    }
+    /// A sphere of as few triangles as `n_lon` segments around allow: eight for four.
+    /// `lumps` is the seed of a lumpy one.
+    pub(crate) fn ball_low(
+        &mut self,
+        cen: &V4,
+        r: f64,
+        c: [f32; 3],
+        mat: f32,
+        lumps: Option<f64>,
+        n_lon: usize,
+    ) {
+        self.ball_rings(cen, r, c, mat, lumps, n_lon, (n_lon / 2).max(2));
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn ball_rings(
+        &mut self,
+        cen: &V4,
+        r: f64,
+        c: [f32; 3],
+        mat: f32,
+        lumps: Option<f64>,
+        n_lon: usize,
+        n_lat: usize,
+    ) {
         let [f1, f2, f3] = complete_basis(cen, &[]);
-        let n_lat = (n_lon / 2).max(4);
         let base = self.pos.len() as i32;
         for la in 0..=n_lat {
             let ph = std::f64::consts::PI * la as f64 / n_lat as f64;
             let (sp, cp) = (ph.sin(), ph.cos());
             for lo in 0..=n_lon {
                 let th = std::f64::consts::TAU * lo as f64 / n_lon as f64;
-                let rr = if lumpy {
+                let rr = if let Some(seed) = lumps {
                     r * (1.0
-                        + 0.22 * (3.0 * th + seed).sin() * (2.0 * ph + seed * 1.7).sin()
-                        + 0.1 * (5.0 * th + 2.0 * ph + seed * 3.1).sin() * sp)
+                        // no lumps at the poles, where all segments meet in a point
+                        + 0.22 * sp * (3.0 * th + seed).sin() * (2.0 * ph + seed * 1.7).sin()
+                        + 0.1 * sp * (5.0 * th + 2.0 * ph + seed * 3.1).sin())
                 } else {
                     r
                 };
@@ -100,7 +137,19 @@ impl MeshData {
                 );
             }
         }
-        self.grid(base, n_lat, n_lon);
+        // a row at a pole has one triangle per segment, the rest two
+        let at = |la: usize, lo: usize| base + (la * (n_lon + 1) + lo) as i32;
+        for la in 0..n_lat {
+            for lo in 0..n_lon {
+                let (a, b) = (at(la, lo), at(la + 1, lo));
+                if la + 1 < n_lat {
+                    self.idx.extend_from_slice(&[a, b, b + 1]);
+                }
+                if la > 0 {
+                    self.idx.extend_from_slice(&[a, b + 1, a + 1]);
+                }
+            }
+        }
     }
 }
 
@@ -142,6 +191,22 @@ pub fn bark_color(r: f64, tint: f64) -> [f32; 3] {
     let k = ((r - 0.02) / 0.12).clamp(0.0, 1.0) as f32;
     let t = tint as f32;
     [0, 1, 2].map(|i| (BARK_THIN[i] + (BARK[i] - BARK_THIN[i]) * k) * t)
+}
+
+/// How a leaf or spore is drawn: radius, color, material and the seed of its lumps.
+pub(crate) fn ball_look(b: &Ball) -> (f64, [f32; 3], f32, Option<f64>) {
+    match b.kind {
+        BallKind::Leaf => {
+            let h = b.hue as f32;
+            let col = [
+                LEAF[0] * (0.85 + 0.3 * h) * (0.95 + 0.1 * h),
+                LEAF[1] * (0.85 + 0.3 * h),
+                LEAF[2] * (0.85 + 0.3 * h) * (0.95 + 0.1 * h),
+            ];
+            (b.r, col, MAT_LEAF, Some(b.hue * 20.0))
+        }
+        BallKind::Spore => (b.r * 0.5, SPORE, MAT_GLOW, None),
+    }
 }
 
 /// Mesh one piece of a solid in its chunk's chart. `bark` and `leaves` choose what to
@@ -200,19 +265,10 @@ pub fn mesh_piece(solid: &Solid, piece: &Piece, bark: bool, leaves: bool, rscale
     if leaves {
         for &bi in &piece.balls {
             let b = &solid.balls[bi];
-            let c = map.apply(&b.c);
-            match b.kind {
-                BallKind::Leaf => {
-                    let h = b.hue as f32;
-                    let col = [
-                        LEAF[0] * (0.85 + 0.3 * h) * (0.95 + 0.1 * h),
-                        LEAF[1] * (0.85 + 0.3 * h),
-                        LEAF[2] * (0.85 + 0.3 * h) * (0.95 + 0.1 * h),
-                    ];
-                    m.ball(&c, b.r, col, MAT_LEAF, true, b.hue * 20.0, 14);
-                }
-                BallKind::Spore => m.ball(&c, b.r * 0.5, SPORE, MAT_GLOW, false, 0.0, 10),
-            }
+            let (r, col, mat, lumps) = ball_look(b);
+            let most = if lumps.is_some() { 14 } else { 10 };
+            let seed = lumps.unwrap_or(0.0);
+            m.ball(&map.apply(&b.c), r, col, mat, lumps.is_some(), seed, most);
         }
     }
     m
@@ -224,6 +280,25 @@ mod tests {
     use crate::params::WorldParams;
     use crate::solid::spawn_slot;
     use crate::tree::generate;
+
+    /// Lumpy or not, coarse or fine, a ball is closed: every edge has two triangles.
+    #[test]
+    fn balls_have_no_gaps() {
+        for (n, lumps) in [(4, Some(3.0)), (6, None), (8, Some(1.0)), (14, Some(11.0))] {
+            let mut m = MeshData::default();
+            m.ball_low(&ORIGIN, 0.1, LEAF, MAT_LEAF, lumps, n);
+            let at = |i: i32| m.pos[i as usize].map(|x| (x * 1e5).round() as i32);
+            let mut edges = std::collections::HashMap::new();
+            for t in m.idx.chunks(3) {
+                for (a, b) in [(t[0], t[1]), (t[1], t[2]), (t[2], t[0])] {
+                    let (a, b) = (at(a), at(b));
+                    assert_ne!(a, b, "a triangle without an area, {n} sides");
+                    *edges.entry((a.min(b), a.max(b))).or_insert(0) += 1;
+                }
+            }
+            assert!(edges.values().all(|n| *n == 2), "{n} sides: open");
+        }
+    }
 
     #[test]
     fn pieces_mesh_to_valid_hyperboloid_points() {

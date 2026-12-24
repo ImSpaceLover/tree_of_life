@@ -599,11 +599,11 @@ mod tests {
         }
         assert_eq!(
             run(&mut w, "preset low"),
-            "preset low: view 2 R, voxels to 0.25 R, finest 2 m"
+            "preset low: view 4 R, voxels to 0.25 R, finest 2 m"
         );
         assert_eq!(w.params.mesh_workers, 3);
         run(&mut w, "preset pc");
-        assert_eq!((w.params.view, w.params.mesh_workers), (4.0, 0));
+        assert_eq!((w.params.view, w.params.mesh_workers), (5.5, 0));
     }
 
     #[test]

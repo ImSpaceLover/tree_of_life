@@ -54,7 +54,7 @@ impl HyperWorld {
             .culling
             .frozen
             .unwrap_or((self.world.view(), self.world.render_cell()));
-        let far = self.world.params.view;
+        let far = self.world.params.sight();
         Some((Frustum::new(&view, tan_x, tan_y, MARGIN, far), cell))
     }
 
@@ -73,7 +73,7 @@ impl HyperWorld {
         let mut rs = RenderingServer::singleton();
         let (mut meshes, mut drawn, mut tris) = (0, 0, 0);
         for i in self.insts.values_mut() {
-            let show = i.wanted && sees(i.cell, &i.ball);
+            let show = i.wanted && i.parts.iter().any(|b| sees(i.cell, b));
             meshes += i.wanted as usize;
             if show {
                 drawn += 1;
@@ -152,14 +152,16 @@ impl HyperWorld {
         let mut data = MeshData::default();
         let wanted = |i: &&Inst| i.wanted;
         for i in self.insts.values().filter(wanted) {
-            let c = chart_map(i.cell, home).apply(&i.ball.center);
-            let ball = Ball::new(c, i.ball.radius());
-            let color = if view.visible(&ball) {
-                [0.3, 1.0, 0.4]
-            } else {
-                [1.0, 0.25, 0.2]
-            };
-            rings(&mut data, &c, i.ball.radius(), color);
+            let home = chart_map(i.cell, home);
+            for part in &i.parts {
+                let ball = Ball::new(home.apply(&part.center), part.radius());
+                let color = if view.visible(&ball) {
+                    [0.3, 1.0, 0.4]
+                } else {
+                    [1.0, 0.25, 0.2]
+                };
+                rings(&mut data, &ball.center, ball.radius(), color);
+            }
         }
         let scenario = self.base().get_world_3d().map(|w| w.get_scenario());
         let (Some(scenario), Some(mat)) = (scenario, self.new_material()) else {

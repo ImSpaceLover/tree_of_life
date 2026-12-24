@@ -11,13 +11,14 @@ use crate::field::{CellField, FieldIndex, BLEND};
 use crate::frame::Position;
 use crate::gravity::CUTOFF;
 use crate::lorentz::*;
-use crate::mesh::{mesh_piece, MeshData};
+use crate::mesh::MeshData;
 use crate::params::*;
 use crate::solid::{spawn_slot, Capsule, Solid};
 use crate::terrain::{Ctx, Terrain};
 use crate::tiling::*;
 use crate::tree::generate;
-use crate::visibility::{candidate_slots, SlotCand, VISIBLE_REACH};
+use crate::tubes::{self, Suspects, Tubes};
+use crate::visibility::{candidate_slots, rooted_within, SlotCand, VISIBLE_REACH};
 use crate::voxel::NodeKey;
 use rayon::prelude::*;
 use std::collections::{HashMap, HashSet};
@@ -34,9 +35,8 @@ const SNAP_FIELD_RADIUS: f64 = 0.3;
 /// moves before its fields are looked up again.
 const SNAP_OTHER_RADIUS: f64 = 0.12;
 const SNAP_OTHER_MOVE: f64 = 0.04;
-/// Tubes are drawn slightly thinner than the terrain, so voxels cover them where
-/// both exist and tubes only show where voxels are missing.
-const TUBE_SCALE: f64 = 0.97;
+/// Dug trees are loaded, and their holes drawn, when rooted this near (R).
+const DUG_REACH: f64 = TERRAIN_SIGHT + VISIBLE_REACH;
 
 /// Size the rayon pool from `H3_WORKERS` once, if it is set (`h3-cli --workers`).
 /// Without it, rayon uses every core, as before.
@@ -179,11 +179,6 @@ pub struct Out {
     pub epoch: u64,
 }
 
-struct Built {
-    id: u64,
-    tris: usize,
-}
-
 pub struct Streamer {
     params: WorldParams,
     cell: Cell,
@@ -198,23 +193,27 @@ pub struct Streamer {
     others_far: f64,
     cands_far: f64,
     solids: HashMap<Cell, Arc<Solid>>,
+    /// Trees to generate in full, nearest first: what physics, terrain and gravity
+    /// around the player need, and dug ones.
     cands: Vec<SlotCand>,
+    /// Every tree that may be seen, nearest first.
+    slots: Vec<SlotCand>,
     cand_from: Option<(Cell, V4)>,
     cand_dirty: bool,
     index: FieldIndex,
     edits: EditLayer,
-    tubes: HashMap<(Cell, usize), Built>,
-    tube_draw: Vec<(u64, Cell)>,
+    pub(crate) tubes: Tubes,
     /// Tube pieces touched by edits: drawn without bark, and their cells get voxel
     /// terrain at any distance, so what you dig stays dug from far away.
     edited: HashMap<(Cell, usize), Vec<Cell>>,
-    tube_from: Option<(Cell, V4)>,
+    /// Trees that are or were in `edited`, and those that may have to be.
+    dug: HashSet<Cell>,
+    suspects: Suspects,
     /// What a sphere or plane world shows out to the view distance, and where that was
     /// worked out.
     whole_cells: Vec<Cell>,
     whole_from: Option<(Cell, V4)>,
     whole_view: f64,
-    tube_dirty: bool,
     /// Voxel chunks: selection, nearest-first meshing, what is on screen.
     pub(crate) terrain: Terrain,
     tick: u64,
@@ -253,18 +252,18 @@ impl Streamer {
             cands_far: 0.0,
             solids: HashMap::new(),
             cands: vec![],
+            slots: vec![],
             cand_from: None,
             cand_dirty: true,
             index,
             edits: EditLayer::default(),
-            tubes: HashMap::new(),
-            tube_draw: vec![],
+            tubes: Tubes::default(),
             edited: HashMap::new(),
-            tube_from: None,
+            dug: HashSet::new(),
+            suspects: Suspects::default(),
             whole_cells: vec![],
             whole_from: None,
             whole_view: 0.0,
-            tube_dirty: true,
             terrain: Terrain::new(),
             tick: 0,
             next_id: 1,
@@ -382,11 +381,13 @@ impl Streamer {
                 }
             }
             Cmd::SetParams(p) => {
+                if (p.view, p.detail) != (self.params.view, self.params.detail) {
+                    self.tubes.remake();
+                }
                 self.params = p;
                 let (level, band) = crate::bake::bake_grid(&self.params);
                 self.index.set_bake_grid(level, band);
                 self.cand_dirty = true;
-                self.tube_dirty = true;
                 self.terrain.select_dirty = true;
                 self.snap_dirty = true;
             }
@@ -398,9 +399,15 @@ impl Streamer {
                     self.edits.push(op);
                 }
                 self.regenerate();
+                for op in &self.edits.ops {
+                    self.suspects.add(&self.params, &self.solids, op);
+                }
             }
             Cmd::Regenerate => self.regenerate(),
-            Cmd::Uploaded(ids) => self.terrain.uploaded(&ids, &mut self.events, self.tick),
+            Cmd::Uploaded(ids) => {
+                self.tubes.uploaded(&ids, &mut self.events);
+                self.terrain.uploaded(&ids, &mut self.events, self.tick);
+            }
             // the spawn loop acks a `Sync` after the round's step; it never
             // reaches here, but the match must stay exhaustive
             Cmd::Sync(_) => {}
@@ -420,6 +427,7 @@ impl Streamer {
         for s in slots {
             self.mark_edited(s, std::slice::from_ref(&op));
         }
+        self.suspects.add(&self.params, &self.solids, &op);
     }
 
     /// Mark the pieces of solid `slot` that any of `ops` touches as edited.
@@ -462,37 +470,33 @@ impl Streamer {
                     }
                 }
                 self.edited.insert((slot, pi), cells.into_iter().collect());
-                if let Some(b) = self.tubes.remove(&(slot, pi)) {
-                    self.events.push(MeshEvent::Remove { id: b.id });
-                }
+                self.dug.insert(slot);
                 newly = true;
             }
         }
         if newly {
             let cells = self.index.add_solid(&t);
             self.terrain.invalidate(&cells);
-            self.tube_dirty = true;
+            self.tubes.look_again();
             self.terrain.select_dirty = true;
         }
     }
 
     fn regenerate(&mut self) {
         self.epoch += 1;
-        for b in self.tubes.values() {
-            self.events.push(MeshEvent::Remove { id: b.id });
-        }
         self.terrain.clear(&mut self.events);
-        self.tubes.clear();
+        self.tubes.clear(&mut self.events);
         self.solids.clear();
         self.cands.clear();
-        self.tube_draw.clear();
+        self.slots.clear();
         self.edited.clear();
+        self.dug.clear();
+        self.suspects.clear();
         self.whole_cells.clear();
         self.whole_from = None;
         self.stats.covered = 0.0;
         self.index = Self::new_index(&self.params, &self.edits);
         self.cand_dirty = true;
-        self.tube_dirty = true;
         self.snap_dirty = true;
         self.draws_dirty = true;
     }
@@ -528,6 +532,11 @@ impl Streamer {
         }
     }
 
+    /// Whether everything in view is built and on screen.
+    pub fn settled(&self) -> bool {
+        self.terrain.in_flight() == 0 && self.terrain.settled() && self.tubes.settled()
+    }
+
     fn moved(from: &Option<(Cell, V4)>, cell: Cell, p: &V4, by: f64) -> bool {
         match from {
             Some((c, q)) => Position::new(*c, *q).dist(&Position::new(cell, *p)) > by,
@@ -560,17 +569,8 @@ impl Streamer {
             self.cand_dirty = false;
             self.cands_far = self.others_far;
             self.cand_from = Some((cell, p));
-            let lim = (self.params.view + VISIBLE_REACH)
-                .max(self.params.voxel_range + SOLID_REACH + FIELD_MARGIN + 0.3)
-                .max(near + 0.3);
-            let lim = if self.params.test.is_whole() {
-                // slots matter as far as their boxes are seen, and no further
-                self.params.view.max(self.others_far + 1.0) + 0.3
-            } else {
-                lim
-            };
-            self.cands = candidate_slots(&self.params, cell, &p, lim, 200_000);
-            self.tube_dirty = true;
+            self.choose_solids(near);
+            self.tubes.look_again();
             self.snap_dirty = true;
             // forget solids that are no longer candidates (with some slack)
             if self.solids.len() > self.cands.len() + 150 {
@@ -585,17 +585,6 @@ impl Streamer {
                     self.solids.remove(&s);
                     self.index.remove_solid(s);
                     self.edited.retain(|(sl, _), _| *sl != s);
-                    let ids: Vec<(Cell, usize)> = self
-                        .tubes
-                        .keys()
-                        .filter(|(sl, _)| *sl == s)
-                        .cloned()
-                        .collect();
-                    for k in ids {
-                        if let Some(b) = self.tubes.remove(&k) {
-                            self.events.push(MeshEvent::Remove { id: b.id });
-                        }
-                    }
                 }
             }
         }
@@ -616,6 +605,7 @@ impl Streamer {
             let new_slots: Vec<Cell> = made.iter().map(|t| t.slot).collect();
             self.whole_from = None;
             for t in made {
+                self.suspects.slots.remove(&t.slot);
                 self.solids.insert(t.slot, Arc::new(t));
             }
             if !self.edits.is_empty() {
@@ -624,7 +614,7 @@ impl Streamer {
                     self.mark_edited(s, &ops);
                 }
             }
-            self.tube_dirty = true;
+            self.tubes.look_again();
             self.snap_dirty = true;
             if t0.elapsed().as_secs_f64() > 0.02 {
                 break;
@@ -661,95 +651,55 @@ impl Streamer {
         self.stats.candidates = self.cands.len();
     }
 
-    fn update_tubes(&mut self) {
+    /// Find the trees around, and which of them are needed in full: those that reach what
+    /// physics (within `near`), terrain and gravity look at, and dug ones in sight.
+    fn choose_solids(&mut self, near: f64) {
         let (cell, p) = (self.cell, self.p);
-        if !(self.tube_dirty || Self::moved(&self.tube_from, cell, &p, 0.03)) {
+        if self.params.test.is_whole() {
+            // slots matter as far as their boxes are seen, and no further
+            let lim = self.params.sight().max(self.others_far + 1.0) + 0.3;
+            self.cands = candidate_slots(&self.params, cell, &p, lim, 200_000);
+            self.slots.clear();
             return;
         }
-        self.tube_dirty = false;
-        self.tube_from = Some((cell, p));
-        let ph = to_half(&p);
-        let mut want: Vec<(Cell, usize, f64)> = vec![];
-        for c in self
-            .cands
+        let full = (self.params.voxel_range + SOLID_REACH + FIELD_MARGIN + 0.3)
+            .max(near + 0.3)
+            .max(self.gravity_reach() + 0.2);
+        let seen = self.params.view + VISIBLE_REACH;
+        let mut slots = rooted_within(&self.params, cell, &p, full.max(seen).max(DUG_REACH));
+        self.cands = slots
             .iter()
-            .filter(|c| c.d < self.params.view + VISIBLE_REACH)
-        {
-            let Some(t) = self.solids.get(&c.slot) else {
-                continue;
-            };
-            for (pi, pc) in t.pieces.iter().enumerate() {
-                let d = block_dist(ph, cell, pc.chunk, 1.0 / 8.0, 2.0) - pc.margin;
-                let big_enough = d < 0.5 || pc.margin.sinh() / (d + pc.margin).sinh() > 0.01;
-                if d < self.params.view + 0.2 && big_enough {
-                    want.push((c.slot, pi, d));
-                }
-            }
-        }
-        want.sort_by(|a, b| a.2.partial_cmp(&b.2).unwrap());
-        let t0 = Instant::now();
-        let missing: Vec<(Cell, usize, f64)> = want
-            .iter()
-            .filter(|w| !self.tubes.contains_key(&(w.0, w.1)))
-            .cloned()
-            .collect();
-        for batch in missing.chunks(32) {
-            let solids = &self.solids;
-            let edited = &self.edited;
-            let meshes: Vec<((Cell, usize), f64, MeshData)> = batch
-                .par_iter()
-                .map(|&(s, pi, d)| {
-                    let t = &solids[&s];
-                    let bark = !edited.contains_key(&(s, pi));
-                    (
-                        (s, pi),
-                        d,
-                        mesh_piece(t, &t.pieces[pi], bark, true, TUBE_SCALE),
-                    )
-                })
-                .collect();
-            for (k, d, m) in meshes {
-                let id = self.next_id;
-                self.next_id += 1;
-                let tris = m.tris();
-                if !m.is_empty() {
-                    self.events.push(MeshEvent::Add {
-                        id,
-                        kind: MeshKind::Tube,
-                        data: m,
-                        priority: d.max(0.0) as f32,
-                    });
-                }
-                self.tubes.insert(k, Built { id, tris });
-            }
-            if t0.elapsed().as_secs_f64() > 0.02 {
-                self.tube_dirty = true;
-                break;
-            }
-        }
-        let keep: HashSet<(Cell, usize)> = want.iter().map(|w| (w.0, w.1)).collect();
-        let stale: Vec<(Cell, usize)> = self
-            .tubes
-            .keys()
-            .filter(|k| !keep.contains(k))
-            .cloned()
-            .collect();
-        for k in stale {
-            if let Some(b) = self.tubes.remove(&k) {
-                self.events.push(MeshEvent::Remove { id: b.id });
-            }
-        }
-        self.tube_draw = want
-            .iter()
-            .filter_map(|w| {
-                self.tubes
-                    .get(&(w.0, w.1))
-                    .filter(|b| b.tris > 0)
-                    .map(|b| (b.id, self.solids[&w.0].pieces[w.1].chunk))
+            .filter(|c| {
+                c.d < full
+                    || (c.d < DUG_REACH
+                        && (self.dug.contains(&c.slot) || self.suspects.slots.contains(&c.slot)))
             })
+            .cloned()
             .collect();
-        self.stats.tube_meshes = self.tube_draw.len();
-        self.draws_dirty = true;
+        slots.truncate(slots.partition_point(|c| c.d < seen));
+        self.slots = slots;
+    }
+
+    /// Trees rooted within this distance (R) can pull at the player and at `others`.
+    fn gravity_reach(&self) -> f64 {
+        self.others_far + SOLID_REACH + CUTOFF.min(1.5) + self.params.rules.girth + 0.3
+    }
+
+    fn update_tubes(&mut self) {
+        let mut ctx = tubes::Ctx {
+            params: &self.params,
+            cell: self.cell,
+            p: self.p,
+            near: &self.cands,
+            slots: &self.slots,
+            solids: &self.solids,
+            edited: &self.edited,
+            next_id: &mut self.next_id,
+            events: &mut self.events,
+        };
+        if self.tubes.update(&mut ctx) {
+            self.draws_dirty = true;
+        }
     }
 
     fn update_voxels(&mut self) {
@@ -758,7 +708,7 @@ impl Streamer {
         let lmax = Terrain::finest_level(self.params.r_meters, self.params.voxel_m, self.speed_m_s);
         // cells of edited chaines get chunks out to the view distance
         let ph0 = to_half(&p);
-        let view = self.params.view;
+        let view = self.params.view.min(TERRAIN_SIGHT);
         let mut forced: Vec<(Cell, f64)> = vec![];
         let mut seen: HashSet<Cell> = HashSet::new();
         for list in self.edited.values() {
@@ -868,11 +818,7 @@ impl Streamer {
         // gravity sources: every chain whose surface is within reach of gravity
         let reach = CUTOFF.min(1.5);
         let mut gravity = vec![];
-        for c in self
-            .cands
-            .iter()
-            .filter(|c| c.d < self.others_far + SOLID_REACH + reach + self.params.rules.girth + 0.3)
-        {
+        for c in self.cands.iter().filter(|c| c.d < self.gravity_reach()) {
             let Some(t) = self.solids.get(&c.slot) else {
                 continue;
             };
@@ -909,14 +855,11 @@ impl Streamer {
     }
 
     fn make_draws(&mut self) -> Vec<Draw> {
-        let (vox, mut tris) = self.terrain.draws();
-        let mut draws = Vec::with_capacity(self.tube_draw.len() + vox.len());
-        for &(id, chunk) in &self.tube_draw {
-            draws.push(Draw { id, cell: chunk });
-        }
-        for t in self.tubes.values() {
-            tris += t.tris;
-        }
+        let (vox, tris) = self.terrain.draws();
+        let mut draws = self.tubes.draws();
+        let (tube_tris, tube_meshes) = self.tubes.count();
+        let tris = tris + tube_tris;
+        self.stats.tube_meshes = tube_meshes;
         for (id, cell) in vox {
             draws.push(Draw { id, cell });
         }
@@ -970,6 +913,23 @@ impl FakeFront {
             }
         }
         done
+    }
+}
+
+#[cfg(test)]
+impl Streamer {
+    /// How far the root of `slot`'s tree is.
+    pub(crate) fn tubes_distance(&self, slot: Cell) -> f64 {
+        let (root, _) = crate::tree::seed_of(&self.params, slot);
+        Position::new(slot, root).dist(&Position::new(self.cell, self.p))
+    }
+    pub(crate) fn dug_pieces(&self) -> Vec<(Cell, usize)> {
+        self.edited.keys().cloned().collect()
+    }
+    pub(crate) fn known_meshes(&self) -> HashSet<u64> {
+        let t = &self.terrain;
+        let terrain = t.built.values().chain(t.incoming.values()).map(|b| b.id);
+        self.tubes.ids().chain(terrain).collect()
     }
 }
 
@@ -1033,7 +993,7 @@ mod tests {
                 busy = busy.max(s.terrain.busy_workers());
                 std::thread::sleep(Duration::from_micros(100));
             }
-            if f > 5 && s.terrain.in_flight() == 0 && s.terrain.settled() {
+            if f > 5 && s.settled() {
                 assert_eq!(busy, 1, "threads meshing at once");
                 return;
             }
@@ -1110,12 +1070,12 @@ mod tests {
         );
         // the edited piece's tube mesh has no bark: only leaves (or nothing)
         let (slot, pi) = *s.edited.keys().next().unwrap();
-        let mesh = mesh_piece(
+        let mesh = crate::mesh::mesh_piece(
             &s.solids[&slot],
             &s.solids[&slot].pieces[pi],
             false,
             true,
-            TUBE_SCALE,
+            tubes::TUBE_SCALE,
         );
         assert!(
             mesh.ex.iter().all(|e| e[2] > 0.25),
@@ -1229,12 +1189,12 @@ mod tests {
             let out = s.step();
             acks = front.frame(out.events);
             f += 1;
-            if (s.terrain.in_flight() == 0 && s.terrain.settled() && f > 2) || f >= 60 * 30 {
+            if (s.settled() && f > 2) || f >= 60 * 30 {
                 break;
             }
             std::thread::sleep(Duration::from_millis(16));
         }
-        assert!(s.terrain.settled(), "the world should settle within 30 s");
+        assert!(s.settled(), "the world should settle within 30 s");
         // now the loaded machine: 20 Hz frames, slow mesh jobs; fly along the
         // chain at 60 m/s while digging, and watch the oldest batch's age
         std::env::set_var("H3_SLOW_MESH_MS", "50");
@@ -1350,7 +1310,7 @@ pub mod probes {
                 stand_end = covered;
             }
             frames += 1;
-            if full_s < 0.0 && frame > 5 && s.terrain.in_flight() == 0 && s.terrain.settled() {
+            if full_s < 0.0 && frame > 5 && s.settled() {
                 full_s = t0.elapsed().as_secs_f64();
                 let n = &s.stats;
                 nodes = [
@@ -1430,9 +1390,9 @@ pub mod probes {
         let cap = *t.caps.iter().max_by(|a, b| a.r0.total_cmp(&b.r0)).unwrap();
         let mid = hnorm(&add(&cap.a, &cap.b));
         let mut front = FakeFront::new(200);
-        let mut meshes: HashMap<u64, (Ball, usize)> = HashMap::new();
+        let mut meshes: HashMap<u64, (Vec<Ball>, usize)> = HashMap::new();
         let (mut kept, mut all, mut worst, mut views) = (0.0, 0.0, 0.0f64, 0);
-        let (mut most, mut us) = (0, 0.0);
+        let (mut most, mut calls, mut us) = (0, 0, 0.0);
         for height in [2.0, 60.0, 600.0] {
             let p0 = exp_map(&mid, &cap.n0, cap.r0 + height / r_m);
             let (cell, m) = locate(spawn_slot(), &p0);
@@ -1450,9 +1410,11 @@ pub mod probes {
                 for e in &out.events {
                     match e {
                         MeshEvent::Add { id, data, .. } => {
-                            if let Some(b) = Ball::around(&data.pos) {
-                                meshes.insert(*id, (b, data.tris()));
+                            let mut parts = data.parts.clone();
+                            if parts.is_empty() {
+                                parts.extend(Ball::around(&data.pos));
                             }
+                            meshes.insert(*id, (parts, data.tris()));
                         }
                         MeshEvent::Remove { id } => {
                             meshes.remove(id);
@@ -1461,7 +1423,7 @@ pub mod probes {
                 }
                 draws = out.draws.unwrap_or(draws);
                 acks = front.frame(out.events);
-                if s.terrain.in_flight() == 0 && s.terrain.settled() && f > 5 {
+                if s.settled() && f > 5 {
                     break;
                 }
                 std::thread::sleep(Duration::from_millis(5));
@@ -1483,19 +1445,22 @@ pub mod probes {
                     let t0 = Instant::now();
                     let f = Frustum::new(&cam.linv(), tan_x, tan_y, 0.02, view);
                     let mut near: HashMap<Cell, Frustum> = HashMap::new();
-                    let (mut k, mut n) = (0, 0);
+                    let (mut k, mut n, mut shown) = (0, 0, 0);
                     for d in &draws {
-                        let Some((ball, tris)) = meshes.get(&d.id) else {
+                        let Some((parts, tris)) = meshes.get(&d.id) else {
                             continue;
                         };
                         let f = near
                             .entry(d.cell)
                             .or_insert_with(|| f.in_chart(&chart_map(d.cell, cell)));
                         n += tris;
-                        k += tris * f.visible(ball) as usize;
+                        let seen = parts.iter().any(|b| f.visible(b));
+                        k += tris * seen as usize;
+                        shown += seen as usize;
                     }
                     us += t0.elapsed().as_secs_f64() * 1e6;
                     kept += k as f64;
+                    calls = calls.max(shown);
                     all += n as f64;
                     worst = worst.max(k as f64 / n.max(1) as f64);
                     most = most.max(k);
@@ -1510,6 +1475,7 @@ pub mod probes {
             ("million_tris_loaded".into(), all / views as f64 / 1e6),
             ("million_tris_drawn".into(), kept / views as f64 / 1e6),
             ("million_tris_drawn_worst".into(), most as f64 / 1e6),
+            ("meshes_drawn_worst".into(), calls as f64),
             ("cull_us".into(), us / views as f64),
         ]
     }
@@ -1555,7 +1521,7 @@ pub mod probes {
                     .count();
                 *acks = front.frame(out.events);
                 frame += 1;
-                if s.terrain.in_flight() == 0 && s.terrain.settled() && f > 2 {
+                if s.settled() && f > 2 {
                     return (f, adds, t0.elapsed().as_secs_f64());
                 }
                 std::thread::sleep(Duration::from_millis(16));
@@ -1705,7 +1671,7 @@ pub mod probes {
             let o = s.step();
             acks = front.frame(o.events);
             f += 1;
-            if (s.terrain.in_flight() == 0 && s.terrain.settled() && f > 2) || f >= 60 * 30 {
+            if (s.settled() && f > 2) || f >= 60 * 30 {
                 break;
             }
             std::thread::sleep(Duration::from_millis(16));

@@ -55,7 +55,7 @@ const SETTINGS := [
 	["branching", "Branching", 0.0, 1.0, 0.05, false, ""],
 	["foliage", "Foliage", 0.0, 1.0, 0.05, false, ""],
 	["density", "Trees per region", 0.1, 1.0, 0.05, false, ""],
-	["view", "View distance (R)", 1.5, 5.5, 0.1, false, ""],
+	["view", "View distance (R)", 1.5, 6.0, 0.1, false, ""],
 	["surface_g", "Surface gravity (main limbs)", 0.5, 30.0, 0.1, false, "m/s²"],
 	["voxel_range", "Voxel terrain range (R)", 0.1, 1.6, 0.05, false, ""],
 	["voxel_m", "Finest voxel size", 0.5, 8.0, 0.25, false, "m"],
@@ -239,7 +239,7 @@ func _build_panel() -> void:
 	_preset_ui.focus_mode = Control.FOCUS_NONE
 	for p in PRESETS:
 		_preset_ui.add_item("Made for: " + p[1])
-	_preset_ui.selected = 1 if world.get_setting("view") <= 2.0 else 0
+	_preset_ui.selected = 1 if world.get_setting("detail") > 0.0015 else 0
 	_preset_ui.item_selected.connect(func(i: int): _console_line("preset " + PRESETS[i][0]))
 	v.add_child(_preset_ui)
 	_world_ui = OptionButton.new()

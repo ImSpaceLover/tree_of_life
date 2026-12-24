@@ -48,6 +48,12 @@ jobs:
       - name: Culling test
         run: tools/smoke.sh tests/cull_test.gd
 
+      - name: View distance test (far trees, level of detail)
+        run: tools/smoke.sh tests/view_test.gd
+
+      - name: Light test (lamps and the sun)
+        run: tools/smoke.sh tests/light_test.gd
+
       - name: Presets and bench
         run: tools/smoke.sh tests/bench_test.gd
 
