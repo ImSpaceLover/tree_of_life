@@ -16,6 +16,8 @@ use std::sync::Arc;
 
 /// Largest smooth-union radius (R).
 pub const BLEND: f64 = 0.04;
+/// How deep the bark relief goes at most, as a fraction of the radius (see `bark`).
+pub const BARK_AMP_MAX: f64 = 0.015;
 /// The tube shader's bark pattern darkens by 0.8..1.0; voxel bark takes its average.
 pub const TUBE_BARK_SHADE: f32 = 0.9;
 /// Value returned far from everything.
@@ -25,6 +27,12 @@ pub const FAR: f64 = 4.0;
 fn smin(a: f64, b: f64, k: f64) -> f64 {
     let h = (k - (a - b).abs()).max(0.0) / k;
     a.min(b) - h * h * k * 0.25
+}
+
+/// How far from each other two chains of radius `r` start to melt together.
+#[inline]
+fn blend_width(r: f64) -> f64 {
+    (0.35 * r).clamp(0.002, BLEND)
 }
 
 #[derive(Clone, Debug, Default)]
@@ -84,8 +92,7 @@ impl CellField {
             if g < 0.05 + 0.1 * r {
                 g -= r * bark(c, p, t);
             }
-            let k = (0.35 * r).clamp(0.002, BLEND);
-            f = smin(f, g, k);
+            f = smin(f, g, blend_width(r));
         }
         f
     }
@@ -104,14 +111,23 @@ impl CellField {
         let (_, t, _) = c.closest(p);
         Some(crate::mesh::bark_color(c.radius_at(t), c.tint).map(|x| x * TUBE_BARK_SHADE))
     }
-    /// Distance to the nearest capsule surface, ignoring blending, bark and edits.
-    /// Cheap lower bound used to skip empty space.
-    pub fn rough(&self, p: &V4) -> f64 {
-        let mut f = FAR;
+    /// The least and the most `eval_base` can be within `radius` of `p`.
+    ///
+    /// Moving by `radius` changes a capsule's distance by at most `radius` (times
+    /// the slope of its taper), bark by its amplitude; blending only ever lowers
+    /// the field, more when its parts are lower or its width is larger, so blending
+    /// the lowest values with the largest widths gives the least.
+    pub fn bounds(&self, p: &V4, radius: f64) -> (f64, f64) {
+        let (mut lo, mut hi) = (FAR, FAR);
         for c in &self.caps {
-            f = f.min(c.sdf(p));
+            let r = c.r0.max(c.r1);
+            let taper = (c.r1 - c.r0) / c.len.max(1e-9);
+            let slack = radius * (1.0 + taper * taper).sqrt() + r * BARK_AMP_MAX;
+            let d = c.sdf(p);
+            lo = smin(lo, d - slack, blend_width(r));
+            hi = hi.min(d + slack);
         }
-        f
+        (lo, hi)
     }
 }
 

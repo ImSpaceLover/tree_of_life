@@ -95,6 +95,8 @@ pub struct Stats {
     pub tube_meshes: usize,
     pub voxel_nodes: usize,
     pub voxel_targets: usize,
+    /// Of the chunks on screen, those that hold no triangle.
+    pub nodes_empty: usize,
     pub jobs_in_flight: usize,
     pub triangles: usize,
     pub edits: usize,
@@ -625,6 +627,7 @@ impl World {
         self.stats.tube_meshes = s.tube_meshes;
         self.stats.voxel_nodes = s.voxel_nodes;
         self.stats.voxel_targets = s.voxel_targets;
+        self.stats.nodes_empty = s.nodes_empty;
         self.stats.jobs_in_flight = s.jobs_in_flight;
         self.stats.triangles = s.triangles;
         self.stats.phase_ms[1] = s.loop_ms;

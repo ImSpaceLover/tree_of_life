@@ -88,6 +88,10 @@ pub struct StreamStats {
     pub tube_meshes: usize,
     pub voxel_nodes: usize,
     pub voxel_targets: usize,
+    /// Chunks looked at, left out, and meshed for nothing (`Terrain::considered`...).
+    pub nodes_considered: usize,
+    pub nodes_skipped: usize,
+    pub nodes_empty: usize,
     pub jobs_in_flight: usize,
     pub triangles: usize,
     pub loop_ms: f64,
@@ -760,6 +764,9 @@ impl Streamer {
         self.stats.covered_from = self.terrain.covered_from;
         self.stats.voxel_nodes = self.terrain.shown.len();
         self.stats.voxel_targets = self.terrain.targets.len();
+        self.stats.nodes_considered = self.terrain.considered;
+        self.stats.nodes_skipped = self.terrain.skipped;
+        self.stats.nodes_empty = self.terrain.empty();
         self.stats.jobs_in_flight = self.terrain.in_flight();
         self.stats.lmax = lmax;
     }
@@ -1206,6 +1213,8 @@ pub mod probes {
         let (mut stand_min, mut stand_end) = (f64::INFINITY, 0.0);
         let (mut move_min, mut move_end) = (f64::INFINITY, 0.0);
         let mut frames = 0;
+        let mut full_s = -1.0;
+        let mut nodes = [0.0; 4];
         for frame in 0..(60 * 30) {
             let moving = frame >= 60 * 15;
             if moving {
@@ -1235,6 +1244,17 @@ pub mod probes {
                 stand_end = covered;
             }
             frames += 1;
+            if full_s < 0.0 && frame > 5 && s.terrain.in_flight() == 0 && s.terrain.settled() {
+                full_s = t0.elapsed().as_secs_f64();
+                let n = &s.stats;
+                nodes = [
+                    n.nodes_considered,
+                    n.nodes_skipped,
+                    n.voxel_nodes,
+                    n.nodes_empty,
+                ]
+                .map(|x| x as f64);
+            }
             if frame % 30 == 0 {
                 say(format_args!(
                     "{:5.1}s {} covered {:6.1} m, targets {}, built {}, shown {}, pending {}, incoming {}, solids {}, upload queue {}",
@@ -1260,6 +1280,11 @@ pub mod probes {
             ("move_covered_min_m".into(), move_min),
             ("move_covered_end_m".into(), move_end),
             ("solids".into(), s.stats.solids as f64),
+            ("full_view_s".into(), full_s),
+            ("nodes_considered".into(), nodes[0]),
+            ("nodes_skipped".into(), nodes[1]),
+            ("nodes_meshed".into(), nodes[2]),
+            ("nodes_meshed_empty".into(), nodes[3]),
         ]
     }
 

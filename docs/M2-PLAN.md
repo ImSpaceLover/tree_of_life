@@ -416,5 +416,17 @@ Every commit:
   default world (three heights, eight directions, three pitches), 50% in the
   worst view: 1.1 M instead of 7.7 M (`h3-cli probe cull`). Frames with it on
   and off are the same to the pixel (`godot/tests/cull_test.gd`).
+- **Chunk skipping** (T6). The old margin was a guess: it kept every chunk
+  within ~52 m of a surface. `CellField::bounds` now gives the least and most
+  the field can be inside a chunk, blending and bark included. On the default
+  world (`probe loading`, 3 workers):
+
+  | | before | after |
+  |---|---|---|
+  | chunks looked at | 4,770 | 3,418 |
+  | chunks meshed | 2,477 | 1,260 |
+  | of those, empty | 1,640 | 423 |
+  | with triangles | 837 | 837 |
+  | first full view | 13.1 s | 8.0 s |
 - **A thin test branch found a bug** of the M1 kernel: a new world could stand
   on the old one's ground (`docs/M1-REVIEW.md`, B16).

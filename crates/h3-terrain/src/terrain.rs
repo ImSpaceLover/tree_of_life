@@ -118,6 +118,10 @@ pub struct Terrain {
     pub covered_from: Option<(Cell, V4)>,
     /// The voxel range the targets were chosen with (R).
     range: f64,
+    /// Chunks the last selection looked at, and how many of them it left out
+    /// because no surface can be there.
+    pub considered: usize,
+    pub skipped: usize,
 }
 
 impl Drop for Terrain {
@@ -220,6 +224,8 @@ impl Terrain {
             covered: 0.0,
             covered_from: None,
             range: 0.0,
+            considered: 0,
+            skipped: 0,
         }
     }
 
@@ -530,6 +536,7 @@ impl Terrain {
         }
         let was_split: HashSet<NodeKey> = self.shown.iter().filter_map(|k| k.parent()).collect();
         let mut out = vec![];
+        (self.considered, self.skipped) = (0, 0);
         for (c, range) in cells {
             let f = ctx.index.cell_field(ctx.solids, c);
             if f.caps.is_empty() && f.edits.is_none() {
@@ -540,7 +547,9 @@ impl Terrain {
             let ph = to_half(&chart_map(cell, c).apply(p));
             let mut stack = vec![NodeKey::root(c)];
             while let Some(n) = stack.pop() {
+                self.considered += 1;
                 if !voxel::node_may_have_surface(&fields, &n) {
+                    self.skipped += 1;
                     continue;
                 }
                 let d = n.dist(ph);
@@ -733,6 +742,12 @@ impl Terrain {
             }
         }
         (out, tris)
+    }
+
+    /// Chunks on screen that were meshed for nothing: they hold no triangle.
+    pub fn empty(&self) -> usize {
+        let blank = |k: &&NodeKey| self.built.get(k).is_some_and(|b| b.tris == 0);
+        self.shown.iter().filter(blank).count()
     }
 
     /// Whether every wanted chunk is built at its current version.
