@@ -24,7 +24,7 @@ use h3core::lorentz::to_h;
 use h3core::params::WorldParams;
 use h3core::testworld::TestWorld;
 use h3core::tiling::Cell;
-use h3core::world::{FrameInput, World};
+use h3core::world::{FrameInput, World, MAX_CYLINDER_M, MIN_CYLINDER_M};
 use std::time::Instant;
 
 /// One `at = <tick> …` command.
@@ -49,6 +49,8 @@ fn tok<'a>(
 pub struct Scenario {
     pub seed: u32,
     pub world: TestWorld,
+    /// `radius = <metres>`: the test cylinder's radius; its default if absent.
+    pub radius: Option<f64>,
     pub ticks: u64,
     /// `spawn = <kind> <x> <y> <z>` lines, in file order; all spawn at tick 0.
     pub spawns: Vec<(u32, f64, f64, f64)>,
@@ -63,6 +65,7 @@ impl Scenario {
         let mut sc = Scenario {
             seed: 0,
             world: TestWorld::Default,
+            radius: None,
             ticks: 0,
             spawns: vec![],
             at: vec![],
@@ -94,6 +97,17 @@ impl Scenario {
                     sc.world = TestWorld::parse(val)
                         .ok_or_else(|| format!("line {line}: unknown world `{val}`"))?;
                     seen[1] = true;
+                }
+                "radius" => {
+                    let r: f64 = val
+                        .parse()
+                        .map_err(|_| format!("line {line}: bad radius `{val}`"))?;
+                    if !(MIN_CYLINDER_M..=MAX_CYLINDER_M).contains(&r) {
+                        return Err(format!(
+                            "line {line}: radius must be {MIN_CYLINDER_M} to {MAX_CYLINDER_M} metres"
+                        ));
+                    }
+                    sc.radius = Some(r);
                 }
                 "ticks" => {
                     sc.ticks = val
@@ -191,6 +205,9 @@ impl Scenario {
             self.world.name(),
             self.ticks
         );
+        if let Some(r) = self.radius {
+            out.push_str(&format!("radius = {r}\n"));
+        }
         for (kind, x, y, z) in &self.spawns {
             out.push_str(&format!("spawn = {kind} {x} {y} {z}\n"));
         }
@@ -266,10 +283,12 @@ fn run(file: Option<&str>) -> i32 {
 
 /// The world a scenario asks for.
 fn params_of(sc: &Scenario) -> WorldParams {
+    let p = WorldParams::default();
     WorldParams {
         seed: sc.seed,
         test: sc.world,
-        ..WorldParams::default()
+        test_radius: sc.radius.map_or(p.test_radius, |m| m / p.r_meters),
+        ..p
     }
 }
 
@@ -356,8 +375,9 @@ mod tests {
 
     #[test]
     fn the_world_follows_the_file() {
-        let sc = Scenario::parse("seed = 41\nworld = cylinder\nticks = 1\n").unwrap();
+        let sc = Scenario::parse("seed = 41\nworld = cylinder\nradius = 3\nticks = 1\n").unwrap();
         let p = params_of(&sc);
+        assert!((p.test_radius - 0.003).abs() < 1e-12);
         assert_eq!((p.seed, p.test), (41, TestWorld::Cylinder));
     }
 

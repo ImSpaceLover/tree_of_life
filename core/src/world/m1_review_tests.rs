@@ -409,3 +409,27 @@ fn b15_the_spectator_looks_like_the_body_does() {
     let roll = mdot(&w.camera.frame.m.col(0), &up);
     assert!(roll.abs() < 1e-6, "turning rolled the horizon by {roll}");
 }
+
+/// B16: a new world never shows the old one's ground. What the streamer had sent
+/// before it was told to start over used to be taken for the new terrain, and the
+/// body fell past it.
+#[test]
+fn b16_a_new_world_never_shows_the_old_ground() {
+    let mut w = landed();
+    for radius in [3.0, 40.0, 3.0] {
+        // the streamer is busy and has unread messages, as in the middle of a game
+        for _ in 0..3 {
+            w.update(1.0 / 60.0, &FrameInput::default());
+        }
+        w.enter_world(crate::testworld::TestWorld::Cylinder, Some(radius));
+        // you start 25 m above the branch
+        let d = TerrainQuery::sample(&w.query(), &body_at(&w)).expect("ground is loaded");
+        let d = d * w.params.r_meters;
+        assert!((d - 25.0).abs() < 1.0, "{d} m above a {radius} m branch");
+        for _ in 0..30 {
+            w.update(1.0 / 60.0, &FrameInput::default());
+            let d = TerrainQuery::sample(&w.query(), &body_at(&w)).expect("still loaded");
+            assert!(d * w.params.r_meters < 25.5);
+        }
+    }
+}

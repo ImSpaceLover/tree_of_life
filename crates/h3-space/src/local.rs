@@ -72,11 +72,13 @@ impl LocalFrame {
         let to = self.to_h(m);
         self.anchor.move_to(&to);
     }
-    /// The matrix the model shader needs: this frame in `cell`'s chart, by columns.
-    pub fn matrix_in(&self, cell: Cell) -> [f32; 16] {
-        chart_map(self.anchor.cell, cell)
-            .mul(&self.anchor.m)
-            .to_f32()
+    /// Turn left (counterclockwise seen from above) by `a` radians.
+    pub fn turn(&mut self, a: f64) {
+        self.anchor.m = self.anchor.m.mul(&rot([0.0, 1.0, 0.0], a));
+    }
+    /// This frame in `cell`'s chart (its columns: the axes and the origin).
+    pub fn matrix_in(&self, cell: Cell) -> M4 {
+        chart_map(self.anchor.cell, cell).mul(&self.anchor.m)
     }
 }
 
@@ -163,14 +165,21 @@ mod tests {
     }
 
     #[test]
+    fn turning_left_looks_left() {
+        let mut f = frame(1000.0);
+        let g = f;
+        f.turn(std::f64::consts::FRAC_PI_2);
+        let ahead = g.dir_to_m(&f.anchor.pos(), &f.dir_to_h([0.0, 0.0, -1.0]));
+        assert!(gap(ahead, [-1.0, 0.0, 0.0]) < 1e-9, "{ahead:?}");
+    }
+
+    #[test]
     fn matrix_puts_the_origin_at_the_anchor() {
         let f = frame(1000.0);
         let cell = Cell::new(2, -2, 3);
         let m = f.matrix_in(cell);
         let want = f.anchor.pos().in_chart(cell);
-        for i in 0..4 {
-            assert!((m[12 + i] as f64 - want[i]).abs() < 1e-5 * want[3]);
-        }
-        check_lorentz(&chart_map(f.anchor.cell, cell).mul(&f.anchor.m));
+        assert!(hdist(&m.col(3), &want) < 1e-6);
+        check_lorentz(&m);
     }
 }

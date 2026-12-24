@@ -24,12 +24,16 @@
 use crate::frame::Position;
 use crate::lorentz::{to_h, to_half};
 use crate::player::Mode;
-use crate::world::{World, ACTIVE_RADIUS, MAX_TIME_SCALE, PARAM_RANGES, RESPAWN_DELAY_S};
+use crate::testworld::TestWorld;
+use crate::world::{
+    World, ACTIVE_RADIUS, MAX_CYLINDER_M, MAX_TIME_SCALE, MIN_CYLINDER_M, PARAM_RANGES,
+    RESPAWN_DELAY_S,
+};
 use h3_engine::commands::Command;
 
 const USAGE: &str = "usage: teleport <u> <v> <w> | spawn <kind> [u v w] | damage <amount> \
      | kill | param <name> <value> | fly | walk | respawn | spectator | time <scale> \
-     | entities | events";
+     | entities | events | world <default|cylinder|hyperplane> [radius]";
 
 /// Run one console line against `world`; the answer is exactly one line.
 pub fn run(world: &mut World, line: &str) -> String {
@@ -87,6 +91,7 @@ pub fn run(world: &mut World, line: &str) -> String {
             }
             entities(world)
         }
+        "world" => enter_world(world, &args),
         "events" => {
             if !args.is_empty() {
                 return usage("events takes no arguments");
@@ -99,6 +104,27 @@ pub fn run(world: &mut World, line: &str) -> String {
 
 fn usage(what: &str) -> String {
     format!("error: {what} — {USAGE}")
+}
+
+/// `world <name> [cylinder radius in metres]`: a test world, or back to the trees.
+fn enter_world(world: &mut World, args: &[&str]) -> String {
+    let (name, radius) = match args {
+        [name] => (name, None),
+        [name, r] => match r.parse::<f64>() {
+            Ok(v) if (MIN_CYLINDER_M..=MAX_CYLINDER_M).contains(&v) => (name, Some(v)),
+            _ => {
+                return format!(
+                    "error: the radius must be {MIN_CYLINDER_M} to {MAX_CYLINDER_M} metres"
+                )
+            }
+        },
+        _ => return usage("world takes a name and, for the cylinder, a radius"),
+    };
+    let Some(test) = TestWorld::parse(name) else {
+        return format!("error: unknown world `{name}` — default, cylinder or hyperplane");
+    };
+    world.enter_world(test, radius);
+    format!("entered the {name} world")
 }
 
 /// Three finite numbers, each a valid argument on its own.
@@ -477,5 +503,35 @@ mod tests {
         let out = run(&mut w, "respawn");
         assert_eq!(out, "respawned");
         assert!(!w.is_dead(), "respawn did not bring the body back");
+    }
+
+    /// `world cylinder 3` builds a branch of that radius under your feet, and
+    /// `world default` brings the trees back.
+    #[test]
+    fn world_enters_a_test_world_and_leaves_it() {
+        let mut w = World::new(params());
+        for bad in [
+            "world",
+            "world sphere",
+            "world cylinder 0",
+            "world cylinder x",
+        ] {
+            assert!(run(&mut w, bad).starts_with("error:"), "{bad}");
+        }
+        assert_eq!(
+            run(&mut w, "world cylinder 3"),
+            "entered the cylinder world"
+        );
+        assert_eq!(w.params.test, TestWorld::Cylinder);
+        run_until(&mut w, FrameInput::default(), 20, |w| w.player.grounded);
+        assert!(w.player.grounded, "landed on the cylinder");
+        // 3 m down is the axis, 3 m further the open air on the other side
+        use h3_engine::query::TerrainQuery;
+        let f = w.stand_ahead(1.0, 0.0).expect("ground");
+        let q = w.query();
+        assert!(q.sample(&f.to_h([0.0, -3.0, 0.0])).unwrap() < 0.0);
+        assert!(q.sample(&f.to_h([0.0, -9.0, 0.0])).unwrap() > 0.0);
+        assert_eq!(run(&mut w, "world default"), "entered the default world");
+        assert_eq!(w.params.test, TestWorld::Default);
     }
 }

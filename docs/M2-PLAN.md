@@ -82,7 +82,7 @@ impl LocalFrame {
     pub fn dir_to_h(&self, d: [f64; 3]) -> V4;              // direction → tangent at the anchor
     pub fn dir_to_m(&self, at: &Position, v: &V4) -> [f64; 3]; // tangent at a point → direction
     pub fn step(&mut self, m: [f64; 3]);                    // walk: the axes travel along
-    pub fn matrix_in(&self, render_cell: Cell) -> [f32; 16];
+    pub fn matrix_in(&self, render_cell: Cell) -> M4;
 }
 ```
 
@@ -126,17 +126,20 @@ impl LocalFrame {
      screenshot diff, below.
 2. New `godot/shaders/hyper_model.gdshader`: the vertex function above, then
    the same lighting function as terrain.
-   - `instance uniform vec4 m0..m3` hold the model matrix (anchor in the
-     render chart), so all models share their materials.
+   - `instance uniform vec4 m0..m3` hold the anchor in **camera** space, so
+     all models share their materials. The product with the view is made on
+     the CPU in doubles: near the camera, floats would lose millimetres.
+   - `MODEL_MATRIX` is applied first, in metres, so node transforms inside a
+     model (rigid parts, bone attachments) just work.
    - Models are closed meshes, so `cull_back`; the winding is checked with
      the test cube.
 3. **Rust side.** New file `gd/src/models.rs`:
    - `Model { node: Gd<Node3D>, frame: LocalFrame, bend: bool, bound }`.
    - Every frame, after the camera updates, `m0..m3` are set on every
      `GeometryInstance3D` of the model from
-     `frame.matrix_in(world.render_cell())`.
-   - The node's own transform stays the identity, because the shader
-     ignores it. `custom_aabb` is huge, as for terrain; T5 culls.
+     `view · frame.matrix_in(world.render_cell())`.
+   - The model's root stays at the identity: Godot's world space is the
+     model's local space in metres. `custom_aabb` is huge, as for terrain; T5 culls.
 4. `api.rs`:
    - `spawn_model(path: GString, at: Vector3 /* metres in the body's frame */) -> i64`;
    - `set_model_frame(id, …)`;
@@ -395,5 +398,19 @@ Every commit:
 - Findings are filled in below.
 
 ## Findings
-_(fill in while working: skinning order, IK classes on 4.7.2, skip counts
-before/after, culling fraction, Deck numbers)_
+- **Skinning runs before our vertex shader** (T3). `VERTEX` arrives posed, by
+  the animation and by inverse kinematics, so no bone texture is needed.
+- **Instance uniforms** carry the anchor as four `vec4`s; the camera's view is
+  multiplied in on the CPU in doubles (T2).
+- **`TwoBoneIK3D` solves all eight legs in one node** (T4), with two catches:
+  - it leaves a leg alone, without a warning, unless the leg has a **pole
+    node**; a pole direction isn't enough;
+  - Godot puts the animated pose back after drawing, so the solved pose can
+    only be read inside `Skeleton3D.skeleton_updated`.
+- **Feet:** on a branch of 3 m radius every foot is less than 0.1 mm from the
+  bark, with the body level and tilted 20° either way.
+- **Walking:** after 90 m on that branch the spider is less than 0.1 mm off the
+  ground, because `World::stand` puts it back on the surface every step. A walk
+  through two cell boundaries has no jump (`core/src/world/placing.rs`).
+- **A thin test branch found a bug** of the M1 kernel: a new world could stand
+  on the old one's ground (`docs/M1-REVIEW.md`, B16).

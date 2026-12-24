@@ -21,7 +21,7 @@ pub(crate) struct Inst {
     pub(crate) visible: bool,
 }
 
-fn v4(m: &[f32; 16], c: usize) -> Vector4 {
+pub(crate) fn v4(m: &[f32; 16], c: usize) -> Vector4 {
     Vector4::new(m[c * 4], m[c * 4 + 1], m[c * 4 + 2], m[c * 4 + 3])
 }
 

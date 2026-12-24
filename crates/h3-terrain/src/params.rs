@@ -105,6 +105,10 @@ pub struct WorldParams {
     /// Which synthetic world to build instead of the tree rules; scenarios set
     /// it, the game leaves it at `Default`. Not saved with edits.
     pub test: TestWorld,
+    /// The test cylinder's radius (R). Thin ones are where curvature under a
+    /// creature's feet shows; at the default it is flat to anything smaller than
+    /// a house.
+    pub test_radius: f64,
 }
 
 impl WorldParams {
@@ -116,6 +120,7 @@ impl WorldParams {
             seed: built.seed,
             rules: built.rules.clone(),
             test: built.test,
+            test_radius: built.test_radius,
             ..self.clone()
         }
     }
@@ -132,6 +137,7 @@ impl Default for WorldParams {
             voxel_range: 1.0,
             voxel_m: 1.0,
             test: TestWorld::default(),
+            test_radius: crate::testworld::CYL_R,
         }
     }
 }

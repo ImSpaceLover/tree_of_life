@@ -154,6 +154,10 @@ pub(crate) fn clear_edits(hw: &mut HyperWorld) {
 /// Write next to the old save and swap at the end, so a crash or a full disk
 /// half way never costs the save that was there.
 pub(crate) fn save_world(hw: &HyperWorld, path: GString) -> bool {
+    // a test world must not take the place of the real one
+    if hw.world.params.test != h3core::testworld::TestWorld::Default {
+        return false;
+    }
     let bytes = PackedByteArray::from(hw.world.save().as_slice());
     let tmp = GString::from(format!("{path}.tmp").as_str());
     {
@@ -171,7 +175,12 @@ pub(crate) fn save_world(hw: &HyperWorld, path: GString) -> bool {
 
 /// Run one console line; the answer is exactly one line, errors included.
 pub(crate) fn console(hw: &mut HyperWorld, line: GString) -> GString {
-    GString::from(h3core::console::run(&mut hw.world, &line.to_string()).as_str())
+    let line = line.to_string();
+    let words: Vec<&str> = line.split_whitespace().collect();
+    if let ["model", args @ ..] = words.as_slice() {
+        return GString::from(hw.model_command(args).as_str());
+    }
+    GString::from(h3core::console::run(&mut hw.world, &line).as_str())
 }
 
 pub(crate) fn load_world(hw: &mut HyperWorld, path: GString) -> GString {

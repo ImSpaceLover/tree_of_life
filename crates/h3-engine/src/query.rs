@@ -179,6 +179,17 @@ const MIN_STEP: f64 = 1e-3;
 /// Sphere-trace iteration cap; grazing rays converge slowly, past this it is a miss.
 const MAX_STEPS: usize = 4096;
 
+/// The unit tangent `v` at `p` in the direction convention of [`TerrainQuery::probe`].
+pub fn dir_of(p: &V4, v: &V4) -> [f64; 3] {
+    let b = complete_basis(p, &[]);
+    [mdot(v, &b[0]), mdot(v, &b[1]), mdot(v, &b[2])]
+}
+/// The tangent at `p` that a direction or normal of a probe stands for.
+pub fn tangent_of(p: &V4, d: [f64; 3]) -> V4 {
+    let b = complete_basis(p, &[]);
+    lin(&lin(&b[0], d[0], &b[1], d[1]), 1.0, &b[2], d[2])
+}
+
 /// Stand on terrain: probe straight "down" (against local gravity) from `at`, and
 /// on a hit return the [`Probe::Hit`] and "up" there (the outward normal, in the
 /// hit point's tangent basis — see the module's direction convention).
@@ -188,12 +199,7 @@ pub fn ground_frame(
     max: f64,
 ) -> Option<(Probe, [f64; 3])> {
     let g = q.gravity(&at);
-    let basis = complete_basis(&at.p, &[]);
-    let dir = [
-        mdot(&g, &basis[0]),
-        mdot(&g, &basis[1]),
-        mdot(&g, &basis[2]),
-    ];
+    let dir = dir_of(&at.p, &g);
     let n = (dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]).sqrt();
     if n < 1e-12 {
         return None; // no gravity here: nothing to stand against

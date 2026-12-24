@@ -169,6 +169,9 @@ pub struct Out {
     /// edit list and sends them back as `Cmd::AutoEdits`, so both lists keep the
     /// same order.
     pub auto_edits: Vec<EditOp>,
+    /// How many `SetEdits` and `Regenerate` commands this answers. What was sent
+    /// before the last one describes a world that is gone.
+    pub epoch: u64,
 }
 
 struct Built {
@@ -217,6 +220,8 @@ pub struct Streamer {
     islands_tx: Sender<(u64, Vec<EditOp>)>,
     islands_rx: Receiver<(u64, Vec<EditOp>)>,
     edit_gen: u64,
+    /// See `Out::epoch`.
+    epoch: u64,
     draws_dirty: bool,
     stats: StreamStats,
 }
@@ -259,6 +264,7 @@ impl Streamer {
             islands_tx,
             islands_rx,
             edit_gen: 0,
+            epoch: 0,
             draws_dirty: true,
             stats: StreamStats::default(),
         }
@@ -457,6 +463,7 @@ impl Streamer {
     }
 
     fn regenerate(&mut self) {
+        self.epoch += 1;
         for b in self.tubes.values() {
             self.events.push(MeshEvent::Remove { id: b.id });
         }
@@ -501,6 +508,7 @@ impl Streamer {
             snapshot,
             stats: self.stats.clone(),
             auto_edits: std::mem::take(&mut self.auto_edits),
+            epoch: self.epoch,
         }
     }
 

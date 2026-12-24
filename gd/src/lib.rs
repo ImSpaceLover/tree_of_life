@@ -13,6 +13,7 @@
 mod api;
 mod hud_info;
 mod meshes;
+mod models;
 
 use crate::meshes::Inst;
 use godot::classes::input::MouseMode;
@@ -73,6 +74,7 @@ pub struct HyperWorld {
     pub(crate) avatar_mat: Option<Gd<ShaderMaterial>>,
     /// Collision view in third person: your collision sphere as a wireframe.
     pub(crate) sphere: Option<(Rid, Rid, f64)>,
+    pub(crate) models: crate::models::Models,
 }
 
 #[godot_api]
@@ -100,6 +102,7 @@ impl INode3D for HyperWorld {
             avatar: None,
             avatar_mat: None,
             sphere: None,
+            models: Default::default(),
         }
     }
 
@@ -167,6 +170,7 @@ impl INode3D for HyperWorld {
         self.apply_draws();
         self.update_avatar();
         self.update_uniforms();
+        self.update_models();
     }
 
     fn exit_tree(&mut self) {
@@ -301,6 +305,51 @@ impl HyperWorld {
     #[func]
     fn console(&mut self, line: GString) -> GString {
         crate::api::console(self, line)
+    }
+
+    /// Place a scene (or "cube") on the ground `ahead` metres in front of the body and
+    /// `side` metres to its right. Returns the model's id, or 0.
+    #[func]
+    fn spawn_model(&mut self, path: GString, ahead: f64, side: f64) -> i64 {
+        self.place_model(&path.to_string(), ahead, side)
+            .unwrap_or(0)
+    }
+
+    /// The root node of a model, for its animations; null if there is none.
+    #[func]
+    fn model_node(&self, id: i64) -> Option<Gd<Node3D>> {
+        self.models.all.get(&id).map(|m| m.root.clone())
+    }
+
+    #[func]
+    fn free_model(&mut self, id: i64) -> bool {
+        self.remove_model(id)
+    }
+
+    /// Walk a model over the ground: `ahead` metres, turning left by `turn` radians.
+    /// False (and it stays) if there is no ground there.
+    #[func]
+    fn step_model(&mut self, id: i64, ahead: f64, turn: f64) -> bool {
+        HyperWorld::step_model_on_ground(self, id, ahead, turn)
+    }
+
+    /// Where a model's feet touch the ground under their rest points (all in the
+    /// model's metres): xyz, and w = 1, or w = 0 where there is no ground.
+    #[func]
+    fn model_feet(&self, id: i64, rest: PackedVector3Array) -> PackedVector4Array {
+        self.feet_of(id, &rest)
+    }
+
+    /// How far above the ground (metres) a point of a model's space is; NAN if the
+    /// terrain there is not loaded.
+    #[func]
+    fn model_height(&self, id: i64, at: Vector3) -> f64 {
+        let p = crate::models::metres(at);
+        self.models
+            .all
+            .get(&id)
+            .and_then(|m| self.world.height_above_ground(&m.frame, p))
+            .unwrap_or(f64::NAN)
     }
 
     /// The HUD sets this while the console is open, so typing does not also

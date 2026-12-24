@@ -55,9 +55,9 @@ impl TestWorld {
     }
 }
 
-/// Cylinder radius (R): the tree's default girth, so the test world feels
+/// Default cylinder radius (R): the tree's default girth, so the test world feels
 /// like walking a trunk.
-const CYL_R: f64 = 0.22;
+pub const CYL_R: f64 = 0.22;
 /// Half the cylinder's length (R); the whole chain stays within
 /// `SOLID_REACH` of the root.
 const CYL_HALF: f64 = 1.5;
@@ -92,8 +92,10 @@ fn solid_tint(params: &WorldParams, slot: Cell) -> f64 {
 }
 
 /// A one-capsule solid: a straight, constant-radius chain of length
-/// `2·CYL_HALF` through the slot's root.
+/// `2·CYL_HALF` through the slot's root. Whatever its radius, its surface pulls as
+/// hard as the default one's.
 fn cylinder(params: &WorldParams, slot: Cell, root: &V4) -> Solid {
+    let r = params.test_radius;
     let axis = tilted_axis(root);
     let pts = vec![
         exp_map(root, &axis, -CYL_HALF),
@@ -101,13 +103,13 @@ fn cylinder(params: &WorldParams, slot: Cell, root: &V4) -> Solid {
     ];
     let mut solid = Solid {
         slot,
-        chains: vec![make_chain(pts, vec![CYL_R; 2]).expect("two distinct points")],
+        chains: vec![make_chain(pts, vec![r; 2]).expect("two distinct points")],
         balls: vec![],
         caps: vec![],
         pieces: vec![],
         tint: solid_tint(params, slot),
         root: *root,
-        g_rel: 1.0,
+        g_rel: CYL_R.tanh() / r.tanh(),
     };
     build_caps(&mut solid);
     build_pieces(&mut solid);

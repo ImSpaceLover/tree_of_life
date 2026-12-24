@@ -10,8 +10,8 @@ What a review of [pull request 4](https://github.com/ImSpaceLover/tree_of_life/p
 - **The Windows build on `main` was red.** `time_zero_freezes_the_world_but
   _not_the_camera` failed there: the frozen body moved. It passed on Linux
   by luck of rounding (B1).
-- Each finding B1–B15 has a test of the same name in
-  `core/src/world/m1_review_tests.rs`. All 15 failed before the fixes and
+- Each finding B1–B16 has a test of the same name in
+  `core/src/world/m1_review_tests.rs`. All of them failed before the fixes and
   pass now.
 - The golden fingerprints didn't change, so no world changed shape.
 
@@ -108,6 +108,12 @@ were dropped, and physics ran in long steps that could tunnel.
 ---
 
 ## Found on the way
+- **A new world could stand on the old one's ground (B16).** Loading a save,
+  regenerating or clearing edits left the streamer's unread messages in the
+  queue; the first old snapshot was taken for the new terrain, and the body
+  fell through where the ground should have been. Small digs still on their
+  way could even end up in the new world's edit list. Messages now carry an
+  epoch, and those from before the restart are dropped.
 - **Saves forgot freed slots.** After loading, a slot freed before the save
   could be handed out with its old generation, so an old handle pointed at
   a new entity. Save format 3 stores the freed slots; formats 1 and 2 still

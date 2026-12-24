@@ -3,6 +3,8 @@
 //! the streamer thread (`stream.rs`); this side only exchanges messages with it, so a
 //! frame never waits on terrain work.
 
+mod placing;
+
 use crate::camera::{CamMode, Camera, CAM_PAD_M};
 use crate::edits::{self, EditLayer, EditMode, EditOp, Lamp};
 use crate::field::FAR;
@@ -15,6 +17,7 @@ use crate::player::{FieldQuery, Input, Player};
 use crate::solid::spawn_slot;
 use crate::stream::{Cmd, Out, Snapshot, StreamStats, Streamer, FIELD_MARGIN};
 pub use crate::stream::{Draw, MeshEvent, MeshKind};
+use crate::testworld::{TestWorld, CYL_R};
 use crate::tiling::*;
 use crate::tree::generate;
 use h3_engine::commands::{Command, CommandQueue};
@@ -373,6 +376,9 @@ pub const PARAM_RANGES: [(&str, f64, f64); 8] = [
     ("voxel_m", 0.25, 32.0),
     ("time_scale", 0.0, MAX_TIME_SCALE),
 ];
+/// The test cylinder's radius may be this small and this big (metres).
+pub const MIN_CYLINDER_M: f64 = 1.0;
+pub const MAX_CYLINDER_M: f64 = 400.0;
 /// The fastest the world runs.
 pub const MAX_TIME_SCALE: f64 = 8.0;
 
@@ -411,6 +417,8 @@ pub struct World {
     snap: Arc<Snapshot>,
     tx: Sender<Cmd>,
     rx: Receiver<Out>,
+    /// How many times the streamer was told to start over (`Out::epoch`).
+    epoch: u64,
     thread: Option<std::thread::JoinHandle<()>>,
     sent_params: WorldParams,
     edit_cooldown: f64,
@@ -504,6 +512,7 @@ impl World {
             snap: Arc::new(Snapshot::default()),
             tx,
             rx,
+            epoch: 0,
             thread: Some(thread),
             edit_cooldown: 0.0,
             headlamp: false,
@@ -552,7 +561,11 @@ impl World {
             match self.rx.recv_timeout(Duration::from_millis(50)) {
                 Ok(out) => {
                     self.absorb(out);
-                    if !self.snap.fields.is_empty() && !self.snap.gravity.is_empty() {
+                    let snap = &self.snap;
+                    if snap.complete
+                        && snap.fields.contains_key(&self.body_pos().cell)
+                        && !snap.gravity.is_empty()
+                    {
                         return;
                     }
                 }
@@ -592,7 +605,8 @@ impl World {
 
     fn absorb(&mut self, out: Out) {
         self.events.extend(out.events);
-        if !out.auto_edits.is_empty() {
+        let current = out.epoch == self.epoch;
+        if current && !out.auto_edits.is_empty() {
             // pieces a dig cut loose fall away: they join the edit list (and saves)
             for op in &out.auto_edits {
                 self.edits.push(*op);
@@ -602,7 +616,7 @@ impl World {
         if let Some(d) = out.draws {
             self.stream_draws = d;
         }
-        if let Some(s) = out.snapshot {
+        if let Some(s) = out.snapshot.filter(|_| current) {
             self.snap = s;
         }
         let s = out.stats;
@@ -854,7 +868,21 @@ impl World {
         let _ = self.tx.send(Cmd::SetParams(self.params.clone()));
         self.sent_params = self.params.clone();
         let _ = self.tx.send(Cmd::Regenerate);
-        self.snap = Arc::new(Snapshot::default());
+        self.forget_ground();
+    }
+
+    /// Replace the world with a test world (or the default one), drop the edits and
+    /// start over at its spawn. `radius_m` is the test cylinder's radius in metres.
+    pub fn enter_world(&mut self, test: TestWorld, radius_m: Option<f64>) {
+        self.params.test = test;
+        self.params.test_radius = radius_m.map_or(CYL_R, |m| {
+            m.clamp(MIN_CYLINDER_M, MAX_CYLINDER_M) / self.params.r_meters
+        });
+        self.clear_edits();
+        self.clear_lamps();
+        self.regenerate();
+        self.respawn();
+        self.wait_for_ground(Duration::from_secs(30));
     }
 
     pub fn edits(&self) -> &EditLayer {
@@ -1024,7 +1052,7 @@ impl World {
         let _ = self.tx.send(Cmd::SetParams(self.params.clone()));
         self.sent_params = self.params.clone();
         let _ = self.tx.send(Cmd::SetEdits(self.edits.ops.clone()));
-        self.snap = Arc::new(Snapshot::default());
+        self.forget_ground();
         self.respawn();
         self.wait_for_ground(Duration::from_secs(30));
         Ok(l.gen_version == GEN_VERSION)
@@ -1032,6 +1060,12 @@ impl World {
     pub fn clear_edits(&mut self) {
         self.edits.clear();
         let _ = self.tx.send(Cmd::SetEdits(vec![]));
+        self.forget_ground();
+    }
+    /// The streamer was told to start over: the snapshot is out of date, and so is
+    /// everything it had already sent.
+    fn forget_ground(&mut self) {
+        self.epoch += 1;
         self.snap = Arc::new(Snapshot::default());
     }
 
