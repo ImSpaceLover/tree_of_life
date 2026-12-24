@@ -117,18 +117,18 @@ pub struct WorldParams {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Preset {
     Pc,
-    /// The Steam Deck, the slowest machine the game is made for.
-    Deck,
+    /// A slower machine: 4 cores and a GPU of about 1.6 TFLOPS.
+    Low,
 }
 
-/// Triangles (millions) the Deck preset may draw in the worst view.
-pub const DECK_MILLION_TRIS: f64 = 1.5;
+/// Triangles (millions) the low preset may draw in the worst view.
+pub const LOW_MILLION_TRIS: f64 = 1.5;
 
 impl Preset {
     pub fn parse(name: &str) -> Option<Preset> {
         match name {
             "pc" => Some(Preset::Pc),
-            "deck" => Some(Preset::Deck),
+            "low" => Some(Preset::Low),
             _ => None,
         }
     }
@@ -147,7 +147,7 @@ impl WorldParams {
         (self.view, self.voxel_range, self.voxel_m, self.mesh_workers) = match preset {
             Preset::Pc => (4.0, range, 1.0, 0),
             // 8 threads share their power with the GPU: leave it some
-            Preset::Deck => (2.0, 0.5 * range, 2.0, 3),
+            Preset::Low => (2.0, 0.5 * range, 2.0, 3),
         };
     }
     /// Change the curvature radius (metres) and keep the voxel range what it was in
@@ -202,7 +202,7 @@ mod tests {
         let mut p = start.clone();
         p.use_preset(Preset::Pc);
         let start = p.clone();
-        p.use_preset(Preset::Deck);
+        p.use_preset(Preset::Low);
         assert_ne!(p, start);
         assert_eq!(p.with_generation_of(&start), p);
         assert_eq!((p.r_meters, p.surface_g), (500.0, 5.0));

@@ -47,13 +47,13 @@ fn main() {
         ("editslow", h3core::stream::probes::edit_walk_slow),
         ("visibility", h3core::visibility::probes::counts),
         ("cull", h3core::stream::probes::culling),
-        ("deck", h3core::stream::probes::deck),
+        ("budget", h3core::stream::probes::budget),
         ("gait", h3core::world::creatures::probes::gait),
         ("flight", h3core::world::probes::fast_flight_main_thread),
     ];
     if which != "all" && !probes.iter().any(|(n, _)| *n == which) {
         eprintln!(
-            "unknown probe {which}; known: loading, edit, editslow, visibility, cull, deck, gait, flight, all"
+            "unknown probe {which}; known: loading, edit, editslow, visibility, cull, budget, gait, flight, all"
         );
         std::process::exit(2);
     }

@@ -18,7 +18,7 @@
 //! time <scale>           time scale, 0..8 (clamped); 0 freezes the world
 //! entities               every entity, with its active/dormant flag
 //! events                 how many engine events are pending
-//! preset <pc | deck>     view distance and detail for a machine
+//! preset <pc | low>      view distance and detail for a machine
 //! ```
 //!
 //! Everything that changes the tick (spawn, damage, param) is queued and
@@ -41,7 +41,7 @@ const USAGE: &str = "usage: teleport <u> <v> <w> | spawn <kind | spider> [u v w]
      | order <ahead> <turn> | order off | damage <amount> \
      | kill | param <name> <value> | fly | walk | respawn | spectator | time <scale> \
      | entities | events | world <default|cylinder|sphere|hyperplane> [radius] \
-     | preset <pc|deck>";
+     | preset <pc|low>";
 
 /// Run one console line against `world`; the answer is exactly one line.
 pub fn run(world: &mut World, line: &str) -> String {
@@ -111,7 +111,7 @@ pub fn run(world: &mut World, line: &str) -> String {
                         p.view, p.voxel_range, p.voxel_m
                     )
                 }
-                None => format!("error: unknown preset `{name}` — pc or deck"),
+                None => format!("error: unknown preset `{name}` — pc or low"),
             },
             _ => usage("preset takes a name"),
         },
@@ -566,12 +566,12 @@ mod tests {
     #[test]
     fn preset_sets_view_and_detail() {
         let mut w = World::new(params());
-        for bad in ["preset", "preset toaster", "preset pc deck"] {
+        for bad in ["preset", "preset toaster", "preset pc low"] {
             assert!(run(&mut w, bad).starts_with("error:"), "{bad}");
         }
         assert_eq!(
-            run(&mut w, "preset deck"),
-            "preset deck: view 2 R, voxels to 0.25 R, finest 2 m"
+            run(&mut w, "preset low"),
+            "preset low: view 2 R, voxels to 0.25 R, finest 2 m"
         );
         assert_eq!(w.params.mesh_workers, 3);
         run(&mut w, "preset pc");

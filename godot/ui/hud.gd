@@ -74,7 +74,7 @@ const COMFORT_TOGGLES := [
 ]
 
 # name in the console, label
-const PRESETS := [["pc", "PC"], ["deck", "Steam Deck"]]
+const PRESETS := [["pc", "PC"], ["low", "Slower PC"]]
 
 # name in the console, label, smallest and biggest radius (m; 0 = it has none)
 const WORLDS := [
@@ -162,10 +162,7 @@ func _ready() -> void:
 	add_child(_toast)
 
 	_load_comfort()
-	# Steam sets this on a Deck; elsewhere the defaults are the PC preset already
-	if _preset == "" and OS.get_environment("SteamDeck") == "1":
-		world.console("preset deck")
-	elif _preset != "":
+	if _preset != "":
 		world.console("preset " + _preset)
 	_build_panel()
 	_build_controls()
@@ -182,6 +179,9 @@ func _load_comfort() -> void:
 	for k in _comfort.keys():
 		_comfort[k] = cfg.get_value("comfort", k, _comfort[k])
 	_preset = cfg.get_value("graphics", "preset", "")
+	# the second preset has had another name
+	if _preset != "" and _preset != "pc":
+		_preset = "low"
 
 
 func _save_comfort() -> void:
@@ -574,7 +574,7 @@ func _console_line(text: String) -> String:
 			answer += "; your trees are saved, pick Trees to go back"
 	if words.size() == 2 and words[0] == "preset" and not answer.begins_with("error"):
 		_preset = words[1]
-		_preset_ui.selected = 1 if _preset == "deck" else 0
+		_preset_ui.selected = 1 if _preset == "low" else 0
 		_save_comfort()
 		_show_settings()
 	return answer

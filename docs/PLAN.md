@@ -20,17 +20,17 @@
   - chained save migrations, each tested on a stored old save.
 - **Co-op likely:** keep the deterministic tick and commands from M1;
   networking after the first slice.
-- **Hardware floor: Steam Deck and laptops.**
-  - Targets: 30–60 fps at 800p, 4-core Zen 2, ~1.6 TFLOPS.
-  - A Deck preset with ~2 R view distance and aggressive LOD.
-  - CI runs a Deck-like probe budget; Linux and Proton tested.
+- **Preferred specs:** 30–60 fps at 1280×800 on a 4-core Zen 2 CPU and a GPU
+  of ~1.6 TFLOPS.
+  - A low preset with ~2 R view distance and aggressive LOD.
+  - CI checks its triangle budget.
 - **Death:** the satchel drops as a stash with a beacon; respawn at base;
   wands kept.
 - **Logic: Rust core + Luau (mlua).**
   - Sandboxed, with a step budget per tick and the World API only.
   - Script state is saved.
-- **Swarms:** 100 creatures on PC, ~40 on the Deck. Gameplay never depends
-  on the exact count.
+- **Swarms:** 100 creatures on PC, ~40 on the preferred specs. Gameplay
+  never depends on the exact count.
 - **Solo, part-time.**
   - Minimal tools first; milestone slices of ~2 weeks.
   - Deferred until after the slice: liquids, giants, multiplayer, mod
@@ -55,8 +55,8 @@
   before old generator versions can be kept.
 
 **Risks:**
-- 100 creatures with IK on the Deck (decided by M4's probe; fallback: fewer
-  far IK legs).
+- 40 creatures with IK on the preferred specs (decided by M4's probe;
+  fallback: fewer far IK legs).
 - Every generator version kept forever (guarded by golden hashes).
 
 **Known weak points,** not in any milestone yet:
@@ -396,8 +396,9 @@ The seed is `player::FieldQuery` (`at`, `gravity`, `max_step`) on
 ### Rendering and performance
 **Measured after M2:** 15 ms per 32³ chunk; first full view in 8 s (13 s
 before); 1.1 M triangles drawn on average and 4.4 M in the worst view, out of
-7.7 M loaded; 0.2 ms core time on the main thread. With the Deck preset the
-worst view is 1.15 M; its frame times still have to be measured on a Deck.
+7.7 M loaded; 0.2 ms core time on the main thread. With the low preset the
+worst view is 0.87 M; its frame times have not been measured on a slower
+machine.
 
 **Models** (found in M2): Godot skins and solves inverse kinematics before our
 vertex shader, so creatures are ordinary Godot scenes in metres.
@@ -409,7 +410,7 @@ vertex shader, so creatures are ordinary Godot scenes in metres.
    - Bounds-based skipping of empty or full chunks (done in M2).
    - Per-cell parameter caches.
    - Capsule BVH; SIMD.
-   - GPU meshing (Deck).
+   - GPU meshing.
 2. **Too many triangles far away.** Culling is done (M2); LOD by screen size
    and impostors are not.
 3. **Edit storms.** Merge per tick; a meshing budget; mana caps.
@@ -523,7 +524,7 @@ All of it behind the `dev` feature.
   - Stats, damage, effects, controller.
   - AI LOD, instancing, group agents, nav graph.
   - Presets 100/40.
-  - Probe: 100 spiders on the Deck budget.
+  - Probe: 40 spiders on the budget of the low preset, 100 on a PC.
 - **M5: H² inventory.**
   - Geometry and tests, Control, rules, `MoveItem`, pickups, death stash.
   - The world save (`TOL1`) gets the inventory and script state, with a
@@ -536,8 +537,8 @@ All of it behind the `dev` feature.
   - Spells (Luau + data): dig and fill bolts, splitter, light, trigger.
   - Edit-storm budget.
 - **M8:** structures.
-- **M9:** first playable slice, with input actions, gamepad, a HUD that
-  reads at 800p, and the first sounds (steps, digging, wind).
+- **M9:** first playable slice, with a HUD that reads at 1280×800 and the
+  first sounds (steps, digging, wind).
 - **After the slice:**
   - liquids;
   - giants;

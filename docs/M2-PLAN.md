@@ -12,7 +12,7 @@ tests and when it's done. One commit per task on the M2 branch.
   animate in metres, then place it in H³ in the shader**.
 - Nothing is culled: every instance has a ±1e7 custom AABB
   (`gd/src/meshes.rs:120,155,242`), so Godot draws all ~5 M triangles every
-  frame. The Steam Deck budget can't afford that, and swarms (M4) add more.
+  frame. A slower machine can't afford that, and swarms (M4) add more.
   Culling has to be ours, because Godot's frustum test runs on the
   Euclidean `MODEL_MATRIX` and doesn't know our projection.
 
@@ -323,25 +323,25 @@ submitted on the probe camera paths, with no visible popping.
 
 ---
 
-## T7: Steam Deck preset and budgets
-**Goal.** One switch that makes the game fit the Deck floor decided in
+## T7: low preset and budgets
+**Goal.** One switch that makes the game fit the preferred specs in
 `docs/PLAN.md` Decisions.
 
 **Change.**
-- `WorldParams::preset(Preset::Deck | Preset::Pc)` sets:
-  - view distance ~2 R on Deck, 3 R on PC;
+- `WorldParams::preset(Preset::Low | Preset::Pc)` sets:
+  - view distance ~2 R on low, 3 R on PC;
   - voxel range;
-  - meshing workers (2 on Deck);
+  - meshing workers (2 on low);
   - max uploads per frame;
   - the culling margin.
-- HUD settings get a preset drop-down; the console gets `preset deck`.
-- A new probe `probe deck` runs the probe camera paths with the Deck
+- HUD settings get a preset drop-down; the console gets `preset low`.
+- A new probe `probe budget` runs the probe camera paths with the low
   preset. It fails above 1.5 M triangles drawn; core times are printed, not
   judged.
 - `bench` in the game's console plays a fixed camera path and prints CPU and
   GPU frame times, so anyone can measure a real machine.
 
-**Done when** `probe deck` passes in CI on Linux.
+**Done when** `probe budget` passes in CI on Linux.
 
 ---
 
@@ -369,7 +369,7 @@ submitted on the probe camera paths, with no visible popping.
 7. T5b culling in `meshes.rs` + debug view;
 8. T6a counters;
 9. T6b margin;
-10. T7 Deck preset + probe + bench;
+10. T7 low preset + probe + bench;
 11. T8 docs.
 
 Every commit:
@@ -392,7 +392,7 @@ Every commit:
 - Culling cuts submitted triangles by ≥ 40% on the probe paths with no
   visible popping.
 - Chunk-skip numbers are measured and written down.
-- `probe deck` passes; both workflows are green; golden hashes are
+- `probe budget` passes; both workflows are green; golden hashes are
   unchanged.
 - Findings are filled in below.
 
@@ -427,12 +427,13 @@ Every commit:
   | of those, empty | 1,640 | 423 |
   | with triangles | 837 | 837 |
   | first full view | 13.1 s | 8.0 s |
-- **The Deck preset** (T7): view 2 R, voxels to 0.5 R, finest voxels 2 m, three
+- **The low preset** (T7): view 2 R, voxels to 0.5 R, finest voxels 2 m, three
   meshing threads. The worst view draws 1.15 M triangles, the average one
-  0.16 M (`probe deck`, which CI runs; it fails above 1.5 M).
+  0.16 M (`probe budget`, which CI runs; it fails above 1.5 M).
   - The PC preset is what the defaults were: 4 R and 1 m. Its worst view is
     4.4 M triangles.
-  - Nobody has run `bench` on a Deck yet; frame times there are unknown.
+  - Nobody has run `bench` on a slower machine yet; frame times there are
+    unknown.
 - **Left for M3:** drawing model axes and foot targets. They are for judging a
   gait, and there is none yet.
 - **Not done:** GitNexus impact and `detect-changes`. The indexer could not be

@@ -11,7 +11,7 @@ func _run() -> void:
 	await process_frame
 	var ok := true
 	var hud = main.hud
-	print(await hud._console_line("preset deck"))
+	print(await hud._console_line("preset low"))
 	ok = ok and main.world.get_setting("view") == 2.0 and hud._sliders["view"][0].value == 2.0
 	ok = ok and hud._preset_ui.selected == 1
 	ok = ok and (await hud._console_line("preset toaster")).begins_with("error")

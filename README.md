@@ -31,7 +31,7 @@ cargo test --release --workspace
 ```
 
 Run the headless probes (frame times, loading and dig latencies); `--workers 3` is the
-Steam Deck-like profile:
+profile of a slower machine:
 
 ```bash
 cargo run --release -p h3-cli -- probe all --workers 3
@@ -86,7 +86,9 @@ Your trees are saved when you leave them and come back as they were when you pic
 
 ## Slower machines
 
-Pick **Made for: Steam Deck** in the settings panel (Tab), or type `preset deck` in the console. It shortens the view and the voxel range, makes the finest voxels 2 m and leaves threads free for the game; on a Steam Deck it is on by default. `preset pc` goes back. It never changes the world itself.
+Preferred specs: a 4-core CPU like Zen 2 and a GPU of about 1.6 TFLOPS, for 30 to 60 fps at 1280×800.
+
+Pick **Made for: Slower PC** in the settings panel (Tab), or type `preset low` in the console. It shortens the view and the voxel range, makes the finest voxels 2 m and leaves threads free for the game. `preset pc` goes back. It never changes the world itself.
 
 `bench` in the console looks around, flies a fixed path and prints frame times, to compare machines or versions. It takes about a minute and ends back at the start.
 

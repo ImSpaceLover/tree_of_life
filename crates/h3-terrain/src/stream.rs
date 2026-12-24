@@ -999,7 +999,7 @@ mod tests {
     use super::*;
     use crate::edits::EditMode;
 
-    /// The Deck preset leaves threads for the game: no more than it says mesh at once,
+    /// The low preset leaves threads for the game: no more than it says mesh at once,
     /// and the terrain still gets finished.
     #[test]
     fn meshing_keeps_to_its_thread_limit() {
@@ -1290,7 +1290,7 @@ mod tests {
 pub mod probes {
     use super::*;
     use crate::edits::EditMode;
-    use crate::params::{Preset, DECK_MILLION_TRIS};
+    use crate::params::{Preset, LOW_MILLION_TRIS};
 
     fn say(args: std::fmt::Arguments<'_>) {
         if std::env::var_os("H3_PROBE_VERBOSE").is_some() {
@@ -1400,20 +1400,20 @@ pub mod probes {
     pub fn culling() -> Vec<(String, f64)> {
         cull_run(WorldParams::default())
     }
-    /// The Deck preset's triangles, against its budget. Machines differ, triangles
+    /// The low preset's triangles, against its budget. Machines differ, triangles
     /// don't: this is what can be judged anywhere.
-    pub fn deck() -> Vec<(String, f64)> {
+    pub fn budget() -> Vec<(String, f64)> {
         let mut params = WorldParams::default();
-        params.use_preset(Preset::Deck);
+        params.use_preset(Preset::Low);
         let mut out = cull_run(params);
         let worst = out
             .iter()
             .find(|(k, _)| k == "million_tris_drawn_worst")
             .map_or(f64::INFINITY, |x| x.1);
-        out.push(("budget_million_tris".into(), DECK_MILLION_TRIS));
+        out.push(("budget_million_tris".into(), LOW_MILLION_TRIS));
         out.push((
             "over_budget".into(),
-            (worst > DECK_MILLION_TRIS) as i32 as f64,
+            (worst > LOW_MILLION_TRIS) as i32 as f64,
         ));
         out
     }

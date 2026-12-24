@@ -54,10 +54,10 @@ jobs:
       - name: Gait (no foot slides, no leg is overstretched)
         run: cargo run --release -p h3-cli -- probe gait
 
-      - name: Steam Deck triangle budget
-        run: cargo run --release -p h3-cli -- probe deck
+      - name: Triangle budget of the low preset
+        run: cargo run --release -p h3-cli -- probe budget
 
-      - name: "Probe numbers (Deck-like: 3 workers)"
+      - name: "Probe numbers (3 workers)"
         run: cargo run --release -p h3-cli -- probe all --workers 3 | tee probes.txt
 
       - uses: actions/upload-artifact@v4
