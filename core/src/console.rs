@@ -15,6 +15,7 @@
 //! time <scale>           time scale, 0..8 (clamped); 0 freezes the world
 //! entities               every entity, with its active/dormant flag
 //! events                 how many engine events are pending
+//! preset <pc | deck>     view distance and detail for a machine
 //! ```
 //!
 //! Everything that changes the tick (spawn, damage, param) is queued and
@@ -23,6 +24,7 @@
 
 use crate::frame::Position;
 use crate::lorentz::{to_h, to_half};
+use crate::params::Preset;
 use crate::player::Mode;
 use crate::testworld::TestWorld;
 use crate::world::{
@@ -33,7 +35,8 @@ use h3_engine::commands::Command;
 
 const USAGE: &str = "usage: teleport <u> <v> <w> | spawn <kind> [u v w] | damage <amount> \
      | kill | param <name> <value> | fly | walk | respawn | spectator | time <scale> \
-     | entities | events | world <default|cylinder|hyperplane> [radius]";
+     | entities | events | world <default|cylinder|hyperplane> [radius] \
+     | preset <pc|deck>";
 
 /// Run one console line against `world`; the answer is exactly one line.
 pub fn run(world: &mut World, line: &str) -> String {
@@ -92,6 +95,20 @@ pub fn run(world: &mut World, line: &str) -> String {
             entities(world)
         }
         "world" => enter_world(world, &args),
+        "preset" => match args.as_slice() {
+            [name] => match Preset::parse(name) {
+                Some(p) => {
+                    world.params.use_preset(p);
+                    let p = &world.params;
+                    format!(
+                        "preset {name}: view {} R, voxels to {} R, finest {} m",
+                        p.view, p.voxel_range, p.voxel_m
+                    )
+                }
+                None => format!("error: unknown preset `{name}` — pc or deck"),
+            },
+            _ => usage("preset takes a name"),
+        },
         "events" => {
             if !args.is_empty() {
                 return usage("events takes no arguments");
@@ -507,6 +524,21 @@ mod tests {
 
     /// `world cylinder 3` builds a branch of that radius under your feet, and
     /// `world default` brings the trees back.
+    #[test]
+    fn preset_sets_view_and_detail() {
+        let mut w = World::new(params());
+        for bad in ["preset", "preset toaster", "preset pc deck"] {
+            assert!(run(&mut w, bad).starts_with("error:"), "{bad}");
+        }
+        assert_eq!(
+            run(&mut w, "preset deck"),
+            "preset deck: view 2 R, voxels to 0.5 R, finest 2 m"
+        );
+        assert_eq!(w.params.mesh_workers, 3);
+        run(&mut w, "preset pc");
+        assert_eq!((w.params.view, w.params.mesh_workers), (4.0, 0));
+    }
+
     #[test]
     fn world_enters_a_test_world_and_leaves_it() {
         let mut w = World::new(params());

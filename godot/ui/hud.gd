@@ -26,6 +26,10 @@ var _death_label: Label
 # comfort settings, kept in COMFORT_PATH between runs
 var _comfort := {"fov": 100.0, "vignette": 0.6, "horizon": true, "third_person": false}
 var _comfort_ui := {}
+# what the machine can take, as a console `preset`; empty until you choose one
+var _preset := ""
+var _preset_ui: OptionButton
+var _bench_running := false
 # the console (F9): a command line, its answers and the engine's event feed
 var _console: PanelContainer
 var _console_input: LineEdit
@@ -39,7 +43,7 @@ const SETTINGS := [
 	["branching", "Branching", 0.0, 1.0, 0.05, false, ""],
 	["foliage", "Foliage", 0.0, 1.0, 0.05, false, ""],
 	["density", "Trees per region", 0.1, 1.0, 0.05, false, ""],
-	["view", "View distance (R)", 2.5, 5.5, 0.1, false, ""],
+	["view", "View distance (R)", 1.5, 5.5, 0.1, false, ""],
 	["surface_g", "Surface gravity (main limbs)", 0.5, 30.0, 0.1, false, "m/s²"],
 	["voxel_range", "Voxel terrain range (R)", 0.4, 1.6, 0.05, false, ""],
 	["voxel_m", "Finest voxel size", 0.5, 8.0, 0.25, false, "m"],
@@ -55,6 +59,9 @@ const COMFORT_TOGGLES := [
 	["third_person", "Third-person camera"],
 	["horizon", "Horizon ring around the crosshair"],
 ]
+
+# name in the console, label
+const PRESETS := [["pc", "PC"], ["deck", "Steam Deck"]]
 
 const VIGNETTE_SHADER := """
 shader_type canvas_item;
@@ -134,6 +141,11 @@ func _ready() -> void:
 	add_child(_toast)
 
 	_load_comfort()
+	# Steam sets this on a Deck; elsewhere the defaults are the PC preset already
+	if _preset == "" and OS.get_environment("SteamDeck") == "1":
+		world.console("preset deck")
+	elif _preset != "":
+		world.console("preset " + _preset)
 	_build_panel()
 	_build_console()
 	_apply_comfort()
@@ -146,12 +158,14 @@ func _load_comfort() -> void:
 		return
 	for k in _comfort.keys():
 		_comfort[k] = cfg.get_value("comfort", k, _comfort[k])
+	_preset = cfg.get_value("graphics", "preset", "")
 
 
 func _save_comfort() -> void:
 	var cfg := ConfigFile.new()
 	for k in _comfort.keys():
 		cfg.set_value("comfort", k, _comfort[k])
+	cfg.set_value("graphics", "preset", _preset)
 	cfg.save(COMFORT_PATH)
 
 
@@ -196,6 +210,13 @@ func _build_panel() -> void:
 	var title := Label.new()
 	title.text = "World settings"
 	v.add_child(title)
+	_preset_ui = OptionButton.new()
+	_preset_ui.focus_mode = Control.FOCUS_NONE
+	for p in PRESETS:
+		_preset_ui.add_item("Made for: " + p[1])
+	_preset_ui.selected = 1 if world.get_setting("view") <= 2.0 else 0
+	_preset_ui.item_selected.connect(func(i: int): _console_line("preset " + PRESETS[i][0]))
+	v.add_child(_preset_ui)
 	for s in SETTINGS:
 		var pair := _add_slider(v, s, world.get_setting(s[0]), _on_setting)
 		_sliders[s[0]] = pair
@@ -273,6 +294,11 @@ func _save() -> void:
 func _load() -> void:
 	var msg: String = world.load_world(SAVE_PATH)
 	_say(msg if msg != "" else "Loaded.")
+	_show_settings()
+
+
+## Bring the sliders in step with the world.
+func _show_settings() -> void:
 	for s in SETTINGS:
 		var pair = _sliders[s[0]]
 		pair[0].set_value_no_signal(world.get_setting(s[0]))
@@ -350,9 +376,33 @@ func toggle_console() -> void:
 
 
 func _on_console_submitted(text: String) -> void:
-	var answer: String = world.console(text)
-	_console_feed.add_text(answer + "\n")
 	_console_input.text = ""
+	_console_feed.add_text(await _console_line(text) + "\n")
+
+
+## Run a console line: the world's own commands, and what only the HUD can do.
+func _console_line(text: String) -> String:
+	var words := text.split(" ", false)
+	if words.size() > 0 and words[0] == "bench":
+		return await _bench("quick" in words)
+	var answer: String = world.console(text)
+	if words.size() == 2 and words[0] == "preset" and not answer.begins_with("error"):
+		_preset = words[1]
+		_preset_ui.selected = 1 if _preset == "deck" else 0
+		_save_comfort()
+		_show_settings()
+	return answer
+
+
+func _bench(quick: bool) -> String:
+	if _bench_running:
+		return "error: bench is running"
+	_bench_running = true
+	_console_feed.add_text("bench: about a minute, hands off...\n")
+	var result: String = await Bench.run(self, quick)
+	_bench_running = false
+	print(result)
+	return result
 
 
 func _on_world_events(batch: PackedStringArray) -> void:

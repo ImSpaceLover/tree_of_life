@@ -749,6 +749,7 @@ impl Streamer {
             events: &mut self.events,
             tick: self.tick,
         };
+        self.terrain.limit_workers(self.params.mesh_workers);
         if self.terrain.update(
             &mut ctx,
             cell,
@@ -935,6 +936,43 @@ fn holes(s: &Streamer, front: &FakeFront) -> usize {
 mod tests {
     use super::*;
     use crate::edits::EditMode;
+
+    /// The Deck preset leaves threads for the game: no more than it says mesh at once,
+    /// and the terrain still gets finished.
+    #[test]
+    fn meshing_keeps_to_its_thread_limit() {
+        let mut s = Streamer::new(WorldParams {
+            mesh_workers: 1,
+            voxel_range: 0.15,
+            view: 1.0,
+            ..WorldParams::default()
+        });
+        let t = generate(&s.params, spawn_slot());
+        let c = t.caps[t.caps.len() / 3];
+        let (cell, m) = locate(spawn_slot(), &exp_map(&c.a, &c.n0, c.r0 + 0.002));
+        let p = m.apply(&exp_map(&c.a, &c.n0, c.r0 + 0.002));
+        let mut front = FakeFront::new(200);
+        let (mut acks, mut busy) = (vec![], 0);
+        for f in 0..4000 {
+            s.handle(Cmd::Pos {
+                cell,
+                p,
+                speed_m_s: 0.0,
+                others: vec![],
+            });
+            s.handle(Cmd::Uploaded(std::mem::take(&mut acks)));
+            acks = front.frame(s.step().events);
+            for _ in 0..20 {
+                busy = busy.max(s.terrain.busy_workers());
+                std::thread::sleep(Duration::from_micros(100));
+            }
+            if f > 5 && s.terrain.in_flight() == 0 && s.terrain.settled() {
+                assert_eq!(busy, 1, "threads meshing at once");
+                return;
+            }
+        }
+        panic!("the terrain was never finished");
+    }
 
     #[test]
     fn edited_chaines_keep_voxels_far_away_and_lose_their_tube_bark() {
@@ -1185,6 +1223,7 @@ mod tests {
 pub mod probes {
     use super::*;
     use crate::edits::EditMode;
+    use crate::params::{Preset, DECK_MILLION_TRIS};
 
     fn say(args: std::fmt::Arguments<'_>) {
         if std::env::var_os("H3_PROBE_VERBOSE").is_some() {
@@ -1293,6 +1332,23 @@ pub mod probes {
     /// game's default field of view.
     pub fn culling() -> Vec<(String, f64)> {
         cull_run(WorldParams::default())
+    }
+    /// The Deck preset's triangles, against its budget. Machines differ, triangles
+    /// don't: this is what can be judged anywhere.
+    pub fn deck() -> Vec<(String, f64)> {
+        let mut params = WorldParams::default();
+        params.use_preset(Preset::Deck);
+        let mut out = cull_run(params);
+        let worst = out
+            .iter()
+            .find(|(k, _)| k == "million_tris_drawn_worst")
+            .map_or(f64::INFINITY, |x| x.1);
+        out.push(("budget_million_tris".into(), DECK_MILLION_TRIS));
+        out.push((
+            "over_budget".into(),
+            (worst > DECK_MILLION_TRIS) as i32 as f64,
+        ));
+        out
     }
 
     fn cull_run(params: WorldParams) -> Vec<(String, f64)> {

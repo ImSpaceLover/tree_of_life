@@ -386,18 +386,24 @@ The seed is `player::FieldQuery` (`at`, `gravity`, `max_step`) on
   - mana balances splitter trees.
 
 ### Rendering and performance
-**Measured today:** 15 ms per 32³ chunk; first load 4,750 meshes in 13 s;
-5 M triangles on screen; 0.2 ms core time on the main thread.
+**Measured after M2:** 15 ms per 32³ chunk; first full view in 8 s (13 s
+before); 1.1 M triangles drawn on average and 4.4 M in the worst view, out of
+7.7 M loaded; 0.2 ms core time on the main thread. With the Deck preset the
+worst view is 1.15 M; its frame times still have to be measured on a Deck.
+
+**Models** (found in M2): Godot skins and solves inverse kinematics before our
+vertex shader, so creatures are ordinary Godot scenes in metres.
+`TwoBoneIK3D` needs a pole node per leg, and its result can only be read in
+`Skeleton3D.skeleton_updated`.
 
 **Hot spots, worst first:**
 1. **Field and meshing.**
-   - Bounds-based skipping of empty or full chunks, stored as one value
-     (Hypermine `VoxelData::Solid`).
+   - Bounds-based skipping of empty or full chunks (done in M2).
    - Per-cell parameter caches.
    - Capsule BVH; SIMD.
    - GPU meshing (Deck).
-2. **No culling.** Use real camera-space bounds (Klein is projective), LOD
-   by screen size, impostors.
+2. **Too many triangles far away.** Culling is done (M2); LOD by screen size
+   and impostors are not.
 3. **Edit storms.** Merge per tick; a meshing budget; mana caps.
 4. **Liquids.**
 5. **Entities.** Grid cache; batched queries; far tick rates.
@@ -489,7 +495,7 @@ All of it behind the `dev` feature.
   - The player as an entity via `TerrainQuery`.
   - Tools: one-cylinder and hyperplane worlds, scenarios, console,
     replay.
-- **M2: models + culling** (details: `docs/M2-PLAN.md`).
+- **M2 (done): models + culling** (details: `docs/M2-PLAN.md`).
   - Local frame service; `hyper_model`.
   - Prototypes: a rigged glTF spider (does skinning run before our
     shader?) and IK from code on 4.7.2.

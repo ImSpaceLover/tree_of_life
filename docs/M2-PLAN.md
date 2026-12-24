@@ -428,5 +428,15 @@ Every commit:
   | of those, empty | 1,640 | 423 |
   | with triangles | 837 | 837 |
   | first full view | 13.1 s | 8.0 s |
+- **The Deck preset** (T7): view 2 R, voxels to 0.5 R, finest voxels 2 m, three
+  meshing threads. The worst view draws 1.15 M triangles, the average one
+  0.16 M (`probe deck`, which CI runs; it fails above 1.5 M).
+  - The PC preset is what the defaults were: 4 R and 1 m. Its worst view is
+    4.4 M triangles.
+  - Nobody has run `bench` on a Deck yet; frame times there are unknown.
+- **Left for M3:** drawing model axes and foot targets. They are for judging a
+  gait, and there is none yet.
+- **Not done:** GitNexus impact and `detect-changes`. The indexer could not be
+  run in this environment.
 - **A thin test branch found a bug** of the M1 kernel: a new world could stand
   on the old one's ground (`docs/M1-REVIEW.md`, B16).

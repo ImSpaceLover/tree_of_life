@@ -42,6 +42,12 @@ jobs:
       - name: Culling test
         run: tools/smoke.sh tests/cull_test.gd
 
+      - name: Presets and bench
+        run: tools/smoke.sh tests/bench_test.gd
+
+      - name: Steam Deck triangle budget
+        run: cargo run --release -p h3-cli -- probe deck
+
       - name: "Probe numbers (Deck-like: 3 workers)"
         run: cargo run --release -p h3-cli -- probe all --workers 3 | tee probes.txt
 

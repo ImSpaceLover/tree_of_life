@@ -109,9 +109,40 @@ pub struct WorldParams {
     /// creature's feet shows; at the default it is flat to anything smaller than
     /// a house.
     pub test_radius: f64,
+    /// At most this many threads mesh terrain at once; 0 is all of them.
+    pub mesh_workers: usize,
+}
+
+/// How much a machine can take. Changes what is drawn, never what is generated.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Preset {
+    Pc,
+    /// The Steam Deck, the slowest machine the game is made for.
+    Deck,
+}
+
+/// Triangles (millions) the Deck preset may draw in the worst view.
+pub const DECK_MILLION_TRIS: f64 = 1.5;
+
+impl Preset {
+    pub fn parse(name: &str) -> Option<Preset> {
+        match name {
+            "pc" => Some(Preset::Pc),
+            "deck" => Some(Preset::Deck),
+            _ => None,
+        }
+    }
 }
 
 impl WorldParams {
+    /// Set what depends on the machine, and nothing else.
+    pub fn use_preset(&mut self, preset: Preset) {
+        (self.view, self.voxel_range, self.voxel_m, self.mesh_workers) = match preset {
+            Preset::Pc => (4.0, 1.0, 1.0, 0),
+            // 8 threads share their power with the GPU: leave it some
+            Preset::Deck => (2.0, 0.5, 2.0, 3),
+        };
+    }
     /// These settings, but with what the generated world was built from (`seed`,
     /// `rules`, `test`) taken from `built`: new generation settings only make sense
     /// together with a full rebuild.
@@ -138,6 +169,30 @@ impl Default for WorldParams {
             voxel_m: 1.0,
             test: TestWorld::default(),
             test_radius: crate::testworld::CYL_R,
+            mesh_workers: 0,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn presets_change_only_what_is_drawn() {
+        let start = WorldParams {
+            seed: 3,
+            r_meters: 500.0,
+            surface_g: 5.0,
+            ..WorldParams::default()
+        };
+        let mut p = start.clone();
+        p.use_preset(Preset::Deck);
+        assert_ne!(p, start);
+        assert_eq!(p.with_generation_of(&start), p);
+        assert_eq!((p.r_meters, p.surface_g), (500.0, 5.0));
+        // the defaults are the PC preset
+        p.use_preset(Preset::Pc);
+        assert_eq!(p, start);
     }
 }

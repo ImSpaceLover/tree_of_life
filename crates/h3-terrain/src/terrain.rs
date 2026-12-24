@@ -67,6 +67,9 @@ struct Job {
 struct QueueState {
     /// Waiting jobs, farthest first, so `pop` takes the nearest.
     jobs: Vec<Job>,
+    /// Workers meshing now, and how many may at once (0: all of them).
+    active: usize,
+    limit: usize,
     shutdown: bool,
 }
 
@@ -151,8 +154,11 @@ fn worker(queue: Arc<Queue>, done: Sender<(NodeKey, u64, MeshData)>) {
                 if st.shutdown {
                     return;
                 }
-                if let Some(j) = st.jobs.pop() {
-                    break j;
+                if st.limit == 0 || st.active < st.limit {
+                    if let Some(j) = st.jobs.pop() {
+                        st.active += 1;
+                        break j;
+                    }
                 }
                 st = queue.cv.wait(st).unwrap();
             }
@@ -161,6 +167,8 @@ fn worker(queue: Arc<Queue>, done: Sender<(NodeKey, u64, MeshData)>) {
         if let Some(ms) = slow_mesh_ms() {
             std::thread::sleep(Duration::from_secs_f64(ms / 1000.0));
         }
+        queue.state.lock().unwrap().active -= 1;
+        queue.cv.notify_one();
         if done.send((job.key, job.version, m)).is_err() {
             return;
         }
@@ -231,6 +239,20 @@ impl Terrain {
 
     pub fn worker_count(&self) -> usize {
         self.workers.len()
+    }
+
+    /// Let at most `limit` workers mesh at once (0: all of them).
+    pub fn limit_workers(&self, limit: usize) {
+        let mut st = self.queue.state.lock().unwrap();
+        if st.limit != limit {
+            st.limit = limit;
+            self.queue.cv.notify_all();
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn busy_workers(&self) -> usize {
+        self.queue.state.lock().unwrap().active
     }
 
     /// Forget everything (rules or seed changed); the meshes leave the screen.
