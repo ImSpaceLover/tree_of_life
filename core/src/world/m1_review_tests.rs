@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::camera::{DEATH_BACK_M, DEATH_RISE_M};
+use h3_engine::query::TerrainQuery;
 
 fn params() -> WorldParams {
     // coarse, to keep tests quick
