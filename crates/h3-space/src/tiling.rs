@@ -11,7 +11,7 @@
 //! A block of order `m` is a cell at level `K ≡ m−1 (mod m)` plus its descendants
 //! `m−1` levels down. Blocks of one order tile space.
 
-use crate::lorentz::{sim_mat, to_half, M4, V4};
+use crate::lorentz::{sim_mat, to_h, to_half, M4, V4};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
 pub struct Cell {
@@ -56,6 +56,24 @@ fn chart_shift(ai: i64, bi: i64, d: i64) -> f64 {
         }
         ai as f64 / pow2(e) - bi as f64
     }
+}
+
+/// Half-space coordinates `ph` in the chart of `a`, in the chart of `b`. Unlike a matrix
+/// from `chart_map` this keeps its digits however far apart the cells are.
+pub fn half_in(ph: [f64; 3], a: Cell, b: Cell) -> [f64; 3] {
+    let d = a.k - b.k;
+    let lam = pow2(d);
+    [
+        ph[0] * lam + chart_shift(a.i, b.i, d),
+        ph[1] * lam + chart_shift(a.j, b.j, d),
+        ph[2] * lam,
+    ]
+}
+
+/// Where the world starts (the point (0, 0, 1) of cell (0, 0, 0)) in the chart of `c`.
+pub fn start_in(c: Cell) -> V4 {
+    let lam = pow2(-c.k);
+    to_h(chart_shift(0, c.i, -c.k), chart_shift(0, c.j, -c.k), lam)
 }
 
 /// Lorentz matrix taking coordinates in the chart of cell `a` to the chart of cell `b`.

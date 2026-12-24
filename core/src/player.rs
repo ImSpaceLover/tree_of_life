@@ -5,6 +5,7 @@
 
 use crate::lorentz::*;
 use crate::tiling::*;
+use h3_space::frame::{Frame, Position, EDGE};
 
 /// The world as physics sees it.
 pub trait FieldQuery {
@@ -200,10 +201,31 @@ impl Player {
         self.home = (self.cell, self.pos());
     }
     pub fn home_distance(&self) -> f64 {
-        hdist(
-            &self.pos(),
-            &chart_map(self.home.0, self.cell).apply(&self.home.1),
-        )
+        let home = Position::new(self.home.0, self.home.1);
+        Position::new(self.cell, self.pos()).dist(&home)
+    }
+
+    /// Whether you are as far out as the world goes.
+    pub fn at_edge(&self) -> bool {
+        Position::new(self.cell, self.pos()).from_start() > EDGE - 0.01
+    }
+
+    /// At the world's edge you glide along it.
+    pub fn hold_in_world(&mut self) {
+        let mut f = Frame {
+            cell: self.cell,
+            m: self.frame,
+        };
+        let Some(way) = f.hold_in_world() else {
+            return;
+        };
+        (self.cell, self.frame) = (f.cell, f.m);
+        for v in [&mut self.vel, &mut self.fly_vel] {
+            let out = (v[0] * way[0] + v[1] * way[1] + v[2] * way[2]).min(0.0);
+            for (x, w) in v.iter_mut().zip(way) {
+                *x -= out * w;
+            }
+        }
     }
 
     /// Surface distance and outward normal (body-local), by central differences.

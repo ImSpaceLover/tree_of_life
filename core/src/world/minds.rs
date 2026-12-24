@@ -263,7 +263,7 @@ mod tests {
         assert!(!target(&mut w));
         let from = w.engine.store.pos(e).unwrap();
         run(&mut w, 600);
-        let went = from.dist(&w.engine.store.pos(e).unwrap()) * 1000.0;
+        let went = from.dist(&w.engine.store.pos(e).unwrap()) * w.params.r_meters;
         assert!(went > 1.0, "it wandered {went} m");
     }
 

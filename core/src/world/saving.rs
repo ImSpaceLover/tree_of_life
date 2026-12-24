@@ -5,6 +5,7 @@
 use super::*;
 use crate::edits::LoadError;
 use h3_engine::save::{self, read_position, write_position, Reader, SavedState};
+use h3_space::frame::EDGE;
 use h3_space::local::LocalFrame;
 
 /// The version of this part. Bump it per change and keep reading the older ones.
@@ -28,6 +29,12 @@ fn write_frame(out: &mut Vec<u8>, f: &Frame) {
     }
 }
 
+/// Whether a saved place can be somewhere. A little past the edge is fine: a creature
+/// that was near you there may have walked on.
+fn known(at: &Position) -> bool {
+    at.from_start() < EDGE + 2.0 * ACTIVE_RADIUS
+}
+
 fn read_frame(r: &mut Reader<'_>) -> Result<Frame, save::LoadError> {
     let cell = Cell::new(r.i64()?, r.i64()?, r.i64()?);
     let mut m = M4::IDENTITY;
@@ -44,10 +51,11 @@ fn read_frame(r: &mut Reader<'_>) -> Result<Frame, save::LoadError> {
             }
         }
     }
-    if m.col(3)[3] <= 0.0 {
+    let f = Frame { cell, m };
+    if m.col(3)[3] <= 0.0 || !known(&f.pos()) {
         return Err(save::LoadError::Corrupt);
     }
-    Ok(Frame { cell, m })
+    Ok(f)
 }
 
 /// A number that isn't absurd.
@@ -155,6 +163,7 @@ fn read(bytes: &[u8]) -> Result<Living, save::LoadError> {
         all.any(|s| Entity::new(s.slot, s.gen) == e && s.kind == kind)
     };
     let there = |ok: bool| ok.then_some(()).ok_or(save::LoadError::Corrupt);
+    there(state.entities.iter().all(|e| known(&e.pos)))?;
     let camera = Entity(r.u64()?);
     there(is(camera, KIND_CAMERA))?;
     let you = if r.take(1)?[0] == 0 {
@@ -165,6 +174,7 @@ fn read(bytes: &[u8]) -> Result<Living, save::LoadError> {
         let f = read_frame(&mut r)?;
         let home = read_position(&mut r)?;
         there((mdot(&home.p, &home.p) + 1.0).abs() < 1e-3 * home.p[3] * home.p[3])?;
+        there(known(&home))?;
         let mut p = Player::new(f.cell, f.m);
         p.home = (home.cell, home.p);
         if r.take(1)?[0] != 0 {
@@ -240,7 +250,7 @@ mod tests {
         let there = v.creatures().next().expect("the spider");
         assert_eq!(there.entity, e);
         let was = w.creatures.walkers[&e].frame;
-        assert!(was.anchor.pos().dist(&there.frame.anchor.pos()) * 1000.0 < 0.1);
+        assert!(was.anchor.pos().dist(&there.frame.anchor.pos()) * w.params.r_meters < 0.1);
         let turned = rot_axis_angle(&was.anchor.turn_to(&there.frame.anchor)).1;
         assert!(turned < 0.05, "it faces {turned} rad elsewhere");
         // the spider's handle still means the spider
@@ -248,6 +258,24 @@ mod tests {
         run(&mut v, 1);
         assert_eq!(v.creatures().count(), 0);
         assert!(!v.is_dead());
+    }
+
+    #[test]
+    fn a_creature_just_past_the_edge_does_not_spoil_the_save() {
+        let mut w = small_branch(3.0);
+        let e = spider(&mut w);
+        let mut f = Frame {
+            cell: Cell::new(0, 0, 0),
+            m: M4::IDENTITY,
+        };
+        for _ in 0..33 {
+            f.m = f.m.mul(&boost([1.0, 0.0, 0.0], 1.0));
+            f.rechart();
+        }
+        assert!(!f.pos().in_world());
+        w.engine.store.set_pos(e, f.pos());
+        let bytes = w.save();
+        assert!(small_branch(3.0).load(&bytes).unwrap());
     }
 
     #[test]

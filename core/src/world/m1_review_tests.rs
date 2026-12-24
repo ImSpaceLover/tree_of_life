@@ -237,7 +237,7 @@ fn b7_drawing_uses_the_camera_chart() {
     let r_m = w.params.r_meters;
     let near = Position::new(
         w.player.cell,
-        exp_map(&w.player.pos(), &w.player.frame.col(1), 0.03),
+        exp_map(&w.player.pos(), &w.player.frame.col(1), 30.0 / r_m),
     );
     let other = w.player.cell.offset(1, 0);
     let p = near.in_chart(other);

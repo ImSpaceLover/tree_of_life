@@ -1090,6 +1090,8 @@ impl World {
         match cmd {
             Command::Dig { at, radius } => self.push_edit(&at, radius, true),
             Command::Fill { at, radius } => self.push_edit(&at, radius, false),
+            // past the edge there is no world to be in
+            Command::Spawn { at, .. } if !at.in_world() => {}
             Command::Spawn { kind, at } => {
                 let e = self.engine.store.spawn(kind, at);
                 self.engine.spatial.insert(e, at);
@@ -1382,6 +1384,7 @@ impl World {
         };
         self.player.step(dt, input, &mut f, self.params.r_meters);
         self.player.rechart();
+        self.player.hold_in_world();
     }
 
     /// Move the body on screen to where it is by now, between its last tick and this
@@ -1718,9 +1721,8 @@ impl World {
     }
     /// Home beacon in camera coordinates (Klein direction and distance in R).
     pub fn home_in_camera(&self) -> (V4, f64) {
-        let h = chart_map(self.player.home.0, self.render_cell()).apply(&self.player.home.1);
-        let q = self.view().apply(&h);
         let home = Position::new(self.player.home.0, self.player.home.1);
+        let q = self.view().apply(&home.far_in_chart(self.render_cell()));
         (q, self.body_pos().dist(&home))
     }
     /// Grapple anchor in camera coordinates, if attached.
@@ -1781,7 +1783,7 @@ pub mod probes {
                 eprintln!(
                     "{:>5.1}s home {:.0} m {:?}",
                     t.elapsed().as_secs_f64(),
-                    w.player.home_distance() * 1000.0,
+                    w.player.home_distance() * w.params.r_meters,
                     w.stats
                 );
             }
@@ -1794,7 +1796,10 @@ pub mod probes {
             ("worst_ms".into(), worst),
             ("frames".into(), n as f64),
             ("seconds".into(), t.elapsed().as_secs_f64()),
-            ("home_m".into(), w.player.home_distance() * 1000.0),
+            (
+                "home_m".into(),
+                w.player.home_distance() * w.params.r_meters,
+            ),
         ]
     }
 }

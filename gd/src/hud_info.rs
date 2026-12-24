@@ -10,6 +10,7 @@ pub(crate) fn hud(hw: &mut HyperWorld) -> VarDictionary {
     let st = hw.world.stats.clone();
     let mut d = VarDictionary::new();
     let mode = match (pl.mode, pl.grounded, pl.surface) {
+        _ if pl.at_edge() => "the edge of the world",
         (Mode::Fly, _, _) => "free flight",
         (_, true, _) => "walking",
         _ if pl.gravity_ms2 > h3core::player::tuning::FELT_G => "falling to surface",

@@ -75,9 +75,9 @@ vec3 hyp_lit(vec4 h, float d, vec4 n, vec3 base, float kind, float open) {
 	float el = md(e, e);
 	float head = el > 1e-14 ? md(n, e) * inversesqrt(el) : 1.0;
 	vec4 sv = vec4(normalize(hyp_sky_dir), 1.0); // the light's ideal point, a null vector
-	vec4 s = sv + md(sv, h) * h;
-	float sl = md(s, s);
-	float sky = sl > 1e-14 ? md(n, s) * inversesqrt(sl) : 0.0;
+	// the direction to it at h is sv + md(sv, h) h, of length -md(sv, h), and h is
+	// orthogonal to n: said this way no digits are lost far from the camera
+	float sky = md(n, sv) / max(-md(sv, h), 1e-9);
 	// Headlamp: a spotlight from the camera along -Z.
 	vec3 lit = vec3(0.0);
 	if (hyp_headlamp > 0.0) {

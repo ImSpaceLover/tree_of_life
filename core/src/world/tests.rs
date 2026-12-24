@@ -136,7 +136,7 @@ fn world_streams_lands_meshes_digs_and_saves() {
     assert!(
         w.player.grounded,
         "player not grounded: {:?}",
-        w.player.surface.map(|s| s * 1000.0)
+        w.player.surface.map(|s| s * w.params.r_meters)
     );
     // Gravity near the ground: a main limb's declared surface pull, plus
     // whatever neighbouring chains add to it.
@@ -156,7 +156,12 @@ fn world_streams_lands_meshes_digs_and_saves() {
         let mut fq = w.field();
         (
             w.player
-                .trace(&mut fq, 0.04, 0.05 / 1000.0, 0.1 / 1000.0)
+                .trace(
+                    &mut fq,
+                    0.04,
+                    0.05 / w.params.r_meters,
+                    0.1 / w.params.r_meters,
+                )
                 .expect("ground below")
                 .0,
             w.player.cell,
@@ -260,8 +265,13 @@ fn holding_dig_keeps_digging_deeper() {
         let mut fq = w.field();
         depths.push(
             w.player
-                .trace(&mut fq, 0.05, 0.05 / 1000.0, 0.1 / 1000.0)
-                .map(|h| h.1 * 1000.0)
+                .trace(
+                    &mut fq,
+                    0.05,
+                    0.05 / w.params.r_meters,
+                    0.1 / w.params.r_meters,
+                )
+                .map(|h| h.1 * w.params.r_meters)
                 .unwrap_or(f64::INFINITY),
         );
     }
@@ -1314,4 +1324,79 @@ fn a_press_between_ticks_is_not_lost() {
         w.update(TICK_S / 4.0, &f);
     }
     assert_eq!(w.player.mode, crate::player::Mode::Fly);
+}
+
+/// Flying straight on at top speed, or with the spectator camera, ends at the edge of the
+/// world: still somewhere, with ground to load, and able to fly back.
+#[test]
+fn the_far_edge_of_the_world_holds() {
+    let mut w = World::new(params());
+    w.player.mode = Mode::Fly;
+    w.player.fly_speed = 20.0 * w.params.r_meters;
+    let mut f = FrameInput::default();
+    // out, straight back, and out again to push against the edge for long
+    f.player.forward = 1.0;
+    while !w.player.at_edge() {
+        w.update(TICK_S, &f);
+    }
+    let far = w.player.home_distance();
+    f.player.forward = -1.0;
+    for _ in 0..120 {
+        w.update(TICK_S, &f);
+    }
+    assert!(w.player.home_distance() < far - 20.0, "it can't get back");
+    f.player.forward = 1.0;
+    for i in 0..60 * 60 {
+        w.update(TICK_S, &f);
+        let p = w.player.pos();
+        assert!(
+            p.iter().all(|x| x.is_finite()),
+            "lost after {i} ticks: {p:?}"
+        );
+    }
+    assert!(w.player.at_edge(), "{} R", w.body_pos().from_start());
+    assert!(w.body_pos().in_world());
+    w.wait_for_ground(Duration::from_secs(20));
+    assert!(w.stats.solids > 0);
+    // the spectator camera, further on than the body
+    w.toggle_spectator();
+    for _ in 0..60 * 60 {
+        w.update(1.0, &f);
+        assert!(w.eye().in_world());
+    }
+    w.toggle_spectator();
+    let e = w.engine.store.count();
+    w.enqueue(Command::Spawn {
+        kind: 7,
+        at: Position::new(Cell::new(1 << 60, 0, -58), to_h(0.5, 0.5, 1.5)),
+    });
+    w.update(2.0 * TICK_S, &FrameInput::default());
+    assert_eq!(w.engine.store.count(), e, "something is past the edge");
+}
+
+/// The light is where geometry puts it however far you are from the start. Fly straight
+/// on, at right angles to it, and it swings round behind you: at `d` R the angle's
+/// cosine is `-tanh d`, so from 2 or 3 R on you see lit sides ahead and dark ones behind.
+#[test]
+fn the_light_is_right_far_out() {
+    let mut w = World::new(params());
+    let start = Position::new(Cell::new(0, 0, 0), ORIGIN);
+    let up = toward(&ORIGIN, &LIGHT);
+    let b = complete_basis(&ORIGIN, &[up]);
+    let mut f = Frame {
+        cell: start.cell,
+        m: M4::from_cols([b[1], b[0], b[2], ORIGIN]),
+    };
+    for d in 1..=30 {
+        f.m = f.m.mul(&boost([0.0, 0.0, -1.0], 1.0));
+        f.rechart();
+        w.camera.frame = f;
+        let s = w.sky_dir();
+        let want = f.m.linv().apply(&toward(&f.m.col(3), &LIGHT));
+        for i in 0..3 {
+            assert!((s[i] - want[i]).abs() < 1e-9, "{d} R: {s:?}, not {want:?}");
+        }
+        let onward = -s[2];
+        assert!((onward + (d as f64).tanh()).abs() < 1e-6, "{d} R: {onward}");
+    }
 }

@@ -377,7 +377,7 @@ mod tests {
     fn the_world_follows_the_file() {
         let sc = Scenario::parse("seed = 41\nworld = cylinder\nradius = 3\nticks = 1\n").unwrap();
         let p = params_of(&sc);
-        assert!((p.test_radius - 0.003).abs() < 1e-12);
+        assert!((p.test_radius * p.r_meters - 3.0).abs() < 1e-9);
         assert_eq!((p.seed, p.test), (41, TestWorld::Cylinder));
     }
 

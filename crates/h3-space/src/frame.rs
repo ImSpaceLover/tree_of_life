@@ -9,7 +9,21 @@ pub struct Position {
     pub p: V4,
 }
 
+/// How far (R) from its start the world goes. A cell's indices grow by e with every R,
+/// and 64 bits are used up at about 41 R; this leaves room for what is loaded around
+/// you and for the small cells in it.
+pub const EDGE: f64 = 32.0;
+
 impl Position {
+    /// Distance (R) from where the world starts; not a number for a point that isn't
+    /// one.
+    pub fn from_start(&self) -> f64 {
+        (-mdot(&self.p, &start_in(self.cell))).acosh()
+    }
+    /// Whether the world goes this far.
+    pub fn in_world(&self) -> bool {
+        self.from_start() <= EDGE + 1e-6
+    }
     pub fn new(cell: Cell, p: V4) -> Position {
         Position { cell, p }
     }
@@ -17,9 +31,18 @@ impl Position {
     pub fn in_chart(&self, c: Cell) -> V4 {
         chart_map(self.cell, c).apply(&self.p)
     }
-    /// Hyperbolic distance in units of the curvature radius.
+    /// The same for a point that may be very far away: only its direction and distance
+    /// still mean something there, and those are right.
+    pub fn far_in_chart(&self, c: Cell) -> V4 {
+        let [x, y, z] = half_in(to_half(&self.p), self.cell, c);
+        to_h(x, y, z)
+    }
+    /// Hyperbolic distance in units of the curvature radius, exact near and far.
     pub fn dist(&self, o: &Position) -> f64 {
-        hdist(&self.p, &o.in_chart(self.cell))
+        let a = to_half(&self.p);
+        let b = half_in(to_half(&o.p), o.cell, self.cell);
+        let square: f64 = (0..3).map(|i| (a[i] - b[i]).powi(2)).sum();
+        2.0 * (square / (4.0 * a[2] * b[2])).sqrt().asinh()
     }
     /// Move to the cell that contains the point, if it left its own.
     pub fn rechart(&mut self) {
@@ -91,6 +114,23 @@ impl Frame {
         };
         reorth(&mut self.m);
         self.rechart();
+    }
+    /// Back to the world's edge, if the frame has passed it. Returns the way in (a unit
+    /// vector in the frame's own coordinates) if it had.
+    pub fn hold_in_world(&mut self) -> Option<[f64; 3]> {
+        let at = self.pos();
+        let past = at.from_start() - EDGE;
+        if past <= 0.0 {
+            return None;
+        }
+        let way = toward(&at.p, &start_in(at.cell));
+        let mut to = Position::new(at.cell, exp_map(&at.p, &way, past));
+        to.rechart();
+        self.move_to(&to);
+        let at = self.pos();
+        let way = toward(&at.p, &start_in(at.cell));
+        let l = self.m.linv().apply(&way);
+        Some([l[0], l[1], l[2]])
     }
     /// How the axes of `to` are turned from this frame's, once carried there: a
     /// rotation in this frame's own coordinates.
@@ -233,6 +273,76 @@ mod tests {
                 let turned = rot_axis_angle(&f.turn_to(&g)).1;
                 assert!((turned - k * a).abs() < 1e-7, "{turned} of {a} at {k}");
             }
+        }
+    }
+
+    /// Distances from the start are right all the way out, and whoever goes too far
+    /// ends up on the edge, still a whole frame, with the way in pointing home.
+    #[test]
+    fn the_world_has_an_edge() {
+        for dir in [
+            [1.0, 0.0, 0.0],
+            [0.0, 0.6, -0.8],
+            [0.0, 0.0, 1.0],
+            [-0.36, 0.48, 0.8],
+        ] {
+            let mut f = Frame {
+                cell: Cell::new(0, 0, 0),
+                m: M4::IDENTITY,
+            };
+            for i in 1..=64 {
+                f.m = f.m.mul(&boost(dir, 0.5));
+                f.rechart();
+                let want = 0.5 * i as f64;
+                let got = f.pos().from_start();
+                assert!((got - want).abs() < 1e-3, "{got} instead of {want}");
+            }
+            assert!(f.pos().in_world());
+            for _ in 0..100 {
+                f.m = f.m.mul(&boost(dir, 0.5));
+                f.rechart();
+                let way = f.hold_in_world().expect("past the edge");
+                let square: f64 = way.iter().map(|x| x * x).sum();
+                assert!((square - 1.0).abs() < 1e-6);
+                let mut home = f;
+                home.m = home.m.mul(&boost(way, 1.0));
+                assert!((home.pos().from_start() - EDGE + 1.0).abs() < 1e-3);
+                assert!(f.pos().in_world());
+                assert!(
+                    f.pos()
+                        .cell
+                        .i
+                        .unsigned_abs()
+                        .max(f.pos().cell.j.unsigned_abs())
+                        < 1 << 47
+                );
+                check_lorentz(&f.m);
+            }
+        }
+        // two points on opposite sides of the world, and two a hair apart far out
+        let out = |v: [f64; 3], n: usize| {
+            let mut f = Frame {
+                cell: Cell::new(0, 0, 0),
+                m: M4::IDENTITY,
+            };
+            for _ in 0..n {
+                f.m = f.m.mul(&boost(v, 1.0));
+                f.rechart();
+            }
+            f
+        };
+        let (a, b) = (out([1.0, 0.0, 0.0], 30), out([-1.0, 0.0, 0.0], 25));
+        assert!((a.pos().dist(&b.pos()) - 55.0).abs() < 1e-3);
+        assert!((b.pos().dist(&a.pos()) - 55.0).abs() < 1e-3);
+        let near = a.exp([3e-9, 0.0, -4e-9]);
+        assert!((a.pos().dist(&near) - 5e-9).abs() < 1e-14);
+        // and home is straight behind
+        let start = Position::new(Cell::new(0, 0, 0), ORIGIN);
+        let seen = a.m.linv().apply(&start.far_in_chart(a.cell));
+        assert!((seen[0] / seen[3] + 1.0).abs() < 1e-6, "{seen:?}");
+        let nowhere = [to_h(0.0, 0.0, 1e-300), [f64::NAN; 4], to_h(1e200, 0.0, 1.0)];
+        for p in nowhere {
+            assert!(!Position::new(Cell::default(), p).in_world());
         }
     }
 }

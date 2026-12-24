@@ -220,6 +220,7 @@ impl Camera {
                 .m
                 .mul(&boost(dir, (tuning::FLY_SPEED / r_m) * dt));
             self.frame.rechart();
+            self.frame.hold_in_world();
         }
     }
 }

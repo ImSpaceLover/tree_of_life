@@ -165,6 +165,8 @@ fn parse3(args: &[&str]) -> Result<[f64; 3], String> {
     Ok(out)
 }
 
+const PAST_THE_EDGE: &str = "error: that is past the edge of the world";
+
 fn teleport(world: &mut World, args: &[&str]) -> String {
     if args.len() != 3 {
         return usage("teleport takes three chart coordinates");
@@ -179,6 +181,9 @@ fn teleport(world: &mut World, args: &[&str]) -> String {
     // chart coordinates of the player's current cell; `rechart` lands values
     // outside the cell's box in the cell that contains them
     let mut at = Position::new(world.player.cell, to_h(u, v, w));
+    if !at.in_world() {
+        return PAST_THE_EDGE.to_string();
+    }
     at.rechart();
     if world.is_dead() {
         // the body stays where it fell; only the spectating camera moves
@@ -209,6 +214,9 @@ fn spawn(world: &mut World, args: &[&str]) -> String {
             return "error: the third coordinate (`w`) must be positive".to_string();
         }
         let mut at = Position::new(world.player.cell, to_h(u, v, w));
+        if !at.in_world() {
+            return PAST_THE_EDGE.to_string();
+        }
         at.rechart();
         at
     } else if kind == KIND_SPIDER {
@@ -598,5 +606,17 @@ mod tests {
         assert!(q.sample(&f.to_h([0.0, -9.0, 0.0])).unwrap() > 0.0);
         assert_eq!(run(&mut w, "world default"), "entered the default world");
         assert_eq!(w.params.test, TestWorld::Default);
+    }
+
+    #[test]
+    fn nothing_goes_past_the_edge() {
+        let mut w = World::new(params());
+        for line in [
+            "teleport 0.5 0.5 1e-300",
+            "teleport 1e300 0 1",
+            "spawn 7 0.5 0.5 1e40",
+        ] {
+            assert_eq!(run(&mut w, line), PAST_THE_EDGE, "{line}");
+        }
     }
 }

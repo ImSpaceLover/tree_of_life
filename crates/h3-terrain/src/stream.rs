@@ -1279,7 +1279,7 @@ pub mod probes {
             s.handle(Cmd::Uploaded(std::mem::take(&mut acks)));
             let out = s.step();
             acks = front.frame(out.events);
-            let covered = s.stats.covered_at(cell, &p) * 1000.0;
+            let covered = s.stats.covered_at(cell, &p) * WorldParams::default().r_meters;
             if moving {
                 move_min = move_min.min(covered);
                 move_end = covered;

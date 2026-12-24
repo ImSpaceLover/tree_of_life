@@ -375,17 +375,20 @@ pub(super) mod tests {
         run(&mut w, 60);
         let from = place(&w);
         run(&mut w, 60);
-        assert!(from.dist(&place(&w)) * 1000.0 < 0.02, "it stands");
+        assert!(
+            from.dist(&place(&w)) * w.params.r_meters < 0.02,
+            "it stands"
+        );
         w.order_creatures(Some(Order {
             ahead: 1.5,
             turn: 0.0,
         }));
         run(&mut w, 240);
-        let went = from.dist(&place(&w)) * 1000.0;
+        let went = from.dist(&place(&w)) * w.params.r_meters;
         assert!(went > 3.0, "it went {went} m");
         // the store, the hash and the walker agree, and it is on the bark
         assert!(w.nearby(&place(&w), 1e-3).contains(&e));
-        let off = w.query().sample(&place(&w)).unwrap() * 1000.0;
+        let off = w.query().sample(&place(&w)).unwrap() * w.params.r_meters;
         assert!(off.abs() < 0.2, "{off} m off the bark");
         let shown = w.creatures().next().unwrap();
         assert!(shown.speed > 1.0);
@@ -425,7 +428,7 @@ pub(super) mod tests {
         w.wait_for_ground(Duration::from_secs(30));
         run(&mut w, 120);
         assert!(w.engine.store.is_active(e));
-        let went = asleep.dist(&w.engine.store.pos(e).unwrap()) * 1000.0;
+        let went = asleep.dist(&w.engine.store.pos(e).unwrap()) * w.params.r_meters;
         assert!(went > 1.0, "it went on {went} m");
     }
 
