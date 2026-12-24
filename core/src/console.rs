@@ -5,7 +5,9 @@
 //!
 //! ```text
 //! teleport <u> <v> <w>   move the player in its cell's chart
-//! spawn <kind> [u v w]   queue a spawn at the player's feet, or in the chart
+//! spawn <kind> [u v w]   queue a spawn at the player's feet, or in the chart; the
+//!                        kind is a number or `spider`, which appears ahead of you
+//! order <ahead> <turn>   send every creature on (m/s, rad/s to the left)
 //! damage <amount>        queue damage on the player entity
 //! kill                   kill the body: the camera spectates its death point
 //! param <name> <value>   queue a world parameter change
@@ -28,12 +30,18 @@ use crate::params::Preset;
 use crate::player::Mode;
 use crate::testworld::TestWorld;
 use crate::world::{
-    World, ACTIVE_RADIUS, MAX_CYLINDER_M, MAX_TIME_SCALE, MIN_CYLINDER_M, PARAM_RANGES,
-    RESPAWN_DELAY_S,
+    kind_named, World, ACTIVE_RADIUS, KIND_SPIDER, MAX_CYLINDER_M, MAX_TIME_SCALE, MIN_CYLINDER_M,
+    PARAM_RANGES, RESPAWN_DELAY_S,
 };
 use h3_engine::commands::Command;
+use h3_sim::walker::Order;
 
-const USAGE: &str = "usage: teleport <u> <v> <w> | spawn <kind> [u v w] | damage <amount> \
+/// The fastest a creature can be ordered to go (m/s) and turn (rad/s).
+const MAX_AHEAD: f64 = 6.0;
+const MAX_TURN: f64 = 3.0;
+
+const USAGE: &str = "usage: teleport <u> <v> <w> | spawn <kind | spider> [u v w] \
+     | order <ahead> <turn> | damage <amount> \
      | kill | param <name> <value> | fly | walk | respawn | spectator | time <scale> \
      | entities | events | world <default|cylinder|hyperplane> [radius] \
      | preset <pc|deck>";
@@ -48,6 +56,7 @@ pub fn run(world: &mut World, line: &str) -> String {
     match cmd {
         "teleport" => teleport(world, &args),
         "spawn" => spawn(world, &args),
+        "order" => order(world, &args),
         "damage" => damage(world, &args),
         "kill" => {
             if !args.is_empty() {
@@ -187,9 +196,11 @@ fn spawn(world: &mut World, args: &[&str]) -> String {
     if args.is_empty() || args.len() > 4 {
         return usage("spawn takes a kind and optionally three chart coordinates");
     }
-    let kind: u32 = match args[0].parse() {
-        Ok(k) => k,
-        Err(_) => return format!("error: bad kind `{}` — expected a number", args[0]),
+    let Some(kind) = kind_named(args[0]) else {
+        return format!(
+            "error: bad kind `{}` — expected spider or a number",
+            args[0]
+        );
     };
     let at = if args.len() == 4 {
         let [u, v, w] = match parse3(&args[1..]) {
@@ -202,6 +213,12 @@ fn spawn(world: &mut World, args: &[&str]) -> String {
         let mut at = Position::new(world.player.cell, to_h(u, v, w));
         at.rechart();
         at
+    } else if kind == KIND_SPIDER {
+        // not where you stand
+        match world.stand_ahead(4.0, 0.0) {
+            Some(f) => f.anchor.pos(),
+            None => return "error: no ground ahead of you".to_string(),
+        }
     } else {
         // the player's feet
         Position::new(world.player.cell, world.player.pos())
@@ -213,6 +230,20 @@ fn spawn(world: &mut World, args: &[&str]) -> String {
         format!("spawn queued: kind {kind} (dormant: {d:.1} R from player)")
     } else {
         format!("spawn queued: kind {kind}")
+    }
+}
+
+/// `order <ahead> <turn>`: what all creatures do from now on.
+fn order(world: &mut World, args: &[&str]) -> String {
+    let v: Vec<f64> = args.iter().filter_map(|a| a.parse().ok()).collect();
+    match (args.len(), v.as_slice()) {
+        (2, &[ahead, turn]) if ahead.abs() <= MAX_AHEAD && turn.abs() <= MAX_TURN => {
+            world.order_creatures(Order { ahead, turn });
+            format!("creatures: {ahead} m/s ahead, turning {turn} rad/s")
+        }
+        _ => format!(
+            "error: order takes a speed up to {MAX_AHEAD} m/s and a turn up to {MAX_TURN} rad/s"
+        ),
     }
 }
 

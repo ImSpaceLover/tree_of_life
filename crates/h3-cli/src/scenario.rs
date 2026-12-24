@@ -6,7 +6,7 @@
 //! seed = 7
 //! world = cylinder          # default | cylinder | hyperplane
 //! ticks = 600
-//! spawn = 1 0.0 0.0 12.0    # kind + half-space coords (x y z)
+//! spawn = 1 0.0 0.0 12.0    # kind (or `spider`) + half-space coords (x y z)
 //! at = 100 damage 5.0       # dig <r> | fill <r> | damage <amount>
 //! ```
 //!
@@ -24,7 +24,7 @@ use h3core::lorentz::to_h;
 use h3core::params::WorldParams;
 use h3core::testworld::TestWorld;
 use h3core::tiling::Cell;
-use h3core::world::{FrameInput, World, MAX_CYLINDER_M, MIN_CYLINDER_M};
+use h3core::world::{kind_named, FrameInput, World, MAX_CYLINDER_M, MIN_CYLINDER_M};
 use std::time::Instant;
 
 /// One `at = <tick> …` command.
@@ -119,9 +119,8 @@ impl Scenario {
                     let mut it = val.split_whitespace();
                     let what = "spawn needs `<kind> <x> <y> <z>`";
                     let coords = "bad spawn coords, need `<kind> <x> <y> <z>`";
-                    let kind = tok(&mut it, line, what)?
-                        .parse::<u32>()
-                        .ok()
+                    let kind = tok(&mut it, line, what)?.to_string();
+                    let kind = kind_named(&kind)
                         .ok_or_else(|| format!("line {line}: bad spawn kind, {coords}"))?;
                     let (x, y, z) = (
                         tok(&mut it, line, coords)?

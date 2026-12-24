@@ -193,14 +193,8 @@ pub(crate) fn load_world(hw: &mut HyperWorld, path: GString) -> GString {
     let len = f.get_length() as i64;
     let bytes = f.get_buffer(len);
     match hw.world.load(bytes.as_slice()) {
-        Ok(true) => {
-            hw.world.respawn();
-            "".into()
-        }
-        Ok(false) => {
-            hw.world.respawn();
-            "Loaded, but the save was made with older generation rules, so the terrain under your edits may differ.".into()
-        }
+        Ok(true) => "".into(),
+        Ok(false) => "Loaded, but the save was made with older generation rules, so the terrain under your edits may differ.".into(),
         Err(e) => GString::from(format!("Could not read the save: {e:?}").as_str()),
     }
 }

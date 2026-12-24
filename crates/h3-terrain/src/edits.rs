@@ -167,8 +167,9 @@ impl EditLayer {
 }
 
 const MAGIC: &[u8; 4] = b"TOL1";
-/// Save format: 1 = parameters and edits; 2 = also lamps; 3 = edits have shapes.
-const FORMAT: u32 = 3;
+/// Save format: 1 = parameters and edits; 2 = also lamps; 3 = edits have shapes; 4 = a
+/// tail for whatever else the world wants to keep.
+const FORMAT: u32 = 4;
 
 fn put_cell_point(b: &mut Vec<u8>, cell: Cell, p: &V4) {
     for v in [cell.i, cell.j, cell.k] {
@@ -179,8 +180,9 @@ fn put_cell_point(b: &mut Vec<u8>, cell: Cell, p: &V4) {
     }
 }
 
-/// Serialize the world's parameters, edits and lamps.
-pub fn save(params: &WorldParams, edits: &EditLayer, lamps: &[Lamp]) -> Vec<u8> {
+/// Serialize the world's parameters, edits and lamps, and `tail`, which only the
+/// caller understands.
+pub fn save(params: &WorldParams, edits: &EditLayer, lamps: &[Lamp], tail: &[u8]) -> Vec<u8> {
     let mut b = Vec::with_capacity(64 + edits.len() * 64);
     b.extend_from_slice(MAGIC);
     b.extend_from_slice(&FORMAT.to_le_bytes());
@@ -216,6 +218,8 @@ pub fn save(params: &WorldParams, edits: &EditLayer, lamps: &[Lamp]) -> Vec<u8> 
     for l in lamps {
         put_cell_point(&mut b, l.cell, &l.pos);
     }
+    b.extend_from_slice(&(tail.len() as u32).to_le_bytes());
+    b.extend_from_slice(tail);
     b
 }
 
@@ -240,6 +244,8 @@ pub struct Loaded {
     pub rules: RulesA,
     pub edits: EditLayer,
     pub lamps: Vec<Lamp>,
+    /// What the caller of `save` added; empty before format 4.
+    pub tail: Vec<u8>,
 }
 
 /// Parse a save. The caller decides what to do if `gen_version` differs from the
@@ -247,7 +253,10 @@ pub struct Loaded {
 pub fn load(data: &[u8]) -> Result<Loaded, LoadError> {
     let mut at = 0usize;
     let mut take = |n: usize| -> Result<&[u8], LoadError> {
-        let s = data.get(at..at + n).ok_or(LoadError::Truncated)?;
+        let s = data
+            .get(at..)
+            .and_then(|d| d.get(..n))
+            .ok_or(LoadError::Truncated)?;
         at += n;
         Ok(s)
     };
@@ -350,6 +359,11 @@ pub fn load(data: &[u8]) -> Result<Loaded, LoadError> {
             });
         }
     }
+    let mut tail = vec![];
+    if fmt >= 4 {
+        let n = u32::from_le_bytes(take(4)?.try_into().unwrap());
+        tail = take(n as usize)?.to_vec();
+    }
     Ok(Loaded {
         gen_version,
         seed,
@@ -357,6 +371,7 @@ pub fn load(data: &[u8]) -> Result<Loaded, LoadError> {
         rules,
         edits,
         lamps,
+        tail,
     })
 }
 
@@ -392,12 +407,13 @@ mod tests {
             cell: Cell::new(2, 3, -1),
             pos: to_h(0.5, 0.5, 1.5),
         }];
-        let bytes = save(&params, &e, &lamps);
+        let bytes = save(&params, &e, &lamps, b"tail");
         let l = load(&bytes).unwrap();
         assert_eq!(l.seed, params.seed);
         assert_eq!(l.gen_version, GEN_VERSION);
         assert_eq!(l.edits.ops, e.ops);
         assert_eq!(l.lamps, lamps);
+        assert_eq!(l.tail, b"tail");
         assert_eq!(
             load(&bytes[..bytes.len() - 3]).err(),
             Some(LoadError::Truncated)
@@ -416,8 +432,13 @@ mod tests {
         );
         let mut e = EditLayer::default();
         e.push(op);
+        // format 3 has no tail
+        let v4 = save(&params, &e, &[], &[]);
+        let mut v3 = v4[..v4.len() - 4].to_vec();
+        v3[4..8].copy_from_slice(&3u32.to_le_bytes());
+        let l3 = load(&v3).unwrap();
+        assert_eq!((l3.edits.ops, l3.tail), (vec![op], vec![]));
         // format 3 writes one shape byte after each op (0 = ball); drop it for format 2
-        let v3 = save(&params, &e, &[]);
         let op_end = 4 + 4 + 8 + 4 + 5 * 8 + 4 + 3 * 8 + 5 * 8 + 1;
         let mut v2 = [&v3[..op_end], &v3[op_end + 1..]].concat();
         v2[4..8].copy_from_slice(&2u32.to_le_bytes());
@@ -441,7 +462,7 @@ mod tests {
             0.004,
             EditMode::Dig,
         ));
-        let good = save(&params, &e, &[]);
+        let good = save(&params, &e, &[], &[]);
         assert!(load(&good).is_ok());
         let r_meters = 4 + 4 + 8 + 4;
         let center = r_meters + 5 * 8 + 4 + 3 * 8;

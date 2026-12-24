@@ -141,34 +141,39 @@ impl FieldQuery for OwnedField {
 
 impl TerrainQuery for OwnedField {
     fn sample(&self, at: &Position) -> Option<f64> {
+        Ground(self.snap_field()).sample(at)
+    }
+    fn gravity(&self, at: &Position) -> V4 {
+        Ground(self.snap_field()).gravity(at)
+    }
+    fn max_step(&self) -> f64 {
+        FIELD_MARGIN
+    }
+}
+
+/// The physics field as a [`TerrainQuery`], sharing the world's sample cache.
+pub(super) struct Ground<'a>(pub(super) SnapField<'a>);
+
+impl TerrainQuery for Ground<'_> {
+    fn sample(&self, at: &Position) -> Option<f64> {
         // The cell that really contains the point (a Position can be stale).
         let (c, m) = locate(at.cell, &at.p);
         let q = if c == at.cell { at.p } else { m.apply(&at.p) };
         // Unknown is never empty: a cell the streamer has not sent is the
         // "no terrain" case `SnapField` answers with FAR — here `None`, so
         // probes answer NotLoaded instead of guessing.
-        if !self.snap.fields.contains_key(&c) {
+        if !self.0.snap.fields.contains_key(&c) {
             return None;
         }
-        let f = self.snap_field().at(c, &q);
+        let f = self.0.blended(c, &q);
         // far from everything known, while some solids are still on their way
-        if !self.snap.complete && f >= FIELD_MARGIN {
+        if !self.0.snap.complete && f >= FIELD_MARGIN {
             return None;
         }
         Some(f)
     }
     fn gravity(&self, at: &Position) -> V4 {
-        if self.snap.gravity.is_empty() {
-            return [0.0; 4];
-        }
-        let to = chart_map(at.cell, self.snap.center);
-        let g = axis_gravity(
-            &self.snap.gravity,
-            &to.apply(&at.p),
-            self.girth,
-            self.g_main,
-        );
-        apply_mod(&to.linv().apply(&g), self.grav)
+        self.0.pull(at.cell, &at.p)
     }
     fn max_step(&self) -> f64 {
         FIELD_MARGIN
@@ -183,8 +188,9 @@ pub(super) fn refresh_grid(grid: &RefCell<GridCache>, key: (usize, usize, u64)) 
     }
 }
 
-impl FieldQuery for SnapField<'_> {
-    fn at(&mut self, cell: Cell, p: &V4) -> f64 {
+impl SnapField<'_> {
+    /// The field at `p` in the chart of `cell`, blended between the grid's corners.
+    fn blended(&self, cell: Cell, p: &V4) -> f64 {
         let (c, m) = locate(cell, p);
         let q = if c == cell { *p } else { m.apply(p) };
         let Some((h, cache)) = self.grid else {
@@ -213,13 +219,23 @@ impl FieldQuery for SnapField<'_> {
         drop(cache);
         self.capped(c, &q, f)
     }
-    fn gravity(&mut self, cell: Cell, p: &V4) -> V4 {
+    /// Gravity at `p` in the chart of `cell` (R/s²).
+    fn pull(&self, cell: Cell, p: &V4) -> V4 {
         if self.snap.gravity.is_empty() {
             return [0.0; 4];
         }
         let to = chart_map(cell, self.snap.center);
         let g = axis_gravity(&self.snap.gravity, &to.apply(p), self.girth, self.g_main);
         apply_mod(&to.linv().apply(&g), self.grav)
+    }
+}
+
+impl FieldQuery for SnapField<'_> {
+    fn at(&mut self, cell: Cell, p: &V4) -> f64 {
+        self.blended(cell, p)
+    }
+    fn gravity(&mut self, cell: Cell, p: &V4) -> V4 {
+        self.pull(cell, p)
     }
     fn max_step(&self) -> f64 {
         FIELD_MARGIN

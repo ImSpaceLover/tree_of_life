@@ -207,10 +207,7 @@ impl Walker {
 
     /// One tick of `dt` seconds.
     pub fn tick(&mut self, gait: &Gait, q: &(impl TerrainQuery + ?Sized), order: Order, dt: f64) {
-        self.last = self.frame;
-        for f in &mut self.feet {
-            f.last = f.at;
-        }
+        self.hold_still();
         self.ahead = toward_by(self.ahead, order.ahead, gait.accel * dt);
         self.turn = toward_by(self.turn, order.turn, gait.turn_accel * dt);
         if self.move_body(gait, q, dt).is_none() {
@@ -223,6 +220,25 @@ impl Walker {
         self.swing_feet(gait, dt);
         self.check_holds(q);
         self.start_steps(gait, q);
+    }
+
+    /// A tick in which it doesn't move.
+    pub fn hold_still(&mut self) {
+        self.last = self.frame;
+        for f in &mut self.feet {
+            f.last = f.at;
+        }
+    }
+
+    /// The world's scale: metres in one R.
+    pub fn set_scale(&mut self, r_meters: f64) {
+        self.frame.r_meters = r_meters;
+        self.last.r_meters = r_meters;
+    }
+
+    /// How fast it goes (m/s).
+    pub fn speed(&self) -> f64 {
+        self.ahead * self.pace
     }
 
     /// The frame, and the feet in its metres, a share `k` of the way from the last tick

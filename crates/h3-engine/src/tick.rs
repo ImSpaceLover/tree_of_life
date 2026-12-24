@@ -21,6 +21,11 @@ pub struct Clock {
 }
 
 impl Clock {
+    /// A clock that has counted `tick` ticks (a loaded world).
+    pub fn at(tick: u64) -> Clock {
+        Clock { tick, acc: 0.0 }
+    }
+
     /// Seconds of world time since the last advance → whole ticks due, at most
     /// `MAX_TICKS`.
     pub fn advance(&mut self, dt: f64) -> u64 {

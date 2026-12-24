@@ -1,0 +1,302 @@
+//! What a world save holds besides the terrain: the entities, where you were and how
+//! the creatures stood. It is the last part of the save (`edits::save`), opaque to the
+//! terrain.
+
+use super::*;
+use crate::edits::LoadError;
+use h3_engine::save::{self, read_position, write_position, Reader, SavedState};
+use h3_space::local::LocalFrame;
+
+/// The version of this part. Bump it per change and keep reading the older ones.
+const VERSION: u32 = 1;
+
+/// The parts of a save that aren't terrain, read and checked but not yet in use.
+pub(super) struct Living {
+    state: SavedState,
+    camera: Entity,
+    /// None if you were dead: you come back at the spawn.
+    you: Option<(Entity, Player)>,
+    creatures: Vec<(Entity, Frame)>,
+}
+
+fn write_frame(out: &mut Vec<u8>, f: &Frame) {
+    for x in [f.cell.i, f.cell.j, f.cell.k] {
+        out.extend_from_slice(&x.to_le_bytes());
+    }
+    for x in f.m.0 {
+        out.extend_from_slice(&x.to_le_bytes());
+    }
+}
+
+fn read_frame(r: &mut Reader<'_>) -> Result<Frame, save::LoadError> {
+    let cell = Cell::new(r.i64()?, r.i64()?, r.i64()?);
+    let mut m = M4::IDENTITY;
+    for x in &mut m.0 {
+        *x = r.f64()?;
+    }
+    // columns: three unit axes and a point, all square to each other
+    for i in 0..4 {
+        for j in 0..4 {
+            let want = [1.0, 1.0, 1.0, -1.0][i] * (i == j) as u8 as f64;
+            let got = mdot(&m.col(i), &m.col(j));
+            if got.is_nan() || (got - want).abs() > 1e-6 {
+                return Err(save::LoadError::Corrupt);
+            }
+        }
+    }
+    if m.col(3)[3] <= 0.0 {
+        return Err(save::LoadError::Corrupt);
+    }
+    Ok(Frame { cell, m })
+}
+
+/// A number that isn't absurd.
+fn sane(x: f64, most: f64) -> Result<f64, save::LoadError> {
+    if x.abs() <= most {
+        Ok(x)
+    } else {
+        Err(save::LoadError::Corrupt)
+    }
+}
+
+impl World {
+    pub(super) fn save_living(&self) -> Vec<u8> {
+        let mut out = VERSION.to_le_bytes().to_vec();
+        let state = save::save(&SavedState::of(
+            self.engine.clock.tick(),
+            &self.engine.store,
+        ));
+        out.extend_from_slice(&(state.len() as u32).to_le_bytes());
+        out.extend_from_slice(&state);
+        out.extend_from_slice(&self.engine.camera.0.to_le_bytes());
+        out.push(!self.is_dead() as u8);
+        if !self.is_dead() {
+            let p = &self.player;
+            out.extend_from_slice(&self.engine.body.0.to_le_bytes());
+            write_frame(&mut out, &self.body_at());
+            write_position(&mut out, &Position::new(p.home.0, p.home.1));
+            out.push((p.mode == Mode::Fly) as u8);
+            let v = [p.pitch, p.fuel, p.fly_speed];
+            for x in v.iter().chain(&p.vel).chain(&p.fly_vel) {
+                out.extend_from_slice(&x.to_le_bytes());
+            }
+        }
+        let creatures: Vec<_> = self.creatures.places().collect();
+        out.extend_from_slice(&(creatures.len() as u32).to_le_bytes());
+        for (e, f) in creatures {
+            out.extend_from_slice(&e.0.to_le_bytes());
+            write_frame(&mut out, &f);
+        }
+        out
+    }
+
+    /// Put what `read_living` found into the world. The terrain is in place already.
+    pub(super) fn take_living(&mut self, l: Living, same_ground: bool) {
+        self.engine = Engine {
+            clock: Clock::at(l.state.tick),
+            store: l.state.restore(),
+            camera: l.camera,
+            ..Default::default()
+        };
+        let mut all = vec![];
+        let store = &self.engine.store;
+        store.each(&mut |e| all.extend(store.pos(e).map(|p| (e, p))));
+        for (e, at) in all {
+            self.engine.spatial.insert(e, at);
+        }
+        self.engine.store.set_active(self.engine.camera, true);
+        let r_m = self.params.r_meters;
+        self.creatures.set_down(
+            l.creatures
+                .into_iter()
+                .map(|(e, f)| (e, LocalFrame::new(f, r_m))),
+        );
+        let Some((body, player)) = l.you else {
+            return self.respawn();
+        };
+        self.engine.body = body;
+        if !same_ground {
+            // where you stood may be inside a branch by now
+            return self.respawn();
+        }
+        self.engine.store.set_active(body, true);
+        self.player = player;
+        self.life = Life::Alive;
+        self.body_jumped();
+        if !matches!(self.camera.mode, CamMode::Spectator { .. }) {
+            self.camera.snap(&self.player, r_m, self.third_person);
+        }
+        self.send_pos();
+    }
+}
+
+/// Read and check. None for a save from before there was such a part.
+pub(super) fn read_living(bytes: &[u8]) -> Result<Option<Living>, LoadError> {
+    if bytes.is_empty() {
+        return Ok(None);
+    }
+    read(bytes).map(Some).map_err(|e| match e {
+        save::LoadError::Truncated => LoadError::Truncated,
+        save::LoadError::UnknownVersion(v) => LoadError::UnsupportedFormat(v),
+        _ => LoadError::Corrupt,
+    })
+}
+
+fn read(bytes: &[u8]) -> Result<Living, save::LoadError> {
+    let mut r = Reader::new(bytes);
+    let version = r.u32()?;
+    if version == 0 || version > VERSION {
+        return Err(save::LoadError::UnknownVersion(version));
+    }
+    let n = r.u32()? as usize;
+    let state = save::load(r.take(n)?)?;
+    let is = |e: Entity, kind: u32| {
+        let mut all = state.entities.iter();
+        all.any(|s| Entity::new(s.slot, s.gen) == e && s.kind == kind)
+    };
+    let there = |ok: bool| ok.then_some(()).ok_or(save::LoadError::Corrupt);
+    let camera = Entity(r.u64()?);
+    there(is(camera, KIND_CAMERA))?;
+    let you = if r.take(1)?[0] == 0 {
+        None
+    } else {
+        let body = Entity(r.u64()?);
+        there(is(body, KIND_BODY))?;
+        let f = read_frame(&mut r)?;
+        let home = read_position(&mut r)?;
+        there((mdot(&home.p, &home.p) + 1.0).abs() < 1e-3 * home.p[3] * home.p[3])?;
+        let mut p = Player::new(f.cell, f.m);
+        p.home = (home.cell, home.p);
+        if r.take(1)?[0] != 0 {
+            p.mode = Mode::Fly;
+        }
+        p.pitch = sane(r.f64()?, 1.6)?;
+        p.fuel = sane(r.f64()?, 1.0)?;
+        p.fly_speed = sane(r.f64()?, 1e7)?;
+        for x in p.vel.iter_mut().chain(&mut p.fly_vel) {
+            *x = sane(r.f64()?, 1e4)?;
+        }
+        Some((body, p))
+    };
+    let n = r.u32()?;
+    let mut creatures = vec![];
+    for _ in 0..n {
+        let e = Entity(r.u64()?);
+        there(is(e, KIND_SPIDER))?;
+        creatures.push((e, read_frame(&mut r)?));
+    }
+    Ok(Living {
+        state,
+        camera,
+        you,
+        creatures,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::creatures::tests::{run, small_branch, spider};
+    use super::*;
+    use h3_sim::walker::Order;
+
+    const FORMAT3: &[u8] = include_bytes!("../../tests/data/world-format3.sav");
+
+    fn quick() -> WorldParams {
+        WorldParams {
+            view: 1.0,
+            voxel_range: 0.2,
+            voxel_m: 4.0,
+            ..WorldParams::default()
+        }
+    }
+
+    /// You, your speed and view, and a spider half way round a branch are where they
+    /// were; handles from before the save still work.
+    #[test]
+    fn a_save_brings_back_you_and_the_creatures() {
+        let mut w = small_branch(3.0);
+        let e = spider(&mut w);
+        w.order_creatures(Order {
+            ahead: 1.5,
+            turn: 0.4,
+        });
+        w.player.pitch = -0.4;
+        run(&mut w, 200);
+        w.enqueue(Command::Damage {
+            e: w.engine.body,
+            amount: 30.0,
+        });
+        run(&mut w, 1);
+        let bytes = w.save();
+        let mut v = small_branch(3.0);
+        assert!(v.load(&bytes).unwrap());
+        assert_eq!(v.engine_tick(), w.engine_tick());
+        assert_eq!(v.fingerprint(), w.fingerprint());
+        assert_eq!(v.player.frame.0, w.player.frame.0);
+        assert_eq!(v.player.pitch, w.player.pitch);
+        assert_eq!(v.body_health(), Some(70.0));
+        assert_eq!(v.shown.m.0, w.player.frame.0, "shown where it is");
+        run(&mut v, 2);
+        let there = v.creatures().next().expect("the spider");
+        assert_eq!(there.entity, e);
+        let was = w.creatures.walkers[&e].frame;
+        assert!(was.anchor.pos().dist(&there.frame.anchor.pos()) * 1000.0 < 0.1);
+        let turned = rot_axis_angle(&was.anchor.turn_to(&there.frame.anchor)).1;
+        assert!(turned < 0.05, "it faces {turned} rad elsewhere");
+        // the spider's handle still means the spider
+        v.enqueue(Command::Damage { e, amount: 1e9 });
+        run(&mut v, 1);
+        assert_eq!(v.creatures().count(), 0);
+        assert!(!v.is_dead());
+    }
+
+    #[test]
+    fn a_save_made_while_dead_brings_you_back_alive() {
+        let mut w = World::new(quick());
+        w.enqueue(Command::Damage {
+            e: w.engine.body,
+            amount: 1e9,
+        });
+        w.update(TICK_S, &FrameInput::default());
+        assert!(w.is_dead());
+        let bytes = w.save();
+        w.load(&bytes).unwrap();
+        assert!(!w.is_dead());
+        assert!(w.body_health().is_some());
+    }
+
+    #[test]
+    fn a_format_3_save_still_loads() {
+        let mut w = World::new(quick());
+        assert!(w.load(FORMAT3).unwrap());
+        assert_eq!((w.edits().len(), w.lamps().count()), (20, 1));
+        assert!(!w.is_dead());
+        assert!(w.player.home_distance() < 1e-6, "at the spawn");
+    }
+
+    /// Whatever is cut off or damaged is refused, never a panic, and the world stays
+    /// as it was.
+    #[test]
+    fn damaged_saves_change_nothing() {
+        let mut w = small_branch(3.0);
+        spider(&mut w);
+        let good = w.save();
+        let before = w.fingerprint();
+        for n in 0..good.len() {
+            assert!(w.load(&good[..n]).is_err(), "cut at {n}");
+        }
+        let living = w.save_living().len();
+        let mut refused = 0;
+        for i in good.len() - living..good.len() {
+            let mut bad = good.clone();
+            bad[i] ^= 0xff;
+            if edits::load(&bad).is_ok_and(|l| read_living(&l.tail).is_err()) {
+                assert!(w.load(&bad).is_err());
+                refused += 1;
+            }
+        }
+        assert!(refused > living / 4, "{refused} of {living}");
+        assert_eq!(w.fingerprint(), before);
+        assert!(w.load(&good).is_ok());
+    }
+}

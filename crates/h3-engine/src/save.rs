@@ -15,10 +15,10 @@ use crate::entities::{Store, Vel};
 pub const FORMAT: u32 = 3;
 const MAGIC: [u8; 4] = *b"H3ES";
 /// Smallest a saved entity can be since v2: slot+gen+kind (12) + cell (24) +
-/// point (32) + vel tag (1) + health tag (1) + health (8). Used only to
-/// reject absurd counts early.
-const MIN_ENTITY_BYTES: usize = 78;
-/// The same, for a v1 file: health was an untagged f64, one byte smaller.
+/// point (32) + vel tag (1) + health tag (1), and no health for an invulnerable
+/// one. Used only to reject absurd counts early.
+const MIN_ENTITY_BYTES: usize = 70;
+/// The same, for a v1 file: health was always there, an untagged f64.
 const V1_MIN_ENTITY_BYTES: usize = 77;
 
 /// Slots past this are a corrupt file, not a world: loading allocates up to the
@@ -267,7 +267,8 @@ fn read_entities(
     Ok(entities)
 }
 
-fn write_position(out: &mut Vec<u8>, p: &Position) {
+/// Append a position: its cell and its point.
+pub fn write_position(out: &mut Vec<u8>, p: &Position) {
     for x in [p.cell.i, p.cell.j, p.cell.k] {
         out.extend_from_slice(&x.to_le_bytes());
     }
@@ -276,36 +277,40 @@ fn write_position(out: &mut Vec<u8>, p: &Position) {
     }
 }
 
-struct Reader<'a> {
+/// Reads little-endian numbers off a file; running out is [`LoadError::Truncated`].
+pub struct Reader<'a> {
     b: &'a [u8],
     at: usize,
 }
 
 impl<'a> Reader<'a> {
-    fn take(&mut self, n: usize) -> Result<&'a [u8], LoadError> {
-        if self.at + n > self.b.len() {
+    pub fn new(b: &'a [u8]) -> Reader<'a> {
+        Reader { b, at: 0 }
+    }
+    pub fn take(&mut self, n: usize) -> Result<&'a [u8], LoadError> {
+        if n > self.b.len() - self.at {
             return Err(LoadError::Truncated);
         }
         let s = &self.b[self.at..self.at + n];
         self.at += n;
         Ok(s)
     }
-    fn u32(&mut self) -> Result<u32, LoadError> {
+    pub fn u32(&mut self) -> Result<u32, LoadError> {
         let mut b = [0u8; 4];
         b.copy_from_slice(self.take(4)?);
         Ok(u32::from_le_bytes(b))
     }
-    fn u64(&mut self) -> Result<u64, LoadError> {
+    pub fn u64(&mut self) -> Result<u64, LoadError> {
         let mut b = [0u8; 8];
         b.copy_from_slice(self.take(8)?);
         Ok(u64::from_le_bytes(b))
     }
-    fn i64(&mut self) -> Result<i64, LoadError> {
+    pub fn i64(&mut self) -> Result<i64, LoadError> {
         let mut b = [0u8; 8];
         b.copy_from_slice(self.take(8)?);
         Ok(i64::from_le_bytes(b))
     }
-    fn f64(&mut self) -> Result<f64, LoadError> {
+    pub fn f64(&mut self) -> Result<f64, LoadError> {
         let mut b = [0u8; 8];
         b.copy_from_slice(self.take(8)?);
         Ok(f64::from_le_bytes(b))
@@ -320,7 +325,8 @@ fn read_v4(r: &mut Reader<'_>) -> Result<[f64; 4], LoadError> {
     Ok([r.f64()?, r.f64()?, r.f64()?, r.f64()?])
 }
 
-fn read_position(r: &mut Reader<'_>) -> Result<Position, LoadError> {
+/// Read what [`write_position`] wrote.
+pub fn read_position(r: &mut Reader<'_>) -> Result<Position, LoadError> {
     Ok(Position::new(read_cell(r)?, read_v4(r)?))
 }
 
@@ -526,5 +532,16 @@ mod tests {
         let again = save(&SavedState::of(9, &store));
         let twice = load(&again).unwrap().restore();
         assert_eq!(save(&SavedState::of(9, &twice)), again);
+    }
+
+    /// A store of nothing but invulnerable entities is the smallest there is per entity.
+    #[test]
+    fn invulnerable_entities_alone_load() {
+        let mut s = Store::default();
+        for i in 0..3 {
+            s.spawn_with(1, pos(i), None);
+        }
+        let state = SavedState::of(7, &s);
+        assert_eq!(load(&save(&state)), Ok(state));
     }
 }

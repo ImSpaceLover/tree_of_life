@@ -3,8 +3,10 @@
 //! the streamer thread (`stream.rs`); this side only exchanges messages with it, so a
 //! frame never waits on terrain work.
 
+mod creatures;
 mod field;
 mod placing;
+mod saving;
 
 use crate::camera::{CamMode, Camera, CAM_PAD_M};
 use crate::edits::{self, EditLayer, EditMode, EditOp, Lamp};
@@ -13,15 +15,16 @@ use crate::gravity::GravityModifier;
 use crate::lorentz::*;
 use crate::mesh::MeshData;
 use crate::params::*;
-use crate::player::{FieldQuery, Input, Player};
+use crate::player::{FieldQuery, Input, Mode, Player};
 use crate::solid::spawn_slot;
 use crate::stream::{Cmd, Out, Snapshot, StreamStats, Streamer};
 pub use crate::stream::{Draw, MeshEvent, MeshKind};
 use crate::testworld::{TestWorld, CYL_R};
 use crate::tiling::*;
 use crate::tree::generate;
+pub use creatures::{kind_named, Shown, KIND_SPIDER};
 pub use field::OwnedField;
-use field::{refresh_grid, GridCache, SnapField};
+use field::{refresh_grid, GridCache, Ground, SnapField};
 use h3_engine::commands::{Command, CommandQueue};
 use h3_engine::entities::{Entity, Store};
 use h3_engine::events::{Event, EventBus, RejectReason};
@@ -201,6 +204,7 @@ pub struct World {
     /// 1.0 is normal speed, small values slow or freeze the world.
     pub time_scale: f64,
     engine: Engine,
+    creatures: creatures::Creatures,
     edits: EditLayer,
     snap: Arc<Snapshot>,
     tx: Sender<Cmd>,
@@ -312,6 +316,7 @@ impl World {
             grav_mod: GravityModifier::default(),
             time_scale: 1.0,
             engine: Engine::default(),
+            creatures: creatures::Creatures::default(),
             edits: EditLayer::default(),
             snap: Arc::new(Snapshot::default()),
             tx,
@@ -684,6 +689,7 @@ impl World {
         });
         self.clear_edits();
         self.clear_lamps();
+        self.drop_creatures();
         self.regenerate();
         self.respawn();
         self.wait_for_ground(Duration::from_secs(30));
@@ -694,7 +700,7 @@ impl World {
     }
     pub fn save(&self) -> Vec<u8> {
         let lamps: Vec<Lamp> = self.lamps.iter().map(|l| l.0).collect();
-        edits::save(&self.built(), &self.edits, &lamps)
+        edits::save(&self.built(), &self.edits, &lamps, &self.save_living())
     }
     pub fn lamps(&self) -> impl Iterator<Item = &Lamp> {
         self.lamps.iter().map(|l| &l.0)
@@ -832,10 +838,14 @@ impl World {
             })
             .collect()
     }
-    /// Load a save: its seed, scale and rules replace the current ones. Returns
-    /// whether the save was made with the current generation rules.
+    /// Load a save: its seed, scale and rules replace the current ones, and you, the
+    /// creatures and everything else alive are where they were. Returns whether the
+    /// save was made with the current generation rules; if not, you are back at the
+    /// spawn. A save that can't be read changes nothing.
     pub fn load(&mut self, data: &[u8]) -> Result<bool, edits::LoadError> {
         let l = edits::load(data)?;
+        let living = saving::read_living(&l.tail)?;
+        let same_ground = l.gen_version == GEN_VERSION;
         self.params.seed = l.seed;
         self.params.r_meters = l.r_meters;
         let mut rules = self.params.rules.clone();
@@ -853,9 +863,13 @@ impl World {
         self.sent_params = self.params.clone();
         let _ = self.tx.send(Cmd::SetEdits(self.edits.ops.clone()));
         self.forget_ground();
-        self.respawn();
+        self.drop_creatures();
+        match living {
+            Some(living) => self.take_living(living, same_ground),
+            None => self.respawn(),
+        }
         self.wait_for_ground(Duration::from_secs(30));
-        Ok(l.gen_version == GEN_VERSION)
+        Ok(same_ground)
     }
     pub fn clear_edits(&mut self) {
         self.edits.clear();
@@ -1310,12 +1324,13 @@ impl World {
         }
     }
 
-    /// One tick of the world: what was asked for, then the body.
+    /// One tick of the world: what was asked for, the creatures, then the body.
     fn tick(&mut self, tick: u64, input: &mut Input) {
         // queued intents apply at the tick boundary, in fixed order, so a replay of
         // N ticks applies them whatever the frame rate
         self.engine.now = tick;
         self.apply_commands();
+        self.tick_creatures();
         // the death timer (F3): after RESPAWN_DELAY_S of engine ticks the body
         // comes back on its own
         if let Life::Dead { tick: died, .. } = self.life {
