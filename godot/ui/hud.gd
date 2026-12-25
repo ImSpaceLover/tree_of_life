@@ -458,6 +458,7 @@ func _load() -> void:
 		_go_to_world("default")
 		return
 	var msg: String = world.load_world(SAVE_PATH)
+	_hud = {}  # what differs from before the load has not just happened
 	_say(msg if msg != "" else "Loaded.")
 	_show_settings()
 
@@ -616,7 +617,7 @@ func _process(delta: float) -> void:
 	var before := _hud
 	_hud = world.hud()
 	var h := _hud
-	if not before.is_empty():
+	if not before.is_empty() and before["world"] == h["world"]:
 		_tell(before, h)
 	if h["world"] != _world_shown:
 		_show_world(h["world"])

@@ -15,7 +15,9 @@ func _run() -> void:
 	ok = ok and main.world.get_setting("view") == 4.0 and hud._sliders["view"][0].value == 4.0
 	ok = ok and hud._preset_ui.selected == 1
 	ok = ok and (await hud._console_line("preset toaster")).begins_with("error")
+	main.world.set_setting("pace", 2.0)
 	var result: String = await hud._console_line("bench quick")
+	ok = ok and main.world.get_setting("pace") == 2.0 and main.world.get_setting("wild") == 1.0
 	ok = ok and result.count("\n") == 3 and "fly: frame" in result
 	print("SMOKE OK" if ok else "SMOKE FAILED")
 	quit(int(not ok))

@@ -633,7 +633,8 @@ impl World {
         self.engine.body = e;
         self.engine.bus.push(Event::Spawned { e });
         self.life = Life::Alive;
-        self.fights.arrived(self.engine.clock.tick());
+        // not the clock's tick: that is already at the end of the frame
+        self.fights.arrived(self.engine.now);
         self.send_pos();
     }
 
@@ -746,10 +747,19 @@ impl World {
         }
     }
 
-    /// Rebuild everything generated (after a rules or seed change). Edits stay.
+    /// Rebuild everything generated (after a rules or seed change). Edits stay. Where
+    /// other trees grow, home is at their start: the old place may be in empty space.
     pub fn regenerate(&mut self) {
+        let other = self.built() != self.params;
         let _ = self.tx.send(Cmd::SetParams(self.params.clone()));
         self.sent_params = self.params.clone();
+        if other {
+            let (slot, f) = self.start();
+            let mut there = Player::new(slot, f);
+            there.rechart();
+            there.set_home();
+            self.player.home = there.home;
+        }
         let _ = self.tx.send(Cmd::Regenerate);
         self.forget_ground();
     }

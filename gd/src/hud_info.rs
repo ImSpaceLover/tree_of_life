@@ -17,7 +17,7 @@ pub(crate) fn hud(hw: &mut HyperWorld) -> VarDictionary {
         _ => "drifting",
     };
     let speed = pl.speed_m_s(r);
-    d.set("fly_speed", pl.fly_speed);
+    d.set("fly_speed", pl.fly_speed * hw.world.pace);
     d.set("mode", mode);
     d.set("world", hw.world.params.test.name());
     d.set("speed_m_s", speed);

@@ -43,13 +43,25 @@ const ACTIONS := [
 static func setup() -> void:
 	var cfg := ConfigFile.new()
 	cfg.load(PATH)
+	# files from before `cast` say nothing of what they know
+	var known: Array = cfg.get_value("file", "known", ACTIONS.map(func(a): return a[0]).filter(func(n): return n != "cast"))
 	for a in ACTIONS:
 		if not InputMap.has_action(a[0]):
 			InputMap.add_action(a[0])
 		var codes = cfg.get_value("controls", a[0], a[2])
 		if not (codes is Array) or codes.is_empty() or not codes.all(_usable) or (codes.min() < KEY_SPACE and not can_be_mouse(a[0])):
 			codes = a[2]
+		if a[0] not in known:
+			# a new action keeps off the keys you had already given to others
+			var free: Array = codes.filter(func(c): return not _taken(cfg, c))
+			codes = free if not free.is_empty() else codes
 		_bind(a[0], codes)
+
+
+static func _taken(cfg: ConfigFile, code: int) -> bool:
+	return ACTIONS.any(func(a):
+		var yours = cfg.get_value("controls", a[0], [])
+		return yours is Array and code in yours)
 
 
 static func _usable(code) -> bool:
@@ -116,6 +128,7 @@ static func _save() -> void:
 	for a in ACTIONS:
 		if codes(a[0]) != a[2]:
 			cfg.set_value("controls", a[0], codes(a[0]))
+	cfg.set_value("file", "known", ACTIONS.map(func(a): return a[0]))
 	cfg.save(PATH)
 
 

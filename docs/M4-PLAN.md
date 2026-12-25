@@ -58,6 +58,8 @@ the shots are the same at 30 and 144 frames a second.
 - When you die you come back there. The respawn key takes you to the spawn
   as before; while you are dead it only ends the wait.
 - Home outlives respawns, teleports and deaths, and is saved.
+- Where other trees grow (a new seed or girth) home is at their start: the
+  old place may be in empty space.
 - The body waits in place until the ground around it is there. It used to
   fall through what hadn't loaded.
 - For 3 s after you come back nothing bites.
@@ -67,8 +69,9 @@ the shots are the same at 30 and 144 frames a second.
 ## T4: they come by themselves
 - Among the trees, about every 20 s, a spider appears 30–45 m from you if
   fewer than two are within 150 m. It is taken away beyond 300 m.
-- **Wild spiders** in the settings turns it off. Test worlds have none, and
-  neither have `bench`, probes and scenarios.
+- **Wild spiders** in the settings turns it off and takes away those that
+  are there. Test worlds have none, and neither have `bench`, probes and
+  scenarios.
 
 **Done when.** Two runs of a seed get the same spiders at the same ticks,
 and a save knows which ones are wild.
@@ -93,3 +96,16 @@ Planned in detail after M4a has been played. Known already:
 - **Probe:** 40 spiders on the budget of the low preset, 100 on a PC.
 
 ## Findings
+- **The beam was invisible.** Its faces pointed inward, so it was seen only
+  by someone standing in it, whose whole screen it then filled. It starts
+  4 m up now.
+- **After a rebuild every death led into empty space:** home stayed where the
+  old trees had been.
+- **A killed spider could be replaced within half a second.** The wait now
+  starts when there is room.
+- **Small worlds.** The ground is known to 0.3 R. Bolts fly on past that, but
+  wild spiders need known ground 30 m away, so none come at R near 20 m.
+- **A spider is easy to walk away from:** it chases at 2.6 m/s, you walk at
+  4 m/s. Whether that is right is for playing to tell.
+- **A new default key can already be taken** by a binding someone chose.
+  New actions keep off such keys.

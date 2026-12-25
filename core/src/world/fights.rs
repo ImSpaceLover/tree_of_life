@@ -118,6 +118,8 @@ impl Fights {
 pub(super) struct Beacon {
     home: Position,
     foot: Position,
+    /// The size it was built for: its mesh is in units of R.
+    r_meters: f64,
     id: u64,
 }
 
@@ -230,12 +232,13 @@ impl World {
                 b.went += step;
                 b.frame.step([0.0, 0.0, -step]);
                 let hit = self.struck(&b.frame);
+                // where nothing is known (in a small world that is near) it flies on
                 let ground = Ground(self.field()).sample(&b.frame.anchor.pos());
-                // where nothing is loaded it is lost; at the end of its way it goes out
-                if hit.is_none() && ground.is_some_and(|g| g > 0.0) && b.went < BOLT_RANGE_M {
+                let wood = ground.is_some_and(|g| g <= 0.0);
+                if hit.is_none() && !wood && b.went < BOLT_RANGE_M {
                     continue;
                 }
-                if hit.is_some() || ground.is_some_and(|g| g <= 0.0) {
+                if hit.is_some() || wood {
                     let id = self.fights.new_id();
                     self.fights.flashes.push(Flash {
                         id,
@@ -270,9 +273,15 @@ impl World {
         near.min_by(|a, b| a.0.total_cmp(&b.0)).map(|x| x.1)
     }
 
-    /// Spiders come by themselves, and are forgotten when you are far away.
+    /// Spiders come by themselves, and are forgotten when you are far away or want none.
     fn tick_wild(&mut self) {
         let now = self.engine.now;
+        if !self.wild {
+            for e in std::mem::take(&mut self.fights.wild) {
+                self.remove_creature(e);
+            }
+            return;
+        }
         if self.is_dead() {
             return;
         }
@@ -291,12 +300,11 @@ impl World {
                 _ => {}
             }
         }
-        if !self.wild || self.params.test != TestWorld::Default || now < self.fights.next_wild {
-            return;
-        }
         if near >= WILD_ENOUGH {
             // the next one takes its time after there is room for it
             self.fights.next_wild = now + WILD_EVERY;
+        }
+        if self.params.test != TestWorld::Default || now < self.fights.next_wild {
             return;
         }
         self.fights.next_wild = now + WILD_RETRY;
@@ -339,7 +347,7 @@ impl World {
     pub(super) fn tend_beacon(&mut self) {
         let home = Position::new(self.player.home.0, self.player.home.1);
         if let Some(b) = &self.beacon {
-            if b.home == home {
+            if b.home == home && b.r_meters == self.params.r_meters {
                 return;
             }
         }
@@ -374,7 +382,12 @@ impl World {
             priority: 0.0,
         });
         let foot = Position::new(home.cell, end(1.0));
-        self.beacon = Some(Beacon { home, foot, id });
+        self.beacon = Some(Beacon {
+            home,
+            foot,
+            r_meters: r_m,
+            id,
+        });
     }
 
     pub(super) fn drop_beacon(&mut self) {
@@ -804,14 +817,38 @@ mod tests {
         w.fights.wild.clear();
         assert_eq!(w.load(&bytes), Ok(Loaded::Whole));
         assert_eq!(w.fights.wild, wild);
-        w.wild = false;
-        run(&mut w, 5);
+
+        // one dies: the next takes its time, however long there was no room before
+        run(&mut w, WILD_EVERY as usize - 60);
         assert_eq!(w.creatures().count(), WILD_ENOUGH);
+        let dead = *w.fights.wild.iter().next().unwrap();
+        w.hurt(dead, 1000.0);
+        run(&mut w, WILD_EVERY as usize - 30);
+        assert_eq!(w.fights.wild.len(), WILD_ENOUGH - 1, "back at once");
+        run(&mut w, 300);
+        assert_eq!(w.fights.wild.len(), WILD_ENOUGH);
+
         let mut f = w.body_frame();
         f.step([0.0, 0.0, -400.0]);
         w.teleport_to(f.anchor.pos());
         run(&mut w, 5);
         assert_eq!(w.creatures().count(), 0);
+        for _ in 0..WILD_EVERY + 600 {
+            run(&mut w, 1);
+            if !w.fights.wild.is_empty() {
+                break;
+            }
+        }
+        assert_eq!(w.creatures().count(), 1);
+
+        // switched off those around you go, the ones you called stay
+        spider(&mut w);
+        let mut all = w.creatures.walkers.keys().copied();
+        let mine = all.find(|e| !w.fights.wild.contains(e)).unwrap();
+        w.wild = false;
+        run(&mut w, 2);
+        assert!(w.creatures.walkers.keys().eq([&mine]));
+        w.remove_creature(mine);
 
         // off, and in test worlds, nobody comes
         run(&mut w, WILD_EVERY as usize + 200);
@@ -820,5 +857,87 @@ mod tests {
         w.enter_world(TestWorld::Cylinder, Some(5.0));
         run(&mut w, WILD_EVERY as usize + 200);
         assert_eq!(w.creatures().count(), 0);
+    }
+
+    /// Other trees grow where home was: home is the start of the new world, and you can
+    /// come back to it. Settings that leave the trees alone leave home alone.
+    #[test]
+    fn a_rebuilt_world_has_its_home_at_its_start() {
+        let mut w = World::new(WorldParams {
+            view: 1.0,
+            voxel_range: 0.2,
+            voxel_m: 4.0,
+            ..WorldParams::default()
+        });
+        w.wait_for_ground(Duration::from_secs(30));
+        run(&mut w, 200);
+        w.player.set_home();
+        let at = home(&w);
+        w.params.surface_g = 9.0;
+        w.regenerate();
+        assert_eq!(home(&w), at, "the same trees");
+        for seed in [8, 9] {
+            w.params.seed = seed;
+            w.regenerate();
+            let (cell, f) = w.start();
+            let off = gap(&w, &home(&w), &Position::new(cell, f.col(3)));
+            assert!(off < 1e-3, "{off} m from the start");
+            die(&mut w);
+            w.come_back();
+            w.wait_for_ground(Duration::from_secs(30));
+            run(&mut w, 400);
+            assert!(w.player.grounded, "seed {seed}: in empty space");
+            assert_eq!(w.beacon.as_ref().map(|b| b.home), Some(home(&w)));
+        }
+    }
+
+    /// The beam is so many metres tall, whatever the world's size becomes.
+    #[test]
+    fn the_beacon_keeps_its_size_in_metres() {
+        let mut w = small_branch(3.0);
+        w.player.set_home();
+        run(&mut w, 2);
+        for r_m in [500.0, 3000.0] {
+            w.params.r_meters = r_m;
+            run(&mut w, 30);
+            let foot = w.beacon.as_ref().expect("a beacon").foot;
+            let up = gap(&w, &home(&w), &foot);
+            assert!((up - 1.0).abs() < 0.01, "R = {r_m}: {up} m up");
+        }
+    }
+
+    /// The protection after coming back ends on the same tick at any frame rate.
+    #[test]
+    fn grace_does_not_depend_on_the_frame_rate() {
+        let at = |fps: f64| {
+            let mut w = small_branch(3.0);
+            w.time_scale = 8.0;
+            die(&mut w);
+            let Life::Dead { tick, .. } = w.life else {
+                panic!("alive")
+            };
+            while w.is_dead() {
+                w.update(1.0 / fps, &FrameInput::default());
+            }
+            w.fights.bite_at - tick
+        };
+        assert_eq!(at(20.0), at(60.0));
+    }
+
+    /// In a small world the known ground ends a few metres away. Bolts fly on.
+    #[test]
+    fn bolts_fly_their_whole_way_in_a_small_world() {
+        let mut w = small_branch(3.0);
+        w.params.r_meters = 20.0;
+        run(&mut w, 30);
+        w.player.pitch = 1.2;
+        go(&mut w, &cast(), 1);
+        assert_eq!(w.fights.bolts.len(), 1);
+        let mut went = 0.0;
+        for _ in 0..200 {
+            went = w.fights.bolts.first().map_or(went, |b| b.went);
+            run(&mut w, 1);
+        }
+        assert!(went > BOLT_RANGE_M - 2.0, "gone after {went} m");
     }
 }

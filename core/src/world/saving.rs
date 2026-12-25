@@ -127,6 +127,7 @@ impl World {
     pub(super) fn take_living(&mut self, l: Living, same_ground: bool) {
         self.engine = Engine {
             clock: Clock::at(l.state.tick),
+            now: l.state.tick,
             store: l.state.restore(),
             camera: l.camera,
             ..Default::default()

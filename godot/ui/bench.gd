@@ -18,6 +18,8 @@ static func run(hud: CanvasLayer, quick := false) -> String:
 	DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
 	var wild: float = world.get_setting("wild")
 	world.set_setting("wild", 0.0)  # nobody bites while we measure
+	var pace: float = world.get_setting("pace")
+	world.set_setting("pace", 1.0)
 	world.respawn()
 	var t0 := Time.get_ticks_msec()
 	var h: Dictionary = world.hud()
@@ -40,6 +42,7 @@ static func run(hud: CanvasLayer, quick := false) -> String:
 	world.console("walk")
 	world.respawn()
 	world.set_setting("wild", wild)
+	world.set_setting("pace", pace)
 	DisplayServer.window_set_vsync_mode(vsync)
 	RenderingServer.viewport_set_measure_render_time(port, false)
 	return "\n".join(out)
