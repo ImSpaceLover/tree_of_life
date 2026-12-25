@@ -184,8 +184,8 @@ places you visited in an old world keep their trees.
     outside it is at most 1 / sinh r times as long as wide, 4.5 times for
     0.22 R. Forks 0.9 R apart leave only 1.9 of that.
 - **Fewer, larger trees with more branches and many more fruits.** Fruits are
-  today's glowing spores; now they hang from the limbs, and from T14 on they
-  light the world. The numbers of a trial that looked right:
+  today's glowing spores; now they hang on twigs, and from T14 on they light
+  the world. The numbers of a trial that looked right:
 
   | | Version 1 | Trial |
   |---|---|---|
@@ -194,12 +194,28 @@ places you visited in an old world keep their trees.
   | Limbs in a tree | 28 | 162 |
   | Length of all its limbs | 44 R | 184 R |
   | Clumps of leaves | 143 | 849 |
-  | Fruits | 6 | 159 |
+  | Twigs with fruits | none | 76 |
+  | Fruits | 6 | 186 |
   | Places on wood with a fruit within 1 R | 36% | 99% |
 
   - A tree of version 1 never follows: its limits are its own.
   - Its leaves are most of what a tree costs to draw. More branches get fewer
     clumps each, not as many as now.
+- **Fruits hang on twigs, never on the limb itself.** A twig sticks out of a
+  limb and curves; at its tip the fruits hang on stalks of their own.
+  - Alone or in a bunch of two, three or five, each about as often, fives a
+    little less. The more there are, the smaller each one is: 190 m across
+    alone, 100 m in a bunch of five.
+  - About three twigs on 7 R of limb, 300–540 m long. Not on the trunk and not
+    on the thinnest ends.
+  - A stalk droops toward the limb, because that is where down is. In a bunch
+    it droops half as much: else the fruits meet, and hardly any bunch of three
+    finds room.
+  - A fruit touches no wood, no leaves and no other fruit of its tree. A twig
+    that finds no free place after 8 tries isn't grown. Two in a hundred still
+    touch the tree next to them, which nobody asks: that would grow it.
+  - Tests: no fruit of a hundred trees touches its own tree, and each size of
+    bunch is at least a tenth of all.
 - **Bark runs along the branch.** Today's pattern is measured by the thin end
   of the trunk, which squeezes it 11 times lengthwise: that makes the rings.
   Version 2 measures by the thickest part.
@@ -314,6 +330,8 @@ pools of light around them, cool shade between them.
   times strength, and the sum of the strengths: four small numbers. The first
   gives every bump of the bark and every dab of a leaf its light side; the
   second is what comes round corners.
+- **Leaves beside a fruit stay green.** Their light has a limit, so that only
+  single dabs get the brightest tone: else they look like fruits themselves.
 - **The cost,** from the trial: 0.8 µs for each vertex with up to 100 fruits
   in reach. Light changes slowly over hundreds of metres, so a chunk works it
   out at 5³ points and takes the values between them.
@@ -326,8 +344,14 @@ pools of light around them, cool shade between them.
   around them once a frame, each as a whole.
 - **Lamps, bolts and the headlamp** stay lights of the moment, as now. Caves
   stay dark: how open a place is counts for fruits too.
-- **Fruits look like fruits:** round, with a glow around them that fades with
-  distance; far ones are points of light. That shows you where trees are.
+- **The mood is dusk or darker:** the sky is dark blue and gives little light
+  of its own, so what no fruit reaches is nearly a silhouette. How dark is one
+  row of colours: sky, haze and the light on wood and leaves.
+- **Fruits look like fruits:** round, with a soft glow around them that fades
+  with distance; far ones are points of light. That shows you where trees are.
+- **The same light in every kind of mesh:** chunks, the bark tubes, and the far
+  trees that share one mesh. The trial first forgot the far ones, and whole
+  trees stood black beside their own fruits.
 - **A fruit you take** goes out. The meshes around it work out their light
   again, a little at a time, without being made again.
 - **No shadows.** A limb is dark on the side away from a fruit, but throws no
