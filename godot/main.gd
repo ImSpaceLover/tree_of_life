@@ -46,8 +46,8 @@ func _ready() -> void:
 	world.attach(cam, sky_mat)
 	if FileAccess.file_exists(AUTOSAVE):
 		var msg: String = world.load_world(AUTOSAVE)
-		if msg.begins_with("Could not read"):
-			# quitting writes a new autosave; keep the one that did not load
+		if msg.begins_with("Could not read") or "damaged" in msg:
+			# quitting writes a new autosave; keep the one that did not load whole
 			DirAccess.copy_absolute(AUTOSAVE, AUTOSAVE + ".unread")
 		if msg != "":
 			push_warning(msg)

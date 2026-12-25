@@ -19,7 +19,6 @@
 
 use crate::lorentz::*;
 use crate::params::*;
-use crate::rng::{hash_n, Rng};
 use crate::solid::{build_caps, build_pieces, make_chain, spawn_slot, Capsule, Solid};
 use crate::tiling::*;
 
@@ -114,11 +113,7 @@ fn tilted_axis(p: &V4) -> V4 {
 /// The tint a test solid gets: the same RNG stream `generate` gives the
 /// spawn slot's tree, so test solids look like tree trunks.
 fn solid_tint(params: &WorldParams, slot: Cell) -> f64 {
-    Rng::new(hash_n(
-        params.seed,
-        &[slot.i, slot.j, slot.k, 65, GEN_VERSION],
-    ))
-    .range(0.9, 1.1)
+    crate::tree::v1::dice(params.seed, slot).1
 }
 
 /// A one-capsule solid: a straight, constant-radius chain of length

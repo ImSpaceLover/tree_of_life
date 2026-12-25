@@ -199,7 +199,11 @@ impl CellEdits {
                     }
                     let (i, j) = ((i0 + ii as i64) as u32, (j0 + jj as i64) as u32);
                     let k = k as u32;
-                    let prev = self.get(i, j, k).unwrap_or_else(|| base.eval_base(&p));
+                    // rounded as it would be kept, or an edit that changes nothing here
+                    // would still seem to dig out a crumb
+                    let prev = self
+                        .get(i, j, k)
+                        .unwrap_or_else(|| base.eval_base(&p) as f32 as f64);
                     let x = apply_edit(prev, d, op.mode) as f32;
                     self.set(i, j, k, x);
                     count += 1;

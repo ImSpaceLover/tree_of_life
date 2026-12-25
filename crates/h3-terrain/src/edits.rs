@@ -6,7 +6,7 @@
 
 use crate::field::cells_near;
 use crate::lorentz::*;
-use crate::params::{RulesA, WorldParams, GEN_VERSION};
+use crate::params::{Rules, WorldParams, GEN_VERSION};
 use crate::tiling::*;
 use std::collections::HashMap;
 
@@ -245,7 +245,7 @@ pub struct Loaded {
     pub gen_version: i64,
     pub seed: u32,
     pub r_meters: f64,
-    pub rules: RulesA,
+    pub rules: Rules,
     pub edits: EditLayer,
     pub lamps: Vec<Lamp>,
     /// What the caller of `save` added; empty before format 4.
@@ -287,12 +287,11 @@ pub fn load(data: &[u8]) -> Result<Loaded, LoadError> {
     if !ok {
         return Err(LoadError::Corrupt);
     }
-    let rules = RulesA {
+    let rules = Rules {
         girth,
         branching,
         foliage,
         density,
-        ..Default::default()
     };
     let n = u32::from_le_bytes(take(4)?.try_into().unwrap());
     let mut edits = EditLayer::default();

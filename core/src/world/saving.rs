@@ -10,8 +10,9 @@ use h3_space::local::LocalFrame;
 
 /// The version of this part. Bump it per change and keep reading the older ones.
 /// 2: where the sun is. 3: where home is, dead or alive, and which spiders are wild.
-/// 4: creatures of several parts. 5: what you gathered.
-const VERSION: u32 = 5;
+/// 4: creatures of several parts. 5: what you gathered. 6: that comes first, so damage to
+/// the rest doesn't cost it.
+const VERSION: u32 = 6;
 /// No creature has more parts than this.
 const MAX_PARTS: u32 = 64;
 
@@ -80,6 +81,7 @@ fn sane(x: f64, most: f64) -> Result<f64, save::LoadError> {
 impl World {
     pub(super) fn save_living(&self) -> Vec<u8> {
         let mut out = VERSION.to_le_bytes().to_vec();
+        self.write_gathered(&mut out);
         let state = save::save(&SavedState::of(
             self.engine.clock.tick(),
             &self.engine.store,
@@ -130,15 +132,17 @@ impl World {
         for e in wild {
             out.extend_from_slice(&e.0.to_le_bytes());
         }
+        out
+    }
+
+    fn write_gathered(&self, out: &mut Vec<u8>) {
         // by name: the numbers may change
-        let have: Vec<_> = materials::ALL.iter().zip(&self.gathered).collect();
-        out.extend_from_slice(&(have.len() as u32).to_le_bytes());
-        for (m, cm3) in have {
+        out.extend_from_slice(&(materials::ALL.len() as u32).to_le_bytes());
+        for (m, cm3) in materials::ALL.iter().zip(&self.gathered) {
             out.push(m.id.len() as u8);
             out.extend_from_slice(m.id.as_bytes());
             out.extend_from_slice(&cm3.to_le_bytes());
         }
-        out
     }
 
     /// Put what `read_living` found into the world. The terrain is in place already.
@@ -197,7 +201,8 @@ impl World {
 pub(super) enum Unread {
     /// Written by a newer version of the game.
     Newer(u32),
-    Damaged,
+    /// What you gathered may still be readable.
+    Damaged(Tally),
 }
 
 /// Read and check. None for a save from before there was such a part.
@@ -205,17 +210,36 @@ pub(super) fn read_living(bytes: &[u8]) -> Result<Option<Living>, Unread> {
     if bytes.is_empty() {
         return Ok(None);
     }
-    read(bytes).map(Some).map_err(|e| match e {
+    let mut gathered = Tally::default();
+    read(bytes, &mut gathered).map(Some).map_err(|e| match e {
         save::LoadError::UnknownVersion(v) if v > VERSION => Unread::Newer(v),
-        _ => Unread::Damaged,
+        _ => Unread::Damaged(gathered),
     })
 }
 
-fn read(bytes: &[u8]) -> Result<Living, save::LoadError> {
+fn read_gathered(r: &mut Reader<'_>) -> Result<Tally, save::LoadError> {
+    let mut gathered = Tally::default();
+    for _ in 0..r.u32()? {
+        let n = r.take(1)?[0] as usize;
+        let id = materials::by_id(&String::from_utf8_lossy(r.take(n)?));
+        let cm3 = r.u64()?;
+        // one there no longer is can't be carried
+        if let Some(id) = id {
+            gathered[id] = cm3;
+        }
+    }
+    Ok(gathered)
+}
+
+/// `gathered` is what you gathered as soon as that is read, whatever comes after it.
+fn read(bytes: &[u8], gathered: &mut Tally) -> Result<Living, save::LoadError> {
     let mut r = Reader::new(bytes);
     let version = r.u32()?;
     if version == 0 || version > VERSION {
         return Err(save::LoadError::UnknownVersion(version));
+    }
+    if version >= 6 {
+        *gathered = read_gathered(&mut r)?;
     }
     let n = r.u32()? as usize;
     let state = save::load(r.take(n)?)?;
@@ -291,17 +315,8 @@ fn read(bytes: &[u8]) -> Result<Living, save::LoadError> {
             wild.push(e);
         }
     }
-    let mut gathered = Tally::default();
-    if version >= 5 {
-        for _ in 0..r.u32()? {
-            let n = r.take(1)?[0] as usize;
-            let id = materials::by_id(&String::from_utf8_lossy(r.take(n)?));
-            let cm3 = r.u64()?;
-            // one there no longer is can't be carried
-            if let Some(id) = id {
-                gathered[id] = cm3;
-            }
-        }
+    if version == 5 {
+        *gathered = read_gathered(&mut r)?;
     }
     Ok(Living {
         state,
@@ -311,7 +326,7 @@ fn read(bytes: &[u8]) -> Result<Living, save::LoadError> {
         sun,
         home,
         wild,
-        gathered,
+        gathered: *gathered,
     })
 }
 
@@ -326,6 +341,7 @@ mod tests {
     const LIVING1: &[u8] = include_bytes!("../../tests/data/world-living1.sav");
     const LIVING2: &[u8] = include_bytes!("../../tests/data/world-living2.sav");
     const LIVING3: &[u8] = include_bytes!("../../tests/data/world-living3.sav");
+    const LIVING5: &[u8] = include_bytes!("../../tests/data/world-living5.sav");
 
     fn quick() -> WorldParams {
         WorldParams {
@@ -511,6 +527,17 @@ mod tests {
         assert_eq!(w.engine.store.health(all[0].entity), Some(60.0));
     }
 
+    /// From when what you gathered came last.
+    #[test]
+    fn a_save_from_when_the_count_came_last_still_loads() {
+        let mut w = World::new(quick());
+        assert_eq!(w.load(LIVING5), Ok(Loaded::Whole));
+        assert_eq!((w.edits().len(), w.body_health()), (8, Some(70.0)));
+        let mut have = Tally::default();
+        have[materials::BARK] = 40_149_750;
+        assert_eq!(*w.gathered(), have);
+    }
+
     /// Bent round a branch, or in the air, they are as they were.
     #[test]
     fn a_save_keeps_bent_and_flying_bodies() {
@@ -579,6 +606,7 @@ mod tests {
             pos: w.player.pos(),
         });
         spider(&mut w);
+        w.gathered[materials::WOOD] = 5;
         let good = w.save();
         let before = w.fingerprint();
         for n in 0..good.len() {
@@ -586,8 +614,10 @@ mod tests {
         }
         assert_eq!(w.fingerprint(), before, "a cut save changes nothing");
         let living = w.save_living().len();
+        let mut count = vec![];
+        w.write_gathered(&mut count);
         let mut damaged = vec![];
-        for i in good.len() - living..good.len() {
+        for i in good.len() - living + 4 + count.len()..good.len() {
             let mut bad = good.clone();
             bad[i] ^= 0xff;
             if edits::load(&bad).is_ok_and(|l| read_living(&l.tail).is_err()) {
@@ -598,7 +628,9 @@ mod tests {
         // your work survives damage to who was where
         for bad in [&damaged[4], &damaged[damaged.len() / 2]] {
             w.clear_lamps();
+            w.gathered = Tally::default();
             assert_eq!(w.load(bad), Ok(Loaded::TerrainOnly));
+            assert_eq!(w.gathered()[materials::WOOD], 5);
             assert_eq!(w.lamps().count(), 1);
             assert!(!w.is_dead() && w.body_pos().in_world());
         }

@@ -387,6 +387,61 @@ fn what_you_gathered_is_saved() {
     assert_eq!(*v.gathered(), Tally::default());
 }
 
+/// New rules or voxels right after digging, before the streamer got to it: the holes
+/// stay, so what was in them is still yours.
+#[test]
+fn regenerating_costs_no_wood() {
+    let dig = FrameInput {
+        brush_scale: 4.0,
+        dig: true,
+        ..Default::default()
+    };
+    let have = [false, true].map(|again| {
+        let mut w = over_a_branch();
+        for _ in 0..30 {
+            w.update(TICK_S, &dig);
+        }
+        assert!(w.unpaid > 0);
+        if again {
+            w.params.voxel_m = 2.0;
+            w.regenerate();
+        }
+        for _ in 0..8 {
+            w.sync_streamer();
+        }
+        assert_eq!(w.unpaid, 0);
+        (w.edits().len(), *w.gathered())
+    });
+    assert!(have[0].1.iter().sum::<u64>() > 5_000_000, "{have:?}");
+    assert_eq!(have[0], have[1]);
+}
+
+/// A streamer that can't keep up slows the digging down: what is still to do, and with
+/// it the wait for a save, doesn't grow without end.
+#[test]
+fn digging_waits_for_a_slow_streamer() {
+    let mut w = over_a_branch();
+    let dig = FrameInput {
+        brush_scale: 8.0,
+        dig: true,
+        ..Default::default()
+    };
+    // ten seconds in the blink of an eye
+    for _ in 0..600 {
+        w.update(TICK_S, &dig);
+        assert!(w.unpaid <= MOST_UNPAID, "{} behind", w.unpaid);
+    }
+    let edits = w.edits().len();
+    assert!(edits >= MOST_UNPAID);
+    for _ in 0..8 {
+        w.sync_streamer();
+    }
+    for _ in 0..10 {
+        w.update(TICK_S, &dig);
+    }
+    assert!(w.edits().len() > edits, "and then goes on");
+}
+
 #[test]
 fn holding_dig_keeps_digging_deeper() {
     let mut w = World::new(params());
@@ -408,7 +463,10 @@ fn holding_dig_keeps_digging_deeper() {
     // the surface below keeps giving way while the button is held
     let mut depths = vec![];
     for _ in 0..8 {
-        run(&mut w, 5, d);
+        for _ in 0..5 {
+            run(&mut w, 1, d);
+            w.sync_streamer(); // or digging waits for it
+        }
         let mut fq = w.field();
         depths.push(
             w.player

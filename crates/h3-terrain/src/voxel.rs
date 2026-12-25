@@ -550,12 +550,20 @@ mod tests {
         crate::field::FieldIndex,
         HashMap<Cell, Arc<crate::solid::Solid>>,
     ) {
-        let params = crate::params::WorldParams::default();
+        world_of(&crate::params::WorldParams::default())
+    }
+    fn world_of(
+        params: &crate::params::WorldParams,
+    ) -> (
+        crate::field::FieldIndex,
+        HashMap<Cell, Arc<crate::solid::Solid>>,
+    ) {
         let mut index = crate::field::FieldIndex::new(crate::stream::FIELD_MARGIN);
+        index.set_world(params);
         let mut solids = HashMap::new();
         let home = crate::solid::spawn_slot();
         for (a, b) in [(0, 0), (1, 0), (0, 1), (-1, 0), (0, -1), (1, 1)] {
-            let t = Arc::new(crate::tree::generate(&params, home.offset(a, b)));
+            let t = Arc::new(crate::tree::generate(params, home.offset(a, b)));
             index.add_solid(&t);
             solids.insert(t.slot, t);
         }
@@ -636,8 +644,41 @@ mod tests {
     /// where they are fine enough for it.
     #[test]
     fn undug_ground_shows_no_wood() {
+        let params = crate::params::WorldParams::default();
+        let (seen, resin) = colors_of(&params, 0..7, 560);
+        assert!(seen.iter().all(|&n| n > 1000), "{seen:?}");
+        assert!(resin[5] > 0 && resin[6] > 0, "{resin:?}");
+        assert_eq!(resin[..5], [0; 5], "too coarse for it");
+    }
+
+    /// In a small world, and on a branch a metre thick, bark is thinner than a voxel.
+    #[test]
+    fn thin_bark_shows_no_wood() {
+        let params = crate::params::WorldParams::default();
+        for r_meters in [20.0, 50.0] {
+            let small = crate::params::WorldParams {
+                r_meters,
+                ..params.clone()
+            };
+            colors_of(&small, 0..2, 60);
+        }
+        let thin = crate::params::WorldParams {
+            test: crate::testworld::TestWorld::Cylinder,
+            test_radius: 1.0 / params.r_meters,
+            ..params
+        };
+        colors_of(&thin, 5..7, 60);
+    }
+
+    /// Colors chunks of the sizes `levels` around `count` random places on the bark, none
+    /// of which may be wood. How many vertices of each size there were, and of resin.
+    fn colors_of(
+        params: &crate::params::WorldParams,
+        levels: std::ops::Range<u32>,
+        count: u32,
+    ) -> ([usize; 7], [usize; 7]) {
         use crate::materials::{ALL, HEARTWOOD, RESIN, WOOD};
-        let (mut index, solids) = default_world();
+        let (mut index, solids) = world_of(params);
         let mut caps: Vec<(Cell, crate::solid::Capsule)> = solids
             .values()
             .flat_map(|t| t.caps.iter().map(|c| (t.slot, *c)))
@@ -646,14 +687,14 @@ mod tests {
         let mut rng = crate::rng::Rng::new(5);
         let mut seen = [0; 7];
         let mut resin = [0; 7];
-        for n in 0..560u32 {
+        for n in 0..count {
             // the chunk of some size that holds a random place on the bark
             let (slot, c) = caps[(rng.next() * caps.len() as f64) as usize];
             let a = rng.next() * std::f64::consts::TAU;
             let out = add(&scale(&c.n0, a.cos()), &scale(&c.m0, a.sin()));
             let (cell, to) = locate(slot, &exp_map(&c.a, &out, c.r0));
             let [u, v, w] = to_half(&to.apply(&exp_map(&c.a, &out, c.r0)));
-            let level = (n % 7) as u8;
+            let level = (levels.start + n % levels.len() as u32) as u8;
             let at = |x: f64| ((x * (1 << level) as f64) as u32).min((1 << level) - 1);
             let key = NodeKey {
                 cell,
@@ -681,9 +722,7 @@ mod tests {
                 resin[key.level as usize] += is(RESIN) as usize;
             }
         }
-        assert!(seen.iter().all(|&n| n > 1000), "{seen:?}");
-        assert!(resin[5] > 0 && resin[6] > 0, "{resin:?}");
-        assert_eq!(resin[..5], [0; 5], "too coarse for it");
+        (seen, resin)
     }
 
     #[test]

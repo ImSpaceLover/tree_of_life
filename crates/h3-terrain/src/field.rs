@@ -178,11 +178,15 @@ impl CellField {
         let s = self.spot(p);
         // a coarse surface lies off the true one: bark nobody dug must stay bark
         let fine = voxel * self.makeup.r_meters <= FINE_VOXEL_M;
-        let what = if self.packed(p) {
+        let mut what = if self.packed(p) {
             materials::PACKED
         } else {
             self.grown_at(p, &s, if fine { 0.0 } else { voxel })
         };
+        // nor is bark ever thinner than a voxel, which on a thin branch it may be
+        if s.depth < voxel && matches!(what, materials::WOOD | materials::HEARTWOOD) {
+            what = materials::BARK;
+        }
         let color = match (what, s.near) {
             (materials::BARK, near) => near.map(|(c, r)| self.bark_color(p, c, r)),
             _ => Some(materials::ALL[what].color),
@@ -399,6 +403,11 @@ impl FieldIndex {
                 touched.insert(cell);
             }
         }
+        // branches melt into each other one after the other, so their order shows where
+        // two trees meet: it must not be the order they were loaded in
+        for c in &touched {
+            self.by_cell.get_mut(c).unwrap().sort_unstable();
+        }
         let touched: Vec<Cell> = touched.into_iter().collect();
         self.invalidate(&touched);
         self.bake.changed(&touched);
@@ -458,6 +467,39 @@ mod tests {
     use crate::params::WorldParams;
     use crate::solid::spawn_slot;
     use crate::tree::generate;
+
+    /// The ground is the same whichever tree was loaded first, or what you dug where two
+    /// of them meet would be off after a load.
+    #[test]
+    fn the_order_of_loading_does_not_show() {
+        let params = WorldParams::default();
+        // two trees touch here
+        let cell = Cell::new(90, 55, -1);
+        let home = block_of(cell, SLOT);
+        let mut trees = vec![];
+        for i in -2..=2 {
+            for j in -2..=2 {
+                trees.push(Arc::new(generate(&params, home.offset(i, j))));
+            }
+        }
+        let solids: HashMap<Cell, _> = trees.iter().map(|t| (t.slot, t.clone())).collect();
+        let field = |order: &mut dyn Iterator<Item = &Arc<Solid>>| {
+            let mut index = FieldIndex::new(crate::stream::FIELD_MARGIN);
+            order.for_each(|t| {
+                index.add_solid(t);
+            });
+            index.cell_field(&solids, cell)
+        };
+        let a = field(&mut trees.iter());
+        let b = field(&mut trees.iter().rev());
+        let slots: HashSet<u64> = a.caps.iter().map(|c| c.tint.to_bits()).collect();
+        assert!(slots.len() > 1, "{} capsules of one tree", a.caps.len());
+        for n in 0..8000 {
+            let at = [n % 20, n / 20 % 20, n / 400].map(|x| (x as f64 + 0.5) / 20.0);
+            let p = to_h(at[0], at[1], 2f64.powf(at[2]));
+            assert_eq!(a.eval(&p), b.eval(&p), "at {at:?}");
+        }
+    }
 
     #[test]
     fn field_is_negative_inside_solids_and_positive_outside() {

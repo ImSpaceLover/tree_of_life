@@ -403,6 +403,23 @@ mod tests {
         }
     }
 
+    /// Filling where nobody dug gives nothing, not even a crumb, and digging keeps no
+    /// record of filling.
+    #[test]
+    fn fills_on_untouched_bark_give_nothing() {
+        let mut w = Wood::new(2000.0);
+        let caps = &w.solids[&spawn_slot()].caps;
+        let c = *caps.iter().max_by(|a, b| a.r0.total_cmp(&b.r0)).unwrap();
+        for n in 0..40 {
+            let a = n as f64 / 40.0 * std::f64::consts::TAU;
+            let out = add(&scale(&c.n0, a.cos()), &scale(&c.m0, a.sin()));
+            let top = w.surface(&c.a, &out, c.r0);
+            let up = scale(&toward(&top, &c.a), -1.0);
+            let (_, t) = w.scoop(&top, &up, 3.0, EditMode::Fill);
+            assert_eq!(t, Tally::default(), "fill {n}");
+        }
+    }
+
     /// Places on thick limbs, and which way is up there: any, one on a wall between
     /// cells, one on a floor.
     fn walls_near(w: &mut Wood) -> Vec<(V4, V4)> {

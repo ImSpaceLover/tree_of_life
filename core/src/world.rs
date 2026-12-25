@@ -83,6 +83,9 @@ const DEBUG_MOVE_M: f64 = 3.0;
 /// held it takes (or adds) a shallow round scoop at the reticle every so many ticks,
 /// more of them where the ground is hard ([`materials::Material::ticks`])...
 const FILL_TICKS: u64 = 5;
+/// ...no more than this many ahead of the streamer: about a second of digging, so a hole
+/// is never far behind the hand, and saving, which waits for it, never waits long.
+const MOST_UNPAID: usize = 12;
 /// ...each one cutting this deep (m) at the center of the brush, so the surface
 /// gives way gradually and smoothly where you aim (~4 m/s).
 const SCULPT_BITE_M: f64 = 0.35;
@@ -251,6 +254,8 @@ pub struct World {
     rx: Receiver<Out>,
     /// How many times the streamer was told to start over (`Out::epoch`).
     epoch: u64,
+    /// How many times it got a new list of edits (`Out::edit_gen`).
+    edit_gen: u64,
     thread: Option<std::thread::JoinHandle<()>>,
     sent_params: WorldParams,
     /// What your hand does until the next tick (dig or fill, and the brush in metres),
@@ -376,6 +381,7 @@ impl World {
             tx,
             rx,
             epoch: 0,
+            edit_gen: 0,
             thread: Some(thread),
             digging: None,
             last_scoop: None,
@@ -469,7 +475,9 @@ impl World {
     fn absorb(&mut self, out: Out) {
         self.events.extend(out.events);
         let current = out.epoch == self.epoch;
-        if current && !out.auto_edits.is_empty() {
+        // edits outlive a change of the rules, and so does what came of them
+        let same_edits = out.edit_gen == self.edit_gen;
+        if same_edits && !out.auto_edits.is_empty() {
             // pieces a dig cut loose fall away: they join the edit list (and saves)
             for (_, op) in &out.auto_edits {
                 self.edits.push(*op);
@@ -477,7 +485,7 @@ impl World {
             self.unpaid += out.auto_edits.len();
             let _ = self.tx.send(Cmd::AutoEdits(out.auto_edits));
         }
-        if current {
+        if same_edits {
             self.unpaid = self.unpaid.saturating_sub(out.yields.len());
             for y in &out.yields {
                 self.gather(y);
@@ -915,25 +923,24 @@ impl World {
     /// spawn. A save that can't be read changes nothing.
     ///
     /// If only the part about who was where is damaged, the terrain with all your
-    /// digging loads and you are at the spawn.
+    /// digging loads, you have what you gathered, and you are at the spawn.
     pub fn load(&mut self, data: &[u8]) -> Result<Loaded, edits::LoadError> {
         let l = edits::load(data)?;
+        let mut gathered = Tally::default();
         let (living, damaged) = match saving::read_living(&l.tail) {
             Ok(living) => (living, false),
             Err(saving::Unread::Newer(v)) => return Err(edits::LoadError::UnsupportedFormat(v)),
-            Err(saving::Unread::Damaged) => (None, true),
+            Err(saving::Unread::Damaged(have)) => {
+                gathered = have;
+                (None, true)
+            }
         };
         let same_ground = l.gen_version == GEN_VERSION;
         self.params.seed = l.seed;
         self.params.set_scale(l.r_meters);
-        let mut rules = self.params.rules.clone();
-        rules.girth = l.rules.girth;
-        rules.branching = l.rules.branching;
-        rules.foliage = l.rules.foliage;
-        rules.density = l.rules.density;
-        self.params.rules = rules;
+        self.params.rules = l.rules;
         self.edits = l.edits;
-        self.gathered = Tally::default();
+        self.gathered = gathered;
         self.clear_lamps();
         self.sun_back();
         for lamp in l.lamps {
@@ -941,8 +948,7 @@ impl World {
         }
         let _ = self.tx.send(Cmd::SetParams(self.params.clone()));
         self.sent_params = self.params.clone();
-        let _ = self.tx.send(Cmd::SetEdits(self.edits.ops.clone()));
-        self.forget_ground();
+        self.send_edits();
         self.drop_creatures();
         match living {
             Some(living) => self.take_living(living, same_ground),
@@ -962,14 +968,19 @@ impl World {
     pub fn clear_edits(&mut self) {
         self.edits.clear();
         self.gathered = Tally::default();
-        let _ = self.tx.send(Cmd::SetEdits(vec![]));
+        self.send_edits();
+    }
+    /// The list of edits is another one, not only longer.
+    fn send_edits(&mut self) {
+        let _ = self.tx.send(Cmd::SetEdits(self.edits.ops.clone()));
+        self.edit_gen += 1;
+        self.unpaid = 0;
         self.forget_ground();
     }
     /// The streamer was told to start over: the snapshot is out of date, and so is
-    /// everything it had already sent.
+    /// any it had already sent.
     fn forget_ground(&mut self) {
         self.epoch += 1;
-        self.unpaid = 0;
         self.snap = Arc::new(Snapshot::default());
     }
 
@@ -1470,6 +1481,8 @@ impl World {
         let ready = self
             .last_scoop
             .is_none_or(|(t, takes)| now.abs_diff(t) >= takes);
+        // a computer that can't keep up digs more slowly
+        let ready = ready && self.unpaid < MOST_UNPAID;
         let Some((dig, brush)) = self.digging.filter(|_| ready && !self.is_dead()) else {
             return;
         };

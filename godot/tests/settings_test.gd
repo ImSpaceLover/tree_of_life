@@ -209,6 +209,14 @@ func _run() -> void:
 	Controls.reset()
 	Controls.setup()
 	_check(Controls.codes("forward") == [KEY_W] and Controls.codes("dig") == [MOUSE_BUTTON_LEFT], "reset")
+	# the console keeps its last lines only, or a long game would take a second to lay out
+	for i in 400:
+		hud._print_line("line %d\nof two" % i)
+	hud._on_world_events(PackedStringArray(["gathered 0 wood 5", "spawned 7"]))
+	_check(hud._console_feed.get_paragraph_count() <= hud.FEED_LINES, "%d lines" % hud._console_feed.get_paragraph_count())
+	var feed: String = hud._console_feed.get_parsed_text()
+	_check("line 399" in feed and not "line 9\n" in feed, "the last lines stay")
+	_check("spawned 7" in feed and not "gathered" in feed, "the readout counts what you gather")
 	if "--shots" in OS.get_cmdline_user_args():
 		hud._show_keys()
 		hud.toggle_panel()

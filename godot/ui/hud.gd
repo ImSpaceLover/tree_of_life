@@ -8,6 +8,8 @@ const SAVE_PATH := "user://world.tol"
 # written on quit and before a test world takes the place of the trees
 const AUTOSAVE := "user://autosave.tol"
 const COMFORT_PATH := "user://comfort.cfg"
+# lines the console keeps
+const FEED_LINES := 300
 
 var world: Node
 var camera: Camera3D
@@ -562,7 +564,14 @@ func toggle_console() -> void:
 
 func _on_console_submitted(text: String) -> void:
 	_console_input.text = ""
-	_console_feed.add_text(await _console_line(text) + "\n")
+	_print_line(await _console_line(text))
+
+
+## The feed keeps its last lines: all of a long game would take a second to lay out.
+func _print_line(text: String) -> void:
+	_console_feed.add_text(text + "\n")
+	while _console_feed.get_paragraph_count() > FEED_LINES:
+		_console_feed.remove_paragraph(0)
 
 
 ## Run a console line: the world's own commands, and what only the HUD can do.
@@ -599,7 +608,7 @@ func _bench(quick: bool) -> String:
 	if _bench_running:
 		return "error: bench is running"
 	_bench_running = true
-	_console_feed.add_text("bench: about a minute, hands off...\n")
+	_print_line("bench: about a minute, hands off...")
 	var result: String = await Bench.run(self, quick)
 	_bench_running = false
 	print(result)
@@ -608,7 +617,9 @@ func _bench(quick: bool) -> String:
 
 func _on_world_events(batch: PackedStringArray) -> void:
 	for line in batch:
-		_console_feed.add_text(line + "\n")
+		# the readout counts these up already
+		if not line.begins_with("gathered "):
+			_print_line(line)
 		if line.begins_with("script_failed "):
 			_say(line.trim_prefix("script_failed "))
 

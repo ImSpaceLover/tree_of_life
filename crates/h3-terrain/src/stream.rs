@@ -189,9 +189,12 @@ pub struct Out {
     pub auto_edits: Vec<(Digger, EditOp)>,
     /// What came of each edit sent, in order, whether or not it dug anything out.
     pub yields: Vec<Yield>,
-    /// How many `SetEdits` and `Regenerate` commands this answers. What was sent
+    /// How many `SetEdits` and `Regenerate` commands this answers. The snapshot sent
     /// before the last one describes a world that is gone.
     pub epoch: u64,
+    /// How many `SetEdits` this answers: what came of edits still counts after a
+    /// `Regenerate`, which keeps them.
+    pub edit_gen: u64,
 }
 
 pub struct Streamer {
@@ -401,6 +404,10 @@ impl Streamer {
                 if (p.view, p.detail) != (self.params.view, self.params.detail) {
                     self.tubes.remake();
                 }
+                if p.r_meters != self.params.r_meters {
+                    // pockets, bark and heartwood are measured in metres
+                    self.terrain.invalidate_all();
+                }
                 self.params = p;
                 self.index.set_world(&self.params);
                 self.cand_dirty = true;
@@ -551,6 +558,7 @@ impl Streamer {
             auto_edits: std::mem::take(&mut self.auto_edits),
             yields: std::mem::take(&mut self.yields),
             epoch: self.epoch,
+            edit_gen: self.edit_gen,
         }
     }
 
@@ -1216,12 +1224,6 @@ mod tests {
     /// digging stopping.
     #[test]
     fn digging_while_moving_never_stalls_a_batch() {
-        struct SlowMesh;
-        impl Drop for SlowMesh {
-            fn drop(&mut self) {
-                std::env::remove_var("H3_SLOW_MESH_MS");
-            }
-        }
         let r_m = WorldParams::default().r_meters;
         let mut s = Streamer::new(WorldParams::default());
         let t = generate(&s.params, spawn_slot());
@@ -1248,16 +1250,15 @@ mod tests {
             let out = s.step();
             acks = front.frame(out.events);
             f += 1;
-            if (s.settled() && f > 2) || f >= 60 * 30 {
+            if (s.settled() && f > 2) || f >= 60 * 150 {
                 break;
             }
             std::thread::sleep(Duration::from_millis(16));
         }
-        assert!(s.settled(), "the world should settle within 30 s");
+        assert!(s.settled(), "the world should settle");
         // now the loaded machine: 20 Hz frames, slow mesh jobs; fly along the
         // chain at 60 m/s while digging, and watch the oldest batch's age
-        std::env::set_var("H3_SLOW_MESH_MS", "50");
-        let _slow = SlowMesh;
+        s.terrain.slow_meshing(50);
         let mut dir = chart_map(spawn_slot(), cell).apply(&cap.t0);
         let stop_dig_at = 180;
         let mut worst_age = 0.0f64;
@@ -1410,6 +1411,193 @@ mod tests {
         }
     }
 
+    /// Standing on the thickest limb there, with everything in view finished.
+    fn settled_on_a_limb(params: WorldParams) -> (Streamer, FakeFront, Cell, V4) {
+        let mut s = Streamer::new(params);
+        let t = generate(&s.params, spawn_slot());
+        let thick = |a: &&Capsule, b: &&Capsule| a.r0.total_cmp(&b.r0);
+        let cap = *t.caps.iter().max_by(thick).unwrap();
+        let p0 = exp_map(&cap.a, &cap.n0, cap.r0 + 2.0 / s.params.r_meters);
+        let (cell, m) = locate(spawn_slot(), &p0);
+        let p = m.apply(&p0);
+        s.handle(Cmd::Pos {
+            cell,
+            p,
+            speed_m_s: 0.0,
+            others: vec![],
+        });
+        let mut front = FakeFront::new(100);
+        settle(&mut s, &mut front);
+        (s, front, cell, p)
+    }
+    fn settle(s: &mut Streamer, front: &mut FakeFront) {
+        let t0 = Instant::now();
+        let from = s.tick;
+        let mut done = false;
+        // the last meshes to arrive are shown one step later
+        while !std::mem::replace(&mut done, s.settled() && s.tick >= from + 3) {
+            let events = s.step().events;
+            let acks = front.frame(events);
+            s.handle(Cmd::Uploaded(acks));
+            std::thread::sleep(Duration::from_millis(4));
+            // long, for a machine busy with other tests
+            assert!(t0.elapsed().as_secs() < 150, "the world should settle");
+        }
+    }
+
+    /// Where resin is, and how deep the bark, is measured in metres: with another R
+    /// every chunk is made again, and the old ones stay until then.
+    #[test]
+    fn another_scale_colors_everything_again() {
+        let params = WorldParams {
+            voxel_range: 0.05,
+            view: 1.0,
+            ..WorldParams::default()
+        };
+        let (mut s, mut front, ..) = settled_on_a_limb(params);
+        let ids = |s: &Streamer| -> HashSet<u64> {
+            let shown = s.terrain.shown.iter();
+            shown.map(|k| s.terrain.built[k].id).collect()
+        };
+        let before = ids(&s);
+        let mut other = s.params.clone();
+        other.r_meters = 1500.0;
+        s.handle(Cmd::SetParams(other));
+        let events = s.step().events;
+        let gone = |e: &MeshEvent| matches!(e, MeshEvent::Remove { id } if before.contains(id));
+        assert!(
+            !events.iter().any(gone),
+            "nothing leaves the screen at once"
+        );
+        front.frame(events);
+        settle(&mut s, &mut front);
+        let after = ids(&s);
+        assert!(after.len() > 30, "{} chunks", after.len());
+        assert_eq!(after.intersection(&before).count(), 0, "chunks kept");
+    }
+
+    /// A mesh that a worker was still making when the world was replaced shows ground
+    /// that is gone. It must not pass for one of the new world, however often its chunk
+    /// had changed.
+    #[test]
+    fn a_late_mesh_of_the_old_world_is_dropped() {
+        let params = WorldParams {
+            voxel_range: 0.03,
+            view: 0.5,
+            ..WorldParams::default()
+        };
+        let r_m = params.r_meters;
+        let (mut s, mut front, cell, p) = settled_on_a_limb(params);
+        let mut caught = 0;
+        for _ in 0..40 {
+            if caught > 5 {
+                break;
+            }
+            for _ in 0..12 {
+                let op = EditOp::ball(cell, p, 3.0 / r_m, EditMode::Dig);
+                s.handle(Cmd::Edit(0, op));
+            }
+            let mut events = s.step().events;
+            std::thread::sleep(Duration::from_millis(1));
+            caught += (s.terrain.busy_workers() > 0) as usize;
+            s.handle(Cmd::SetEdits(vec![]));
+            events.extend(s.step().events);
+            let acks = front.frame(events);
+            s.handle(Cmd::Uploaded(acks));
+            settle(&mut s, &mut front);
+            let old = s.terrain.shown.iter().filter(|k| s.terrain.ahead(k));
+            assert_eq!(old.count(), 0, "chunks of the world before");
+        }
+        assert!(caught > 0, "no worker was ever busy at the right moment");
+        // and a save with a hole at your feet, loaded while the first mesh there is made
+        let hole = EditOp::ball(cell, p, 3.0 / r_m, EditMode::Dig);
+        let look = |s: &Streamer| -> HashMap<NodeKey, usize> {
+            let chunk = |k: &NodeKey| (*k, s.terrain.built[k].tris);
+            s.terrain.shown.iter().map(chunk).collect()
+        };
+        s.handle(Cmd::SetEdits(vec![hole]));
+        settle(&mut s, &mut front);
+        let right = look(&s);
+        for _ in 0..4 {
+            s.handle(Cmd::SetEdits(vec![]));
+            let mut events = s.step().events;
+            std::thread::sleep(Duration::from_millis(1));
+            s.handle(Cmd::SetEdits(vec![hole]));
+            events.extend(s.step().events);
+            let acks = front.frame(events);
+            s.handle(Cmd::Uploaded(acks));
+            settle(&mut s, &mut front);
+            assert_eq!(look(&s), right, "the hole should show");
+        }
+    }
+
+    /// Digging along a branch, on a computer slow at making meshes: every chunk on screen
+    /// that a scoop reaches has it, or none has. Else the hole ends in a wall where one
+    /// chunk meets the next.
+    #[test]
+    fn a_hole_is_never_shown_half_dug() {
+        let params = WorldParams {
+            voxel_range: 0.05,
+            mesh_workers: 2,
+            ..WorldParams::default()
+        };
+        let r_m = params.r_meters;
+        let (mut s, _, mut cell, mut p) = settled_on_a_limb(params);
+        s.terrain.slow_meshing(30);
+        let t = generate(&s.params, spawn_slot());
+        let thick = |a: &&Capsule, b: &&Capsule| a.r0.total_cmp(&b.r0);
+        let cap = *t.caps.iter().max_by(thick).unwrap();
+        let along = chart_map(spawn_slot(), cell).apply(&cap.t0);
+        let mut dir = snorm(&tangent_at(&p, &along));
+        let mut front = FakeFront::new(2);
+        // what each scoop changed: the version of each chunk that has it
+        let mut scoops: Vec<Vec<(NodeKey, u64)>> = vec![];
+        let (mut halves, mut both) = (vec![], 0);
+        for frame in 0..100 {
+            // 8 m/s, at 20 frames a second, a scoop in every other one
+            let step = 0.4 / r_m;
+            let q = exp_map(&p, &dir, step);
+            let d2 = tangent_at(&q, &lin(&p, step.sinh(), &dir, step.cosh()));
+            let (c2, m2) = locate(cell, &q);
+            p = m2.apply(&q);
+            dir = snorm(&tangent_at(&p, &m2.apply(&d2)));
+            cell = c2;
+            s.handle(Cmd::Pos {
+                cell,
+                p,
+                speed_m_s: 8.0,
+                others: vec![],
+            });
+            if frame % 2 == 0 {
+                let shown: Vec<NodeKey> = s.terrain.shown.iter().copied().collect();
+                let before: Vec<u64> = shown.iter().map(|k| s.terrain.versions(k).0).collect();
+                let op = EditOp::ball(cell, p, 3.0 / r_m, EditMode::Dig);
+                s.handle(Cmd::Edit(0, op));
+                let after = shown.iter().map(|k| (*k, s.terrain.versions(k).0));
+                let changed = after.zip(before).filter(|((_, a), b)| a > b);
+                scoops.push(changed.map(|(a, _)| a).collect());
+            }
+            let mut events = vec![];
+            for _ in 0..10 {
+                events.extend(s.step().events);
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let acks = front.frame(events);
+            s.handle(Cmd::Uploaded(acks));
+            for (n, chunks) in scoops.iter().enumerate() {
+                let has = |(k, v): &(NodeKey, u64)| s.terrain.versions(k).1.map(|x| x >= *v);
+                let has: Vec<bool> = chunks.iter().filter_map(has).collect();
+                both += (has.len() > 1) as usize;
+                if has.contains(&true) && has.contains(&false) {
+                    halves.push((frame, n));
+                }
+            }
+        }
+        assert!(both > 500, "no scoop crossed from chunk to chunk: {both}");
+        assert_eq!(s.terrain.torn, 0);
+        assert!(halves.is_empty(), "(frame, scoop): {halves:?}");
+    }
+
     /// On a computer that draws ten frames a second and takes one mesh in each, holding
     /// the dig button makes meshes faster than they are taken. They must not push each
     /// other out for as long as you dig, with the ground looking as if nothing happened.
@@ -1421,28 +1609,7 @@ mod tests {
             ..WorldParams::default()
         };
         let r_m = params.r_meters;
-        let mut s = Streamer::new(params);
-        let t = generate(&s.params, spawn_slot());
-        let thick = |a: &&Capsule, b: &&Capsule| a.r0.total_cmp(&b.r0);
-        let cap = *t.caps.iter().max_by(thick).unwrap();
-        let p0 = exp_map(&cap.a, &cap.n0, cap.r0 + 2.0 / r_m);
-        let (cell, m) = locate(spawn_slot(), &p0);
-        let p = m.apply(&p0);
-        s.handle(Cmd::Pos {
-            cell,
-            p,
-            speed_m_s: 0.0,
-            others: vec![],
-        });
-        let mut fast = FakeFront::new(100);
-        let t0 = Instant::now();
-        while !s.settled() || s.tick < 3 {
-            let events = s.step().events;
-            let acks = fast.frame(events);
-            s.handle(Cmd::Uploaded(acks));
-            std::thread::sleep(Duration::from_millis(4));
-            assert!(t0.elapsed().as_secs() < 60, "the world should settle");
-        }
+        let (mut s, _, cell, p) = settled_on_a_limb(params);
         let dug = |s: &Streamer| {
             let here = |k: &&NodeKey| k.cell == cell && k.dist(to_half(&p)) < 1.0 / r_m;
             let near = s.terrain.shown.iter().filter(here);
@@ -1939,7 +2106,7 @@ pub mod probes {
             }
             std::thread::sleep(Duration::from_millis(16));
         }
-        std::env::set_var("H3_SLOW_MESH_MS", "20");
+        s.terrain.slow_meshing(20);
         say(format_args!(
             "initial load: {f} frames in {:.1}s",
             t0.elapsed().as_secs_f64()
@@ -1999,7 +2166,6 @@ pub mod probes {
             }
             std::thread::sleep(Duration::from_millis(50));
         }
-        std::env::remove_var("H3_SLOW_MESH_MS");
         let secs = t1.elapsed().as_secs_f64();
         say(format_args!(
             "walk+dig: {scoops} scoops in {frame} frames ({secs:.1}s), \

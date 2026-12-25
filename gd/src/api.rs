@@ -242,7 +242,7 @@ pub(crate) fn load_world(hw: &mut HyperWorld, path: GString) -> GString {
     }
     match loaded {
         Ok(Loaded::Whole) => "".into(),
-        Ok(Loaded::TerrainOnly) => "Loaded your terrain, but where you and the creatures were is damaged: you are at the spawn.".into(),
+        Ok(Loaded::TerrainOnly) => "Loaded your terrain and what you gathered, but where you and the creatures were is damaged: you are at the spawn.".into(),
         Ok(Loaded::OlderRules) => "Loaded, but the save was made with older generation rules, so the terrain under your edits may differ.".into(),
         Err(e) => GString::from(format!("Could not read the save: {e:?}").as_str()),
     }
