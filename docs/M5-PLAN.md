@@ -160,18 +160,30 @@ bark digs exactly as before.
   needs to know.
 - Test worlds stay on version 1.
 
-## T8: which version a place has
-- A save keeps **places**, not regions: a point and a version, a new one each
-  time you are 1 R from the last. Regions in sight would be thousands.
+## T8: which version a place has (done)
+- A save keeps **places** (`places.rs`), not regions: a point and the newest
+  version of that time, a new one wherever none is within 1 R. Regions in sight
+  would be thousands.
 - A slot has the version of the oldest place within 8 R of it, else the
-  newest.
+  newest. What counts is where version 1 roots its tree, whatever the version:
+  from the middle of a slot to a root can be 3.8 R.
+- Places of the newest version change nothing. So walking never changes a tree,
+  and the generator only asks the older ones, which stay the same while you
+  play.
+- **The question comes tens of thousands of times a look.** Asked as distances
+  it took up to ten times as long as the look itself. Now places lie in balls
+  within balls and squares are compared: 4 ms with 300 places, 35 ms with
+  3,000, on the streamer's thread, once every 200 m.
 - Older saves don't say where you were. They get version 1 around the start,
-  home, you and everything you did or left behind. The game says once that
-  other places may have grown new trees.
-- An older save then no longer counts as made by other rules, and you stay
-  where you stood.
+  home, you, creatures, lamps and everything you dug. The game says so when it
+  has newer trees; once you save, the list is there and it says nothing.
+- An older save no longer counts as made by other rules, and you stay where
+  you stood.
+- Other rules or another seed make another world: it forgets the places.
 - This is world format 5. A save made by a newer game is refused with a
   message.
+- Until there is a version 2, nothing in the game looks different. The tests
+  use made-up versions; T9 repeats them with real trees.
 
 ## T9: generator 2, trunks and types
 Everything in T9 and T10 is one new version: new worlds get all of it, and

@@ -11,6 +11,7 @@ pub mod lod;
 pub mod materials;
 pub mod mesh;
 pub mod params;
+pub mod places;
 pub mod solid;
 pub mod stream;
 pub mod terrain;

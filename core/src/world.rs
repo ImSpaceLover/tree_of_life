@@ -20,6 +20,7 @@ use crate::lorentz::*;
 use crate::materials::{self, Tally};
 use crate::mesh::MeshData;
 use crate::params::*;
+use crate::places::{Older, Places};
 use crate::player::{FieldQuery, Input, Mode, Player};
 use crate::solid::spawn_slot;
 use crate::stream::{Cmd, Out, Snapshot, StreamStats, Streamer, Yield};
@@ -180,9 +181,9 @@ fn standing(p: &V4, up: &V4, ahead: &V4, height: f64) -> M4 {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Loaded {
     Whole,
-    /// Made with other generation rules: the edits are there, the trees under them may
-    /// differ, and you are at the spawn.
-    OlderRules,
+    /// Whole, but from before the newest trees and from before saves knew where you had
+    /// been: some places you only passed through may have other trees now.
+    NewTrees,
     /// Who was where is damaged; the terrain, edits and lamps are not.
     TerrainOnly,
 }
@@ -249,6 +250,8 @@ pub struct World {
     creatures: creatures::Creatures,
     minds: minds::Minds,
     edits: EditLayer,
+    /// Where you have been in this world.
+    been: Places,
     snap: Arc<Snapshot>,
     tx: Sender<Cmd>,
     rx: Receiver<Out>,
@@ -377,6 +380,7 @@ impl World {
             creatures: creatures::Creatures::default(),
             minds: minds::Minds::default(),
             edits: EditLayer::default(),
+            been: Places::default(),
             snap: Arc::new(Snapshot::default()),
             tx,
             rx,
@@ -803,6 +807,11 @@ impl World {
     /// other trees grow, home is at their start: the old place may be in empty space.
     pub fn regenerate(&mut self) {
         let other = self.built() != self.params;
+        if other {
+            // nobody has been to this one, so all of it is of the newest version
+            self.been = Places::default();
+            self.params.older = Older::default();
+        }
         let _ = self.tx.send(Cmd::SetParams(self.params.clone()));
         self.sent_params = self.params.clone();
         if other {
@@ -829,6 +838,8 @@ impl World {
         self.sun_back();
         self.drop_creatures();
         self.fights = fights::Fights::at(self.engine.clock.tick());
+        self.been = Places::default();
+        self.params.older = Older::default();
         self.regenerate();
         self.start_over();
         self.wait_for_ground(Duration::from_secs(30));
@@ -846,8 +857,22 @@ impl World {
             }
             self.sync_streamer();
         }
+        self.remember_place();
         let lamps = self.lamps_to_save();
-        edits::save(&self.built(), &self.edits, &lamps, &self.save_living())
+        edits::save(
+            &self.built(),
+            &self.edits,
+            &lamps,
+            self.been.all(),
+            &self.save_living(),
+        )
+    }
+    /// Where you are keeps its trees in every later version of the game.
+    fn remember_place(&mut self) {
+        // test worlds have no trees
+        if self.sent_params.test == TestWorld::Default && !self.is_dead() {
+            self.been.visit(self.body_pos(), GEN_VERSION);
+        }
     }
     /// Keep the collision wireframe around you up to date: re-meshed on a thread
     /// whenever you moved a few meters or the field changed.
@@ -918,9 +943,9 @@ impl World {
     }
 
     /// Load a save: its seed, scale and rules replace the current ones, and you, the
-    /// creatures and everything else alive are where they were. Returns whether the
-    /// save was made with the current generation rules; if not, you are back at the
-    /// spawn. A save that can't be read changes nothing.
+    /// creatures and everything else alive are where they were. Trees near where you had
+    /// been grow by the rules of that time, so nothing you know has changed. A save that
+    /// can't be read changes nothing.
     ///
     /// If only the part about who was where is damaged, the terrain with all your
     /// digging loads, you have what you gathered, and you are at the spawn.
@@ -935,10 +960,15 @@ impl World {
                 (None, true)
             }
         };
-        let same_ground = l.gen_version == GEN_VERSION;
+        let listed = l.places.is_some();
+        self.been = match &l.places {
+            Some(all) => Places::new(all.clone()),
+            None => saving::places_of(&l, living.as_ref()),
+        };
         self.params.seed = l.seed;
         self.params.set_scale(l.r_meters);
         self.params.rules = l.rules;
+        self.params.older = self.been.older(GEN_VERSION);
         self.edits = l.edits;
         self.gathered = gathered;
         self.clear_lamps();
@@ -951,17 +981,19 @@ impl World {
         self.send_edits();
         self.drop_creatures();
         match living {
-            Some(living) => self.take_living(living, same_ground),
+            Some(living) => self.take_living(living),
             None => {
                 self.fights = fights::Fights::at(self.engine.clock.tick());
                 self.start_over();
             }
         }
         self.wait_for_ground(Duration::from_secs(30));
-        Ok(match (damaged, same_ground) {
-            (true, _) => Loaded::TerrainOnly,
-            (false, false) => Loaded::OlderRules,
-            (false, true) => Loaded::Whole,
+        Ok(if damaged {
+            Loaded::TerrainOnly
+        } else if !listed && l.gen_version < GEN_VERSION {
+            Loaded::NewTrees
+        } else {
+            Loaded::Whole
         })
     }
     /// Undo all digging and filling. The wood is back, so you no longer have it.
@@ -1404,6 +1436,7 @@ impl World {
         self.engine.store.set_pos(self.engine.camera, cat);
         self.engine.spatial.move_to(self.engine.camera, cat);
         self.send_pos();
+        self.remember_place();
         self.draws.clear();
         self.draws.extend_from_slice(&self.stream_draws);
         self.draws.extend(self.lights.draws());

@@ -1,9 +1,10 @@
 //! World-wide constants and the tunable parameters of a world.
 
+use crate::places::Older;
 use crate::testworld::TestWorld;
 
 /// The newest generator version: what new places grow by. Older ones are kept for good
-/// (see [`crate::tree`]), and saves tell which rules built the ground under their edits.
+/// (see [`crate::tree`]), and saves tell where they still hold (see [`crate::places`]).
 pub const GEN_VERSION: i64 = crate::tree::v1::VERSION;
 
 /// One generated solid lives per order-`SLOT` block ("slot", about 7R across).
@@ -56,6 +57,8 @@ pub struct WorldParams {
     pub r_meters: f64,
     pub seed: u32,
     pub rules: Rules,
+    /// Where trees of older generator versions stand.
+    pub older: Older,
     /// View distance (R).
     pub view: f64,
     /// The smallest angle (radians) worth drawing: branches and leaves with a smaller
@@ -139,12 +142,13 @@ impl WorldParams {
         self.r_meters = r_meters;
     }
     /// These settings, but with what the generated world was built from (`seed`,
-    /// `rules`, `test`) taken from `built`: new generation settings only make sense
+    /// `rules`, `older`, `test`) taken from `built`: new generation settings only make sense
     /// together with a full rebuild.
     pub fn with_generation_of(&self, built: &WorldParams) -> WorldParams {
         WorldParams {
             seed: built.seed,
             rules: built.rules,
+            older: built.older.clone(),
             test: built.test,
             test_radius: built.test_radius,
             ..self.clone()
@@ -158,6 +162,7 @@ impl Default for WorldParams {
             r_meters: 2000.0,
             seed: 7,
             rules: Rules::default(),
+            older: Older::default(),
             view: 5.5,
             detail: 0.001,
             surface_g: 9.8,

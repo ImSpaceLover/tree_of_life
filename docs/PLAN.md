@@ -16,7 +16,7 @@
 ## Decisions (user answers)
 - **A persistent world per save.**
 - **Old saves always load:**
-  - generator versions per region, kept forever;
+  - generator versions per place you have been to, kept forever;
   - chained save migrations, each tested on a stored old save.
 - **Co-op likely:** keep the deterministic tick and commands from M1;
   networking after the first slice.
@@ -88,7 +88,7 @@
    local flat frame; scripts never see Lorentz matrices.
 8. No bit-identical floats across machines. The server corrects; integers
    only where lockstep is needed (liquids).
-9. Versioned: `GEN_VERSION` per region, save format, mod hash, wand-program
+9. Versioned: `GEN_VERSION` per place, save format, mod hash, wand-program
    hash.
 10. Runtime invariant checks behind the `dev` feature: Lorentz norms,
     charts invert, liquid volume, no lost entities, symmetric slot graphs.
@@ -279,8 +279,8 @@ The seed is `player::FieldQuery` (`at`, `gravity`, `max_step`) on
   - seeded noise picks a region type (a registry entry listing its stages
     and border blend);
   - "forest" is the first;
-  - the save records each loaded region's generator version; unseen
-    regions use the newest.
+  - the save records the places you have been to, each with its generator
+    version (done, M5b); everywhere else the newest one holds.
 - **Golden hashes** of field and skeleton per version; accidental changes
   fail CI; deliberate changes add a version.
 - **Sphere-cave region:**

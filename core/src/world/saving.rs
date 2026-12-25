@@ -146,7 +146,7 @@ impl World {
     }
 
     /// Put what `read_living` found into the world. The terrain is in place already.
-    pub(super) fn take_living(&mut self, l: Living, same_ground: bool) {
+    pub(super) fn take_living(&mut self, l: Living) {
         self.engine = Engine {
             clock: Clock::at(l.state.tick),
             now: l.state.tick,
@@ -174,11 +174,9 @@ impl World {
         if let Some((body, _)) = l.you {
             self.engine.body = body;
         }
-        let home = l.home.filter(|_| same_ground);
-        let Some((_, player)) = l.you.filter(|_| same_ground) else {
-            // where you stood may be inside a branch by now, and home too
+        let Some((_, player)) = l.you else {
             self.start_over();
-            if let Some(home) = home {
+            if let Some(home) = l.home {
                 self.player.home = home;
                 self.come_back();
             }
@@ -194,6 +192,28 @@ impl World {
         }
         self.send_pos();
     }
+}
+
+/// Where you must have been, for a save that doesn't say: at the start, at home, where you
+/// are, and wherever you dug or left something.
+pub(super) fn places_of(l: &edits::Loaded, living: Option<&Living>) -> Places {
+    let mut been = Places::default();
+    let mut visit = |at: Position| been.visit(at, l.gen_version);
+    visit(crate::tree::anchor(l.seed, &l.rules, spawn_slot()));
+    if let Some(living) = living {
+        let homes = living.home.iter();
+        let homes = homes.chain(living.you.iter().map(|y| &y.1.home));
+        homes.for_each(|(cell, p)| visit(Position::new(*cell, *p)));
+        living.state.entities.iter().for_each(|e| visit(e.pos));
+    }
+    l.lamps
+        .iter()
+        .for_each(|x| visit(Position::new(x.cell, x.pos)));
+    l.edits
+        .ops
+        .iter()
+        .for_each(|o| visit(Position::new(o.cell, o.center)));
+    been
 }
 
 /// Why this part can't be used.
@@ -342,6 +362,7 @@ mod tests {
     const LIVING2: &[u8] = include_bytes!("../../tests/data/world-living2.sav");
     const LIVING3: &[u8] = include_bytes!("../../tests/data/world-living3.sav");
     const LIVING5: &[u8] = include_bytes!("../../tests/data/world-living5.sav");
+    const LIVING6: &[u8] = include_bytes!("../../tests/data/world-living6.sav");
 
     fn quick() -> WorldParams {
         WorldParams {
@@ -635,5 +656,81 @@ mod tests {
             assert!(!w.is_dead() && w.body_pos().in_world());
         }
         assert_eq!(w.load(&good), Ok(Loaded::Whole));
+    }
+
+    /// The last one from before saves knew where you had been. You stood, dug and were at
+    /// home 9 R from the start, so the trees there stay as they were, and around the start.
+    #[test]
+    fn a_save_without_places_gets_them_from_what_it_holds() {
+        let mut w = World::new(quick());
+        assert_eq!(w.load(LIVING6), Ok(Loaded::Whole));
+        assert_eq!((w.lamps().count(), w.body_health()), (1, Some(70.0)));
+        assert!(w.edits().len() > 3);
+        let here = w.body_pos();
+        assert!(here.from_start() > 5.0, "{} R", here.from_start());
+        assert!(!w.is_dead() && w.player.home_distance() < 0.05);
+        let start = crate::tree::anchor(w.params.seed, &w.params.rules, spawn_slot());
+        let all = w.been.all();
+        assert!(all.iter().all(|p| p.version == 1));
+        for (what, at) in [("start", start), ("you", here)] {
+            assert!(all.iter().any(|p| p.at.dist(&at) <= 1.0), "{what}");
+        }
+        for o in &w.edits().ops {
+            let at = Position::new(o.cell, o.center);
+            assert!(all.iter().any(|p| p.at.dist(&at) <= 1.0));
+        }
+        assert!(all.len() < 6, "{}", all.len());
+    }
+
+    /// Where you go is in the save, a place for each R, and comes back with it.
+    #[test]
+    fn a_save_knows_where_you_have_been() {
+        let mut w = World::new(quick());
+        run(&mut w, 1);
+        assert_eq!(w.been.all().len(), 1);
+        let start = w.body_pos();
+        let mut f = w.body_at();
+        for i in 1..=12 {
+            f.m = f.m.mul(&boost([1.0, 0.0, 0.0], 0.4));
+            f.rechart();
+            w.teleport_to(f.pos());
+            run(&mut w, 1);
+            let far = start.dist(&w.body_pos());
+            let n = w.been.all().len() as f64;
+            assert!(
+                n <= far + 1.1 && n >= far / 1.5,
+                "{n} places after step {i}"
+            );
+        }
+        let been = w.been.clone();
+        let bytes = w.save();
+        let mut v = World::new(quick());
+        assert_eq!(v.load(&bytes), Ok(Loaded::Whole));
+        assert_eq!(v.been.all(), been.all());
+        // back the way you came: nothing new
+        v.teleport_to(start);
+        run(&mut v, 1);
+        assert_eq!(v.been.all(), been.all());
+        // other trees are another world, and so is a new start
+        v.params.seed += 1;
+        v.regenerate();
+        assert!(v.been.all().is_empty());
+        v.load(&bytes).unwrap();
+        v.enter_world(TestWorld::Cylinder, Some(5.0));
+        run(&mut v, 1);
+        assert!(v.been.all().is_empty(), "no trees, no places");
+    }
+
+    /// One from a newer game changes nothing here.
+    #[test]
+    fn a_save_with_unknown_trees_is_refused() {
+        let mut w = World::new(quick());
+        run(&mut w, 1);
+        let mut newer = w.save();
+        newer[8..16].copy_from_slice(&(GEN_VERSION + 1).to_le_bytes());
+        let before = (w.fingerprint(), w.been.clone());
+        let refused = Err(edits::LoadError::UnknownRules(GEN_VERSION + 1));
+        assert_eq!(w.load(&newer), refused);
+        assert_eq!((w.fingerprint(), w.been.clone()), before);
     }
 }

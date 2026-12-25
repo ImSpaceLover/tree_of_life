@@ -7,6 +7,7 @@
 //! its slot. The general geometry (chains, capsules, [`Solid`], chunk pieces) lives in
 //! [`crate::solid`].
 
+use crate::frame::Position;
 use crate::lorentz::*;
 use crate::params::*;
 use crate::solid::{build_caps, build_pieces, make_chain, Ball, Solid};
@@ -19,9 +20,23 @@ pub mod v1;
 /// coordinates, and that of the height.
 pub const ROOT_BOX: ([f64; 2], [f64; 2]) = ([0.25, 0.75], [1.0 / 32.0, 6.0 / 32.0]);
 
-/// The rules the tree of a slot grows by. Test worlds are of version 1 for good.
-pub fn version_of(_params: &WorldParams, _slot: Cell) -> i64 {
-    v1::VERSION
+/// The point of a slot that decides which version it has: where version 1 roots its tree,
+/// whatever the version.
+pub fn anchor(seed: u32, rules: &Rules, slot: Cell) -> Position {
+    Position::new(slot, v1::seed_of(seed, rules, slot).0)
+}
+
+/// The rules the tree of a slot grows by: those of the oldest place near it that was ever
+/// visited, else the newest. Test worlds are of version 1 for good.
+pub fn version_of(params: &WorldParams, slot: Cell) -> i64 {
+    if params.test != TestWorld::Default {
+        return v1::VERSION;
+    }
+    if params.older.is_empty() {
+        return GEN_VERSION;
+    }
+    let at = anchor(params.seed, &params.rules, slot);
+    params.older.at(&at).unwrap_or(GEN_VERSION)
 }
 
 /// Where a slot's tree is rooted and whether it has one. Cheap: used to reject slots
@@ -103,6 +118,32 @@ mod tests {
             }
         }
         v
+    }
+
+    #[test]
+    fn a_tree_near_an_old_place_keeps_its_version() {
+        use crate::places::{Place, Places, KEEP};
+        let mut p = WorldParams::default();
+        let old = v1::VERSION - 1;
+        let here = anchor(p.seed, &p.rules, spawn_slot());
+        assert_eq!(version_of(&p, spawn_slot()), GEN_VERSION);
+        let at = |at| Place { at, version: old };
+        p.older = Places::new(vec![at(here)]).older(GEN_VERSION);
+        let (mut near, mut far) = (0, 0);
+        for a in -40..=40 {
+            for b in [-300, -9, 0, 9, 300] {
+                let slot = spawn_slot().offset(a, b);
+                let kept = anchor(p.seed, &p.rules, slot).dist(&here) <= KEEP;
+                let want = if kept { old } else { GEN_VERSION };
+                assert_eq!(version_of(&p, slot), want);
+                near += kept as u32;
+                far += !kept as u32;
+            }
+        }
+        assert!(near > 5 && far > 20, "{near} near, {far} far");
+        // test worlds stay what they are
+        p.test = TestWorld::Cylinder;
+        assert_eq!(version_of(&p, spawn_slot()), v1::VERSION);
     }
 
     #[test]

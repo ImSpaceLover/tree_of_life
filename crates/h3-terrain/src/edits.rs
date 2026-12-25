@@ -5,8 +5,10 @@
 //! never walks it: each edit is baked into grid values when made (see `bake`).
 
 use crate::field::cells_near;
+use crate::frame::Position;
 use crate::lorentz::*;
 use crate::params::{Rules, WorldParams, GEN_VERSION};
+use crate::places::Place;
 use crate::tiling::*;
 use std::collections::HashMap;
 
@@ -168,8 +170,8 @@ impl EditLayer {
 
 const MAGIC: &[u8; 4] = b"TOL1";
 /// Save format: 1 = parameters and edits; 2 = also lamps; 3 = edits have shapes; 4 = a
-/// tail for whatever else the world wants to keep.
-const FORMAT: u32 = 4;
+/// tail for whatever else the world wants to keep; 5 = where you have been.
+const FORMAT: u32 = 5;
 
 fn put_cell_point(b: &mut Vec<u8>, cell: Cell, p: &V4) {
     for v in [cell.i, cell.j, cell.k] {
@@ -180,9 +182,15 @@ fn put_cell_point(b: &mut Vec<u8>, cell: Cell, p: &V4) {
     }
 }
 
-/// Serialize the world's parameters, edits and lamps, and `tail`, which only the
-/// caller understands.
-pub fn save(params: &WorldParams, edits: &EditLayer, lamps: &[Lamp], tail: &[u8]) -> Vec<u8> {
+/// Serialize the world's parameters, edits, lamps and the places you have been to, and
+/// `tail`, which only the caller understands.
+pub fn save(
+    params: &WorldParams,
+    edits: &EditLayer,
+    lamps: &[Lamp],
+    places: &[Place],
+    tail: &[u8],
+) -> Vec<u8> {
     let mut b = Vec::with_capacity(64 + edits.len() * 64);
     b.extend_from_slice(MAGIC);
     b.extend_from_slice(&FORMAT.to_le_bytes());
@@ -218,6 +226,11 @@ pub fn save(params: &WorldParams, edits: &EditLayer, lamps: &[Lamp], tail: &[u8]
     for l in lamps {
         put_cell_point(&mut b, l.cell, &l.pos);
     }
+    b.extend_from_slice(&(places.len() as u32).to_le_bytes());
+    for p in places {
+        put_cell_point(&mut b, p.at.cell, &p.at.p);
+        b.extend_from_slice(&p.version.to_le_bytes());
+    }
     b.extend_from_slice(&(tail.len() as u32).to_le_bytes());
     b.extend_from_slice(tail);
     b
@@ -227,6 +240,8 @@ pub fn save(params: &WorldParams, edits: &EditLayer, lamps: &[Lamp], tail: &[u8]
 pub enum LoadError {
     NotASave,
     UnsupportedFormat(u32),
+    /// Made with a generator version this game doesn't have.
+    UnknownRules(i64),
     Truncated,
     /// The bytes parse, but hold values no world can have.
     Corrupt,
@@ -242,18 +257,21 @@ fn valid_point(p: &V4) -> bool {
 }
 
 pub struct Loaded {
+    /// The newest generator version when it was saved.
     pub gen_version: i64,
     pub seed: u32,
     pub r_meters: f64,
     pub rules: Rules,
     pub edits: EditLayer,
     pub lamps: Vec<Lamp>,
+    /// Where you had been; None before format 5, when nobody wrote it down.
+    pub places: Option<Vec<Place>>,
     /// What the caller of `save` added; empty before format 4.
     pub tail: Vec<u8>,
 }
 
-/// Parse a save. The caller decides what to do if `gen_version` differs from the
-/// current one (the edits were made on terrain from older rules).
+/// Parse a save. One from before format 5 doesn't say where the trees of its
+/// `gen_version` have to stay: the caller works that out.
 pub fn load(data: &[u8]) -> Result<Loaded, LoadError> {
     let mut at = 0usize;
     let mut take = |n: usize| -> Result<&[u8], LoadError> {
@@ -271,7 +289,11 @@ pub fn load(data: &[u8]) -> Result<Loaded, LoadError> {
     if fmt == 0 || fmt > FORMAT {
         return Err(LoadError::UnsupportedFormat(fmt));
     }
-    let gen_version = i64::from_le_bytes(take(8)?.try_into().unwrap());
+    let known = |version: i64| match version {
+        crate::tree::v1::VERSION..=GEN_VERSION => Ok(version),
+        _ => Err(LoadError::UnknownRules(version)),
+    };
+    let gen_version = known(i64::from_le_bytes(take(8)?.try_into().unwrap()))?;
     let seed = u32::from_le_bytes(take(4)?.try_into().unwrap());
     let mut head = [0f64; 5];
     for v in head.iter_mut() {
@@ -362,6 +384,30 @@ pub fn load(data: &[u8]) -> Result<Loaded, LoadError> {
             });
         }
     }
+    let mut places = None;
+    if fmt >= 5 {
+        let n = u32::from_le_bytes(take(4)?.try_into().unwrap());
+        let mut all = vec![];
+        for _ in 0..n {
+            let mut i = [0i64; 3];
+            for v in i.iter_mut() {
+                *v = i64::from_le_bytes(take(8)?.try_into().unwrap());
+            }
+            let mut p = [0f64; 4];
+            for v in p.iter_mut() {
+                *v = f64::from_le_bytes(take(8)?.try_into().unwrap());
+            }
+            let place = Place {
+                at: Position::new(Cell::new(i[0], i[1], i[2]), p),
+                version: known(i64::from_le_bytes(take(8)?.try_into().unwrap()))?,
+            };
+            if !valid_point(&p) || !place.is_valid() {
+                return Err(LoadError::Corrupt);
+            }
+            all.push(place);
+        }
+        places = Some(all);
+    }
     let mut tail = vec![];
     if fmt >= 4 {
         let n = u32::from_le_bytes(take(4)?.try_into().unwrap());
@@ -374,6 +420,7 @@ pub fn load(data: &[u8]) -> Result<Loaded, LoadError> {
         rules,
         edits,
         lamps,
+        places,
         tail,
     })
 }
@@ -410,12 +457,17 @@ mod tests {
             cell: Cell::new(2, 3, -1),
             pos: to_h(0.5, 0.5, 1.5),
         }];
-        let bytes = save(&params, &e, &lamps, b"tail");
+        let places = vec![Place {
+            at: Position::new(Cell::new(-7, 5, 2), to_h(0.2, 0.7, 1.9)),
+            version: GEN_VERSION,
+        }];
+        let bytes = save(&params, &e, &lamps, &places, b"tail");
         let l = load(&bytes).unwrap();
         assert_eq!(l.seed, params.seed);
         assert_eq!(l.gen_version, GEN_VERSION);
         assert_eq!(l.edits.ops, e.ops);
         assert_eq!(l.lamps, lamps);
+        assert_eq!(l.places, Some(places));
         assert_eq!(l.tail, b"tail");
         assert_eq!(
             load(&bytes[..bytes.len() - 3]).err(),
@@ -435,8 +487,13 @@ mod tests {
         );
         let mut e = EditLayer::default();
         e.push(op);
+        // format 4 has no places, not even a number of them
+        let v5 = save(&params, &e, &[], &[], &[]);
+        let mut v4 = v5[..v5.len() - 4].to_vec();
+        v4[4..8].copy_from_slice(&4u32.to_le_bytes());
+        let l4 = load(&v4).unwrap();
+        assert_eq!((l4.edits.ops, l4.places), (vec![op], None));
         // format 3 has no tail
-        let v4 = save(&params, &e, &[], &[]);
         let mut v3 = v4[..v4.len() - 4].to_vec();
         v3[4..8].copy_from_slice(&3u32.to_le_bytes());
         let l3 = load(&v3).unwrap();
@@ -465,7 +522,10 @@ mod tests {
             0.004,
             EditMode::Dig,
         ));
-        let good = save(&params, &e, &[], &[]);
+        let here = Position::new(Cell::new(0, 0, 0), to_h(0.5, 0.5, 1.5));
+        let place = |at, version| [Place { at, version }];
+        let with = |p: &[Place]| save(&params, &e, &[], p, &[]);
+        let good = with(&place(here, GEN_VERSION));
         assert!(load(&good).is_ok());
         let r_meters = 4 + 4 + 8 + 4;
         let center = r_meters + 5 * 8 + 4 + 3 * 8;
@@ -483,6 +543,20 @@ mod tests {
             bad[at..at + 8].copy_from_slice(&f64::to_le_bytes(v));
             assert_eq!(load(&bad).err(), Some(LoadError::Corrupt), "{v} at {at}");
         }
+        // a place that is nowhere, or not on the hyperboloid
+        let nowhere = Position::new(Cell::new(1 << 60, 3, -40), here.p);
+        let off = Position::new(here.cell, [0.0, 0.0, 0.0, 2.0]);
+        for at in [nowhere, off] {
+            let bad = with(&place(at, GEN_VERSION));
+            assert_eq!(load(&bad).err(), Some(LoadError::Corrupt), "{at:?}");
+        }
+        // trees this game can't grow, nearby or anywhere
+        let newer = GEN_VERSION + 1;
+        let unknown = Some(LoadError::UnknownRules(newer));
+        assert_eq!(load(&with(&place(here, newer))).err(), unknown);
+        let mut bad = good.clone();
+        bad[8..16].copy_from_slice(&newer.to_le_bytes());
+        assert_eq!(load(&bad).err(), unknown);
     }
 
     #[test]
