@@ -5,7 +5,7 @@ use h3_terrain::lorentz::*;
 use h3_terrain::params::WorldParams;
 use h3_terrain::solid::{spawn_slot, BallKind, Solid};
 use h3_terrain::testworld::TestWorld;
-use h3_terrain::tree::{generate, seed_of};
+use h3_terrain::tree::{build, generate, v1, v2};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -24,7 +24,7 @@ fn fingerprint(seed: u32) -> (u64, u64) {
         ..WorldParams::default()
     };
     let slot = spawn_slot();
-    let solid: Solid = generate(&params, slot);
+    let solid: Solid = build(slot, v1::grow(params.seed, &params.rules, slot));
     let mut hs = 0xcbf29ce484222325u64;
     for c in &solid.caps {
         for x in c.a.iter().chain(c.b.iter()) {
@@ -33,7 +33,7 @@ fn fingerprint(seed: u32) -> (u64, u64) {
         fnv(&mut hs, c.r0);
         fnv(&mut hs, c.r1);
     }
-    let mut index = FieldIndex::new(h3_terrain::stream::FIELD_MARGIN);
+    let mut index = FieldIndex::new();
     index.add_solid(&solid);
     let mut solids = HashMap::new();
     solids.insert(slot, Arc::new(solid.clone()));
@@ -75,7 +75,8 @@ fn roots(params: &WorldParams) -> (usize, u64) {
             for j in -12..=12 {
                 let mut slot = home.offset(i, j);
                 slot.k += 7 * k;
-                let (root, exists) = seed_of(params, slot);
+                let first = v1::Seed::of(params.seed, slot);
+                let (root, exists) = (first.root(), first.grows(&params.rules));
                 trees += exists as usize;
                 fnv(&mut h, exists as u8 as f64);
                 for x in root {
@@ -92,8 +93,9 @@ fn roots(params: &WorldParams) -> (usize, u64) {
 fn looks(params: &WorldParams) -> (usize, u64) {
     let (mut leaves, mut h) = (0, START);
     for (a, b) in [(0, 0), (1, 0), (0, 1), (-1, 0), (0, -1), (1, 1), (2, -1)] {
-        let t = generate(params, spawn_slot().offset(a, b));
-        fnv(&mut h, t.tint);
+        let slot = spawn_slot().offset(a, b);
+        let t = build(slot, v1::grow(params.seed, &params.rules, slot));
+        fnv(&mut h, t.grain.tint);
         fnv(&mut h, t.chains.len() as f64);
         for c in &t.chains {
             fnv(&mut h, c.pts.len() as f64);
@@ -132,6 +134,71 @@ fn generator_v1_roots_and_looks() {
     assert_eq!(got, want);
 }
 
+/// Trees of version 2 are the same to the last bit on every computer.
+#[test]
+fn generator_v2_is_exact() {
+    let rules = WorldParams::default().rules;
+    let exact = |h: &mut u64, x: f64| {
+        for b in x.to_bits().to_le_bytes() {
+            *h = (*h ^ b as u64).wrapping_mul(0x100000001b3);
+        }
+    };
+    let mut got = vec![];
+    for seed in [7, 12345] {
+        // the nearest trees of every kind
+        let mut kinds: Vec<&str> = vec![];
+        for i in 0..40_000 {
+            let (a, b) = (i % 200, i / 200);
+            // from the start outward: 0, 1, -1, 2, -2, ...
+            let out = |n: i64| if n % 2 == 0 { -n / 2 } else { n / 2 + 1 };
+            let slot = spawn_slot().offset(out(a), out(b));
+            let kind = v2::kind_of(seed, slot).name;
+            if kinds.contains(&kind) || !v2::grows(&rules, &v1::Seed::of(seed, slot)) {
+                continue;
+            }
+            kinds.push(kind);
+            let g = v2::grow(seed, &rules, slot);
+            let mut h = START;
+            for x in [
+                g.g_rel,
+                g.grain.tint,
+                g.grain.gold,
+                g.grain.heart,
+                g.grain.resin,
+            ] {
+                exact(&mut h, x);
+            }
+            g.root.iter().for_each(|x| exact(&mut h, *x));
+            for (pts, rs) in &g.limbs {
+                exact(&mut h, pts.len() as f64);
+                pts.iter()
+                    .flatten()
+                    .chain(rs)
+                    .for_each(|x| exact(&mut h, *x));
+            }
+            for b in &g.balls {
+                let kind = b.kind as u8 as f64;
+                b.c.iter()
+                    .chain(&[b.r, b.hue, kind])
+                    .for_each(|x| exact(&mut h, *x));
+            }
+            got.push((kind, g.limbs.len(), g.balls.len(), h));
+        }
+        assert_eq!(kinds.len(), 4, "{kinds:?}");
+    }
+    let want = [
+        ("forest", 7111, 11644, 7645317694329830909),
+        ("old growth", 2514, 3721, 16862530925711590578),
+        ("thicket", 4458, 7678, 2189605174330854686),
+        ("amber wood", 3796, 5638, 14682416121526714193),
+        ("forest", 9149, 15096, 15454062981935681392),
+        ("old growth", 2893, 4171, 5105580899472161078),
+        ("amber wood", 5820, 8618, 17027581500008503395),
+        ("thicket", 5107, 8911, 5836618753038892959),
+    ];
+    assert_eq!(got, want);
+}
+
 /// Test worlds are of version 1 for good.
 #[test]
 fn test_worlds_stay_the_same() {
@@ -148,7 +215,7 @@ fn test_worlds_stay_the_same() {
         let mut h = START;
         for (a, b) in [(0, 0), (1, 0), (0, 1), (3, -2)] {
             let t = generate(&params, spawn_slot().offset(a, b));
-            fnv(&mut h, t.tint);
+            fnv(&mut h, t.grain.tint);
             for c in &t.caps {
                 for x in c.a.iter().chain(&c.b) {
                     fnv(&mut h, x * 1e-2);

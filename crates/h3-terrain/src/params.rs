@@ -3,18 +3,28 @@
 use crate::places::Older;
 use crate::testworld::TestWorld;
 
+/// Built with `NEXT_TREES=1`, the game grows version 2, whose trees may still change. So a
+/// world saved by such a build is only for trying it out.
+pub const NEXT_TREES: bool = option_env!("NEXT_TREES").is_some();
 /// The newest generator version: what new places grow by. Older ones are kept for good
 /// (see [`crate::tree`]), and saves tell where they still hold (see [`crate::places`]).
-pub const GEN_VERSION: i64 = crate::tree::v1::VERSION;
+pub const GEN_VERSION: i64 = if NEXT_TREES {
+    crate::tree::v2::VERSION
+} else {
+    crate::tree::v1::VERSION
+};
+/// How far (R) you see on a fast computer. Trees that reach farther from their roots are
+/// looked for farther out, so the view is as much shorter.
+const VIEW: f64 = if NEXT_TREES { 5.0 } else { 5.5 };
 
 /// One generated solid lives per order-`SLOT` block ("slot", about 7R across).
 pub const SLOT: i64 = 7;
 /// Order of the blocks that tube pieces are split by (units of culling and float precision).
 pub const CHUNK: i64 = 4;
 /// How far outside its slot a solid may grow.
-pub const SLOT_MARGIN: f64 = 1.2;
+pub const SLOT_MARGIN: f64 = 2.5;
 /// Solids stay within this distance of their root, so a root alone tells where a solid can be.
-pub const SOLID_REACH: f64 = 4.0;
+pub const SOLID_REACH: f64 = 5.0;
 /// Lowest `w` inside a slot, in the slot's top-cell chart.
 pub fn slot_bottom() -> f64 {
     (2.0f64).powi((1 - SLOT) as i32)
@@ -117,7 +127,7 @@ impl WorldParams {
     pub fn use_preset(&mut self, preset: Preset) {
         let range = usual_voxel_range(self.r_meters);
         (self.view, self.detail) = match preset {
-            Preset::Pc => (5.5, 0.001),
+            Preset::Pc => (VIEW, 0.001),
             Preset::Low => (4.0, 0.002),
         };
         (self.voxel_range, self.voxel_m, self.mesh_workers) = match preset {
@@ -163,7 +173,7 @@ impl Default for WorldParams {
             seed: 7,
             rules: Rules::default(),
             older: Older::default(),
-            view: 5.5,
+            view: VIEW,
             detail: 0.001,
             surface_g: 9.8,
             voxel_range: 0.5,

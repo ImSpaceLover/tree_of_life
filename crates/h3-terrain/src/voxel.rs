@@ -558,7 +558,7 @@ mod tests {
         crate::field::FieldIndex,
         HashMap<Cell, Arc<crate::solid::Solid>>,
     ) {
-        let mut index = crate::field::FieldIndex::new(crate::stream::FIELD_MARGIN);
+        let mut index = crate::field::FieldIndex::new();
         index.set_world(params);
         let mut solids = HashMap::new();
         let home = crate::solid::spawn_slot();

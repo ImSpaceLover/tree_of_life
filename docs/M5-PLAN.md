@@ -194,74 +194,78 @@ bark digs exactly as before.
 - Until there is a version 2, nothing in the game looks different. The tests
   use made-up versions; T9 repeats them with real trees.
 
-## T9: generator 2, trunks and types
+## T9: generator 2, trunks and types (done)
 Everything in T9 and T10 is one new version: new worlds get all of it, and
-places you visited in an old world keep their trees.
+places you visited in an old world keep their trees. The game goes on growing
+version 1 until T10 is done too: else saves would write down version 2 for
+places whose trees still change. Built with `NEXT_TREES=1` it grows version 2,
+to try it out, and the online checks run both ways.
 
-- **Trunks look like trunks.** They stay as thick as they are (0.22 R) and
-  look longer all the same: the first fork comes later, 2 R or more up the
-  trunk, they bend less and get thinner more slowly.
-  - A thick trunk can't look long from the side, whatever its length: from
-    outside it is at most 1 / sinh r times as long as wide, 4.5 times for
-    0.22 R. Forks 0.9 R apart leave only 1.9 of that.
-- **Fewer, larger trees with more branches and many more fruits.** Fruits are
-  today's glowing spores; now they hang on twigs, and from T14 on they light
-  the world. The numbers of a trial that looked right:
+- **Few, giant trees.** You see one or two at a time, rarely more than four,
+  and what was spread over many is gathered in them. Fruits are today's glowing spores; from T14
+  on they light the world. One tree of an ordinary forest:
 
-  | | Version 1 | Trial |
+  | | Version 1 | Version 2 |
   |---|---|---|
-  | Chance that a slot has a tree | 0.6 | 0.3 |
-  | Farthest a tree reaches from its root | 4 R | 5 R |
-  | Limbs in a tree | 28 | 162 |
-  | Length of all its limbs | 44 R | 184 R |
-  | Clumps of leaves | 143 | 849 |
-  | Twigs with fruits | none | 76 |
-  | Fruits | 6 | 186 |
-  | Places on wood with a fruit within 1 R | 36% | 99% |
+  | Chance that a slot has a tree | 0.6 | 0.005 |
+  | Trees you plainly see from one place | dozens | mostly 1–2, rarely over 4 |
+  | Limbs | 28 | about 4,400 |
+  | Length of all its limbs | 44 R | about 2,500 R |
+  | Clumps of leaves | 152 | about 9,100 |
+  | Fruits | 7 | about 1,460 |
+  | Thickest radius | 0.22 R | 0.29 R |
 
   - A tree of version 1 never follows: its limits are its own.
-  - Its leaves are most of what a tree costs to draw. More branches get fewer
-    clumps each, not as many as now.
+  - The whole forest has a bit over half the wood and leaves it had, and
+    twice the fruits: more would not fit the low preset.
+- **Trunks look like trunks.** They stay thick, and look longer all the same:
+  0.9 to 1.2 R without a fork each way from the root, they bend less and get
+  thinner more slowly.
+  - A thick trunk can't look long from the side, whatever its length: from
+    outside it is at most 1 / sinh r times as long as wide.
 - **Fruits hang on twigs, never on the limb itself.** A twig sticks out of a
   limb and curves; at its tip the fruits hang on stalks of their own.
-  - Alone or in a bunch of two, three or five, each about as often, fives a
-    little less. The more there are, the smaller each one is: 190 m across
-    alone, 100 m in a bunch of five.
-  - About three twigs on 7 R of limb, 300–540 m long. Not on the trunk and not
-    on the thinnest ends.
+  - Alone or in a bunch of two, three or five. The more there are, the smaller
+    each one is.
+  - Not on the trunk and not on the thinnest ends.
   - A stalk droops toward the limb, because that is where down is. In a bunch
     it droops half as much: else the fruits meet, and hardly any bunch of three
     finds room.
   - A fruit touches no wood, no leaves and no other fruit of its tree. A twig
-    that finds no free place after 8 tries isn't grown. Two in a hundred still
-    touch the tree next to them, which nobody asks: that would grow it.
-  - Tests: no fruit of a hundred trees touches its own tree, and each size of
-    bunch is at least a tenth of all.
-- **Bark runs along the branch.** Today's pattern is measured by the thin end
-  of the trunk, which squeezes it 11 times lengthwise: that makes the rings.
-  Version 2 measures by the thickest part.
+    that finds no free place after 8 tries isn't grown. A few still touch the
+    tree next to them, which nobody asks: that would grow it.
+- **Bark runs along the branch.** Version 1 measures its pattern by the thin
+  end of the trunk, which squeezes it 11 times lengthwise: that makes the
+  rings. Version 2 measures by the thickest part.
 - **Finer bark:** cracks in four sizes, down to a few metres, each fading out
-  before it gets too small to draw. You can walk on all of it.
+  before it gets too small to draw. Small ones fade out inside large ones, else
+  they add up to walls. You can walk on all of it.
 - You start on the trunk, not on a side branch.
-- **The game goes on growing version 1 until T10 is done too.** Else saves
-  would write down version 2 for places whose trees still change.
-- The skeleton is grown with a pure-Rust maths library, so that Windows and
-  Linux agree to the last bit. The golden hash of version 2 is exact.
-- **A tree takes the type of its parent slot;** one in ten, by its hash,
-  starts a new one. So over nine in ten trees around you are alike, and the
-  next type is about 4 R away. A block of slots as a region doesn't work:
-  211 trees in reach of the start lie in 210 blocks.
-  - **forest**: the trees there are now;
-  - **old growth**: few, thick limbs, a lot of heartwood;
+- Skeletons are grown with a pure-Rust maths library, so that Windows and
+  Linux agree to the last bit. The golden hashes of version 2 are exact.
+- **A tree takes the type of its parent slot;** one in three, by its hash,
+  starts a new one. So four in five neighbours are alike, and from half of all
+  places you see two types. A block of slots as a region doesn't work: nearly
+  every tree in reach lies in a block of its own.
+  - **forest**: a thick trunk under a wide crown;
+  - **old growth**: fewer, thicker limbs, a lot of heartwood;
   - **thicket**: thin branches close together, hardly any heartwood;
   - **amber wood**: resin everywhere, golden bark.
-- A type's rules are factors on the world's own numbers, and its thickest
-  limb pulls no harder than 1 g.
 - You start in a forest.
+- **What giant trees asked of the rest:**
+  - far trees are grown and meshed on threads of their own, and the terrain
+    doesn't wait for them. A world waits for its threads when it goes
+    (`helpers.rs`), else quitting the game can crash;
+  - a dug limb loses only the patch of its tube around the hole, and that patch
+    is real ground for as long as the hole can be seen (`cuts.rs`). Before,
+    the first scoop turned hundreds of limbs into ground;
+  - a creature that sets off plans its first step for the speed it wants, else
+    it outruns its feet on rough bark. `probe gait` allows it to wait for its
+    feet for a tenth of a second now, not only never.
 
 **Done when.** All stored saves load whole with the trees they had; all four
-types lie within 6 R of the start; a trunk has 2 R without a fork; the budgets
-of the low preset hold.
+types lie within 9 R of the start; the budgets of the low preset hold, with
+holes in the trees too.
 
 ## T10: generator 2, things to find on a branch
 - **Hollow limbs:** some thick limbs are empty inside, with a way in where a
@@ -367,9 +371,19 @@ pools of light around them, cool shade between them.
   around them once a frame, each as a whole.
 - **Lamps, bolts and the headlamp** stay lights of the moment, as now. Caves
   stay dark: how open a place is counts for fruits too.
-- **The mood is dusk or darker:** the sky is dark blue and gives little light
-  of its own, so what no fruit reaches is nearly a silhouette. How dark is one
-  row of colours: sky, haze and the light on wood and leaves.
+- **It is night.** Chosen from pictures of dusk, a darker dusk and night: the
+  sky is nearly black blue and gives hardly any light of its own, so what no
+  fruit reaches is a silhouette. One row of colours sets it:
+
+  | | Colour |
+  |---|---|
+  | Sky toward the old light | 0.14, 0.18, 0.26 |
+  | Sky and haze | 0.085, 0.13, 0.21 |
+  | Sky away from it | 0.045, 0.07, 0.15 |
+  | Even glow on wood and leaves | 0.075, 0.10, 0.17 |
+
+  - It comes together with the light of the fruits: alone, it would only be
+    dark.
 - **Fruits look like fruits:** round, with a soft glow around them that fades
   with distance; far ones are points of light. That shows you where trees are.
 - **The same light in every kind of mesh:** chunks, the bark tubes, and the far
@@ -433,12 +447,11 @@ what you got, and a save from before M5 opens to the world it was.
 - **Known, not fixed:**
   - save in the half second after you cut a piece loose, and the piece hangs in
     the air when you load;
-  - the first scoop into a branch removes its bark tube at once, so beyond the
-    voxels the rest of it is missing until its chunks are there: seconds on a
-    fast computer, half a minute on a slow one. The tube should stay until
-    every chunk of `edited[(slot, piece)]` is built;
   - while you hold the button on a slow computer, only chunks you dug are
     uploaded. One upload in four could go to the nearest other one.
+- **Fixed with T9:** the first scoop into a branch used to remove its bark
+  tube at once, so beyond the voxels the rest of it was missing until its
+  chunks were there. Now a tube is only cut once the ground is on screen.
 - Two critics read the first version of this plan against the code. What they
   found is worked in above. The biggest: hardness as a shallower bite dug
   nothing with narrow brushes, points on cell walls would have paid up to 19%

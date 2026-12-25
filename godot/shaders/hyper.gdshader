@@ -57,11 +57,36 @@ float dab(vec3 at, vec3 side, float size, float px) {
 	return dot(t, side) - 0.5;
 }
 
+// How light ridged bark is, `a` along the branch and `t` around it, where the branch has
+// radius `r`, seen from `d` away: the same as light() in bark.rs, but for ridges too narrow
+// for the screen.
+const vec4 RIDGES = vec4(10.0, 34.0, 118.0, 410.0);
+const vec4 DARK = vec4(0.25, 0.4, 0.45, 0.45);
+
+float bark_ridges(float a, float t, float r, float d) {
+	float light = 1.0;
+	float turn = 0.0;
+	for (int i = 0; i < 4; i++) {
+		float n = RIDGES[i];
+		float wide = 6.2831853 * r / n;
+		float shown = clamp((wide - 0.0015) / 0.0025, 0.0, 1.0) * clamp(wide / max(d, 1e-6) * 300.0 - 0.6, 0.0, 1.0);
+		float lean = a * n / 13.0;
+		float w = 0.9 * sin(0.7 * lean + 3.0 * sin(t) + float(i));
+		float x = 0.5 * n * t + turn;
+		float one = abs(sin(x + lean + w));
+		float two = abs(sin(x - 0.8 * lean + 1.3 * w + 1.0));
+		float crack = pow(1.0 - min(one, two), 5.0);
+		light *= 1.0 - DARK[i] * mix(0.187, crack, shown);
+		turn += 0.6 * one;
+	}
+	return 0.45 + 0.75 * light;
+}
+
 // A clump of leaves, painted: the light on it falls in four tones, cool in the shade and
 // warm in the sun, and the dabs move the edges between them. No light has a gradient.
 vec3 painted(vec4 h, float d, vec4 n, vec3 base, vec3 at, float open) {
-	float px = length(fwidth(at));
 	at = normalize(at);
+	float px = length(fwidth(at));
 	vec3 side = pow(abs(at), vec3(8.0));
 	side /= side.x + side.y + side.z;
 	// no two clumps have the same dabs
@@ -82,7 +107,9 @@ vec3 painted(vec4 h, float d, vec4 n, vec3 base, vec3 at, float open) {
 	col = mix(col, mix(base, vec3(1.0, 0.90, 0.32), 0.85), smoothstep(-soft, soft, l - 0.92));
 	// single strokes show within a tone, too
 	col *= 1.0 + 0.22 * mid + 0.30 * fine + 0.35 * small;
-	if (abs(head) < rim) {
+	// From outside, what faces away is only a sliver beyond the rim. You can be inside a
+	// near one.
+	if ((d < 0.25 ? abs(head) : head) < rim) {
 		discard;
 	}
 	return col * open + mix(base, col, 0.5) * hyp_lamps(h, d, n, head);
@@ -131,7 +158,9 @@ void fragment() {
 	vec3 base = pow(vcol.rgb, vec3(2.2));
 	// How open to the sky this point is: 1 outside, 0 deep in a dug cave.
 	float open = vcol.a;
-	if (mat <= 0.1) { // tube bark: plates and cracks in the branch's own coordinates
+	if (mat > 0.02 && mat <= 0.1) {
+		base *= pow(bark_ridges(vex.x / 1.5, vex.y * 6.2831853, vex.w, d), 2.2);
+	} else if (mat <= 0.02) { // plates and cracks in the branch's own coordinates
 		float a = vex.x;
 		float t = vex.y * 6.2831853;
 		float plates = sin(a * 2.1 + 2.4 * sin(t * 7.0 + a * 0.6)) * sin(t * 13.0 + 1.7 * sin(a * 1.3));

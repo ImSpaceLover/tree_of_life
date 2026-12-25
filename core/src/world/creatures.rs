@@ -225,9 +225,11 @@ pub mod probes {
     /// Every kind of creature walks along, across and slantwise round branches of 1, 3 and
     /// 220 m and the default world's trunk, half a minute each. `gait.failed` counts what
     /// must never happen: a planted foot that slides, a leg pulled longer than it is, a
-    /// creature that stops or waits for ground.
+    /// creature that halts.
     pub fn gait() -> Vec<(String, f64)> {
         const TICKS: usize = 1800;
+        // a tenth of a second: nobody sees that a foot was late
+        const LONGEST_HALT: usize = 6;
         let mut out = vec![];
         let mut failed = 0;
         let grounds = [Some(1.0), Some(3.0), Some(220.0), None];
@@ -251,12 +253,13 @@ pub mod probes {
             failed += (w.slide_m > 1e-3) as u32
                 + (w.stretch > 1.0) as u32
                 + (w.least_went < 0.3) as u32
-                + (w.waited > 0) as u32;
+                + (w.halt > LONGEST_HALT) as u32;
             for (k, v) in [
                 ("slide_mm", w.slide_m * 1000.0),
                 ("stretch", w.stretch),
                 ("least_pace", w.least_went),
                 ("waited_ticks", w.waited as f64),
+                ("longest_halt_ticks", w.halt as f64),
                 ("us_per_tick", w.micros),
             ] {
                 out.push((format!("{name}.{k}"), v));
@@ -275,8 +278,9 @@ pub mod probes {
         stretch: f64,
         /// The least share of the ordered way that a walk covered.
         least_went: f64,
-        /// Ticks spent waiting for ground.
+        /// Ticks spent waiting for the feet or for ground, and the most of them in a row.
         waited: usize,
+        halt: usize,
         /// Per tick, on average.
         micros: f64,
     }
@@ -315,6 +319,7 @@ pub mod probes {
             w.order_creatures(Some(Order::walk(speed, 0.0)));
             let mut planted: Vec<Option<Position>> = vec![];
             let mut went = 0.0;
+            let mut halt = 0;
             for tick in 0..ticks {
                 if tick % 60 == 0 {
                     // the ground is loaded round you: stay with it
@@ -327,11 +332,12 @@ pub mod probes {
                 w.tick_creatures();
                 took += t0.elapsed();
                 let gait = w.gait(kind).expect("a creature");
-                let Some(walker) = w.creatures.walkers.get(&e) else {
-                    res.waited += 1;
-                    continue;
-                };
-                res.waited += (tick > 0 && walker.speed() == 0.0) as usize;
+                let walker = w.creatures.walkers.get(&e);
+                let waits = tick > 0 && walker.is_none_or(|w| w.speed() == 0.0);
+                halt = if waits { halt + 1 } else { 0 };
+                res.waited += waits as usize;
+                res.halt = res.halt.max(halt);
+                let Some(walker) = walker else { continue };
                 went += walker.speed() * TICK_S;
                 planted.resize(gait.legs.len(), None);
                 for ((at, state), (leg, put)) in

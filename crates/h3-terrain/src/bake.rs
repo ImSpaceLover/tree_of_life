@@ -434,7 +434,7 @@ mod tests {
         let t = Arc::new(generate(&params, spawn_slot()));
         let mut solids = HashMap::new();
         solids.insert(t.slot, t.clone());
-        let mut index = FieldIndex::new(crate::stream::FIELD_MARGIN);
+        let mut index = FieldIndex::new();
         index.add_solid(&t);
         let cap = *t
             .caps

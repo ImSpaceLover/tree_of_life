@@ -6,24 +6,26 @@
 //! sends back mesh events, the draw list, stats, and a `Snapshot` of the terrain field
 //! and gravity sources around the player, which physics reads without waiting.
 
+use crate::cuts::Cuts;
 use crate::edits::{EditLayer, EditOp};
 use crate::field::{CellField, FieldIndex, BLEND};
 use crate::frame::Position;
 use crate::gravity::CUTOFF;
+use crate::helpers::{init_workers, with_crew, Helpers};
 use crate::lorentz::*;
 use crate::materials::Tally;
 use crate::mesh::MeshData;
 use crate::params::*;
 use crate::solid::{spawn_slot, Capsule, Solid};
-use crate::terrain::{Ctx, Terrain};
+use crate::terrain::{Ctx, Forced, Terrain};
 use crate::tiling::*;
-use crate::tree::{generate, seed_of};
+use crate::tree::{generate, seed_of, Outline};
 use crate::tubes::{self, Suspects, Tubes};
 use crate::visibility::{candidate_slots, rooted_within, SlotCand, VISIBLE_REACH};
 use crate::voxel::NodeKey;
 use rayon::prelude::*;
 use std::collections::{HashMap, HashSet};
-use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -36,25 +38,19 @@ const SNAP_FIELD_RADIUS: f64 = 0.3;
 /// moves before its fields are looked up again.
 const SNAP_OTHER_RADIUS: f64 = 0.12;
 const SNAP_OTHER_MOVE: f64 = 0.04;
+/// Outlines of trees nobody is near are kept up to this many balls (24 MB).
+const SPARE_OUTLINES: usize = 500_000;
 /// Dug trees are loaded, and their holes drawn, when rooted this near (R). Those farther
 /// out are drawn whole: by then a hole is far under a pixel.
 const DUG_REACH: f64 = TERRAIN_SIGHT + VISIBLE_REACH;
-
-/// Size the rayon pool from `H3_WORKERS` once, if it is set (`h3-cli --workers`).
-/// Without it, rayon uses every core, as before.
-pub fn init_workers() {
-    static ONCE: std::sync::Once = std::sync::Once::new();
-    ONCE.call_once(|| {
-        let Ok(v) = std::env::var("H3_WORKERS") else {
-            return;
-        };
-        let Ok(n) = v.parse::<usize>() else { return };
-        // Another library may have built the global pool first; that is fine.
-        let _ = rayon::ThreadPoolBuilder::new()
-            .num_threads(n.max(1))
-            .build_global();
-    });
-}
+/// Trees are chosen anew each time the player has moved this far (R), and this much
+/// farther out than they are needed: they can grow while the player gets there.
+const CHOOSE_AGAIN: f64 = 0.2;
+const AHEAD: f64 = 0.3;
+/// Trees nobody needs any more are kept until there are so many, or until they have so
+/// many capsules, about 0.5 KB each.
+const SPARE_SOLIDS: usize = 150;
+const SPARE_CAPS: usize = 100_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MeshKind {
@@ -197,6 +193,27 @@ pub struct Out {
     pub edit_gen: u64,
 }
 
+/// A tree with all that is asked of it later on.
+fn grow_whole(params: &WorldParams, slot: Cell) -> Arc<Solid> {
+    let t = generate(params, slot);
+    if t.whole().is_none() {
+        t.by_cell();
+    }
+    Arc::new(t)
+}
+
+/// Find out where the wood of these trees is, as far as it isn't known.
+pub(crate) fn outline(params: &WorldParams, known: &mut Outlines, slots: &HashSet<Cell>) {
+    let new = slots.iter().filter(|s| !known.contains_key(s));
+    let new: Vec<Cell> = new.cloned().collect();
+    let made: Vec<_> = new
+        .par_iter()
+        .map(|s| (*s, Outline::of(params, *s)))
+        .collect();
+    known.extend(made);
+}
+pub(crate) type Outlines = HashMap<Cell, Outline>;
+
 pub struct Streamer {
     params: WorldParams,
     cell: Cell,
@@ -215,17 +232,21 @@ pub struct Streamer {
     /// Trees to generate in full, nearest first: what physics, terrain and gravity
     /// around the player need, and dug ones.
     cands: Vec<SlotCand>,
+    /// Where the wood of the trees around is.
+    outlines: Outlines,
     /// Every tree that may be seen, nearest first.
     slots: Vec<SlotCand>,
     cand_from: Option<(Cell, V4)>,
     cand_dirty: bool,
+    /// Trees that grow one after the other on another thread: each takes a quarter of a
+    /// second, and a dig can't wait for that. It stops when nobody listens any more.
+    growing: Option<Receiver<Arc<Solid>>>,
     index: FieldIndex,
     edits: EditLayer,
     pub(crate) tubes: Tubes,
-    /// Tube pieces touched by edits: drawn without bark, and their cells get voxel
-    /// terrain at any distance, so what you dig stays dug from far away.
-    edited: HashMap<(Cell, usize), Vec<Cell>>,
-    /// Trees that are or were in `edited`, and those that may have to be.
+    /// Limbs with holes: what you dig stays dug from farther away.
+    pub(crate) cuts: Cuts,
+    /// Trees that have or had some, and those that may have to.
     dug: HashSet<Cell>,
     suspects: Suspects,
     /// What a sphere or plane world shows out to the view distance, and where that was
@@ -253,6 +274,9 @@ pub struct Streamer {
     epoch: u64,
     draws_dirty: bool,
     stats: StreamStats,
+    /// The threads that grow trees and look for loose pieces. The last field: when it goes,
+    /// nobody listens to them any more.
+    helpers: Helpers,
 }
 
 impl Streamer {
@@ -272,13 +296,15 @@ impl Streamer {
             cands_others: vec![],
             solids: HashMap::new(),
             cands: vec![],
+            outlines: HashMap::new(),
             slots: vec![],
             cand_from: None,
             cand_dirty: true,
+            growing: None,
             index,
             edits: EditLayer::default(),
             tubes: Tubes::default(),
-            edited: HashMap::new(),
+            cuts: Cuts::default(),
             dug: HashSet::new(),
             suspects: Suspects::default(),
             whole_cells: vec![],
@@ -300,12 +326,13 @@ impl Streamer {
             epoch: 0,
             draws_dirty: true,
             stats: StreamStats::default(),
+            helpers: Helpers::default(),
         }
     }
 
     /// An empty field index with `edits` to bake as cells are read.
     fn new_index(params: &WorldParams, edits: &EditLayer) -> FieldIndex {
-        let mut index = FieldIndex::new(FIELD_MARGIN);
+        let mut index = FieldIndex::new();
         index.set_world(params);
         for op in &edits.ops {
             index.push_edit_later(*op);
@@ -320,40 +347,48 @@ impl Streamer {
         let h = std::thread::Builder::new()
             .name("world-streamer".into())
             .spawn(move || {
-                let mut s = Streamer::new(params);
-                loop {
-                    let mut cmds = vec![];
-                    match crx.recv_timeout(Duration::from_millis(4)) {
-                        Ok(c) => cmds.push(c),
-                        Err(RecvTimeoutError::Timeout) => {}
-                        Err(RecvTimeoutError::Disconnected) => return,
-                    }
-                    while let Ok(c) = crx.try_recv() {
-                        cmds.push(c);
-                    }
-                    let mut ack = None;
-                    for c in cmds {
-                        match c {
-                            Cmd::Shutdown => return,
-                            Cmd::Sync(tx) => ack = Some(tx),
-                            c => s.handle(c),
+                with_crew("world-crew", move || {
+                    let mut s = Streamer::new(params);
+                    loop {
+                        let mut cmds = vec![];
+                        match crx.recv_timeout(Duration::from_millis(4)) {
+                            Ok(c) => cmds.push(c),
+                            Err(RecvTimeoutError::Timeout) => {}
+                            Err(RecvTimeoutError::Disconnected) => return,
                         }
-                    }
-                    if !s.have_pos {
-                        // ack anyway: the runner must not hang before the first pos
+                        while let Ok(c) = crx.try_recv() {
+                            cmds.push(c);
+                        }
+                        let mut ack = None;
+                        for c in cmds {
+                            match c {
+                                Cmd::Shutdown => return,
+                                Cmd::Sync(tx) => ack = Some(tx),
+                                c => s.handle(c),
+                            }
+                        }
+                        if !s.have_pos {
+                            // ack anyway: the runner must not hang before the first pos
+                            if let Some(tx) = ack {
+                                let _ = tx.send(());
+                            }
+                            continue;
+                        }
+                        loop {
+                            if otx.send(s.step()).is_err() {
+                                return;
+                            }
+                            // who waits for this round gets all the ground around them,
+                            // so that nothing depends on how fast it is made
+                            if ack.is_none() || s.snap_complete {
+                                break;
+                            }
+                        }
                         if let Some(tx) = ack {
                             let _ = tx.send(());
                         }
-                        continue;
                     }
-                    let out = s.step();
-                    if otx.send(out).is_err() {
-                        return;
-                    }
-                    if let Some(tx) = ack {
-                        let _ = tx.send(());
-                    }
-                }
+                })
             })
             .expect("spawn streamer thread");
         (ctx, orx, h)
@@ -390,7 +425,7 @@ impl Streamer {
                 if let Some(job) = job {
                     let tx = self.islands_tx.clone();
                     let gen = self.edit_gen;
-                    std::thread::spawn(move || {
+                    self.helpers.run(move || {
                         let _ = tx.send((gen, by, job.run()));
                     });
                 }
@@ -423,9 +458,7 @@ impl Streamer {
                     self.edits.push(op);
                 }
                 self.regenerate();
-                for op in &self.edits.ops {
-                    self.suspects.add(&self.params, &self.solids, op);
-                }
+                self.edits.ops.iter().for_each(|op| self.suspects.add(op));
             }
             Cmd::Regenerate => self.regenerate(),
             Cmd::Uploaded(ids) => {
@@ -455,58 +488,19 @@ impl Streamer {
         for s in slots {
             self.mark_edited(s, std::slice::from_ref(&op));
         }
-        self.suspects.add(&self.params, &self.solids, &op);
+        self.suspects.add(&op);
     }
 
-    /// Mark the pieces of solid `slot` that any of `ops` touches as edited.
+    /// Note what `ops` do to the limbs of the tree in `slot`.
     fn mark_edited(&mut self, slot: Cell, ops: &[EditOp]) {
         let Some(t) = self.solids.get(&slot).cloned() else {
             return;
         };
-        if t.caps.is_empty() {
-            return;
-        }
-        // capsule index of each chain's first segment
-        let mut first = Vec::with_capacity(t.chains.len());
-        let mut acc = 0;
-        for ch in &t.chains {
-            first.push(acc);
-            acc += ch.pts.len() - 1;
-        }
-        let mut newly = false;
-        for op in ops {
-            let at = Position::new(op.cell, op.center);
-            if at.dist(&Position::new(slot, t.root)) > SOLID_REACH + 0.6 + op.radius {
-                continue;
-            }
-            let c = at.in_chart(slot);
-            for (pi, pc) in t.pieces.iter().enumerate() {
-                if self.edited.contains_key(&(slot, pi)) {
-                    continue;
-                }
-                let hit = pc.runs.iter().any(|&(ci, i0, i1)| {
-                    (i0..i1).any(|k| t.caps[first[ci] + k].sdf(&c) < op.radius)
-                });
-                if !hit {
-                    continue;
-                }
-                let mut cells: HashSet<Cell> = HashSet::new();
-                for &(ci, i0, i1) in &pc.runs {
-                    for k in i0..i1 {
-                        let (mid, rb) = t.caps[first[ci] + k].bound();
-                        cells.extend(crate::field::cells_near(slot, &mid, rb + 0.02));
-                    }
-                }
-                self.edited.insert((slot, pi), cells.into_iter().collect());
-                self.dug.insert(slot);
-                newly = true;
-            }
-        }
-        if newly {
+        if self.cuts.add(&t, ops) {
+            self.dug.insert(slot);
             let cells = self.index.add_solid(&t);
             self.terrain.invalidate(&cells);
-            self.tubes.look_again();
-            self.terrain.select_dirty = true;
+            self.terrain.select_dirty |= !cells.is_empty();
         }
     }
 
@@ -515,9 +509,11 @@ impl Streamer {
         self.terrain.clear(&mut self.events);
         self.tubes.clear(&mut self.events);
         self.solids.clear();
+        self.growing = None;
         self.cands.clear();
+        self.outlines.clear();
         self.slots.clear();
-        self.edited.clear();
+        self.cuts.clear();
         self.dug.clear();
         self.suspects.clear();
         self.whole_cells.clear();
@@ -540,6 +536,7 @@ impl Streamer {
             }
         }
         self.stream_solids();
+        self.update_cuts();
         self.update_tubes();
         self.update_voxels();
         let snapshot = self.make_snapshot();
@@ -564,7 +561,9 @@ impl Streamer {
 
     /// Whether everything in view is built and on screen.
     pub fn settled(&self) -> bool {
-        self.terrain.in_flight() == 0 && self.terrain.settled() && self.tubes.settled()
+        let grown = self.cands.iter().all(|c| self.solids.contains_key(&c.slot));
+        let drawn = self.terrain.in_flight() == 0 && self.terrain.settled() && self.tubes.settled();
+        grown && drawn && self.cuts.settled()
     }
 
     fn moved(from: &Option<(Cell, V4)>, cell: Cell, p: &V4, by: f64) -> bool {
@@ -599,8 +598,8 @@ impl Streamer {
         let (cell, p) = (self.cell, self.p);
         let near = self.field_reach();
         if self.cand_dirty
-            || Self::moved(&self.cand_from, cell, &p, 0.2)
-            || self.others_moved(&self.cands_others, 0.2)
+            || Self::moved(&self.cand_from, cell, &p, CHOOSE_AGAIN)
+            || self.others_moved(&self.cands_others, CHOOSE_AGAIN)
         {
             self.cand_dirty = false;
             self.cands_others = self.others.clone();
@@ -608,53 +607,44 @@ impl Streamer {
             self.choose_solids();
             self.tubes.look_again();
             self.snap_dirty = true;
-            // forget solids that are no longer candidates (with some slack)
-            if self.solids.len() > self.cands.len() + 150 {
-                let keep: HashSet<Cell> = self.cands.iter().map(|c| c.slot).collect();
-                let drop: Vec<Cell> = self
-                    .solids
-                    .keys()
-                    .filter(|s| !keep.contains(s) && **s != spawn_slot())
-                    .cloned()
-                    .collect();
-                for s in drop {
-                    self.solids.remove(&s);
-                    self.index.remove_solid(s);
-                    self.edited.retain(|(sl, _), _| *sl != s);
-                }
+            self.forget_solids();
+        }
+        let mut grown = vec![];
+        while let Some(rx) = &self.growing {
+            match rx.try_recv() {
+                Ok(t) => grown.push(t),
+                Err(TryRecvError::Empty) => break,
+                Err(TryRecvError::Disconnected) => self.growing = None,
             }
         }
+        if !grown.is_empty() {
+            self.take_in(grown);
+        }
+        // what someone stands near can't wait
         let t0 = Instant::now();
-        loop {
-            let missing: Vec<Cell> = self
-                .cands
-                .iter()
-                .filter(|c| !self.solids.contains_key(&c.slot))
-                .take(16)
-                .map(|c| c.slot)
-                .collect();
-            if missing.is_empty() {
-                break;
-            }
+        let mut missing = self.missing();
+        let mut now: Vec<Cell> = missing.clone();
+        now.retain(|s| self.needed_now(*s));
+        for some in now.chunks(8) {
             let params = &self.params;
-            let made: Vec<Solid> = missing.par_iter().map(|s| generate(params, *s)).collect();
-            let new_slots: Vec<Cell> = made.iter().map(|t| t.slot).collect();
-            self.whole_from = None;
-            for t in made {
-                self.suspects.slots.remove(&t.slot);
-                self.solids.insert(t.slot, Arc::new(t));
-            }
-            if !self.edits.is_empty() {
-                let ops = self.edits.ops.clone();
-                for s in new_slots {
-                    self.mark_edited(s, &ops);
-                }
-            }
-            self.tubes.look_again();
-            self.snap_dirty = true;
+            let made = some.par_iter().map(|s| grow_whole(params, *s)).collect();
+            self.take_in(made);
             if t0.elapsed().as_secs_f64() > 0.02 {
                 break;
             }
+        }
+        missing.retain(|s| !now.contains(s));
+        if self.growing.is_none() && !missing.is_empty() {
+            let (tx, rx) = channel();
+            self.growing = Some(rx);
+            let params = self.params.clone();
+            self.helpers.run(move || {
+                for s in missing {
+                    if tx.send(grow_whole(&params, s)).is_err() {
+                        return;
+                    }
+                }
+            });
         }
         let lim = (self.params.voxel_range + SOLID_REACH + FIELD_MARGIN + 0.5).max(near);
         let todo: Vec<Cell> = self
@@ -679,12 +669,69 @@ impl Streamer {
                 if !cells.is_empty() {
                     self.terrain.invalidate(&cells);
                     self.terrain.select_dirty = true;
-                    self.snap_dirty = true;
+                    self.snap_dirty |= self.needed_now(s);
                 }
             }
         }
         self.stats.solids = self.solids.len();
         self.stats.candidates = self.cands.len();
+    }
+
+    /// The trees that are wanted in full and not there, nearest first.
+    fn missing(&self) -> Vec<Cell> {
+        let slots = self.cands.iter().map(|c| c.slot);
+        slots.filter(|s| !self.solids.contains_key(s)).collect()
+    }
+
+    /// Add trees that have grown.
+    fn take_in(&mut self, made: Vec<Arc<Solid>>) {
+        let ops = self.edits.ops.clone();
+        self.whole_from = None;
+        for t in made {
+            let slot = t.slot;
+            // A snapshot is made for where you are. One more for every tree that arrives far
+            // away would make physics depend on when that is.
+            self.snap_dirty |= self.needed_now(slot);
+            self.suspects.cleared(slot);
+            if self.solids.insert(slot, t).is_none() {
+                self.mark_edited(slot, &ops);
+            }
+        }
+        self.tubes.look_again();
+    }
+
+    /// Forget trees nobody needs any more, with some slack.
+    fn forget_solids(&mut self) {
+        let keep: HashSet<Cell> = self.cands.iter().map(|c| c.slot).collect();
+        let spare = |s: &&Arc<Solid>| !keep.contains(&s.slot) && s.slot != spawn_slot();
+        let drop: Vec<Arc<Solid>> = self.solids.values().filter(spare).cloned().collect();
+        let caps: usize = drop.iter().map(|s| s.caps.len()).sum();
+        if drop.len() <= SPARE_SOLIDS && caps <= SPARE_CAPS {
+            return;
+        }
+        for s in drop {
+            self.solids.remove(&s.slot);
+            self.index.remove_solid(&s);
+            self.cuts.forget(s.slot);
+        }
+    }
+
+    /// How far (R) from someone the wood of trees matters: to physics and gravity around
+    /// anyone, and to terrain too around the player.
+    fn reaches(&self) -> (f64, f64) {
+        let around = SNAP_FIELD_RADIUS.max(SNAP_OTHER_RADIUS) + FIELD_MARGIN;
+        let around = around.max(self.pull_reach() - SOLID_REACH);
+        (around, around.max(self.params.voxel_range + FIELD_MARGIN))
+    }
+
+    /// Whether the tree in `slot` matters where someone is now.
+    fn needed_now(&self, slot: Cell) -> bool {
+        let Some(tree) = self.outlines.get(&slot) else {
+            return true;
+        };
+        let (around, full) = self.reaches();
+        tree.comes_within(full, &Position::new(self.cell, self.p))
+            || self.others.iter().any(|o| tree.comes_within(around, o))
     }
 
     /// Find the trees around, and which of them are needed in full: those that reach what
@@ -700,18 +747,36 @@ impl Streamer {
         }
         // these trees matter to anyone who stands somewhere, and stay the same while they
         // move 0.2 R
-        let around = (SNAP_FIELD_RADIUS.max(SNAP_OTHER_RADIUS) + SOLID_REACH + FIELD_MARGIN)
-            .max(self.pull_reach())
-            + 0.3;
-        let full = around.max(self.params.voxel_range + SOLID_REACH + FIELD_MARGIN + 0.3);
+        let (around, full) = self.reaches();
+        let (around, full) = (around + AHEAD, full + AHEAD);
         let seen = self.params.view + VISIBLE_REACH;
-        let mut slots = rooted_within(&self.params, cell, &p, full.max(seen).max(DUG_REACH));
+        let mut slots = rooted_within(
+            &self.params,
+            cell,
+            &p,
+            (full + SOLID_REACH).max(seen).max(DUG_REACH),
+        );
+        let at = Position::new(cell, p);
+        let mut asked: HashSet<Cell> = HashSet::new();
+        asked.extend(
+            slots
+                .iter()
+                .filter(|c| c.d < full + SOLID_REACH)
+                .map(|c| c.slot),
+        );
+        outline(&self.params, &mut self.outlines, &asked);
+        // in sight, those that edits may have touched
+        let some = slots.iter().filter(|c| c.d < DUG_REACH).map(|c| c.slot);
+        let some: Vec<Cell> = some.filter(|s| !self.solids.contains_key(s)).collect();
+        let suspects = self.suspects.among(&self.params, &mut self.outlines, &some);
+        asked.extend(some.iter().filter(|s| self.outlines.contains_key(s)));
         self.cands = slots
             .iter()
             .filter(|c| {
-                c.d < full
+                let near = |o: &Outline| o.comes_within(full, &at);
+                (c.d < full + SOLID_REACH && near(&self.outlines[&c.slot]))
                     || (c.d < DUG_REACH
-                        && (self.dug.contains(&c.slot) || self.suspects.slots.contains(&c.slot)))
+                        && (self.dug.contains(&c.slot) || suspects.contains(&c.slot)))
             })
             .cloned()
             .collect();
@@ -720,16 +785,20 @@ impl Streamer {
         // a place of its own for each of `others`: one that held them all would grow like
         // e^2d, to tens of thousands of trees. Those close together share one.
         const SHARE: f64 = 0.1;
-        let at = Position::new(cell, p);
         let mut places = vec![at];
         let mut known: HashSet<Cell> = self.cands.iter().map(|c| c.slot).collect();
-        for o in &self.others {
+        for o in &self.others.clone() {
             if places.iter().any(|q| q.dist(o) < SHARE) {
                 continue;
             }
             places.push(*o);
-            for c in rooted_within(&self.params, o.cell, &o.p, around + SHARE) {
-                if known.insert(c.slot) {
+            let far = around + SOLID_REACH + SHARE;
+            let here = rooted_within(&self.params, o.cell, &o.p, far);
+            asked.extend(here.iter().map(|c| c.slot));
+            outline(&self.params, &mut self.outlines, &asked);
+            for c in here {
+                let near = self.outlines[&c.slot].comes_within(around + SHARE, o);
+                if near && known.insert(c.slot) {
                     let root = Position::new(c.slot, seed_of(&self.params, c.slot).0);
                     let d = at.dist(&root);
                     self.cands.push(SlotCand { slot: c.slot, d });
@@ -737,6 +806,14 @@ impl Streamer {
             }
         }
         self.cands.sort_by(|a, b| a.d.total_cmp(&b.d));
+        // forget those nobody was near this time, with some slack
+        let size = |o: &mut dyn Iterator<Item = (&Cell, &Outline)>| -> usize {
+            o.map(|o| o.1.size()).sum()
+        };
+        let now = size(&mut self.outlines.iter().filter(|o| asked.contains(o.0)));
+        if size(&mut self.outlines.iter()) > 2 * now + SPARE_OUTLINES {
+            self.outlines.retain(|s, _| asked.contains(s));
+        }
     }
 
     /// Trees rooted within this distance (R) of someone can pull at them.
@@ -749,6 +826,22 @@ impl Streamer {
         self.others_far + self.pull_reach() + 0.3
     }
 
+    /// Which holes are to be seen from here.
+    fn update_cuts(&mut self) {
+        let here = Position::new(self.cell, self.p);
+        let (terrain, tubes) = (&self.terrain, &self.tubes);
+        let whole = |slot, piece, stretch| tubes.whole(slot, piece, stretch);
+        let sight = self.params.sight();
+        let range = self.voxel_range();
+        if self
+            .cuts
+            .update(here, range, sight, || terrain.missing(), whole)
+        {
+            self.tubes.cuts_changed();
+            self.terrain.select_dirty = true;
+        }
+    }
+
     fn update_tubes(&mut self) {
         let mut ctx = tubes::Ctx {
             params: &self.params,
@@ -757,7 +850,7 @@ impl Streamer {
             near: &self.cands,
             slots: &self.slots,
             solids: &self.solids,
-            edited: &self.edited,
+            cuts: &self.cuts,
             next_id: &mut self.next_id,
             events: &mut self.events,
         };
@@ -770,24 +863,25 @@ impl Streamer {
         let (cell, p) = (self.cell, self.p);
         let range = self.voxel_range();
         let lmax = Terrain::finest_level(self.params.r_meters, self.params.voxel_m, self.speed_m_s);
-        // cells of edited chaines get chunks out to the view distance
-        let ph0 = to_half(&p);
         let view = self.params.sight();
-        let mut forced: Vec<(Cell, f64)> = vec![];
-        let mut seen: HashSet<Cell> = HashSet::new();
-        for list in self.edited.values() {
-            for &c in list {
-                if seen.insert(c) && cell_dist(ph0, cell, c) < view {
-                    forced.push((c, view));
-                }
-            }
-        }
+        let some = |cell, ball| Forced {
+            cell,
+            range: view,
+            ball,
+        };
         if Self::moved(&self.whole_from, cell, &p, 0.1) || self.whole_view != view {
             (self.whole_from, self.whole_view) = (Some((cell, p)), view);
             self.whole_cells = self.cells_of_whole(cell, &p, view);
             self.terrain.select_dirty |= !self.whole_cells.is_empty();
         }
-        forced.extend(self.whole_cells.iter().map(|&c| (c, view)));
+        // holes are ground as far away as they can be seen. There may be tens of thousands,
+        // so they are only listed when chunks are chosen.
+        let (cuts, whole) = (&self.cuts, &self.whole_cells);
+        let forced = || {
+            let holes = cuts.ground().into_iter();
+            let holes = holes.map(|(c, p, r)| some(c, Some((p, r))));
+            holes.chain(whole.iter().map(|&c| some(c, None))).collect()
+        };
         let mut ctx = Ctx {
             index: &mut self.index,
             solids: &self.solids,
@@ -802,7 +896,7 @@ impl Streamer {
             &p,
             range,
             lmax,
-            &forced,
+            forced,
             self.params.r_meters,
         ) {
             self.draws_dirty = true;
@@ -851,7 +945,7 @@ impl Streamer {
                 .cands
                 .iter()
                 .take_while(|c| c.d < lim)
-                .all(|c| self.index.is_indexed(c.slot));
+                .all(|c| self.index.is_indexed(c.slot) || !self.needed_now(c.slot));
         if !(self.snap_dirty
             || others_moved
             || complete != self.snap_complete
@@ -881,6 +975,10 @@ impl Streamer {
             let Some(t) = self.solids.get(&c.slot) else {
                 continue;
             };
+            // it may be there or not: that depends on how fast trees grow
+            if !self.needed_now(c.slot) {
+                continue;
+            }
             let m = chart_map(t.slot, cell);
             if let Some(whole) = t.whole() {
                 // the same one from every slot: the nearest has the most digits
@@ -891,12 +989,15 @@ impl Streamer {
             }
             let mut from = vec![chart_map(cell, t.slot).apply(&p)];
             from.extend(self.snap_others.iter().map(|o| o.in_chart(t.slot)));
-            for cap in &t.caps {
-                let (mid, rb) = cap.bound();
-                if from.iter().any(|q| hdist(q, &mid) - rb < reach) {
-                    gravity.push(cap.transformed(&m));
-                }
-            }
+            // each chain's capsules have to stay together
+            let near = |(mid, r): (V4, f64)| {
+                let most = (reach + r).cosh();
+                from.iter().any(|q| -mdot(q, &mid) < most)
+            };
+            let pieces: Vec<bool> = t.pieces.iter().map(|x| near(x.around)).collect();
+            let caps = t.caps.iter().zip(&t.piece_of);
+            let caps = caps.filter(|x| pieces[*x.1 as usize] && near(x.0.bound()));
+            gravity.extend(caps.map(|x| x.0.transformed(&m)));
         }
         let edited = fields
             .iter()
@@ -983,12 +1084,6 @@ impl Streamer {
         let (root, _) = crate::tree::seed_of(&self.params, slot);
         Position::new(slot, root).dist(&Position::new(self.cell, self.p))
     }
-    pub(crate) fn dug_pieces(&self) -> Vec<(Cell, usize)> {
-        self.edited.keys().cloned().collect()
-    }
-    pub(crate) fn edited_cells(&self) -> HashSet<Cell> {
-        self.edited.values().flatten().cloned().collect()
-    }
     pub(crate) fn trees_wanted(&self) -> usize {
         self.cands.len()
     }
@@ -1070,84 +1165,171 @@ mod tests {
         panic!("the terrain was never finished");
     }
 
+    /// Chunks are chosen a few times a second only. Until they are, what is on screen is
+    /// that of the last place, however complete.
     #[test]
-    fn edited_chaines_keep_voxels_far_away_and_lose_their_tube_bark() {
-        let params = WorldParams {
-            view: 3.0,
-            voxel_range: 0.4,
+    fn a_new_place_is_not_settled_at_once() {
+        let mut s = Streamer::new(WorldParams {
+            view: 2.0,
+            voxel_range: 0.05,
             voxel_m: 32.0,
             ..WorldParams::default()
-        };
-        let mut s = Streamer::new(params);
-        // stand next to the spawn solid's main chain
-        let t = generate(&s.params, spawn_slot());
-        let cap = *t
-            .caps
-            .iter()
-            .max_by(|a, b| a.r0.partial_cmp(&b.r0).unwrap())
-            .unwrap();
-        let mid = hnorm(&add(&cap.a, &cap.b));
-        let p = exp_map(&mid, &cap.n0, cap.r0 + 0.05);
-        let (cell, m) = locate(spawn_slot(), &p);
-        s.handle(Cmd::Pos {
-            cell,
-            p: m.apply(&p),
-            speed_m_s: 0.0,
-            others: vec![],
         });
-        for _ in 0..200 {
-            s.step();
-            if s.stats.covered > 0.0 && s.solids.contains_key(&spawn_slot()) {
-                break;
+        let mut front = FakeFront::new(200);
+        let start = crate::frame::Position::new(spawn_slot(), seed_of(&s.params, spawn_slot()).0);
+        let away = exp_map(&start.p, &complete_basis(&start.p, &[])[0], 0.02);
+        let mut away = crate::frame::Position::new(start.cell, away);
+        away.rechart();
+        let mut acks = vec![];
+        // the second time it takes next to no time
+        for at in [start, away, start, away, start] {
+            let end = Instant::now() + Duration::from_secs(60);
+            for f in 0.. {
+                s.handle(Cmd::Pos {
+                    cell: at.cell,
+                    p: at.p,
+                    speed_m_s: 0.0,
+                    others: vec![],
+                });
+                s.handle(Cmd::Uploaded(std::mem::take(&mut acks)));
+                acks = front.frame(s.step().events);
+                let from = s.terrain.selected_from();
+                if s.settled() {
+                    assert!(
+                        from.unwrap().dist(&at) < 0.01,
+                        "done {f} steps after the move"
+                    );
+                    break;
+                }
+                assert!(Instant::now() < end, "never settled");
+                std::thread::sleep(Duration::from_millis(2));
             }
         }
-        // dig into the chain
-        let surf = exp_map(&mid, &cap.n0, cap.r0);
-        let (ec, em) = locate(spawn_slot(), &surf);
-        s.handle(Cmd::Edit(
-            0,
-            EditOp::ball(ec, em.apply(&surf), 0.01, EditMode::Dig),
-        ));
-        assert!(
-            !s.edited.is_empty(),
-            "the dug piece should be marked edited"
-        );
-        // move 2R away: beyond the voxel range, within the view distance
-        let far = exp_map(&p, &cap.n0, 2.0);
-        let (fc, fm) = locate(cell, &m.apply(&far));
-        s.handle(Cmd::Pos {
-            cell: fc,
-            p: fm.apply(&m.apply(&far)),
-            speed_m_s: 0.0,
-            others: vec![],
+    }
+
+    /// Trees nobody stands near grow on a thread of their own. All that are wanted arrive,
+    /// and none of a world that is gone by then.
+    #[test]
+    fn trees_that_grow_meanwhile_are_those_of_this_world() {
+        let mut s = Streamer::new(WorldParams {
+            view: 1.0,
+            voxel_range: 0.05,
+            voxel_m: 32.0,
+            ..WorldParams::default()
         });
-        for _ in 0..60 {
-            s.step();
+        let mut front = FakeFront::new(200);
+        let at = Position::new(spawn_slot(), seed_of(&s.params, spawn_slot()).0);
+        // you leave the first three as soon as something grows there
+        for (seed, stay) in [(7, false), (8, false), (9, false), (7, true)] {
+            let params = WorldParams {
+                seed,
+                ..s.params.clone()
+            };
+            s.handle(Cmd::SetParams(params));
+            s.handle(Cmd::Regenerate);
+            let mut acks = vec![];
+            for f in 0.. {
+                s.handle(Cmd::Pos {
+                    cell: at.cell,
+                    p: at.p,
+                    speed_m_s: 0.0,
+                    others: vec![],
+                });
+                s.handle(Cmd::Uploaded(std::mem::take(&mut acks)));
+                acks = front.frame(s.step().events);
+                if !stay && s.growing.is_some() || stay && s.settled() && s.missing().is_empty() {
+                    break;
+                }
+                assert!(f < 10_000, "{} trees never came", s.missing().len());
+                std::thread::sleep(Duration::from_millis(2));
+            }
         }
-        let forced: HashSet<Cell> = s.edited.values().flatten().cloned().collect();
-        let far_targets = s
-            .terrain
-            .targets
-            .iter()
-            .filter(|k| forced.contains(&k.cell))
-            .count();
-        assert!(
-            far_targets > 0,
-            "edited cells should still get voxel nodes from 2R away"
-        );
-        // the edited piece's tube mesh has no bark: only leaves (or nothing)
-        let (slot, pi) = *s.edited.keys().next().unwrap();
-        let mesh = crate::mesh::mesh_piece(
-            &s.solids[&slot],
-            &s.solids[&slot].pieces[pi],
-            false,
-            true,
-            tubes::TUBE_SCALE,
-        );
-        assert!(
-            mesh.ex.iter().all(|e| e[2] > 0.25),
-            "edited pieces must not draw bark"
-        );
+        assert!(s.missing().is_empty() && s.solids.len() > 1);
+        for (slot, t) in &s.solids {
+            let same = generate(&s.params, *slot);
+            let points = |t: &Solid| -> Vec<V4> { t.caps.iter().map(|c| c.a).collect() };
+            assert!(points(t) == points(&same), "a tree of another world");
+        }
+    }
+
+    /// Chunks deep in the wood have no surface, and that is remembered. Once you dig into
+    /// them they do.
+    #[test]
+    fn a_tunnel_into_solid_wood_is_shown() {
+        let mut s = Streamer::new(WorldParams {
+            view: 1.0,
+            voxel_range: 0.15,
+            voxel_m: 8.0,
+            ..WorldParams::default()
+        });
+        let t = generate(&s.params, spawn_slot());
+        let cap = *t.caps.iter().max_by(|a, b| a.r0.total_cmp(&b.r0)).unwrap();
+        let above = |up: f64| {
+            let q = exp_map(&cap.a, &cap.n0, cap.r0 + up);
+            let (cell, m) = locate(spawn_slot(), &q);
+            (cell, m.apply(&q))
+        };
+        let mut front = FakeFront::new(1000);
+        let mut settle = |s: &mut Streamer| {
+            let mut acks = vec![];
+            for f in 0.. {
+                let (cell, p) = above(0.03);
+                s.handle(Cmd::Pos {
+                    cell,
+                    p,
+                    speed_m_s: 0.0,
+                    others: vec![],
+                });
+                s.handle(Cmd::Uploaded(std::mem::take(&mut acks)));
+                acks = front.frame(s.step().events);
+                if f > 5 && s.settled() {
+                    break;
+                }
+                assert!(f < 10_000, "the chunks never came");
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            s.terrain.targets.iter().cloned().collect::<HashSet<_>>()
+        };
+        let solid = settle(&mut s);
+        for i in 0..6 {
+            let (cell, p) = above(-0.02 * i as f64);
+            let op = EditOp::ball(cell, p, 0.015, EditMode::Dig);
+            s.handle(Cmd::Edit(0, op));
+        }
+        let dug = settle(&mut s);
+        assert!(!dug.is_subset(&solid), "no chunk was solid before");
+        // what somebody sees who comes here for the first time
+        s.terrain.forget_surfaces();
+        assert_eq!(dug, settle(&mut s));
+    }
+
+    /// A save full of digs somewhere else costs nothing until you go there.
+    #[test]
+    fn far_digs_are_looked_at_when_you_come_near() {
+        let mut s = Streamer::new(WorldParams {
+            view: 1.0,
+            voxel_range: 0.05,
+            voxel_m: 32.0,
+            ..WorldParams::default()
+        });
+        let at = Position::new(spawn_slot(), seed_of(&s.params, spawn_slot()).0);
+        let look = |s: &mut Streamer, digs: usize| {
+            let digs = (0..digs as i64).map(|i| {
+                let far = Cell::new(at.cell.i + 1_000_000 + 40 * i, at.cell.j, at.cell.k);
+                EditOp::ball(far, to_h(0.5, 0.5, 1.4), 0.01, EditMode::Dig)
+            });
+            s.handle(Cmd::SetEdits(digs.collect()));
+            s.handle(Cmd::Pos {
+                cell: at.cell,
+                p: at.p,
+                speed_m_s: 0.0,
+                others: vec![],
+            });
+            s.step();
+            s.outlines.len()
+        };
+        let without = look(&mut s, 0);
+        assert_eq!(look(&mut s, 300), without);
     }
 
     #[test]
@@ -1759,27 +1941,52 @@ pub mod probes {
     /// above it and high up, looking eight ways and up, level and down, with the
     /// game's default field of view.
     pub fn culling() -> Vec<(String, f64)> {
-        cull_run(WorldParams::default())
+        cull_run(WorldParams::default(), 0)
     }
-    /// The low preset's triangles, against its budget. Machines differ, triangles
-    /// don't: this is what can be judged anywhere.
+    /// The low preset's triangles, against its budget, in an untouched world and with
+    /// holes all over the first tree. Machines differ, triangles don't: this is what can
+    /// be judged anywhere.
     pub fn budget() -> Vec<(String, f64)> {
         let mut params = WorldParams::default();
         params.use_preset(Preset::Low);
-        let mut out = cull_run(params);
-        let worst = out
-            .iter()
-            .find(|(k, _)| k == "million_tris_drawn_worst")
-            .map_or(f64::INFINITY, |x| x.1);
+        const WORST: &str = "million_tris_drawn_worst";
+        let worst = |out: &[(String, f64)]| {
+            let found = out.iter().find(|(k, _)| k == WORST);
+            found.map_or(f64::INFINITY, |x| x.1)
+        };
+        let mut out = cull_run(params.clone(), 0);
+        let dug = worst(&cull_run(params, 20));
+        let most = worst(&out).max(dug);
+        out.push((format!("{WORST}_with_holes"), dug));
         out.push(("budget_million_tris".into(), LOW_MILLION_TRIS));
         out.push((
             "over_budget".into(),
-            (worst > LOW_MILLION_TRIS) as i32 as f64,
+            (most > LOW_MILLION_TRIS) as i32 as f64,
         ));
         out
     }
 
-    fn cull_run(params: WorldParams) -> Vec<(String, f64)> {
+    /// Holes as large as a small home in the limbs around `at`, 0.35 R apart.
+    fn dig_around(s: &mut Streamer, t: &Solid, at: &V4, holes: usize) {
+        let mut thick: Vec<&Capsule> = t.caps.iter().filter(|c| c.r0 > 0.03).collect();
+        thick.sort_by(|a, b| hdist(&a.a, at).total_cmp(&hdist(&b.a, at)));
+        let mut dug: Vec<V4> = vec![];
+        for c in thick {
+            if dug.len() == holes {
+                return;
+            }
+            if dug.iter().any(|d| hdist(d, &c.a) < 0.35) {
+                continue;
+            }
+            dug.push(c.a);
+            let (cell, m) = locate(t.slot, &exp_map(&c.a, &c.n0, c.r0));
+            let p = m.apply(&exp_map(&c.a, &c.n0, c.r0));
+            let radius = 8.0 / s.params.r_meters;
+            s.handle(Cmd::Edit(0, EditOp::ball(cell, p, radius, EditMode::Dig)));
+        }
+    }
+
+    fn cull_run(params: WorldParams, holes: usize) -> Vec<(String, f64)> {
         use h3_space::cull::{Ball, Frustum};
         let (view, r_m) = (params.view, params.r_meters);
         let (tan_x, tan_y) = (
@@ -1794,6 +2001,7 @@ pub mod probes {
         let mut meshes: HashMap<u64, (Vec<Ball>, usize)> = HashMap::new();
         let (mut kept, mut all, mut worst, mut views) = (0.0, 0.0, 0.0f64, 0);
         let (mut most, mut calls, mut us) = (0, 0, 0.0);
+        let mut to_dig = holes;
         for height in [2.0, 60.0, 600.0] {
             let p0 = exp_map(&mid, &cap.n0, cap.r0 + height / r_m);
             let (cell, m) = locate(spawn_slot(), &p0);
@@ -1825,7 +2033,10 @@ pub mod probes {
                 draws = out.draws.unwrap_or(draws);
                 acks = front.frame(out.events);
                 if s.settled() && f > 5 {
-                    break;
+                    if std::mem::take(&mut to_dig) == 0 {
+                        break;
+                    }
+                    dig_around(&mut s, &t, &mid, holes);
                 }
                 std::thread::sleep(Duration::from_millis(5));
             }
@@ -1903,9 +2114,10 @@ pub mod probes {
                           front: &mut FakeFront,
                           acks: &mut Vec<u64>,
                           max: usize|
-         -> (usize, usize, f64) {
+         -> (usize, usize, f64, (usize, f64)) {
             let t0 = Instant::now();
             let mut adds = 0;
+            let mut shown = None;
             for f in 0..max {
                 s.handle(Cmd::Pos {
                     cell,
@@ -1922,15 +2134,20 @@ pub mod probes {
                     .count();
                 *acks = front.frame(out.events);
                 frame += 1;
+                let secs = t0.elapsed().as_secs_f64();
+                if !s.terrain.editing() {
+                    shown.get_or_insert((f, secs));
+                }
                 if s.settled() && f > 2 {
-                    return (f, adds, t0.elapsed().as_secs_f64());
+                    return (f, adds, secs, shown.unwrap_or((f, secs)));
                 }
                 std::thread::sleep(Duration::from_millis(16));
             }
-            (max, adds, t0.elapsed().as_secs_f64())
+            let secs = t0.elapsed().as_secs_f64();
+            (max, adds, secs, shown.unwrap_or((max, secs)))
         };
         let mut out = vec![];
-        let (f, a, secs) = settle(&mut s, &mut front, &mut acks, 60 * 60);
+        let (f, a, secs, _) = settle(&mut s, &mut front, &mut acks, 60 * 60);
         say(format_args!(
             "initial load: {f} frames, {a} meshes, {secs:.2}s"
         ));
@@ -2016,15 +2233,19 @@ pub mod probes {
                 EditOp::ball(ec, em.apply(&surf), 2.0 / r_m, EditMode::Dig),
             ));
             let handle = t0.elapsed().as_secs_f64();
-            let (f, a, secs) = settle(&mut s, &mut front, &mut acks, 60 * 30);
+            // the hole first; then the bark around it is left out of the tube, and the few
+            // chunks there are made as ground
+            let (_, a, all, (f, secs)) = settle(&mut s, &mut front, &mut acks, 60 * 30);
             say(format_args!(
-                "dig {n}: handle {:.0} ms, shown after {f} frames ({secs:.2}s), {a} meshes",
+                "dig {n}: handle {:.0} ms, shown after {f} frames ({secs:.2}s), {a} meshes \
+                 in {all:.2}s",
                 handle * 1000.0
             ));
             out.push((format!("dig{n}.handle_ms"), handle * 1000.0));
             out.push((format!("dig{n}.shown_frames"), f as f64));
             out.push((format!("dig{n}.shown_seconds"), secs));
             out.push((format!("dig{n}.meshes"), a as f64));
+            out.push((format!("dig{n}.settled_seconds"), all));
         }
         // the widest brush, held: a scoop every 83 ms has to be baked in time
         let mut ops = vec![];
@@ -2045,7 +2266,7 @@ pub mod probes {
         }
         out.push(("wide.worst_ms".into(), worst));
         // what loading them again costs, once somebody looks
-        let mut index = FieldIndex::new(FIELD_MARGIN);
+        let mut index = FieldIndex::new();
         index.set_world(&s.params);
         s.solids.values().for_each(|t| drop(index.add_solid(t)));
         let mut cells = HashSet::new();

@@ -92,11 +92,15 @@ pub fn block_of(c: Cell, m: i64) -> Cell {
 /// Exact hyperbolic distance from half-space point `ph` to the box
 /// `[x0, x0+s] × [y0, y0+s] × [z0, z1]` (all in the same chart).
 pub fn box_dist(ph: [f64; 3], x0: f64, y0: f64, s: f64, z0: f64, z1: f64) -> f64 {
+    box_cosh(ph, x0, y0, s, z0, z1).acosh()
+}
+/// The cosh of that distance, from arithmetic alone.
+pub fn box_cosh(ph: [f64; 3], x0: f64, y0: f64, s: f64, z0: f64, z1: f64) -> f64 {
     let dx = (x0 - ph[0]).max(0.0).max(ph[0] - (x0 + s));
     let dy = (y0 - ph[1]).max(0.0).max(ph[1] - (y0 + s));
     let h2 = dx * dx + dy * dy;
     let zs = (h2 + ph[2] * ph[2]).sqrt().clamp(z0, z1);
-    (1.0 + (h2 + (ph[2] - zs).powi(2)) / (2.0 * ph[2] * zs)).acosh()
+    1.0 + (h2 + (ph[2] - zs) * (ph[2] - zs)) / (2.0 * ph[2] * zs)
 }
 
 /// Distance from `ph` (in the chart of `from`) to cell `c`'s box.

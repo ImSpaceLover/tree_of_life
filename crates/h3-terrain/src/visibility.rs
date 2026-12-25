@@ -35,10 +35,11 @@ impl Ord for Item {
 }
 
 /// How far from its root a tree is looked for when it is only drawn. This keeps the cost
-/// down: 0.5 R more is three times as many trees. Limbs reach out to 4 R but taper, so what
-/// is left out is a few thin ones near the edge of the view, in the haze, up to about twice
-/// as wide as `WorldParams::detail` asks for; they appear when you come closer.
-pub const VISIBLE_REACH: f64 = 2.5;
+/// down: 0.5 R more is three times as many trees. Limbs reach out to 4 R, and 4.5 R in
+/// version 2, but taper, so what is left out is a thousandth of what there is to see: thin
+/// limbs less than 10 pixels wide near the edge of the view, in the haze. In version 2 the
+/// clumps of leaves on them are up to 40 pixels wide. They appear when you come closer.
+pub const VISIBLE_REACH: f64 = if NEXT_TREES { 3.0 } else { 2.5 };
 
 /// Slots whose solid's root lies within `lim` of the viewer at chart point `p` of
 /// `cell`, sorted by that distance.

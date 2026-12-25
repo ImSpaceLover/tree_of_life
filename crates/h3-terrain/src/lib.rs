@@ -3,9 +3,12 @@
 pub use h3_space::{frame, lorentz, rng, tiling};
 
 pub mod bake;
+pub mod bark;
+pub mod cuts;
 pub mod edits;
 pub mod field;
 pub mod gravity;
+pub mod helpers;
 pub mod islands;
 pub mod lod;
 pub mod materials;

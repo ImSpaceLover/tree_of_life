@@ -126,8 +126,8 @@ impl Makeup {
     }
     /// Whether `p`, a point of `cell` in its own chart, is in a pocket of resin,
     /// should there be ground. A pocket never crosses the walls of its box, so no
-    /// neighbour has to be asked.
-    pub fn in_pocket(&self, cell: Cell, p: &V4) -> bool {
+    /// neighbour has to be asked. `more` is how many more there are than usual.
+    pub fn in_pocket(&self, cell: Cell, p: &V4, more: f64) -> bool {
         // the boxes keep their size in metres whatever the world's scale
         let n = (self.r_meters / RESIN_BOX_M).round().max(1.0);
         let [u, v, w] = to_half(p);
@@ -138,7 +138,7 @@ impl Makeup {
         let b = at.map(|x| x.floor());
         let [i, j, k] = b.map(|x| x as i64);
         let h = hash_n(self.seed, &[RESIN_TAG, cell.i, cell.j, cell.k, i, j, k]);
-        if !h.is_multiple_of(RESIN_ONE_IN) {
+        if (h % RESIN_ONE_IN) as f64 >= more {
             return false;
         }
         let mut dice = Rng::new(h);
@@ -191,7 +191,7 @@ mod tests {
         fn new(r_meters: f64) -> Wood {
             let mut params = WorldParams::default();
             params.set_scale(r_meters);
-            let mut index = FieldIndex::new(crate::stream::FIELD_MARGIN);
+            let mut index = FieldIndex::new();
             index.set_world(&params);
             let tree = Arc::new(crate::tree::generate(&params, spawn_slot()));
             index.add_solid(&tree);
@@ -209,6 +209,12 @@ mod tests {
             let caps = &self.solids[&spawn_slot()].caps;
             let c = caps.iter().max_by(|a, b| a.r0.total_cmp(&b.r0)).unwrap();
             (c.a, c.n0, c.r0)
+        }
+        /// The direction square to that limb, so far around it (radians).
+        fn side(&self, around: f64) -> V4 {
+            let caps = &self.solids[&spawn_slot()].caps;
+            let c = caps.iter().max_by(|a, b| a.r0.total_cmp(&b.r0)).unwrap();
+            lin(&c.n0, around.cos(), &c.m0, around.sin())
         }
         /// The outermost point of the ground from the axis along `n`, near radius `r`.
         fn surface(&mut self, axis: &V4, n: &V4, r: f64) -> V4 {
@@ -348,7 +354,7 @@ mod tests {
                             (o as f64 + (s as f64 / fine as f64).min(1.0 - 1e-9)) / n as f64
                         };
                         let p = to_h(at(i, x), at(j, y), 2f64.powf(at(k, z)));
-                        if mk.in_pocket(cell, &p) {
+                        if mk.in_pocket(cell, &p, 1.0) {
                             inside += 1;
                             sum = sum.rotate_left(5) ^ (b * 4096 + x * 256 + y * 16 + z);
                             let edge = [x, y, z].iter().any(|&s| s == 0 || s == fine);
@@ -482,17 +488,25 @@ mod tests {
     fn filling_a_hole_makes_no_wood() {
         let mut w = Wood::new(2000.0);
         let mut plain = Wood::new(2000.0);
-        let (axis, n, r) = w.limb();
-        let top = w.surface(&axis, &n, r);
+        let (axis, _, r) = w.limb();
+        // on the first side without resin
+        let tops = (0..60).map(|i| {
+            let n = w.side(0.1 * i as f64);
+            w.surface(&axis, &n, r)
+        });
+        let tops: Vec<V4> = tops.collect();
+        let clean = |t: &&V4| w.at(&exp_map(t, &toward(t, &axis), 3.5 / 2000.0)) == BARK;
+        let top = *tops.iter().find(clean).unwrap();
         let up = scale(&toward(&top, &axis), -1.0);
         let at = |d: f64| exp_map(&top, &up, -d / 2000.0);
         let dig = |w: &mut Wood, d: f64| w.scoop(&at(d), &up, 3.0, EditMode::Dig).1;
         let first = dig(&mut w, 0.0);
         assert_eq!(first, dig(&mut plain, 0.0));
         assert!(first[BARK] > 300_000 && first[PACKED] == 0, "{first:?}");
-        for d in 1..6 {
-            dig(&mut w, 0.35 * d as f64);
-            dig(&mut plain, 0.35 * d as f64);
+        // among them the very place that is filled below
+        for d in [0.35, 0.5, 0.7, 1.05, 1.4, 1.75] {
+            dig(&mut w, d);
+            dig(&mut plain, d);
         }
         for _ in 0..100 {
             let filled = w.scoop(&at(0.5), &up, 3.0, EditMode::Fill).1;

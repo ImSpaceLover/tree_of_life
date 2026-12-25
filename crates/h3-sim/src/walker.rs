@@ -315,7 +315,7 @@ impl Walker {
         self.held_back = self.pace < 0.1 && order != Order::default();
         self.swing_feet(gait, dt);
         self.check_holds(gait, q);
-        self.start_steps(gait, q);
+        self.start_steps(gait, q, ahead);
         self.make_do(gait);
     }
 
@@ -585,8 +585,9 @@ impl Walker {
         }
     }
 
-    /// Start the next group's steps, if it is time and nobody else is in the air.
-    fn start_steps(&mut self, gait: &Gait, q: &(impl TerrainQuery + ?Sized)) {
+    /// Start the next group's steps, if it is time and nobody else is in the air. The body
+    /// is on its way to a speed of `wanted` (m/s).
+    fn start_steps(&mut self, gait: &Gait, q: &(impl TerrainQuery + ?Sized), wanted: f64) {
         for foot in &mut self.feet {
             foot.wait = foot.wait.saturating_sub(1);
         }
@@ -594,8 +595,9 @@ impl Walker {
             return;
         }
         let widest = gait.legs.iter().map(|l| len(l.rest)).fold(0.0, f64::max);
-        // planned for the speed it wants: slow steps would keep a slow body slow
-        let speed = self.ahead.abs() + self.turn.abs() * widest;
+        // planned for the speed it wants: slow steps would keep a slow body slow, and one
+        // that sets off would leave its feet behind
+        let speed = self.ahead.abs().max(wanted.abs()) + self.turn.abs() * widest;
         let (short, long) = gait.step_time;
         let time = 2.4 / gait.groups as f64 * gait.drift / speed.max(1e-6);
         let time = time.clamp(short, long);

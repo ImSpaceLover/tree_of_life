@@ -361,6 +361,13 @@ mod tests {
     use super::*;
     use h3_sim::walker::Order;
 
+    /// How a save comes back that doesn't know where you had been.
+    const BEFORE_PLACES: Loaded = if GEN_VERSION > 1 {
+        Loaded::NewTrees
+    } else {
+        Loaded::Whole
+    };
+
     const FORMAT3: &[u8] = include_bytes!("../../tests/data/world-format3.sav");
     const FORMAT4: &[u8] = include_bytes!("../../tests/data/world-format4.sav");
     const LIVING1: &[u8] = include_bytes!("../../tests/data/world-living1.sav");
@@ -470,7 +477,7 @@ mod tests {
     #[test]
     fn a_format_3_save_still_loads() {
         let mut w = World::new(quick());
-        assert_eq!(w.load(FORMAT3), Ok(Loaded::Whole));
+        assert_eq!(w.load(FORMAT3), Ok(BEFORE_PLACES));
         assert_eq!((w.edits().len(), w.lamps().count()), (20, 1));
         assert!(!w.is_dead());
         assert!(w.player.home_distance() < 1e-6, "at the spawn");
@@ -497,7 +504,7 @@ mod tests {
     fn a_format_4_save_still_loads() {
         let mut w = World::new(quick());
         w.wild = true;
-        assert_eq!(w.load(FORMAT4), Ok(Loaded::Whole));
+        assert_eq!(w.load(FORMAT4), Ok(BEFORE_PLACES));
         let fills = w.edits().ops.iter().filter(|o| o.mode == EditMode::Fill);
         assert_eq!((w.edits().len(), fills.count()), (10, 3));
         assert_eq!(w.lamps().count(), 1);
@@ -516,7 +523,7 @@ mod tests {
         w.player.pitch = 0.3;
         w.update(TICK_S, &FrameInput::default());
         w.move_sun();
-        assert_eq!(w.load(LIVING1), Ok(Loaded::Whole));
+        assert_eq!(w.load(LIVING1), Ok(BEFORE_PLACES));
         assert_eq!(w.lamps().count(), 1);
         assert_eq!(w.body_health(), Some(70.0));
         assert!(w.player.home_distance() * w.params.r_meters < 1.0);
@@ -529,7 +536,7 @@ mod tests {
     #[test]
     fn a_save_from_before_the_beacon_still_loads() {
         let mut w = World::new(quick());
-        assert_eq!(w.load(LIVING2), Ok(Loaded::Whole));
+        assert_eq!(w.load(LIVING2), Ok(BEFORE_PLACES));
         assert_eq!(w.body_health(), Some(70.0));
         assert!(w.sun_moved());
         assert!(w.player.home_distance() * w.params.r_meters < 1.0);
@@ -542,7 +549,7 @@ mod tests {
     #[test]
     fn a_save_from_before_long_bodies_still_loads() {
         let mut w = World::new(quick());
-        assert_eq!(w.load(LIVING3), Ok(Loaded::Whole));
+        assert_eq!(w.load(LIVING3), Ok(BEFORE_PLACES));
         assert_eq!(w.body_health(), Some(70.0));
         assert!(w.sun_moved());
         assert_eq!(w.fights.wild.len(), 1);
@@ -557,7 +564,7 @@ mod tests {
     #[test]
     fn a_save_from_when_the_count_came_last_still_loads() {
         let mut w = World::new(quick());
-        assert_eq!(w.load(LIVING5), Ok(Loaded::Whole));
+        assert_eq!(w.load(LIVING5), Ok(BEFORE_PLACES));
         assert_eq!((w.edits().len(), w.body_health()), (8, Some(70.0)));
         let mut have = Tally::default();
         have[materials::BARK] = 40_149_750;
@@ -663,12 +670,29 @@ mod tests {
         assert_eq!(w.load(&good), Ok(Loaded::Whole));
     }
 
+    /// Whatever grows in new worlds, those from before it keep the trees around you.
+    #[test]
+    fn old_saves_keep_their_trees() {
+        for bytes in [
+            FORMAT3, FORMAT4, LIVING1, LIVING2, LIVING3, LIVING5, LIVING6,
+        ] {
+            let mut w = World::new(quick());
+            w.load(bytes).unwrap();
+            let (p, here) = (w.built(), w.body_pos());
+            let near = crate::visibility::rooted_within(&p, here.cell, &here.p, 6.0);
+            assert!(!near.is_empty());
+            for c in near {
+                assert_eq!(crate::tree::version_of(&p, c.slot), 1);
+            }
+        }
+    }
+
     /// The last one from before saves knew where you had been. You stood, dug and were at
     /// home 9 R from the start, so the trees there stay as they were, and around the start.
     #[test]
     fn a_save_without_places_gets_them_from_what_it_holds() {
         let mut w = World::new(quick());
-        assert_eq!(w.load(LIVING6), Ok(Loaded::Whole));
+        assert_eq!(w.load(LIVING6), Ok(BEFORE_PLACES));
         assert_eq!((w.lamps().count(), w.body_health()), (1, Some(70.0)));
         assert!(w.edits().len() > 3);
         let here = w.body_pos();
@@ -742,7 +766,7 @@ mod tests {
     #[test]
     fn digging_and_lamps_have_places_in_a_rebuilt_world() {
         let mut w = World::new(quick());
-        assert_eq!(w.load(LIVING6), Ok(Loaded::Whole));
+        assert_eq!(w.load(LIVING6), Ok(BEFORE_PLACES));
         w.params.rules.foliage = 0.5;
         w.regenerate();
         assert!(!w.been.guessed);

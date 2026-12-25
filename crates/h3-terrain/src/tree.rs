@@ -13,11 +13,13 @@
 use crate::frame::Position;
 use crate::lorentz::*;
 use crate::params::*;
-use crate::solid::{build_caps, build_pieces, make_chain, Ball, Solid};
+use crate::solid::{build_caps, build_pieces, make_chain, Ball, BallKind, Chain, Grain, Solid};
 use crate::testworld::TestWorld;
 use crate::tiling::*;
 
 pub mod v1;
+pub mod v2;
+pub use v2::AROUND_LIMBS;
 
 /// Where in its slot a root can be: the range of both horizontal half-space
 /// coordinates, and that of the height.
@@ -72,6 +74,7 @@ impl Seed {
         params.test != TestWorld::Default
             || match version {
                 v1::VERSION => self.first.grows(&params.rules),
+                v2::VERSION => v2::grows(&params.rules, &self.first),
                 v => unreachable!("generator {v}"),
             }
     }
@@ -89,13 +92,18 @@ impl Seed {
     }
 }
 
+/// The points and radii of a limb.
+pub type Limb = (Vec<V4>, Vec<f64>);
+
 /// A tree as it grows, before anything is built from it: enough to draw one that is far
 /// away. In the slot's chart.
 pub struct Growth {
     pub root: V4,
-    pub tint: f64,
-    /// The points and radii of each limb, the trunk first.
-    pub limbs: Vec<(Vec<V4>, Vec<f64>)>,
+    pub grain: Grain,
+    /// How hard it pulls, next to what the world says (see [`Solid::g_rel`]).
+    pub g_rel: f64,
+    /// The trunk first.
+    pub limbs: Vec<Limb>,
     pub balls: Vec<Ball>,
 }
 
@@ -104,7 +112,119 @@ pub struct Growth {
 pub fn grow(params: &WorldParams, slot: Cell) -> Growth {
     match version_of(params, slot) {
         v1::VERSION => v1::grow(params.seed, &params.rules, slot),
+        v2::VERSION => v2::grow(params.seed, &params.rules, slot),
         v => unreachable!("generator {v}"),
+    }
+}
+
+/// The limbs and leaves of a tree, without what is too small to be seen from afar.
+pub fn grow_bare(params: &WorldParams, slot: Cell) -> Growth {
+    match version_of(params, slot) {
+        v2::VERSION => v2::grow_bare(params.seed, &params.rules, slot),
+        _ => grow(params, slot),
+    }
+}
+
+/// The limb of a slot's tree that you start on: its trunk. In version 1 it is the one that
+/// begins thickest, as it always was.
+pub fn first_limb(params: &WorldParams, slot: Cell) -> Option<Chain> {
+    if params.test != TestWorld::Default {
+        return generate(params, slot).chains.into_iter().next();
+    }
+    let g = grow_bare(params, slot);
+    let mut limbs = g.limbs.into_iter();
+    let (pts, rs) = match version_of(params, slot) {
+        v1::VERSION => limbs.max_by(|a, b| a.1[0].total_cmp(&b.1[0])),
+        _ => limbs.next(),
+    }?;
+    make_chain(pts, rs, &g.grain)
+}
+
+/// Radius of the largest fruit [`grow_bare`] leaves out.
+pub fn largest_fruit(params: &WorldParams, slot: Cell) -> f64 {
+    match version_of(params, slot) {
+        v1::VERSION => 0.0,
+        _ => v2::LARGEST_FRUIT,
+    }
+}
+
+/// The fruits of a tree that is otherwise forgotten: `[x, y, w]` in the half-space of its
+/// slot, radius and hue.
+pub struct Fruits(Vec<[f32; 5]>);
+
+impl Fruits {
+    pub fn of(params: &WorldParams, slot: Cell) -> Fruits {
+        let balls = grow(params, slot).balls;
+        let fruits = balls.iter().filter(|b| b.kind == BallKind::Fruit);
+        let small = |b: &Ball| {
+            let [x, y, w] = to_half(&b.c);
+            [x, y, w, b.r, b.hue].map(|x| x as f32)
+        };
+        Fruits(fruits.map(small).collect())
+    }
+    pub fn balls(&self) -> impl Iterator<Item = Ball> + '_ {
+        self.0.iter().map(|f| {
+            let [x, y, w, r, hue] = f.map(|x| x as f64);
+            Ball {
+                c: to_h(x, y, w),
+                r,
+                kind: BallKind::Fruit,
+                hue,
+            }
+        })
+    }
+}
+
+/// About where the wood of a tree is: enough to tell whether it comes near a place, for a
+/// tenth of the work of making all of it.
+pub struct Outline {
+    slot: Cell,
+    /// Balls that hold all of it: middle, cosh and sinh of the radius.
+    balls: Vec<(V4, f64, f64)>,
+}
+
+impl Outline {
+    pub fn of(params: &WorldParams, slot: Cell) -> Outline {
+        /// So many steps along a limb share a ball.
+        const STEPS: usize = 6;
+        let around = match version_of(params, slot) {
+            v1::VERSION => 0.0,
+            _ => AROUND_LIMBS,
+        };
+        let mut balls = vec![];
+        let limbs = match params.test {
+            TestWorld::Default => grow_bare(params, slot).limbs,
+            // these are quick to make
+            _ => {
+                let chains = generate(params, slot).chains.into_iter();
+                chains.map(|c| (c.pts, c.rs)).collect()
+            }
+        };
+        for (pts, rs) in &limbs {
+            let mut k = 0;
+            while k + 1 < pts.len() {
+                let end = (k + STEPS).min(pts.len() - 1);
+                let mid = hnorm(&add(&pts[k], &pts[end]));
+                let reach = |i: usize| hdist(&mid, &pts[i]) + rs[i];
+                let r = (k..=end).map(reach).fold(0.0, f64::max) + around;
+                balls.push((mid, r.cosh(), r.sinh()));
+                k = end;
+            }
+        }
+        balls.shrink_to_fit();
+        Outline { slot, balls }
+    }
+    /// How much memory it takes, in balls.
+    pub fn size(&self) -> usize {
+        self.balls.len()
+    }
+    /// Whether any wood may be within `d` of `at`.
+    pub fn comes_within(&self, d: f64, at: &Position) -> bool {
+        let p = at.in_chart(self.slot);
+        let (c, s) = (d.cosh(), d.sinh());
+        self.balls
+            .iter()
+            .any(|b| -mdot(&b.0, &p) < c * b.1 + s * b.2)
     }
 }
 
@@ -115,20 +235,23 @@ pub fn generate(params: &WorldParams, slot: Cell) -> Solid {
         let (root, _) = seed_of(params, slot);
         return crate::testworld::synthetic(params, slot, root);
     }
-    let g = grow(params, slot);
+    build(slot, grow(params, slot))
+}
+
+/// Make the solid of a slot from the tree that grew in it.
+pub fn build(slot: Cell, g: Growth) -> Solid {
+    let chain = |(pts, rs)| make_chain(pts, rs, &g.grain);
     let mut tree = Solid {
         slot,
-        chains: g
-            .limbs
-            .into_iter()
-            .filter_map(|(pts, rs)| make_chain(pts, rs))
-            .collect(),
+        chains: g.limbs.into_iter().filter_map(chain).collect(),
         balls: g.balls,
         caps: vec![],
         pieces: vec![],
-        tint: g.tint,
+        piece_of: vec![],
+        by_cell: Default::default(),
+        grain: g.grain,
         root: g.root,
-        g_rel: 1.0,
+        g_rel: g.g_rel,
     };
     if !tree.chains.is_empty() {
         build_caps(&mut tree);
@@ -143,19 +266,13 @@ mod tests {
     use crate::rng::Rng;
     use crate::solid::{spawn_slot, Capsule};
 
+    /// The trees nearest to the start.
     fn some_trees() -> Vec<Solid> {
         let p = WorldParams::default();
-        let s = spawn_slot();
-        let mut v = vec![];
-        for a in -2..=2 {
-            for b in -2..=2 {
-                let t = generate(&p, s.offset(a, b));
-                if !t.chains.is_empty() {
-                    v.push(t);
-                }
-            }
-        }
-        v
+        let near = crate::visibility::rooted_within(&p, spawn_slot(), &ORIGIN, 7.5);
+        (near.iter().take(12))
+            .map(|c| generate(&p, c.slot))
+            .collect()
     }
 
     #[test]
@@ -204,6 +321,28 @@ mod tests {
                 assert!(r_end < 0.07, "chain ends with radius {r_end}");
                 for p in &ch.pts {
                     assert!(hdist(&t.root, p) < SOLID_REACH + 0.3);
+                }
+            }
+        }
+    }
+
+    /// An outline never misses wood: whoever stands on a limb is near its tree.
+    #[test]
+    fn outlines_hold_all_the_wood() {
+        for test in [TestWorld::Default, TestWorld::Cylinder] {
+            let p = WorldParams {
+                test,
+                ..WorldParams::default()
+            };
+            let mut slots: Vec<Cell> = (-1..=1).map(|i| spawn_slot().offset(i, 0)).collect();
+            slots.extend(some_trees().iter().take(3).map(|t| t.slot));
+            for slot in slots {
+                let (t, o) = (generate(&p, slot), Outline::of(&p, slot));
+                assert!(test == TestWorld::Default || !t.caps.is_empty());
+                for c in &t.caps {
+                    let skin = exp_map(&c.a, &c.n0, c.r0);
+                    let here = Position::new(slot, skin);
+                    assert!(o.comes_within(1e-6, &here), "{test:?}: {slot:?} not there");
                 }
             }
         }

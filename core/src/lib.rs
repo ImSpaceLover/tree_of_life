@@ -2,8 +2,8 @@
 //! `h3-terrain`. Re-exports keep every existing `h3core::x` and `crate::x` path valid.
 pub use h3_space::{cull, frame, local, lorentz, rng, tiling};
 pub use h3_terrain::{
-    bake, edits, field, gravity, islands, materials, mesh, params, places, solid, stream, terrain,
-    testworld, tree, visibility, voxel,
+    bake, edits, field, gravity, helpers, islands, materials, mesh, params, places, solid, stream,
+    terrain, testworld, tree, visibility, voxel,
 };
 
 pub mod camera;

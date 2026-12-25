@@ -8,7 +8,7 @@ use super::Growth;
 use crate::lorentz::*;
 use crate::params::{Rules, SLOT_MARGIN, SOLID_REACH};
 use crate::rng::{hash_n, Rng};
-use crate::solid::{spawn_slot, Ball, BallKind};
+use crate::solid::{spawn_slot, Ball, BallKind, Grain};
 use crate::tiling::*;
 
 /// Mixed into every seed.
@@ -52,8 +52,9 @@ const _: () = assert!(MARGIN <= SLOT_MARGIN && REACH <= SOLID_REACH);
 
 /// The first throws of a slot's dice. Every later version uses these too.
 pub struct Seed {
-    slot: Cell,
-    at: [f64; 3],
+    pub slot: Cell,
+    /// Decide where in the slot the tree is rooted.
+    pub at: [f64; 3],
     /// Decides whether there is a tree.
     pub roll: f64,
 }
@@ -236,7 +237,8 @@ pub fn grow(seed: u32, rules: &Rules, slot: Cell) -> Growth {
     let (rng, tint) = dice(seed, slot);
     let mut tree = Growth {
         root,
-        tint,
+        grain: Grain::plates(tint),
+        g_rel: 1.0,
         limbs: vec![],
         balls: vec![],
     };

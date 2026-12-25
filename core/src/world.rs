@@ -16,6 +16,7 @@ use crate::camera::{CamMode, Camera, CAM_PAD_M};
 use crate::edits::{self, EditLayer, EditMode, EditOp, Lamp};
 use crate::frame::{Frame, Position};
 use crate::gravity::GravityModifier;
+use crate::helpers::Helpers;
 use crate::lorentz::*;
 use crate::materials::{self, Tally};
 use crate::mesh::MeshData;
@@ -27,7 +28,7 @@ use crate::stream::{Cmd, Out, Snapshot, StreamStats, Streamer, Yield};
 pub use crate::stream::{Draw, MeshEvent, MeshKind};
 use crate::testworld::TestWorld;
 use crate::tiling::*;
-use crate::tree::generate;
+use crate::tree::first_limb;
 pub use creatures::Shown;
 pub use field::OwnedField;
 use field::{refresh_grid, GridCache, Ground, SnapField};
@@ -123,6 +124,7 @@ pub struct Stats {
 #[derive(Default)]
 struct DebugView {
     making: Option<Receiver<(Cell, MeshData)>>,
+    helpers: Helpers,
     shown: Option<(u64, Cell)>,
     from: Option<(Cell, V4)>,
     key: (usize, usize),
@@ -598,19 +600,15 @@ impl World {
     /// Where you start: 25 m above the ground, looking along it.
     fn start(&self) -> (Cell, M4) {
         let slot = spawn_slot();
-        let t = generate(&self.built(), slot);
+        let params = self.built();
         let height = 25.0 / self.params.r_meters;
-        if t.whole().is_some() {
+        if params.test.is_whole() {
             // a sphere or a plane passes through the start, level there
             let up = toward(&ORIGIN, &LIGHT);
             let ahead = snorm(&tangent_at(&ORIGIN, &[0.0, 1.0, 0.0, 0.0]));
             return (Cell::default(), standing(&ORIGIN, &up, &ahead, height));
         }
-        let ch = t
-            .chains
-            .iter()
-            .max_by(|a, b| a.rs[0].partial_cmp(&b.rs[0]).unwrap())
-            .unwrap();
+        let ch = first_limb(&params, slot).expect("a tree at the start");
         // the thickest point of the main chain (near the root), away from its ends
         let n = ch.pts.len();
         let k = (n / 8..n - n / 8)
@@ -944,7 +942,7 @@ impl World {
             self.player.frame.col(2),
         ];
         let (tx, rx) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
+        self.debug.helpers.run(move || {
             let m = crate::debugview::collision_mesh(
                 &mut field,
                 cell,

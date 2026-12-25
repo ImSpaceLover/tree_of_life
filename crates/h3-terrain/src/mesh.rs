@@ -3,13 +3,16 @@
 //! Vertices carry hyperboloid positions and 4D normals in some cell chart; the
 //! renderer applies a per-mesh Lorentz matrix (chart → camera) and projects.
 
+use crate::cuts::Gap;
 use crate::lorentz::*;
+use crate::solid::{Ball, BallKind, Chain, Grain, Piece, Solid};
 use h3_space::cull::Ball as Around;
-
-use crate::solid::{Ball, BallKind, Piece, Solid};
+use std::f64::consts::TAU;
 
 /// Material ids stored in `ex[2]`.
 pub const MAT_BARK: f32 = 0.0;
+/// Bark in ridges instead of plates.
+pub const MAT_RIDGES: f32 = 0.05;
 pub const MAT_LEAF: f32 = 0.5;
 pub const MAT_GLOW: f32 = 1.0;
 
@@ -29,7 +32,9 @@ pub struct MeshData {
 }
 
 /// Sides of a clump of leaves up close.
-const LEAF_SIDES: usize = 24;
+pub(crate) const LEAF_SIDES: usize = 24;
+/// Segments around a fruit up close.
+pub(crate) const FRUIT_SIDES: usize = 16;
 
 /// Segments around a ball of radius `r` (R) in full detail.
 pub(crate) fn round_sides(r: f64, most: usize) -> usize {
@@ -150,6 +155,69 @@ impl MeshData {
         let frame = complete_basis(&b.c, &[]).map(|f| map.apply(&f));
         self.ball_in(frame, &map.apply(&b.c), r, col, mat, lumps, n_lon, n_lat);
     }
+    /// The side of a clump or fruit that faces `from`, for one that is far away: a fan of
+    /// `sides` triangles around its middle, or a single one. It is painted like the whole.
+    pub(crate) fn puff(&mut self, map: &M4, b: &Ball, from: &V4, sides: usize) {
+        /// The middle's directions are this much longer than the rim's. Mixed and made
+        /// one long again they nearly are those of a ball, and with a little more width,
+        /// so is where the paint ends.
+        const BULGE: f64 = 2.2;
+        const WIDEN: f64 = 1.06;
+        /// The same for a single triangle, which is as large as four are.
+        const LEAN: f64 = 0.7;
+        const WIDE: f64 = 1.25;
+        let (r, col, mat, lumps) = ball_look(b);
+        // a fruit glows as brightly from afar, so it is as large as the round one
+        let (widen, wide) = if mat == MAT_GLOW {
+            let step = TAU / sides as f64;
+            ((step / step.sin()).sqrt(), (step / step.sin()).sqrt())
+        } else {
+            (WIDEN, WIDE)
+        };
+        let own = complete_basis(&b.c, &[]);
+        let front = toward(&b.c, from);
+        let [_, a1, a2] = complete_basis(&b.c, &[front]);
+        // `out` is where the point lies, `face` where the ball faces there
+        let mut point = |out: &V4, r: f64, face: &V4| {
+            let [x, y, z] = [0, 1, 2].map(|i| mdot(face, &own[i]) as f32);
+            let ex = if mat == MAT_LEAF {
+                [x, y, mat]
+            } else {
+                [0.0, 0.0, mat]
+            };
+            let (c, s) = (r.cosh(), r.sinh());
+            let long = mdot(face, face).sqrt();
+            let nor = lin(&b.c, s * long, face, c);
+            let i = self.vert(&map.apply(&lin(&b.c, c, out, s)), &map.apply(&nor), col, ex);
+            if mat == MAT_LEAF {
+                self.ex.last_mut().unwrap()[3] = z;
+            }
+            i
+        };
+        let fan = sides > 3;
+        let middle = fan.then(|| point(&front, r, &scale(&front, BULGE)));
+        let mut rim = vec![];
+        for i in 0..sides {
+            let th = std::f64::consts::TAU * i as f64 / sides as f64;
+            let out = lin(&a1, th.cos(), &a2, th.sin());
+            if fan {
+                let [x, y, z] = [0, 1, 2].map(|i| mdot(&out, &own[i]));
+                let lump = lump(lumps, y.atan2(x), z.clamp(-1.0, 1.0).acos());
+                rim.push(point(&out, widen * r * lump, &out));
+            } else {
+                rim.push(point(&out, wide * r, &snorm(&lin(&front, 1.0, &out, LEAN))));
+            }
+        }
+        match middle {
+            Some(m) => {
+                for i in 0..sides {
+                    self.idx
+                        .extend_from_slice(&[m, rim[i], rim[(i + 1) % sides]]);
+                }
+            }
+            None => self.idx.extend_from_slice(&rim),
+        }
+    }
     #[allow(clippy::too_many_arguments)]
     fn ball_in(
         &mut self,
@@ -168,14 +236,7 @@ impl MeshData {
             let (sp, cp) = (ph.sin(), ph.cos());
             for lo in 0..=n_lon {
                 let th = std::f64::consts::TAU * lo as f64 / n_lon as f64;
-                let rr = if let Some(seed) = lumps {
-                    r * (1.0
-                        // no lumps at the poles, where all segments meet in a point
-                        + 0.22 * sp * (3.0 * th + seed).sin() * (2.0 * ph + seed * 1.7).sin()
-                        + 0.1 * sp * (5.0 * th + 2.0 * ph + seed * 3.1).sin())
-                } else {
-                    r
-                };
+                let rr = r * lump(lumps, th, ph);
                 let (cs, sn) = (rr.cosh(), rr.sinh());
                 let (x, y) = (sp * th.cos(), sp * th.sin());
                 let u = lin(&lin(&f1, x, &f2, y), 1.0, &f3, cp);
@@ -238,14 +299,40 @@ pub fn avatar_mesh(r_m: f64) -> MeshData {
 
 pub const BARK: [f32; 3] = [0.68, 0.49, 0.42];
 pub const BARK_THIN: [f32; 3] = [0.55, 0.45, 0.36];
+pub const BARK_GOLD: [f32; 3] = [0.86, 0.62, 0.28];
 /// Leaves between light and shade. The shader makes the other tones from it.
 pub const LEAF: [f32; 3] = [0.32, 0.58, 0.41];
 pub const SPORE: [f32; 3] = [1.0, 0.8, 0.45];
 
-pub fn bark_color(r: f64, tint: f64) -> [f32; 3] {
+/// The colour of the bark on a branch of radius `r`.
+/// What the shader draws the bark of a tube as.
+pub fn bark_look(grain: &Grain) -> f32 {
+    if grain.ridges {
+        MAT_RIDGES
+    } else {
+        MAT_BARK
+    }
+}
+
+pub fn bark_color(r: f64, grain: &Grain) -> [f32; 3] {
     let k = ((r - 0.02) / 0.12).clamp(0.0, 1.0) as f32;
-    let t = tint as f32;
-    [0, 1, 2].map(|i| (BARK_THIN[i] + (BARK[i] - BARK_THIN[i]) * k) * t)
+    let (t, gold) = (grain.tint as f32, grain.gold as f32);
+    [0, 1, 2].map(|i| {
+        let brown = BARK_THIN[i] + (BARK[i] - BARK_THIN[i]) * k;
+        (brown + (BARK_GOLD[i] - brown) * gold) * t
+    })
+}
+
+/// How much farther than usual a lumpy ball's surface is out at longitude `th` and `ph`
+/// from its pole.
+fn lump(seed: Option<f64>, th: f64, ph: f64) -> f64 {
+    let Some(seed) = seed else {
+        return 1.0;
+    };
+    // no lumps at the poles, where all segments meet in a point
+    let sp = ph.sin();
+    1.0 + 0.22 * sp * (3.0 * th + seed).sin() * (2.0 * ph + seed * 1.7).sin()
+        + 0.1 * sp * (5.0 * th + 2.0 * ph + seed * 3.1).sin()
 }
 
 /// How a leaf or spore is drawn: radius, color, material and the seed of its lumps.
@@ -261,67 +348,169 @@ pub(crate) fn ball_look(b: &Ball) -> (f64, [f32; 3], f32, Option<f64>) {
             (b.r, col, MAT_LEAF, Some(b.hue * 20.0))
         }
         BallKind::Spore => (b.r * 0.5, SPORE, MAT_GLOW, None),
+        BallKind::Fruit => (b.r, SPORE, MAT_GLOW, None),
+    }
+}
+
+/// Round off the end of a limb.
+fn add_end(m: &mut MeshData, map: &M4, ch: &Chain, grain: &Grain, rscale: f64) {
+    let (p, r) = (ch.pts.last().unwrap(), *ch.rs.last().unwrap());
+    let from = m.pos.len();
+    let col = bark_color(r, grain);
+    m.ball(
+        &map.apply(p),
+        r * rscale,
+        col,
+        bark_look(grain),
+        false,
+        0.0,
+        16,
+    );
+    for e in &mut m.ex[from..] {
+        e[3] = (r * rscale) as f32;
+    }
+}
+
+/// Add a stretch of limb but for the faces near its holes.
+pub fn add_open_stretch(
+    m: &mut MeshData,
+    map: &M4,
+    ch: &Chain,
+    gap: &Gap,
+    grain: &Grain,
+    rscale: f64,
+) {
+    /// It reaches a little into the tubes before and after it, which have other corners.
+    const OVER: f64 = 0.05;
+    let k = gap.stretch.1;
+    let (long, wide) = (
+        ch.s[k + 1] - ch.s[k],
+        TAU * ch.rs[k].max(ch.rs[k + 1]).sinh(),
+    );
+    let face = gap.face();
+    let rows = ((long / face).ceil() as usize).clamp(1, 40);
+    let sides = ((wide / face).ceil() as usize).clamp(ch.sides, 200);
+    let half = 0.5 * (long / rows as f64).hypot(wide / sides as f64);
+    let last = k + 2 == ch.pts.len();
+    let (from, to) = (
+        if k == 0 { 0.0 } else { -OVER },
+        if last { 1.0 } else { 1.0 + OVER },
+    );
+    let r0 = ch.bark_scale(grain);
+    let point = |row: f64, side: f64| {
+        let f = from + (to - from) * row / rows as f64;
+        let mix = |a: &V4, b: &V4| lin(a, 1.0 - f, b, f);
+        let p = hnorm(&mix(&ch.pts[k], &ch.pts[k + 1]));
+        let e1 = snorm(&tangent_at(&p, &mix(&ch.e1[k], &ch.e1[k + 1])));
+        let e2 = snorm(&orth_to(
+            &tangent_at(&p, &mix(&ch.e2[k], &ch.e2[k + 1])),
+            &e1,
+        ));
+        let r = (ch.rs[k] + (ch.rs[k + 1] - ch.rs[k]) * f) * rscale;
+        let th = TAU * side / sides as f64;
+        let u = lin(&e1, th.cos(), &e2, th.sin());
+        let s = ch.s[k] + long * f;
+        (
+            lin(&p, r.cosh(), &u, r.sinh()),
+            lin(&p, r.sinh(), &u, r.cosh()),
+            r,
+            s,
+        )
+    };
+    let base = m.pos.len() as i32;
+    for row in 0..=rows {
+        for side in 0..=sides {
+            let (p, n, r, s) = point(row as f64, side as f64);
+            let ex = [
+                (s / r0 * 1.5) as f32,
+                side as f32 / sides as f32,
+                bark_look(grain),
+            ];
+            let v = m.vert(
+                &map.apply(&p),
+                &map.apply(&n),
+                bark_color(r / rscale, grain),
+                ex,
+            );
+            m.ex[v as usize][3] = r as f32;
+        }
+    }
+    if last
+        && gap
+            .holes
+            .iter()
+            .all(|h| hdist(&ch.pts[k + 1], &h.0) > h.1 + ch.rs[k + 1])
+    {
+        add_end(m, map, ch, grain, rscale);
+    }
+    for row in 0..rows {
+        for side in 0..sides {
+            let (mid, ..) = point(row as f64 + 0.5, side as f64 + 0.5);
+            if gap
+                .holes
+                .iter()
+                .all(|h| hdist(&mid, &h.0) > h.1 + 1.2 * half)
+            {
+                let a = base + (row * (sides + 1) + side) as i32;
+                let b = a + sides as i32 + 1;
+                m.idx.extend_from_slice(&[a, b, a + 1, a + 1, b, b + 1]);
+            }
+        }
     }
 }
 
 /// Mesh one piece of a solid in its chunk's chart. `bark` and `leaves` choose what to
 /// include; `rscale` shrinks the tubes slightly so voxel terrain wins where both exist.
-pub fn mesh_piece(solid: &Solid, piece: &Piece, bark: bool, leaves: bool, rscale: f64) -> MeshData {
+pub fn mesh_piece(
+    solid: &Solid,
+    piece: &Piece,
+    bark: &[(usize, usize, usize)],
+    leaves: bool,
+    rscale: f64,
+) -> MeshData {
     let mut m = MeshData::default();
     let map = &piece.map;
-    if bark {
-        for &(ci, i0, i1) in &piece.runs {
-            let ch = &solid.chains[ci];
-            let sides = ch.sides;
-            let base = m.pos.len() as i32;
-            let r0 = ch.rs[0].max(0.02);
-            for k in i0..=i1 {
-                let p = ch.pts[k];
-                let r = ch.rs[k] * rscale;
-                let (c, s) = (r.cosh(), r.sinh());
-                let col = bark_color(ch.rs[k], solid.tint);
-                for ai in 0..=sides {
-                    let th = std::f64::consts::TAU * ai as f64 / sides as f64;
-                    let u = lin(&ch.e1[k], th.cos(), &ch.e2[k], th.sin());
-                    let pos = map.apply(&lin(&p, c, &u, s));
-                    let nor = map.apply(&lin(&p, s, &u, c));
-                    let vi = m.vert(
-                        &pos,
-                        &nor,
-                        col,
-                        [
-                            (ch.s[k] / r0 * 1.5) as f32,
-                            (ai as f64 / sides as f64) as f32,
-                            MAT_BARK,
-                        ],
-                    );
-                    m.ex[vi as usize][3] = r as f32;
-                }
-            }
-            m.grid(base, i1 - i0, sides);
-            // round off the ends of the chain
-            if i1 == ch.pts.len() - 1 {
-                let v0 = m.pos.len();
-                m.ball(
-                    &map.apply(&ch.pts[i1]),
-                    ch.rs[i1] * rscale,
-                    bark_color(ch.rs[i1], solid.tint),
-                    MAT_BARK,
-                    false,
-                    0.0,
-                    16,
+    for &(ci, i0, i1) in bark {
+        let ch = &solid.chains[ci];
+        let sides = ch.sides;
+        let base = m.pos.len() as i32;
+        let r0 = ch.bark_scale(&solid.grain);
+        for k in i0..=i1 {
+            let p = ch.pts[k];
+            let r = ch.rs[k] * rscale;
+            let (c, s) = (r.cosh(), r.sinh());
+            let col = bark_color(ch.rs[k], &solid.grain);
+            for ai in 0..=sides {
+                let th = std::f64::consts::TAU * ai as f64 / sides as f64;
+                let u = lin(&ch.e1[k], th.cos(), &ch.e2[k], th.sin());
+                let pos = map.apply(&lin(&p, c, &u, s));
+                let nor = map.apply(&lin(&p, s, &u, c));
+                let vi = m.vert(
+                    &pos,
+                    &nor,
+                    col,
+                    [
+                        (ch.s[k] / r0 * 1.5) as f32,
+                        (ai as f64 / sides as f64) as f32,
+                        bark_look(&solid.grain),
+                    ],
                 );
-                for e in &mut m.ex[v0..] {
-                    e[3] = (ch.rs[i1] * rscale) as f32;
-                }
+                m.ex[vi as usize][3] = r as f32;
             }
+        }
+        m.grid(base, i1 - i0, sides);
+        if i1 == ch.pts.len() - 1 {
+            add_end(&mut m, map, ch, &solid.grain, rscale);
         }
     }
     if leaves {
         for &bi in &piece.balls {
             let b = &solid.balls[bi];
             let (r, _, _, lumps) = ball_look(b);
-            let n = round_sides(r, if lumps.is_some() { LEAF_SIDES } else { 10 });
+            let n = match lumps {
+                Some(_) => round_sides(r, LEAF_SIDES),
+                None => FRUIT_SIDES,
+            };
             m.clump(map, b, n, (n / 2).max(4));
         }
     }
@@ -334,6 +523,48 @@ mod tests {
     use crate::params::WorldParams;
     use crate::solid::spawn_slot;
     use crate::tree::generate;
+
+    /// Bark is left out where a hole is and nowhere far from it, and the rest of the
+    /// stretch lies where the whole tube has it.
+    #[test]
+    fn a_stretch_with_a_hole_lacks_only_that() {
+        let t = generate(&WorldParams::default(), spawn_slot());
+        let widest = t.chains.iter().max_by(|a, b| a.widest.total_cmp(&b.widest));
+        let ch = widest.unwrap();
+        for (k, hole) in [(ch.pts.len() / 2, 0.004), (ch.pts.len() / 2 + 3, 0.05)] {
+            let at = exp_map(&ch.pts[k], &ch.e1[k], ch.rs[k]);
+            let ci = t.chains.iter().position(|c| std::ptr::eq(c, ch)).unwrap();
+            let mesh = |holes| {
+                let gap = Gap {
+                    stretch: (ci, k),
+                    holes,
+                };
+                let mut m = MeshData::default();
+                add_open_stretch(&mut m, &M4::IDENTITY, ch, &gap, &t.grain, 1.0);
+                let at = |i: i32| m.pos[i as usize].map(|x| x as f64);
+                let mids = m.idx.chunks(3).map(|t| {
+                    let [a, b, c] = [at(t[0]), at(t[1]), at(t[2])];
+                    hnorm(&add(&add(&a, &b), &c))
+                });
+                mids.collect::<Vec<V4>>()
+            };
+            // the same faces, all of them, from a hole of that size somewhere else
+            let away = exp_map(&ch.pts[k], &ch.along[k], 2.0);
+            let (all, open) = (mesh(vec![(away, hole)]), mesh(vec![(at, hole)]));
+            assert!(open.len() < all.len());
+            for p in &all {
+                let d = hdist(p, &at);
+                let there = open.iter().any(|q| hdist(p, q) < 1e-6);
+                assert!(
+                    there || d < hole + 2.0 * 0.04,
+                    "bark {d} R from the hole is gone"
+                );
+                assert!(!there || d > hole, "there is bark in the hole");
+                let off = t.caps.iter().map(|c| c.sdf(p)).fold(f64::MAX, f64::min);
+                assert!(off < 0.002, "{off} R off the limb");
+            }
+        }
+    }
 
     /// Lumpy or not, coarse or fine, a ball is closed: every edge has two triangles.
     #[test]
@@ -394,7 +625,7 @@ mod tests {
         let t = generate(&WorldParams::default(), spawn_slot());
         let mut tris = 0;
         for p in &t.pieces {
-            let m = mesh_piece(&t, p, true, true, 1.0);
+            let m = mesh_piece(&t, p, &p.runs, true, 1.0);
             tris += m.tris();
             for v in m.pos.iter().step_by(97) {
                 let q = [v[0] as f64, v[1] as f64, v[2] as f64, v[3] as f64];

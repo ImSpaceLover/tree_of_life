@@ -553,6 +553,8 @@ mod tests {
         let mut w = World::new(params());
         run_until(&mut w, FrameInput::default(), 60, |w| w.player.grounded);
         let good = [
+            // while there is ground ahead: `respawn` puts you in the air above it
+            ("spawn 3", "spawn queued: kind 3"),
             ("fly", "flying"),
             ("walk", "walking"),
             ("respawn", "respawned"),
@@ -562,7 +564,6 @@ mod tests {
             ("time 1", "time scale 1"),
             ("spectator", "spectator on"),
             ("spectator", "spectator off"),
-            ("spawn 3", "spawn queued: kind 3"),
             ("spawn 3 0.5 0.5 1.5", "spawn queued: kind 3"),
             ("damage 10", "damage queued: 10 on the player"),
             ("param girth 0.2", "param girth = 0.2 queued"),
@@ -632,7 +633,10 @@ mod tests {
         );
         assert_eq!(w.params.mesh_workers, 3);
         run(&mut w, "preset pc");
-        assert_eq!((w.params.view, w.params.mesh_workers), (5.5, 0));
+        assert_eq!(
+            (w.params.view, w.params.mesh_workers),
+            (WorldParams::default().view, 0)
+        );
     }
 
     #[test]

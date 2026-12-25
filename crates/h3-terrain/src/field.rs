@@ -7,19 +7,18 @@
 //! cheap and can run on worker threads.
 
 use crate::bake::{Baker, CellEdits};
+use crate::bark;
 use crate::edits::EditOp;
 use crate::lorentz::*;
 use crate::materials::{self, Makeup, Tally};
 use crate::params::SLOT;
-use crate::solid::{Capsule, CapsuleKind, Solid};
+use crate::solid::{Capsule, CapsuleKind, Grain, Solid};
 use crate::tiling::*;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
 /// Largest smooth-union radius (R).
 pub const BLEND: f64 = 0.04;
-/// How deep the bark relief goes at most, as a fraction of the radius (see `bark`).
-pub const BARK_AMP_MAX: f64 = 0.015;
 /// The tube shader's bark pattern darkens by 0.8..1.0; voxel bark takes its average.
 pub const TUBE_BARK_SHADE: f32 = 0.9;
 /// Voxels up to this size (m) show pockets of resin; on larger ones they would flicker.
@@ -102,8 +101,12 @@ impl CellField {
     #[inline]
     fn eval_each<'a>(&'a self, p: &V4, mut see: impl FnMut(&'a Capsule, f64, f64)) -> f64 {
         let mut f = FAR;
+        // the branch at hand, if it is one shape: its distance, and how far it melts
+        let mut whole: Option<(u64, f64, f64)> = None;
         for c in &self.caps {
-            let (d, t, _) = c.closest(p);
+            let Some((d, t)) = c.reach(p) else {
+                continue;
+            };
             let r = c.radius_at(t);
             see(c, d, r);
             let mut g = d - r;
@@ -111,11 +114,21 @@ impl CellField {
                 continue;
             }
             if g < 0.05 + 0.1 * r && c.kind == CapsuleKind::Tube {
-                g -= r * bark(c, p, t);
+                let (a, th) = c.on_bark(p, t);
+                g -= r * bark::relief(&c.grain, a, th, r, g / r);
             }
-            f = smin(f, g, blend_width(r));
+            if !c.joined() {
+                f = smin(f, g, blend_width(r));
+                continue;
+            }
+            match whole {
+                Some((chain, least, _)) if chain == c.chain && least <= g => continue,
+                Some((chain, least, wide)) if chain != c.chain => f = smin(f, least, wide),
+                _ => (),
+            }
+            whole = Some((c.chain, g, blend_width(r)));
         }
-        f
+        whole.map_or(f, |(_, least, wide)| smin(f, least, wide))
     }
     /// What the generated terrain is like at `p`.
     pub fn spot(&self, p: &V4) -> Spot<'_> {
@@ -126,7 +139,7 @@ impl CellField {
                 near = Some((d - r, c, r));
             }
             // a plane has no axis
-            heart |= c.kind != CapsuleKind::Plane && d < self.makeup.heart(r);
+            heart |= c.kind != CapsuleKind::Plane && d < c.grain.heart * self.makeup.heart(r);
         });
         Spot {
             depth: -f,
@@ -142,8 +155,11 @@ impl CellField {
     /// bark, and pockets too small for it are left out.
     fn grown_at(&self, p: &V4, s: &Spot, blur: f64) -> materials::Id {
         let small = blur == 0.0;
-        if small && self.makeup.resin_depth(s.depth) && self.makeup.in_pocket(self.cell, p) {
-            return materials::RESIN;
+        if small && self.makeup.resin_depth(s.depth) {
+            let resin = s.near.map_or(0.0, |(c, _)| c.grain.resin);
+            if self.makeup.in_pocket(self.cell, p, resin) {
+                return materials::RESIN;
+            }
         }
         let bark = match s.near {
             Some((c, _)) if c.kind == CapsuleKind::Plane => self.makeup.bark_depth(1.0),
@@ -188,30 +204,37 @@ impl CellField {
             what = materials::BARK;
         }
         let color = match (what, s.near) {
-            (materials::BARK, near) => near.map(|(c, r)| self.bark_color(p, c, r)),
+            (materials::BARK, near) => near.map(|(c, r)| self.bark_color(p, c, r, voxel)),
             _ => Some(materials::ALL[what].color),
         };
         (color, s.depth)
     }
     /// Bark color at `p`, on a branch of radius `r`: that of its tube mesh (its radius
-    /// and the solid's tint, darkened like the tube's average bark pattern), so voxel
-    /// terrain and tubes match.
-    fn bark_color(&self, p: &V4, c: &Capsule, r: f64) -> [f32; 3] {
+    /// and the solid's tint) with the cracks that show on voxels of the size `voxel`, or
+    /// darkened like the average of plates, so voxel terrain and tubes match.
+    fn bark_color(&self, p: &V4, c: &Capsule, r: f64, voxel: f64) -> [f32; 3] {
         if c.kind != CapsuleKind::Tube {
-            return self.patch_color(p, c.tint);
+            return self.patch_color(p, &c.grain);
         }
-        crate::mesh::bark_color(r, c.tint).map(|x| x * TUBE_BARK_SHADE)
+        let shade = if c.grain.ridges {
+            let (a, th) = c.on_bark(p, c.reach(p).map_or(0.0, |r| r.1));
+            bark::light(a, th, r, voxel)
+        } else {
+            TUBE_BARK_SHADE
+        };
+        crate::mesh::bark_color(r, &c.grain).map(|x| x * shade)
     }
     /// Large smooth shapes are checkered, about a tenth of R to a patch, or nothing on
     /// them would show how far you go.
-    fn patch_color(&self, p: &V4, tint: f64) -> [f32; 3] {
+    fn patch_color(&self, p: &V4, grain: &Grain) -> [f32; 3] {
         let [u, v, w] = to_half(p);
         let odd = [u, v, w.log2()]
             .iter()
             .fold(0, |n, x| n + (x * 8.0).floor() as i64)
             .rem_euclid(2);
         let k = if odd == 1 { 1.25 } else { 0.8 };
-        crate::mesh::bark_color(1.0, tint * k)
+        let tint = grain.tint * k;
+        crate::mesh::bark_color(1.0, &Grain { tint, ..*grain })
     }
     /// The least and the most `eval_base` can be within `radius` of `p`.
     ///
@@ -221,28 +244,34 @@ impl CellField {
     /// the lowest values with the largest widths gives the least.
     pub fn bounds(&self, p: &V4, radius: f64) -> (f64, f64) {
         let (mut lo, mut hi) = (FAR, FAR);
+        let mut whole: Option<(u64, f64, f64)> = None;
         for c in &self.caps {
             let r = c.r0.max(c.r1);
             let taper = (c.r1 - c.r0) / c.len.max(1e-9);
-            let slack = radius * (1.0 + taper * taper).sqrt() + r * BARK_AMP_MAX;
-            let d = c.sdf(p);
-            lo = smin(lo, d - slack, blend_width(r));
-            hi = hi.min(d + slack);
+            let slack = radius * (1.0 + taper * taper).sqrt();
+            let (out, deep) = bark::most(&c.grain);
+            let (d, t, _) = c.closest(p);
+            let play = c.play(d + radius, r);
+            let g = d - c.radius_at(t);
+            let least = g - slack - r * out - play;
+            hi = hi.min(g + slack + r * deep + play);
+            if !c.joined() {
+                lo = smin(lo, least, blend_width(r));
+                continue;
+            }
+            let wide = blend_width(r);
+            whole = Some(match whole {
+                Some((chain, l, w)) if chain == c.chain => (chain, l.min(least), w.max(wide)),
+                before => {
+                    if let Some((_, l, w)) = before {
+                        lo = smin(lo, l, w);
+                    }
+                    (c.chain, least, wide)
+                }
+            });
         }
-        (lo, hi)
+        (whole.map_or(lo, |(_, l, w)| smin(lo, l, w)), hi)
     }
-}
-
-/// Bark relief as a fraction of the radius: plates and cracks in the chain's own
-/// coordinates (arc length along it, angle around it), so it follows every chain.
-#[inline]
-fn bark(c: &Capsule, p: &V4, t: f64) -> f64 {
-    let a = (c.s0 + t) / c.rref * 1.5;
-    let th = mdot(p, &c.m0).atan2(mdot(p, &c.n0));
-    let plates = (a * 2.1 + 2.4 * (th * 7.0 + a * 0.6).sin()).sin()
-        * (th * 13.0 + 1.7 * (a * 1.3).sin()).sin();
-    let fine = (a * 11.0 + th * 3.0).sin() * (th * 41.0 + a * 2.0).sin();
-    0.012 * plates.clamp(-0.6, 0.6) / 0.6 + 0.003 * fine
 }
 
 /// The cells whose boxes come within `radius` of `p` (given in the chart of `c0`).
@@ -288,9 +317,9 @@ pub fn cells_from(c0: Cell, p: &V4, wanted: impl Fn(Cell) -> bool) -> Vec<Cell> 
     out
 }
 
-/// The capsules indexed for `cell`, in its chart.
+/// The capsules that matter in `cell`, in its chart.
 fn caps_of(
-    by_cell: &HashMap<Cell, Vec<(Cell, u32)>>,
+    by_cell: &HashMap<Cell, Vec<Cell>>,
     solids: &HashMap<Cell, Arc<Solid>>,
     cell: Cell,
 ) -> Vec<Capsule> {
@@ -298,26 +327,21 @@ fn caps_of(
     if let Some(whole) = solids.get(&block_of(cell, SLOT)).and_then(|t| t.whole()) {
         return vec![whole.transformed(&chart_map(block_of(cell, SLOT), cell))];
     }
-    if let Some(list) = by_cell.get(&cell) {
-        let mut maps: HashMap<Cell, M4> = HashMap::new();
-        for (slot, ci) in list {
-            if let Some(t) = solids.get(slot) {
-                let m = *maps.entry(*slot).or_insert_with(|| chart_map(*slot, cell));
-                caps.push(t.caps[*ci as usize].transformed(&m));
-            }
-        }
+    for slot in by_cell.get(&cell).into_iter().flatten() {
+        let Some(t) = solids.get(slot) else {
+            continue;
+        };
+        let m = chart_map(*slot, cell);
+        let here = t.by_cell().get(&cell).into_iter().flatten();
+        caps.extend(here.map(|&i| t.caps[i as usize].transformed(&m)));
     }
     caps
 }
 
-/// Which capsules can affect which cells, cached per-cell fields, and the baked
-/// edits.
+/// Which solids matter in which cells, cached per-cell fields, and the baked edits.
 #[derive(Default)]
 pub struct FieldIndex {
-    /// How far from a capsule its influence is tracked (R): covers the blend, bark
-    /// and the distance the player's sphere traces step through.
-    pub margin: f64,
-    by_cell: HashMap<Cell, Vec<(Cell, u32)>>,
+    by_cell: HashMap<Cell, Vec<Cell>>,
     indexed: HashSet<Cell>,
     cache: HashMap<Cell, Arc<CellField>>,
     /// The edits, baked per cell.
@@ -326,10 +350,9 @@ pub struct FieldIndex {
 }
 
 impl FieldIndex {
-    pub fn new(margin: f64) -> FieldIndex {
+    pub fn new() -> FieldIndex {
         let (level, band) = crate::bake::bake_grid(&crate::params::WorldParams::default());
         FieldIndex {
-            margin,
             bake: Baker::new(level, band),
             ..Default::default()
         }
@@ -392,42 +415,33 @@ impl FieldIndex {
             self.bake.changed(&touched);
             return touched;
         }
-        let mut touched: HashSet<Cell> = HashSet::new();
-        for (ci, c) in solid.caps.iter().enumerate() {
-            let (mid, rb) = c.bound();
-            for cell in cells_near(solid.slot, &mid, rb + self.margin) {
-                self.by_cell
-                    .entry(cell)
-                    .or_default()
-                    .push((solid.slot, ci as u32));
-                touched.insert(cell);
-            }
-        }
-        // branches melt into each other one after the other, so their order shows where
-        // two trees meet: it must not be the order they were loaded in
+        let touched: Vec<Cell> = solid.by_cell().keys().cloned().collect();
         for c in &touched {
-            self.by_cell.get_mut(c).unwrap().sort_unstable();
+            // branches melt into each other one after the other, so their order shows
+            // where two trees meet: it must not be the order they were loaded in
+            let here = self.by_cell.entry(*c).or_default();
+            let at = here.partition_point(|s| *s < solid.slot);
+            here.insert(at, solid.slot);
         }
-        let touched: Vec<Cell> = touched.into_iter().collect();
         self.invalidate(&touched);
         self.bake.changed(&touched);
         touched
     }
-    pub fn remove_solid(&mut self, slot: Cell) {
-        if !self.indexed.remove(&slot) {
+    pub fn remove_solid(&mut self, solid: &Solid) {
+        if !self.indexed.remove(&solid.slot) {
             return;
         }
-        let mut changed = vec![];
-        self.by_cell.retain(|cell, v| {
-            let before = v.len();
-            v.retain(|(s, _)| *s != slot);
-            if v.len() != before {
-                changed.push(*cell);
+        let touched: Vec<Cell> = solid.by_cell().keys().cloned().collect();
+        for c in &touched {
+            if let Some(here) = self.by_cell.get_mut(c) {
+                here.retain(|s| *s != solid.slot);
+                if here.is_empty() {
+                    self.by_cell.remove(c);
+                }
             }
-            !v.is_empty()
-        });
-        self.invalidate(&changed);
-        self.bake.changed(&changed);
+        }
+        self.invalidate(&touched);
+        self.bake.changed(&touched);
     }
     pub fn invalidate(&mut self, cells: &[Cell]) {
         for c in cells {
@@ -466,39 +480,132 @@ mod tests {
     use super::*;
     use crate::params::WorldParams;
     use crate::solid::spawn_slot;
-    use crate::tree::generate;
+    use crate::tree::{generate, v2};
+    use std::f64::consts::TAU;
 
     /// The ground is the same whichever tree was loaded first, or what you dug where two
     /// of them meet would be off after a load.
     #[test]
     fn the_order_of_loading_does_not_show() {
         let params = WorldParams::default();
-        // two trees touch here
-        let cell = Cell::new(90, 55, -1);
-        let home = block_of(cell, SLOT);
-        let mut trees = vec![];
-        for i in -2..=2 {
-            for j in -2..=2 {
-                trees.push(Arc::new(generate(&params, home.offset(i, j))));
-            }
-        }
+        let root = crate::tree::seed_of(&params, spawn_slot()).0;
+        let near = crate::visibility::rooted_within(&params, spawn_slot(), &root, 7.0);
+        let trees: Vec<_> = (near.iter())
+            .map(|c| Arc::new(generate(&params, c.slot)))
+            .collect();
         let solids: HashMap<Cell, _> = trees.iter().map(|t| (t.slot, t.clone())).collect();
-        let field = |order: &mut dyn Iterator<Item = &Arc<Solid>>| {
-            let mut index = FieldIndex::new(crate::stream::FIELD_MARGIN);
+        let index = |order: &mut dyn Iterator<Item = &Arc<Solid>>| {
+            let mut index = FieldIndex::new();
             order.for_each(|t| {
                 index.add_solid(t);
             });
-            index.cell_field(&solids, cell)
+            index
         };
-        let a = field(&mut trees.iter());
-        let b = field(&mut trees.iter().rev());
-        let slots: HashSet<u64> = a.caps.iter().map(|c| c.tint.to_bits()).collect();
-        assert!(slots.len() > 1, "{} capsules of one tree", a.caps.len());
-        for n in 0..8000 {
-            let at = [n % 20, n / 20 % 20, n / 400].map(|x| (x as f64 + 0.5) / 20.0);
-            let p = to_h(at[0], at[1], 2f64.powf(at[2]));
-            assert_eq!(a.eval(&p), b.eval(&p), "at {at:?}");
+        let mut a = index(&mut trees.iter());
+        let mut b = index(&mut trees.iter().rev());
+        // where two trees meet
+        let two = a.by_cell.iter().filter(|x| x.1.len() > 1);
+        let mut meet: Vec<Cell> = two.map(|x| *x.0).collect();
+        meet.sort_by_key(|c| (c.k, c.i, c.j));
+        assert!(meet.len() > 10, "trees meet in {} cells", meet.len());
+        let mut both = 0;
+        for cell in meet.into_iter().step_by(3).take(100) {
+            let (a, b) = (a.cell_field(&solids, cell), b.cell_field(&solids, cell));
+            for n in 0..1000 {
+                let at = [n % 10, n / 10 % 10, n / 100].map(|x| (x as f64 + 0.5) / 10.0);
+                let p = to_h(at[0], at[1], 2f64.powf(at[2]));
+                assert_eq!(a.eval(&p), b.eval(&p), "in {cell:?} at {at:?}");
+                let close = |c: &&Capsule| c.sdf(&p) < 0.1;
+                let tint = |c: &Capsule| c.grain.tint;
+                let mut close = a.caps.iter().filter(close).map(tint);
+                both += close.next().is_some_and(|x| close.any(|y| x != y)) as u32;
+            }
         }
+        assert!(both > 100, "{both} places near two trees");
+    }
+
+    /// Without a tree, the ground is as if it had never been there, and once it is back, as
+    /// if it had never gone.
+    #[test]
+    fn a_forgotten_tree_leaves_nothing_behind() {
+        let params = WorldParams::default();
+        let root = crate::tree::seed_of(&params, spawn_slot()).0;
+        let near = crate::visibility::rooted_within(&params, spawn_slot(), &root, 7.0);
+        let trees: Vec<_> = (near.iter())
+            .map(|c| Arc::new(generate(&params, c.slot)))
+            .collect();
+        let solids: HashMap<Cell, _> = trees.iter().map(|t| (t.slot, t.clone())).collect();
+        let (gone, rest) = trees.split_first().unwrap();
+        let index = |trees: &[Arc<Solid>]| {
+            let mut index = FieldIndex::new();
+            trees.iter().for_each(|t| {
+                index.add_solid(t);
+            });
+            index
+        };
+        let (mut all, mut others) = (index(&trees), index(rest));
+        let mut cells: Vec<Cell> = gone.by_cell().keys().cloned().collect();
+        cells.sort_by_key(|c| (c.k, c.i, c.j));
+        let step = cells.len() / 60 + 1;
+        let cells: Vec<Cell> = cells.into_iter().step_by(step).collect();
+        let look = |index: &mut FieldIndex| -> Vec<f64> {
+            let at = cells.iter().flat_map(|c| {
+                (0..27).map(|n| {
+                    let x = [n % 3, n / 3 % 3, n / 9].map(|x| (x as f64 + 0.5) / 3.0);
+                    (*c, to_h(x[0], x[1], 2f64.powf(x[2])))
+                })
+            });
+            at.map(|(c, p)| index.eval(&solids, c, &p)).collect()
+        };
+        let before = look(&mut all);
+        all.remove_solid(gone);
+        assert!(!all.is_indexed(gone.slot));
+        let without = look(&mut all);
+        assert!(without == look(&mut others) && without != before);
+        assert_eq!(all.by_cell, others.by_cell);
+        all.add_solid(gone);
+        assert!(look(&mut all) == before);
+    }
+
+    /// Where a branch bends, both straight parts agree on where a point is on the bark. In
+    /// version 1 they never did, and that can't be changed any more.
+    #[test]
+    fn bark_goes_on_from_one_part_of_a_branch_to_the_next() {
+        let mut worst = (0.0f64, 0.0f64);
+        let mut n = 0;
+        let params = WorldParams::default();
+        let grown = |i| {
+            let slot = spawn_slot().offset(i, 0);
+            crate::tree::build(slot, v2::grow(params.seed, &params.rules, slot))
+        };
+        for t in (0..3).map(grown) {
+            for (ch, k) in t
+                .chains
+                .iter()
+                .flat_map(|c| (1..c.pts.len() - 1).map(move |k| (c, k)))
+            {
+                let p = &ch.pts[k];
+                let ends_at = |c: &&&Capsule| hdist(&c.b, p) < 1e-9;
+                let starts_at = |c: &&&Capsule| hdist(&c.a, p) < 1e-9 && c.s0 > 0.0;
+                let caps: Vec<_> = t.caps.iter().collect();
+                let (Some(a), Some(b)) = (caps.iter().find(ends_at), caps.iter().find(starts_at))
+                else {
+                    continue;
+                };
+                for turn in 0..12 {
+                    let (sin, cos) = (turn as f64 * 0.5).sin_cos();
+                    let u = lin(&ch.e1[k], cos, &ch.e2[k], sin);
+                    let q = exp_map(p, &u, ch.rs[k]);
+                    let [x, y] = [a, b].map(|c| c.on_bark(&q, c.reach(&q).unwrap().1));
+                    let around = (x.1 - y.1).rem_euclid(TAU);
+                    worst.0 = worst.0.max((x.0 - y.0).abs());
+                    worst.1 = worst.1.max(around.min(TAU - around));
+                    n += 1;
+                }
+            }
+        }
+        assert!(n > 1000, "{n}");
+        assert!(worst.0 < 1e-4 && worst.1 < 1e-4, "{worst:?}");
     }
 
     #[test]
@@ -507,7 +614,7 @@ mod tests {
         let t = Arc::new(generate(&params, spawn_slot()));
         let mut solids = HashMap::new();
         solids.insert(t.slot, t.clone());
-        let mut idx = FieldIndex::new(0.4);
+        let mut idx = FieldIndex::new();
         idx.add_solid(&t);
         let c = t.caps[t.caps.len() / 3];
         let mid = hnorm(&add(&c.a, &c.b));
@@ -515,7 +622,8 @@ mod tests {
         assert!(inside < -0.5 * c.r0.min(c.r1), "inside = {inside}");
         let out_dir = c.n0;
         let outside = idx.eval(&solids, t.slot, &exp_map(&mid, &out_dir, c.r0 + 0.2));
-        assert!(outside > 0.1 && outside < 0.3, "outside = {outside}");
+        // another limb may be near
+        assert!(outside > 0.0 && outside < 0.3, "outside = {outside}");
     }
 
     #[test]
@@ -524,7 +632,7 @@ mod tests {
         let t = Arc::new(generate(&params, spawn_slot()));
         let mut solids = HashMap::new();
         solids.insert(t.slot, t.clone());
-        let mut idx = FieldIndex::new(0.4);
+        let mut idx = FieldIndex::new();
         idx.add_solid(&t);
         let c = t.caps[10];
         let p = exp_map(&c.a, &c.n0, c.r0 * 1.1);

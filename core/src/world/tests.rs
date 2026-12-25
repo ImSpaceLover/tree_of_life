@@ -1,6 +1,6 @@
 use super::*;
 use crate::camera::{CAM_DISTANCE_M, CAM_MIN_M, CAM_PIVOT_M};
-use crate::stream::FIELD_MARGIN;
+use crate::tree::generate;
 use h3_engine::query::TerrainQuery;
 use std::collections::HashMap;
 
@@ -34,7 +34,7 @@ fn collision_matches_the_drawn_surface_after_a_dig() {
         let b = crate::lorentz::complete_basis(&q, &[n, side]);
         b[2]
     };
-    let mut index = FieldIndex::new(FIELD_MARGIN);
+    let mut index = FieldIndex::new();
     index.add_solid(&t);
     let solids: HashMap<Cell, Arc<crate::solid::Solid>> =
         [(t.slot, Arc::new(t.clone()))].into_iter().collect();
@@ -1158,8 +1158,8 @@ fn crossing_a_cell_boundary_reports_area_changes() {
     run_until(&mut w, f, 60, |w| w.player.grounded);
     // burn the first tick's interest burst
     w.drain_events();
-    // teleport one cell over, the way a respawn would move the entities
-    let c = Cell::new(w.player.cell.i + 1, w.player.cell.j, w.player.cell.k);
+    // teleport two cells over, the way a respawn would move the entities
+    let c = Cell::new(w.player.cell.i + 2, w.player.cell.j, w.player.cell.k);
     w.player.cell = c;
     w.player.frame.set_col(3, &to_h(0.5, 0.5, 1.5));
     let at = Position::new(w.player.cell, w.player.pos());
@@ -1509,7 +1509,8 @@ fn a_fast_screen_shows_the_body_moving_every_frame() {
             let (from, eye) = (w.shown, w.camera.frame.pos());
             w.update(1.0 / 144.0, &f);
             let step = from.log(&w.shown.pos()).map(|x| x * r_m * 144.0);
-            assert!((-9.0..-4.0).contains(&step[2]), "{step:?} m/s");
+            // slower where the bark goes up
+            assert!((-9.0..-3.0).contains(&step[2]), "{step:?} m/s");
             let seen = eye.dist(&w.camera.frame.pos()) * r_m * 144.0;
             assert!((3.0..12.0).contains(&seen), "the eye went {seen} m/s");
         }
@@ -1654,7 +1655,8 @@ fn loading_far_from_any_branch_is_quick() {
     for n in 0..40 {
         let u = 3.0 * (n as f64 * 1.7).sin();
         let v = 3.0 * (n as f64 * 2.3).cos();
-        let at = Position::from_half(Cell::new(0, 0, 0), [u, v, 1.0 + 0.3 * n as f64]).unwrap();
+        let up = Cell::new(0, 0, 3 * (n / 4));
+        let at = Position::from_half(up, [u, v, 1.5]).unwrap();
         w.teleport_to(at);
         w.sync_streamer();
         if !w.snap.complete || !w.snap.gravity.is_empty() {

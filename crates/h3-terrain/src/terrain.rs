@@ -95,6 +95,24 @@ pub struct Ctx<'a> {
     pub tick: u64,
 }
 
+/// Ground that is to be there outside the voxel range as well, in one cell.
+#[derive(Clone, Copy, Debug)]
+pub struct Forced {
+    pub cell: Cell,
+    /// Within this distance of the viewer...
+    pub range: f64,
+    /// ...if it is in this ball (the cell's chart).
+    pub ball: Option<(V4, f64)>,
+}
+
+impl Forced {
+    /// Whether a chunk of its cell, at distance `d` from the viewer, belongs to it.
+    fn wants(&self, n: &NodeKey, d: f64) -> bool {
+        let near = |b: (V4, f64)| hdist(&n.center(), &b.0) < n.radius() + b.1;
+        d < self.range && self.ball.is_none_or(near)
+    }
+}
+
 pub struct Terrain {
     queue: Arc<Queue>,
     workers: Vec<std::thread::JoinHandle<()>>,
@@ -121,12 +139,17 @@ pub struct Terrain {
     /// the edits made meanwhile (holding the dig button makes many), so a steady
     /// stream of edits still shows a step at a time instead of waiting forever.
     batches: VecDeque<Batch>,
+    /// For the cells of the last selection: which chunks may have any surface, with the
+    /// field that was found in. A dig changes that of its own cell and leaves the rest.
+    surface: HashMap<Cell, (Arc<CellField>, HashMap<NodeKey, bool>)>,
     /// Uploaded meshes of batched chunks, waiting for the rest of their batch.
     held: HashMap<NodeKey, Built>,
     shown_dirty: bool,
     pub select_dirty: bool,
     selected_from: Option<(Cell, V4)>,
     selected_at: Instant,
+    /// Whether the chunks have to be chosen again, for where the player is now.
+    late: bool,
     /// Every wanted chunk closer than this (R) to `covered_from` is on screen.
     pub covered: f64,
     pub covered_from: Option<(Cell, V4)>,
@@ -228,11 +251,13 @@ impl Terrain {
             base: 0,
             key_versions: HashMap::new(),
             batches: VecDeque::new(),
+            surface: HashMap::new(),
             held: HashMap::new(),
             shown_dirty: true,
             select_dirty: true,
             selected_from: None,
             selected_at: Instant::now(),
+            late: true,
             covered: 0.0,
             covered_from: None,
             range: 0.0,
@@ -291,6 +316,7 @@ impl Terrain {
         self.base = (self.base / WORLD + 1) * WORLD;
         self.held.clear();
         self.batches.clear();
+        self.surface.clear();
         while self.done.try_recv().is_ok() {}
         self.covered = 0.0;
         self.covered_from = None;
@@ -485,8 +511,7 @@ impl Terrain {
     }
 
     /// One round: take finished meshes, choose the wanted chunks, queue the nearest
-    /// missing ones, and update what is shown. `forced` are cells (with their own
-    /// range) that get chunks beyond the voxel range: edited chains.
+    /// missing ones, and update what is shown. `forced` is ground beyond the voxel range.
     #[allow(clippy::too_many_arguments)]
     /// Returns whether what is on screen changed.
     pub fn update(
@@ -496,7 +521,7 @@ impl Terrain {
         p: &V4,
         range: f64,
         lmax: u8,
-        forced: &[(Cell, f64)],
+        forced: impl FnOnce() -> Vec<Forced>,
         r_meters: f64,
     ) -> bool {
         while let Ok((key, version, m)) = self.done.try_recv() {
@@ -547,12 +572,14 @@ impl Terrain {
             Some((c, q)) => Position::new(c, q).dist(&Position::new(cell, *p)) > 0.005,
             None => true,
         };
+        self.late = self.select_dirty || moved;
         if self.select_dirty || (moved && self.selected_at.elapsed().as_secs_f64() > 0.12) {
             self.select_dirty = false;
+            self.late = false;
             self.selected_from = Some((cell, *p));
             self.selected_at = Instant::now();
             self.range = range;
-            self.select(ctx, cell, p, range, lmax, forced);
+            self.select(ctx, cell, p, range, lmax, &forced());
             self.shown_dirty = true;
             // chunks an edit gave surface to (dug into solid wood) join its batch, and
             // those that were out of sight when it was made
@@ -588,35 +615,34 @@ impl Terrain {
         p: &V4,
         range: f64,
         lmax: u8,
-        forced: &[(Cell, f64)],
+        forced: &[Forced],
     ) {
         let ph0 = to_half(p);
-        let mut cells: Vec<(Cell, f64)> = crate::field::cells_near(cell, p, range)
-            .into_iter()
-            .map(|c| (c, range))
-            .collect();
-        let mut seen: HashSet<Cell> = cells.iter().map(|c| c.0).collect();
-        for &(c, r) in forced {
-            if !seen.contains(&c) && cell_dist(ph0, cell, c) < r {
-                seen.insert(c);
-                cells.push((c, r));
+        let near = crate::field::cells_near(cell, p, range).into_iter();
+        let mut cells: HashMap<Cell, Vec<&Forced>> = near.map(|c| (c, vec![])).collect();
+        for f in forced {
+            if cell_dist(ph0, cell, f.cell) < f.range {
+                cells.entry(f.cell).or_default().push(f);
             }
         }
         let was_split: HashSet<NodeKey> = self.shown.iter().filter_map(|k| k.parent()).collect();
         let mut out = vec![];
+        let mut surface = HashMap::new();
         (self.considered, self.skipped) = (0, 0);
-        for (c, range) in cells {
+        for (c, forced) in cells {
             let f = ctx.index.cell_field(ctx.solids, c);
             if f.caps.is_empty() && f.edits.is_none() {
                 continue;
             }
-            let mut fields = HashMap::new();
-            fields.insert(c, f);
+            let old = self.surface.remove(&c).filter(|s| Arc::ptr_eq(&s.0, &f));
+            let mut known = old.map_or_else(HashMap::new, |s| s.1);
+            let fields = HashMap::from([(c, f.clone())]);
             let ph = to_half(&chart_map(cell, c).apply(p));
             let mut stack = vec![NodeKey::root(c)];
             while let Some(n) = stack.pop() {
                 self.considered += 1;
-                if !voxel::node_may_have_surface(&fields, &n) {
+                let has = known.entry(n);
+                if !*has.or_insert_with(|| voxel::node_may_have_surface(&fields, &n)) {
                     self.skipped += 1;
                     continue;
                 }
@@ -629,11 +655,13 @@ impl Terrain {
                 };
                 if n.level < lmax && d < k * size {
                     stack.extend(n.children());
-                } else if d < range {
+                } else if d < range || forced.iter().any(|f| f.wants(&n, d)) {
                     out.push((n, d));
                 }
             }
+            surface.insert(c, (f, known));
         }
+        self.surface = surface;
         out.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap());
         self.target_d = out.iter().map(|x| x.1).collect();
         self.targets = out.into_iter().map(|x| x.0).collect();
@@ -816,7 +844,8 @@ impl Terrain {
             .iter()
             .position(|t| !self.built.contains_key(t));
         self.covered = match first_missing {
-            Some(i) => self.target_d[i],
+            // (a patch around a far hole says nothing about what is before it)
+            Some(i) => self.target_d[i].min(self.range),
             // everything wanted is there: the terrain is complete out to the range
             None => self.range,
         };
@@ -843,13 +872,50 @@ impl Terrain {
         self.shown.iter().filter(blank).count()
     }
 
-    /// Whether every wanted chunk is built at its current version.
+    /// Whether every chunk wanted here is built at its current version.
     pub fn settled(&self) -> bool {
-        self.targets.iter().all(|k| {
-            self.built
-                .get(k)
-                .is_some_and(|b| b.version == self.version(k))
-        })
+        let fit = |k: &NodeKey| {
+            let b = self.built.get(k);
+            b.is_some_and(|b| b.version == self.version(k))
+        };
+        !self.late && self.targets.iter().all(fit)
+    }
+
+    /// Cells with ground that is wanted and not on screen, if that is known: chunks may
+    /// have to be chosen first.
+    pub fn missing(&self) -> Option<HashSet<Cell>> {
+        let known = !self.late && !self.select_dirty && !self.shown_dirty;
+        let missing = self.targets.iter().filter(|t| !self.shown.contains(t));
+        known.then(|| missing.map(|t| t.cell).collect())
+    }
+
+    /// The meshes that show the ground of a cell, or None if some of it is missing.
+    #[cfg(test)]
+    pub(crate) fn shows(&self, cell: Cell) -> Option<Vec<u64>> {
+        let mut out = vec![];
+        for t in self.targets.iter().filter(|t| t.cell == cell) {
+            let same = |k: &&NodeKey| k.contains(t) || t.contains(k);
+            let there: Vec<_> = self.shown.iter().filter(same).collect();
+            if there.is_empty() {
+                return None;
+            }
+            let meshes = there.iter().filter_map(|k| self.built.get(k));
+            out.extend(meshes.filter(|b| b.tris > 0).map(|b| b.id));
+        }
+        Some(out)
+    }
+
+    /// Look at every chunk again.
+    #[cfg(test)]
+    pub(crate) fn forget_surfaces(&mut self) {
+        self.surface.clear();
+        self.select_dirty = true;
+    }
+
+    /// Where the player was when the chunks were chosen.
+    #[cfg(test)]
+    pub fn selected_from(&self) -> Option<Position> {
+        self.selected_from.map(|(c, p)| Position::new(c, p))
     }
 
     /// Chunks wanted and not on screen yet (queued, meshing or uploading).
