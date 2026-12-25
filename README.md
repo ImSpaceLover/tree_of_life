@@ -66,11 +66,12 @@ These are the defaults. **Controls** in the settings panel (Tab) binds the keys 
 | F | Toggle free flight |
 | V | Spectator camera: fly around freely; press again to land back on your body |
 | P | Pause: freeze the world; the camera keeps working |
+| Middle mouse / B (hold) | Cast bolts where you look |
 | T | Headlamp on/off |
 | L | Place a lamp on the surface you're aiming at, or remove the one there |
 | G | Take the lamp you're aiming at along, or put it down |
 | K | Move the sun to where you look; look at it and press again to put it back |
-| H / R | Set home here / go back to spawn |
+| H / R | Set home here, a tall green light you come back to when you die / go back to spawn (dead: home at once) |
 | Tab | World, comfort and control settings |
 | F3 | Collision view: the surface physics feels, as a green wireframe (and your collision sphere in third person) |
 | F5 / F10 | Save / load (`user://world.tol`). The game also autosaves on quit. |
@@ -152,6 +153,8 @@ web/                the original WebGL prototype, kept for reference
 
 **Creatures** (`crates/h3-sim/src/walker.rs`, `core/src/world/creatures.rs`). A spider's feet are points of the world: the body moves, and a leg that falls behind steps to a new foothold while the other group stands. If the legs can't keep up, the body waits for them. "Up" is square to the ground around it, not against gravity, so it climbs in and out of what you dig and over what you build. The walk is worked out on the tick, without Godot; the bridge only gives each creature a model, and Godot's inverse kinematics pulls the legs to the feet. `spawn spider` puts one ahead of you, `order <m/s> <rad/s>` sends them on, and `gait on` shows body axes and feet. `h3-cli probe gait` walks one round branches of 1, 3 and 220 m and the default trunk. Creatures, you and your place are part of the save.
 
+**Fights** (`core/src/world/fights.rs`). A spider close enough bites, once a second at most and not through wood, for 12 of your 100 health; left alone for 5 s you heal. A bolt takes 40, flies 90 m at 60 m/s and stops at the ground. A spider that was hurt comes for you from as far as it sees. Among the trees one appears 30–45 m away about every 20 s while fewer than two are within 150 m; **Wild spiders** in the settings turns that off, and test worlds have none.
+
 **Minds** (`crates/h3-script/`, `core/src/world/minds.rs`, `content/creatures/`). What a creature wants is a Luau file: `spider.luau` wanders, comes for you within 25 m, round the branch if it has to, and gives up past 40 m. Save the file while the game runs and its creatures use the new one. A script sees metres in the creature's own frame, reaches no files and no clock, and is stopped when it runs too long. If it fails, the error with its line is shown once and the creature stands still. `order` overrides all minds, `order off` gives them back.
 
 **Far trees** (`crates/h3-terrain/src/lod.rs`, `crates/h3-terrain/src/tubes.rs`). You see 5.5R (11 km) by default. A thing of size x at distance d covers the angle `x / sinh d`, and one angle, `detail` (0.001, just under a pixel), decides everything: thinner branches and leaves are left out, and the sides and bends of the rest are as few as keep their shape within about that. Only near the edge of the view may a few limbs a little wider be missing: those of trees rooted more than 2.5R beyond it. Trees with a part within 1R, and dug ones, are drawn piece by piece, each at its own level. All others share meshes, 8 × 8 slots each, made for where you stand and remade after 0.3R. Trees you have never been near are grown just for that and forgotten again, without collision or gravity data. An old mesh stays until its replacement is on the graphics card. `param view` and `param detail` change both numbers. Spheres and planes, which are terrain all the way, end at 4R.
@@ -162,7 +165,7 @@ web/                the original WebGL prototype, kept for reference
 
 **Camera** (`core/src/camera.rs`). The camera is its own entity, not a child of the body: it follows the body by rules — your eyes in first person, behind and above you in third person, kept out of the terrain — the world is drawn from its view, and it always runs on real frame time, so freezing the world (`time 0`, `P`) never freezes your eyes.
 
-**Death and respawn** (`core/src/world.rs`). A body that takes fatal damage dies where it stands: the camera spectates the death point while the HUD counts down, and the respawn key or the three-second timer brings a fresh body back and snaps the camera to it. The streamer and entity activation follow the camera while it spectates, or while you fly the spectator camera (V), so the world around your eyes stays loaded.
+**Death and respawn** (`core/src/world.rs`). A body that takes fatal damage dies where it stands: the camera spectates the death point while the HUD counts down, and the respawn key or the three-second timer brings a fresh body back at your beacon and snaps the camera to it. It waits in place until the ground there is loaded, and nothing bites it for 3 s. The streamer and entity activation follow the camera while it spectates, or while you fly the spectator camera (V), so the world around your eyes stays loaded.
 
 **Threads** (`crates/h3-terrain/src/stream.rs`, `core/src/world.rs`). Tree generation, the field index, tube meshing, voxel level of detail and mesh jobs run on a streamer thread (and the worker pool), never in the frame. The game's main thread runs physics against a snapshot of the field and gravity sources around the player, with new edits applied on top at once, and uploads finished meshes within a few milliseconds per frame. When flying fast, the finest voxel levels and the voxel range shrink, since detail you pass at hundreds of meters per second is not worth building.
 

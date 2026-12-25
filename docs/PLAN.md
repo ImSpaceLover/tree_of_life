@@ -527,9 +527,10 @@ All of it behind the `dev` feature.
     foot sliding.
 - **M3b (done): the spider decides.**
   - `h3-script` with Luau; the spider's wander/chase behaviour in Luau.
-- **A rough slice, a few days:** the spider can hurt you, one hard-coded
-  bolt, a beacon home. What feels missing decides the order of M4–M8.
-- **M4: swarms.**
+- **M4a (done): a rough slice** (details: `docs/M4-PLAN.md`). The spider can
+  hurt you, one hard-coded bolt, a beacon home. What feels missing decides
+  the order of M4b–M8.
+- **M4b: swarms.**
   - Stats, damage, effects, controller.
   - AI LOD, instancing, group agents, nav graph.
   - Presets 100/40.

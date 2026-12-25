@@ -245,7 +245,9 @@ fn b7_drawing_uses_the_camera_chart() {
         cell: other,
         m: M4::from_cols([b[0], b[1], b[2], p]),
     };
-    let ls = w.lights_camera(15);
+    let mut ls = w.lights_camera(15);
+    // the beacon at home shines too
+    ls.retain(|l| l.color == lights::LAMP_COLOR);
     assert_eq!(ls.len(), 1, "a lamp 30 m away is within range");
     let d = hdist(&ls[0].pos, &ORIGIN) * r_m;
     assert!(

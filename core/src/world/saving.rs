@@ -9,17 +9,20 @@ use h3_space::frame::EDGE;
 use h3_space::local::LocalFrame;
 
 /// The version of this part. Bump it per change and keep reading the older ones.
-/// 2: where the sun is.
-const VERSION: u32 = 2;
+/// 2: where the sun is. 3: where home is, dead or alive, and which spiders are wild.
+const VERSION: u32 = 3;
 
 /// The parts of a save that aren't terrain, read and checked but not yet in use.
 pub(super) struct Living {
     state: SavedState,
     camera: Entity,
-    /// None if you were dead: you come back at the spawn.
+    /// None if you were dead: you come back at home.
     you: Option<(Entity, Player)>,
     creatures: Vec<(Entity, Frame)>,
     sun: Option<Ideal>,
+    /// None in an older save made while you were dead.
+    home: Option<(Cell, V4)>,
+    wild: Vec<Entity>,
 }
 
 fn write_frame(out: &mut Vec<u8>, f: &Frame) {
@@ -106,6 +109,17 @@ impl World {
                 out.extend_from_slice(&x.to_le_bytes());
             }
         }
+        write_position(
+            &mut out,
+            &Position::new(self.player.home.0, self.player.home.1),
+        );
+        let wild = &self.fights.wild;
+        let store = &self.engine.store;
+        let wild: Vec<Entity> = wild.iter().copied().filter(|&e| store.alive(e)).collect();
+        out.extend_from_slice(&(wild.len() as u32).to_le_bytes());
+        for e in wild {
+            out.extend_from_slice(&e.0.to_le_bytes());
+        }
         out
     }
 
@@ -125,20 +139,28 @@ impl World {
         }
         self.engine.store.set_active(self.engine.camera, true);
         self.lights.sun = l.sun;
+        self.fights = fights::Fights::at(l.state.tick);
+        self.fights.wild = l.wild.into_iter().collect();
         let r_m = self.params.r_meters;
         self.creatures.set_down(
             l.creatures
                 .into_iter()
                 .map(|(e, f)| (e, LocalFrame::new(f, r_m))),
         );
-        let Some((body, player)) = l.you else {
-            return self.respawn();
-        };
-        self.engine.body = body;
-        if !same_ground {
-            // where you stood may be inside a branch by now
-            return self.respawn();
+        if let Some((body, _)) = l.you {
+            self.engine.body = body;
         }
+        let home = l.home.filter(|_| same_ground);
+        let Some((_, player)) = l.you.filter(|_| same_ground) else {
+            // where you stood may be inside a branch by now, and home too
+            self.start_over();
+            if let Some(home) = home {
+                self.player.home = home;
+                self.come_back();
+            }
+            return;
+        };
+        let body = self.engine.body;
         self.engine.store.set_active(body, true);
         self.player = player;
         self.life = Life::Alive;
@@ -181,6 +203,13 @@ fn read(bytes: &[u8]) -> Result<Living, save::LoadError> {
         let mut all = state.entities.iter();
         all.any(|s| Entity::new(s.slot, s.gen) == e && s.kind == kind)
     };
+    let place = |r: &mut Reader<'_>| {
+        let at = read_position(r)?;
+        let on = (mdot(&at.p, &at.p) + 1.0).abs() < 1e-3 * at.p[3] * at.p[3];
+        let ok = on && known(&at);
+        ok.then_some((at.cell, at.p))
+            .ok_or(save::LoadError::Corrupt)
+    };
     let there = |ok: bool| ok.then_some(()).ok_or(save::LoadError::Corrupt);
     there(state.entities.iter().all(|e| known(&e.pos)))?;
     let camera = Entity(r.u64()?);
@@ -191,11 +220,9 @@ fn read(bytes: &[u8]) -> Result<Living, save::LoadError> {
         let body = Entity(r.u64()?);
         there(is(body, KIND_BODY))?;
         let f = read_frame(&mut r)?;
-        let home = read_position(&mut r)?;
-        there((mdot(&home.p, &home.p) + 1.0).abs() < 1e-3 * home.p[3] * home.p[3])?;
-        there(known(&home))?;
+        let home = place(&mut r)?;
         let mut p = Player::new(f.cell, f.m);
-        p.home = (home.cell, home.p);
+        p.home = home;
         if r.take(1)?[0] != 0 {
             p.mode = Mode::Fly;
         }
@@ -228,12 +255,24 @@ fn read(bytes: &[u8]) -> Result<Living, save::LoadError> {
     } else {
         None
     };
+    let mut home = you.as_ref().map(|(_, p)| p.home);
+    let mut wild = vec![];
+    if version >= 3 {
+        home = Some(place(&mut r)?);
+        for _ in 0..r.u32()? {
+            let e = Entity(r.u64()?);
+            there(is(e, KIND_SPIDER))?;
+            wild.push(e);
+        }
+    }
     Ok(Living {
         state,
         camera,
         you,
         creatures,
         sun,
+        home,
+        wild,
     })
 }
 
@@ -245,6 +284,7 @@ mod tests {
 
     const FORMAT3: &[u8] = include_bytes!("../../tests/data/world-format3.sav");
     const LIVING1: &[u8] = include_bytes!("../../tests/data/world-living1.sav");
+    const LIVING2: &[u8] = include_bytes!("../../tests/data/world-living2.sav");
 
     fn quick() -> WorldParams {
         WorldParams {
@@ -328,7 +368,9 @@ mod tests {
 
     #[test]
     fn a_save_made_while_dead_brings_you_back_alive() {
-        let mut w = World::new(quick());
+        let mut w = small_branch(3.0);
+        w.player.set_home();
+        let home = w.player.home;
         w.enqueue(Command::Damage {
             e: w.engine.body,
             amount: 1e9,
@@ -336,9 +378,13 @@ mod tests {
         w.update(TICK_S, &FrameInput::default());
         assert!(w.is_dead());
         let bytes = w.save();
+        let mut w = small_branch(3.0);
         w.load(&bytes).unwrap();
         assert!(!w.is_dead());
         assert!(w.body_health().is_some());
+        assert!(w.engine.store.alive(w.engine.camera));
+        assert_eq!(w.player.home, home);
+        assert!(w.player.home_distance() * w.params.r_meters < 0.1);
     }
 
     #[test]
@@ -362,6 +408,19 @@ mod tests {
         assert_eq!(w.body_health(), Some(70.0));
         assert!(w.player.home_distance() * w.params.r_meters < 1.0);
         assert!(!w.sun_moved(), "that save has the sun in its place");
+        run(&mut w, 2);
+        assert_eq!(w.creatures().count(), 1);
+    }
+
+    /// From before home and wild spiders had a place of their own in it.
+    #[test]
+    fn a_save_from_before_the_beacon_still_loads() {
+        let mut w = World::new(quick());
+        assert_eq!(w.load(LIVING2), Ok(Loaded::Whole));
+        assert_eq!(w.body_health(), Some(70.0));
+        assert!(w.sun_moved());
+        assert!(w.player.home_distance() * w.params.r_meters < 1.0);
+        assert!(w.fights.wild.is_empty());
         run(&mut w, 2);
         assert_eq!(w.creatures().count(), 1);
     }

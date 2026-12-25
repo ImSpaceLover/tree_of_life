@@ -57,6 +57,9 @@ jobs:
       - name: Presets and bench
         run: tools/smoke.sh tests/bench_test.gd
 
+      - name: Fight test in Godot (bites, bolts, dying, the beacon)
+        run: tools/smoke.sh tests/fight_test.gd
+
       - name: Gait (no foot slides, no leg is overstretched)
         run: cargo run --release -p h3-cli -- probe gait
 

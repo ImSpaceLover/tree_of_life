@@ -25,8 +25,10 @@ var _vignette: ColorRect
 # the death overlay (F3): a dark fade and the respawn countdown while dead
 var _death: ColorRect
 var _death_label: Label
+# red for a moment when something hurts you
+var _hurt: ColorRect
 # comfort settings, kept in COMFORT_PATH between runs
-var _comfort := {"fov": 100.0, "pace": 1.0, "vignette": 0.6, "horizon": true, "dig_cursor": true, "third_person": false}
+var _comfort := {"fov": 100.0, "pace": 1.0, "vignette": 0.6, "horizon": true, "dig_cursor": true, "third_person": false, "wild": true}
 var _comfort_ui := {}
 # what the machine can take, as a console `preset`; empty until you choose one
 var _preset := ""
@@ -72,6 +74,7 @@ const COMFORT_TOGGLES := [
 	["third_person", "Third-person camera"],
 	["horizon", "Horizon ring around the crosshair"],
 	["dig_cursor", "Digging cursor on the terrain"],
+	["wild", "Wild spiders among the trees"],
 ]
 
 # name in the console, label
@@ -118,6 +121,12 @@ func _ready() -> void:
 	_vignette.material = vm
 	add_child(_vignette)
 
+	_hurt = ColorRect.new()
+	_hurt.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_hurt.color = Color(0.8, 0.05, 0.0, 0.0)
+	_hurt.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_hurt)
+
 	# the death overlay goes right after the vignette: readable over the world,
 	# under the panels and console added below
 	_death = ColorRect.new()
@@ -152,6 +161,7 @@ func _ready() -> void:
 	_hint.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
 	_hint.offset_top = -30
 	_hint.offset_bottom = -10
+	_hint.grow_vertical = Control.GROW_DIRECTION_BEGIN  # a second line goes above the first
 	_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	add_child(_hint)
@@ -199,6 +209,7 @@ func _apply_comfort() -> void:
 	world.set_setting("third_person", 1.0 if _comfort["third_person"] else 0.0)
 	world.set_setting("pace", _comfort["pace"])
 	world.set_setting("dig_cursor", 1.0 if _comfort["dig_cursor"] else 0.0)
+	world.set_setting("wild", 1.0 if _comfort["wild"] else 0.0)
 
 
 func _add_slider(v: VBoxContainer, s: Array, value: float, on_change: Callable) -> Array:
@@ -620,7 +631,8 @@ func _process(delta: float) -> void:
 	var dead: bool = h["life"] == "dead"
 	_death.visible = dead
 	if dead:
-		_death_label.text = "Respawning in %d s — press %s" % [int(ceil(float(h["respawn_in"]))), Controls.key("respawn")]
+		_death_label.text = "You died.\nBack at your beacon in %d s — %s to go now" % [int(ceil(float(h["respawn_in"]))), Controls.key("respawn")]
+	_hurt.color.a = maxf(_hurt.color.a - 0.8 * delta, 0.0)
 	var surf: float = h["surface_m"]
 	var speed_txt := "%8.1f m/s" % h["speed_m_s"]
 	if h["mode"] == "free flight":
@@ -638,6 +650,8 @@ func _process(delta: float) -> void:
 
 ## Say what a key has just done where the picture alone may not.
 func _tell(before: Dictionary, now: Dictionary) -> void:
+	if now["health"] < before["health"]:
+		_hurt.color.a = 0.35
 	if now["sun_moved"] and not before["sun_moved"]:
 		_say("The sun is where you look. %s while you look at it puts it back." % Controls.key("sun"))
 	elif before["sun_moved"] and not now["sun_moved"]:
@@ -672,6 +686,7 @@ func draw_overlay(c: Control) -> void:
 		var a: Vector3 = _hud["anchor_pos"]
 		if not camera.is_position_behind(a):
 			c.draw_line(Vector2(size.x * 0.62, size.y), camera.unproject_position(a), Color(0.25, 0.18, 0.1), 2.0)
+	_draw_health(c, size)
 	# home beacon
 	var hp: Vector3 = _hud["home_pos"]
 	var sp: Vector2
@@ -690,6 +705,18 @@ func draw_overlay(c: Control) -> void:
 	var pts := PackedVector2Array([sp + Vector2(0, -7), sp + Vector2(6, 0), sp + Vector2(0, 7), sp + Vector2(-6, 0), sp + Vector2(0, -7)])
 	c.draw_polyline(pts, green, 1.5)
 	c.draw_string(ThemeDB.fallback_font, sp + Vector2(-40, 22), "HOME " + _dist(_hud["home_dist_m"]), HORIZONTAL_ALIGNMENT_CENTER, 80, 11, green)
+
+
+## How much of you is left: a bar above the hints. The dead have none.
+func _draw_health(c: Control, size: Vector2) -> void:
+	var share: float = _hud["health"] / 100.0
+	if share <= 0.0:
+		return
+	var bar := Rect2(size.x * 0.5 - 110.0, _hint.position.y - 18.0, 220.0, 8.0)
+	c.draw_rect(bar.grow(2.0), Color(0, 0, 0, 0.5))
+	var full := Color(0.55, 0.9, 0.6, 0.9)
+	bar.size.x *= clampf(share, 0.0, 1.0)
+	c.draw_rect(bar, Color(0.95, 0.3, 0.2, 0.9).lerp(full, clampf(share * 1.5 - 0.3, 0.0, 1.0)))
 
 
 ## `gait on`: every creature's body axes and feet, colored by the group they step in.

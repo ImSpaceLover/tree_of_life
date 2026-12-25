@@ -5,6 +5,7 @@
 
 pub mod creatures;
 mod field;
+pub mod fights;
 pub mod lights;
 mod minds;
 mod placing;
@@ -32,10 +33,12 @@ pub use h3_engine::entities::Entity;
 use h3_engine::entities::Store;
 use h3_engine::events::{Event, EventBus, RejectReason};
 use h3_engine::interest::Interest;
+use h3_engine::query::TerrainQuery;
 use h3_engine::replay::Replay;
 use h3_engine::spatial::SpatialHash;
 use h3_engine::tick::{Clock, MAX_TICKS, TICK_S};
 pub use h3_sim::walker::FootState;
+use h3_space::local::LocalFrame;
 pub use lights::{Glow, Light, LAMP_COLOR, LAMP_RANGE_M};
 use std::cell::RefCell;
 use std::sync::mpsc::{Receiver, Sender};
@@ -50,7 +53,10 @@ pub struct FrameInput {
     /// Multiplies the brush radius (e.g. from the mouse wheel).
     pub brush_scale: f64,
     pub set_home: bool,
+    /// Go back to the spawn; while you are dead, home at once.
     pub respawn: bool,
+    /// Cast bolts, as long as it is held.
+    pub cast: bool,
     pub toggle_headlamp: bool,
     /// Place a lamp at the brush target, or remove the one already there.
     pub toggle_lamp: bool,
@@ -132,6 +138,8 @@ pub enum Life {
         at: Position,
     },
 }
+/// The most ticks the body waits for the ground after a jump.
+const HOLD_TICKS: u32 = 600;
 /// Physics steps of the body in one tick.
 const BODY_STEPS: usize = 2;
 /// How long (s) the body stays dead before it respawns on its own.
@@ -222,6 +230,14 @@ pub struct World {
     /// Scales `dt` at the top of `update` (the console's `time` command);
     /// 1.0 is normal speed, small values slow or freeze the world.
     pub time_scale: f64,
+    /// Whether spiders come by themselves, among the trees.
+    pub wild: bool,
+    fights: fights::Fights,
+    beacon: Option<fights::Beacon>,
+    /// Ticks the body still waits, at most, for the ground around it to load.
+    hold: u32,
+    /// Stand it upright when it has.
+    righting: bool,
     engine: Engine,
     creatures: creatures::Creatures,
     minds: minds::Minds,
@@ -335,6 +351,11 @@ impl World {
             brush_m: 3.0,
             grav_mod: GravityModifier::default(),
             time_scale: 1.0,
+            wild: false,
+            fights: fights::Fights::at(0),
+            beacon: None,
+            hold: 0,
+            righting: false,
             engine: Engine::default(),
             creatures: creatures::Creatures::default(),
             minds: minds::Minds::default(),
@@ -377,7 +398,7 @@ impl World {
         w.engine.camera = w.engine.store.spawn_with(KIND_CAMERA, at, None);
         w.engine.spatial.insert(w.engine.camera, at);
         w.engine.store.set_active(w.engine.camera, true);
-        w.respawn();
+        w.start_over();
         w.wait_for_ground(Duration::from_secs(30));
         w
     }
@@ -554,18 +575,39 @@ impl World {
     /// bring the body back (F3): the old body entity, dead from a fall or
     /// replaced by this call, is freed and a fresh handle takes its place, the
     /// camera snaps to the body, and the streamer follows. Called by the
-    /// respawn key, the console's `respawn`, the death timer, `World::new` and
-    /// `World::load`.
+    /// respawn key and the console's `respawn`. Home stays where it is.
     pub fn respawn(&mut self) {
         let (slot, f) = self.start();
+        self.embody(slot, f);
+    }
+
+    /// Respawn in a world where you have no home yet: it is here.
+    fn start_over(&mut self) {
+        self.respawn();
+        self.player.set_home();
+    }
+
+    /// Come back from the dead, at home.
+    fn come_back(&mut self) {
+        // upright as far as anyone knows, until the ground there is loaded
+        let mut f = self.body_at();
+        f.move_to(&Position::new(self.player.home.0, self.player.home.1));
+        self.embody(f.cell, f.m);
+        self.player.pitch = 0.0;
+        self.righting = true;
+    }
+
+    /// Put a new body at the place `f` in `slot`'s chart.
+    fn embody(&mut self, slot: Cell, f: M4) {
         let mode = self.player.mode;
         let fly = self.player.fly_speed;
+        let home = self.player.home;
         self.player = Player::new(slot, f);
+        self.player.home = home;
         self.player.mode = mode;
         self.player.fly_speed = fly;
         self.player.pitch = -0.1;
         self.player.rechart();
-        self.player.set_home();
         // Spectator survives respawn (F4): only the player leaves it, so the
         // camera keeps flying from where it is; anyone else gets the snap.
         if !matches!(self.camera.mode, CamMode::Spectator { .. }) {
@@ -591,11 +633,12 @@ impl World {
         self.engine.body = e;
         self.engine.bus.push(Event::Spawned { e });
         self.life = Life::Alive;
+        self.fights.arrived(self.engine.clock.tick());
         self.send_pos();
     }
 
     /// Put the player at `at` (the console's `teleport`): the body's position,
-    /// velocities, grapple, home, camera and its entity all follow, the way
+    /// velocities, grapple, camera and its entity all follow, the way
     /// `respawn` moves them. The body's axes are carried into `at`'s chart.
     pub fn teleport_to(&mut self, at: Position) {
         let mut f = Frame {
@@ -608,7 +651,6 @@ impl World {
         self.player.vel = [0.0; 3];
         self.player.fly_vel = [0.0; 3];
         self.player.grapple = None;
-        self.player.set_home();
         // Spectator survives teleport (F4): only the player leaves it.
         if !matches!(self.camera.mode, CamMode::Spectator { .. }) {
             self.camera
@@ -721,8 +763,9 @@ impl World {
         self.clear_lamps();
         self.sun_back();
         self.drop_creatures();
+        self.fights = fights::Fights::at(self.engine.clock.tick());
         self.regenerate();
-        self.respawn();
+        self.start_over();
         self.wait_for_ground(Duration::from_secs(30));
     }
 
@@ -837,7 +880,10 @@ impl World {
         self.drop_creatures();
         match living {
             Some(living) => self.take_living(living, same_ground),
-            None => self.respawn(),
+            None => {
+                self.fights = fights::Fights::at(self.engine.clock.tick());
+                self.start_over();
+            }
         }
         self.wait_for_ground(Duration::from_secs(30));
         Ok(match (damaged, same_ground) {
@@ -1090,18 +1136,18 @@ impl World {
                         e,
                         reason: RejectReason::Dormant,
                     });
-                } else if self.engine.store.damage(e, amount) {
-                    self.engine.spatial.remove(e);
-                    self.engine.bus.push(Event::Died { e });
-                    if e == self.engine.body {
-                        self.body_died();
-                    }
+                } else {
+                    self.hurt(e, amount);
                 }
             }
             Command::SetParam { name, value } => self.set_param(&name, value),
-            // no inventory or programs in M1: the events are the whole effect
+            // no inventory yet: the event is the whole effect
             Command::MoveItem { item, .. } => self.engine.bus.push(Event::ItemMoved { item }),
-            Command::Cast { caster, .. } => self.engine.bus.push(Event::CastFired { caster }),
+            Command::Cast { caster, program } => {
+                if program != fights::BOLT || self.cast_bolt(caster) {
+                    self.engine.bus.push(Event::CastFired { caster });
+                }
+            }
         }
     }
 
@@ -1191,7 +1237,9 @@ impl World {
             .clock
             .advance_up_to(dt, (MAX_TICKS as f64 * speed).ceil() as u64);
         let r_m = self.params.r_meters;
-        if input.respawn {
+        if input.respawn && self.is_dead() {
+            self.come_back();
+        } else if input.respawn {
             self.respawn();
         }
         // Spectator (F4): the camera flies on its own, and the body gets no
@@ -1211,7 +1259,9 @@ impl World {
         // that stands still it is lost
         if frozen || spectating || self.is_dead() {
             self.pressed = Input::default();
+            self.fights.casting = false;
         } else {
+            self.fights.casting |= input.cast;
             self.pressed.jump |= pin.jump;
             self.pressed.hook |= pin.hook;
             self.pressed.toggle_fly |= pin.toggle_fly;
@@ -1219,6 +1269,9 @@ impl World {
         let first = self.engine.clock.tick() - due + 1;
         for tick in first..first + due {
             self.tick(tick, &mut pin);
+        }
+        if due > 0 {
+            self.fights.casting = false;
         }
         // While dead the body is frozen: no step, no sculpt, no grapple. The
         // camera spectates the death point instead (below), and the streamer
@@ -1282,6 +1335,8 @@ impl World {
         self.draws.clear();
         self.draws.extend_from_slice(&self.stream_draws);
         self.draws.extend(self.lights.draws());
+        self.tend_beacon();
+        self.draws.extend(self.beacon_draw());
         self.update_debug_view();
         if let Some((id, cell)) = self.debug.shown {
             self.draws.push(Draw { id, cell });
@@ -1310,17 +1365,25 @@ impl World {
         // queued intents apply at the tick boundary, in fixed order, so a replay of
         // N ticks applies them whatever the frame rate
         self.engine.now = tick;
+        if self.fights.casting {
+            // too soon after the last one it does nothing
+            self.engine.queue.push(Command::Cast {
+                caster: self.engine.body,
+                program: fights::BOLT,
+            });
+        }
         self.apply_commands();
         self.tick_creatures();
+        self.tick_fights();
         // the death timer (F3): after RESPAWN_DELAY_S of engine ticks the body
-        // comes back on its own
+        // comes back on its own, at home
         if let Life::Dead { tick: died, .. } = self.life {
             if tick >= died + (RESPAWN_DELAY_S / TICK_S).ceil() as u64 {
-                self.respawn();
+                self.come_back();
             }
         }
         self.last = self.body_at();
-        if self.is_dead() {
+        if self.is_dead() || self.waits_for_ground() {
             return;
         }
         let pressed = std::mem::take(&mut self.pressed);
@@ -1335,6 +1398,41 @@ impl World {
         let at = self.body_pos();
         self.engine.store.set_pos(self.engine.body, at);
         self.engine.spatial.move_to(self.engine.body, at);
+    }
+
+    /// Whether the body, having jumped, still waits for the ground around it: it would
+    /// fall through what isn't there yet.
+    fn waits_for_ground(&mut self) -> bool {
+        if self.hold == 0 {
+            return false;
+        }
+        if !self.ground_known(&self.body_pos()) {
+            self.hold -= 1;
+            return true;
+        }
+        self.hold = 0;
+        if std::mem::take(&mut self.righting) {
+            self.stand_up();
+        }
+        false
+    }
+
+    /// Turn the body upright at once.
+    fn stand_up(&mut self) {
+        let g = Ground(self.field()).gravity(&self.body_pos());
+        if mdot(&g, &g) < 1e-24 {
+            return;
+        }
+        let f = self.player.frame;
+        let (up, ahead) = (scale(&g, -1.0), scale(&f.col(2), -1.0));
+        let r_m = self.params.r_meters;
+        let f = LocalFrame::upright(self.body_pos(), &up, &ahead, r_m).anchor;
+        (self.player.cell, self.player.frame) = (f.cell, f.m);
+        self.last = f;
+        self.shown = f;
+        if !self.is_spectating() {
+            self.camera.snap(&self.player, r_m, self.third_person);
+        }
     }
 
     /// Move the body by `dt`, against the snapshot of the field.
@@ -1390,6 +1488,8 @@ impl World {
         self.last = self.body_at();
         self.shown = self.last;
         self.motion = None;
+        self.hold = HOLD_TICKS;
+        self.righting = false;
     }
 
     /// The body as it is on screen.

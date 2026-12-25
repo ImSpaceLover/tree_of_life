@@ -114,7 +114,12 @@ func _run() -> void:
 	await _frames(60)
 	w.set_gravity_now(0.2)
 	await _hold({"toggle_fly": true}, 1)
-	await _hold({"up": 1.0}, 60)  # flight eases in, so this climbs about 20 m
+	await _hold({"up": 1.0}, 60)
+	# come to rest first: speed across the rope would carry the body past the anchor
+	for i in 300:
+		await _frames(1)
+		if w.hud()["speed_m_s"] < 0.05:
+			break
 	await _hold({"toggle_fly": true}, 1)
 	await _hold({"pitch": -0.05}, 20)
 	print("orientation before hook: ", w.debug_orientation())

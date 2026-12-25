@@ -88,29 +88,32 @@ impl Minds {
         }
     }
 
-    /// What creature `e` does now. `sense` is only asked when it is time to think.
-    /// An error comes once.
+    /// What creature `e` does now, and whether it has just decided to bite. `sense` is
+    /// only asked when it is time to think. An error comes once.
     pub(super) fn order(
         &mut self,
         e: Entity,
         kind: u32,
         tick: u64,
         sense: impl FnOnce() -> Senses,
-    ) -> (Order, Option<String>) {
+    ) -> (Order, bool, Option<String>) {
         let known = self.orders.get(&e).copied();
         if let Some(o) = known.filter(|_| !(tick + e.0).is_multiple_of(THINK_EVERY)) {
-            return (o, None);
+            return (o, false, None);
         }
         let Some(mind) = self.minds.get_mut(&kind) else {
-            return (Order::default(), None);
+            return (Order::default(), false, None);
         };
         let script = mind.script.as_mut().filter(|_| !mind.failed.contains(&e));
-        let mut error = None;
+        let (mut error, mut bite) = (None, false);
         let order = match script.map(|s| s.think(e.0, sense())) {
-            Some(Ok(d)) => Order {
-                ahead: d.ahead.clamp(-MAX_AHEAD, MAX_AHEAD),
-                turn: d.turn.clamp(-MAX_TURN, MAX_TURN),
-            },
+            Some(Ok(d)) => {
+                bite = d.bite;
+                Order {
+                    ahead: d.ahead.clamp(-MAX_AHEAD, MAX_AHEAD),
+                    turn: d.turn.clamp(-MAX_TURN, MAX_TURN),
+                }
+            }
             Some(Err(text)) => {
                 mind.failed.insert(e);
                 error = mind.told.insert(text.clone()).then_some(text);
@@ -119,7 +122,7 @@ impl Minds {
             None => Order::default(),
         };
         self.orders.insert(e, order);
-        (order, error)
+        (order, bite, error)
     }
 }
 
@@ -168,6 +171,7 @@ impl World {
         Senses {
             tick: self.engine.now,
             speed: w.speed(),
+            health: store.health(e).unwrap_or(0.0),
             near,
         }
     }

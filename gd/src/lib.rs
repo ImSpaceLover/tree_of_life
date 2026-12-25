@@ -44,7 +44,7 @@ unsafe impl ExtensionLibrary for TreeOfLife {}
 pub(crate) const KLEIN_SCALE: f32 = 1000.0;
 
 /// The input actions `read_input` knows; `ui/controls.gd` makes and binds them.
-const ACTIONS: [&str; 23] = [
+const ACTIONS: [&str; 24] = [
     "forward",
     "back",
     "left",
@@ -59,6 +59,7 @@ const ACTIONS: [&str; 23] = [
     "dig",
     "fill",
     "brush_size",
+    "cast",
     "headlamp",
     "lamp",
     "carry_lamp",
@@ -191,6 +192,8 @@ impl INode3D for HyperWorld {
             self.world.debug_collision = !self.world.debug_collision;
         }
         frame.fill |= inj.fill;
+        frame.cast |= inj.cast;
+        frame.set_home |= inj.set_home;
         frame.player.hook |= inj.player.hook;
         frame.player.toggle_fly |= inj.player.toggle_fly;
         frame.player.forward += inj.player.forward;
@@ -298,6 +301,7 @@ impl HyperWorld {
         if self.key_edge("pause") {
             self.world.toggle_pause();
         }
+        f.cast = self.key_down("cast");
         f.dig = self.key_down("dig");
         f.fill = self.key_down("fill");
         if self.wheel != 0.0 {

@@ -68,6 +68,7 @@ pub(crate) fn hud(hw: &mut HyperWorld) -> VarDictionary {
     // counting down to the automatic respawn
     d.set("life", if hw.world.is_dead() { "dead" } else { "alive" });
     d.set("respawn_in", hw.world.respawn_in());
+    d.set("health", hw.world.body_health().unwrap_or(0.0));
     let (active, total) = hw.world.entity_counts();
     d.set("entities_active", active as i64);
     d.set("entities_total", total as i64);

@@ -25,7 +25,7 @@ pub fn kind_named(name: &str) -> Option<u32> {
 pub(super) struct Creatures {
     /// How each one stands. One whose ground isn't loaded yet has no entry.
     pub(super) walkers: BTreeMap<Entity, Walker>,
-    gait: Gait,
+    pub(super) gait: Gait,
     /// Where loaded ones stood: they stand there again once the ground is known.
     waiting: BTreeMap<Entity, LocalFrame>,
     /// What all of them are told to do, instead of what they want.
@@ -124,6 +124,7 @@ impl World {
         let r_m = self.params.r_meters;
         let mut moved = vec![];
         let mut errors = vec![];
+        let mut bites = vec![];
         if !active.is_empty() {
             let ground = Ground(self.field());
             for (e, at) in active {
@@ -133,8 +134,11 @@ impl World {
                         let order = all.order.unwrap_or_else(|| {
                             let sense = || self.senses(e, w);
                             let now = self.engine.now;
-                            let (order, error) = minds.order(e, KIND_SPIDER, now, sense);
+                            let (order, bite, error) = minds.order(e, KIND_SPIDER, now, sense);
                             errors.extend(error);
+                            if bite {
+                                bites.push(e);
+                            }
                             order
                         });
                         w.tick(&all.gait, &ground, order, TICK_S);
@@ -161,6 +165,18 @@ impl World {
         }
         self.creatures = all;
         self.minds = minds;
+        for e in bites {
+            self.bite(e);
+        }
+    }
+
+    /// Take a creature out of the world without a word: it did not die.
+    pub(super) fn remove_creature(&mut self, e: Entity) {
+        self.minds.forget(e);
+        self.creatures.walkers.remove(&e);
+        self.creatures.waiting.remove(&e);
+        self.engine.store.despawn(e);
+        self.engine.spatial.remove(e);
     }
 
     /// Remove every creature: a new world has none.
@@ -173,11 +189,8 @@ impl World {
             }
         });
         for e in all {
-            self.minds.forget(e);
-            self.engine.store.despawn(e);
-            self.engine.spatial.remove(e);
+            self.remove_creature(e);
         }
-        self.creatures.set_down(std::iter::empty());
     }
 }
 

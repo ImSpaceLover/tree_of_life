@@ -88,6 +88,30 @@ impl MeshData {
         let lumps = lumpy.then_some(seed);
         self.ball_rings(cen, r, c, mat, lumps, n_lon, (n_lon / 2).max(4));
     }
+    /// A straight rod from `a` to `b`, open at both ends.
+    pub fn rod(&mut self, a: &V4, b: &V4, r: f64, c: [f32; 3], mat: f32, sides: usize) {
+        const ROWS: usize = 8;
+        let len = (-mdot(a, b)).max(1.0).acosh();
+        let along = toward(a, b);
+        let [_, f1, f2] = complete_basis(a, &[along]);
+        let base = self.pos.len() as i32;
+        for row in 0..=ROWS {
+            let p = exp_map(a, &along, len * row as f64 / ROWS as f64);
+            for s in 0..=sides {
+                let th = std::f64::consts::TAU * s as f64 / sides as f64;
+                // square to the rod, so the same all along it
+                let u = lin(&f1, th.cos(), &f2, th.sin());
+                let ex = [row as f32, s as f32 / sides as f32, mat];
+                self.vert(
+                    &lin(&p, r.cosh(), &u, r.sinh()),
+                    &lin(&p, r.sinh(), &u, r.cosh()),
+                    c,
+                    ex,
+                );
+            }
+        }
+        self.grid(base, ROWS, sides);
+    }
     /// A sphere of as few triangles as `n_lon` segments around allow: eight for four.
     /// `lumps` is the seed of a lumpy one.
     pub(crate) fn ball_low(

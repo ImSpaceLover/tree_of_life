@@ -30,15 +30,18 @@ pub struct Senses {
     pub tick: u64,
     /// How fast it goes (m/s).
     pub speed: f64,
+    /// 100 is unhurt.
+    pub health: f64,
     /// Everything in sight but itself.
     pub near: Vec<Seen>,
 }
 
-/// Where it decided to go: m/s ahead, rad/s to the left.
+/// What it decided: where to go (m/s ahead, rad/s to the left), and whether to bite.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Decision {
     pub ahead: f64,
     pub turn: f64,
+    pub bite: bool,
 }
 
 /// How often a script may be interrupted (at every call and loop) before it has run too
@@ -195,13 +198,21 @@ fn number(x: f64, what: &str) -> mlua::Result<f64> {
 fn offer(lua: &Lua, me: &Table, world: &Table, now: &Shared) -> mlua::Result<()> {
     let n = now.clone();
     let walk = move |_: &Lua, (_, ahead, turn): (Table, f64, Option<f64>)| {
-        n.get().decision = Decision {
-            ahead: number(ahead, "the speed")?,
-            turn: number(turn.unwrap_or(0.0), "the turn")?,
-        };
+        let d = &mut n.get().decision;
+        d.ahead = number(ahead, "the speed")?;
+        d.turn = number(turn.unwrap_or(0.0), "the turn")?;
         Ok(())
     };
     me.set("walk", lua.create_function(walk)?)?;
+    let n = now.clone();
+    let bite = move |_: &Lua, _: Table| {
+        n.get().decision.bite = true;
+        Ok(())
+    };
+    me.set("bite", lua.create_function(bite)?)?;
+    let n = now.clone();
+    let health = move |_: &Lua, _: Table| Ok(n.get().senses.health);
+    me.set("health", lua.create_function(health)?)?;
     let n = now.clone();
     let speed = move |_: &Lua, _: Table| Ok(n.get().senses.speed);
     me.set("speed", lua.create_function(speed)?)?;
@@ -274,6 +285,7 @@ mod tests {
         Senses {
             tick: 7,
             speed: 1.5,
+            health: 60.0,
             near: vec![
                 Seen {
                     id: u64::MAX - 1,
@@ -292,7 +304,7 @@ mod tests {
     #[test]
     fn it_senses_and_decides() {
         let d = think(
-            "assert(self:speed() == 1.5 and world.tick == 7)
+            "assert(self:speed() == 1.5 and self:health() == 60 and world.tick == 7)
              local all = world.nearby(10)
              assert(#all == 2 and all[1].kind == 'spider' and all[1].distance == 1)
              assert(#world.nearby(4) == 1)
@@ -300,11 +312,13 @@ mod tests {
              local at = self:pos_of(you)
              assert(at.x == 3 and at.z == -4 and at.distance == 5)
              assert(self:pos_of({ id = '12' }) == nil)
+             self:bite()
              self:walk(2, -0.5)",
         );
         let want = Decision {
             ahead: 2.0,
             turn: -0.5,
+            bite: true,
         };
         assert_eq!(d, Ok(want));
     }

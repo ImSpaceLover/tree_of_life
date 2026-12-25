@@ -8,7 +8,7 @@ use h3_space::local::LocalFrame;
 /// Lamps glow warm and reach this far (metres).
 pub const LAMP_RANGE_M: f64 = 45.0;
 pub const LAMP_COLOR: [f32; 3] = [1.0, 0.72, 0.42];
-/// Mesh ids at and above this belong to lamps (made on the main thread).
+/// Mesh ids at and above this belong to lamps and the beacon (made on the main thread).
 const LAMP_ID_BASE: u64 = 1 << 62;
 /// A lamp's radius (m), standing and in your hand.
 const LAMP_M: f64 = 0.3;
@@ -103,6 +103,12 @@ impl Default for Lights {
 }
 
 impl Lights {
+    /// An id for a mesh made on the main thread.
+    pub(super) fn new_mesh_id(&mut self) -> u64 {
+        self.next_lamp_id += 1;
+        self.next_lamp_id - 1
+    }
+
     /// What to draw of the standing lamps.
     pub(super) fn draws(&self) -> impl Iterator<Item = Draw> + '_ {
         self.lamps.iter().map(|(l, id)| Draw {
@@ -112,7 +118,7 @@ impl Lights {
     }
 }
 
-/// Whether a mesh is a lamp's and not the terrain's.
+/// Whether a mesh is a lamp's or the beacon's and not the terrain's.
 pub(super) fn is_lamp(id: u64) -> bool {
     id >= LAMP_ID_BASE
 }
@@ -185,8 +191,7 @@ impl World {
     }
 
     pub(super) fn add_lamp(&mut self, lamp: Lamp) {
-        let id = self.lights.next_lamp_id;
-        self.lights.next_lamp_id += 1;
+        let id = self.lights.new_mesh_id();
         let mut m = MeshData::default();
         m.ball(
             &lamp.pos,
@@ -293,11 +298,12 @@ impl World {
     /// Everything that shines from a place.
     fn sources(&self) -> impl Iterator<Item = Source> + '_ {
         let lamps = self.lamps().copied().chain(self.held_lamp());
-        lamps.map(|l| Source {
+        let lamps = lamps.map(|l| Source {
             at: Position::new(l.cell, l.pos),
             color: LAMP_COLOR,
             range: LAMP_RANGE_M,
-        })
+        });
+        lamps.chain(self.fight_sources())
     }
 
     /// The nearest lights (up to `max`) in camera coordinates.
@@ -323,7 +329,7 @@ impl World {
 
     /// What glows and moves.
     pub fn glows(&self) -> Vec<Glow> {
-        let mut out = vec![];
+        let mut out: Vec<Glow> = self.fight_glows().collect();
         if self.lights.held {
             let mut frame = self.eyes();
             frame.step(HAND_M);
@@ -433,7 +439,9 @@ mod tests {
             w.sync_streamer();
         }
         let near = |w: &World| {
-            let l = w.lights_camera(15);
+            // the beacon at home shines too
+            let mut l = w.lights_camera(15);
+            l.retain(|l| l.color == LAMP_COLOR);
             assert_eq!(l.len(), 1);
             hdist(&l[0].pos, &ORIGIN) * w.params.r_meters
         };
