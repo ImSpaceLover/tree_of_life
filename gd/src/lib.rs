@@ -265,7 +265,8 @@ impl HyperWorld {
         let now: HashSet<&'static str> = if captured {
             ACTIONS
                 .into_iter()
-                .filter(|a| input.is_action_pressed(*a))
+                // on a slow computer a click can be over before the frame is
+                .filter(|a| input.is_action_pressed(*a) || input.is_action_just_pressed(*a))
                 .collect()
         } else {
             HashSet::new()
@@ -310,7 +311,7 @@ impl HyperWorld {
                 self.world.player.fly_speed =
                     (self.world.player.fly_speed * (1.15f64).powf(self.wheel)).clamp(3.0, 20000.0);
             } else {
-                self.brush_scale = (self.brush_scale * (1.15f64).powf(self.wheel)).clamp(0.2, 8.0);
+                self.brush_scale = (self.brush_scale * (1.15f64).powf(self.wheel)).clamp(0.3, 8.0);
             }
         }
         f.brush_scale = self.brush_scale;
@@ -491,7 +492,7 @@ impl HyperWorld {
 
     /// Save parameters and edits to `path` (e.g. "user://world.tol").
     #[func]
-    fn save_world(&self, path: GString) -> bool {
+    fn save_world(&mut self, path: GString) -> bool {
         crate::api::save_world(self, path)
     }
 

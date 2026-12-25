@@ -269,6 +269,7 @@ impl IslandJob {
                         cell: c,
                         caps,
                         edits: f.edits.clone(),
+                        makeup: f.makeup,
                     }),
                 )
             })
@@ -329,8 +330,7 @@ fn islands_in(
             fields.get(&cell).cloned().unwrap_or_else(|| {
                 Arc::new(CellField {
                     cell,
-                    caps: vec![],
-                    edits: None,
+                    ..Default::default()
                 })
             })
         });

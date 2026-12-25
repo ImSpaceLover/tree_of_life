@@ -57,6 +57,9 @@ jobs:
       - name: Light test (lamps and the sun)
         run: tools/smoke.sh tests/light_test.gd
 
+      - name: Material test (bark, wood, heartwood, what digging gives)
+        run: tools/smoke.sh tests/material_test.gd
+
       - name: Presets and bench
         run: tools/smoke.sh tests/bench_test.gd
 

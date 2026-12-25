@@ -192,7 +192,7 @@ pub(crate) fn clear_edits(hw: &mut HyperWorld) {
 
 /// Write next to the old save and swap at the end, so a crash or a full disk
 /// half way never costs the save that was there.
-pub(crate) fn save_world(hw: &HyperWorld, path: GString) -> bool {
+pub(crate) fn save_world(hw: &mut HyperWorld, path: GString) -> bool {
     // a test world must not take the place of the real one
     if hw.world.params.test != h3core::testworld::TestWorld::Default {
         return false;

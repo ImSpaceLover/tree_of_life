@@ -52,16 +52,16 @@ a single branch of the worlds people already have.
 - The hand's scoop moved from the frame into the tick, one every 5 ticks, as
   bolts already do. The first scoop comes at once.
 - A click between two frames counts too: the front end asks whether the
-  button was just pressed, not only whether it is down. (To do.)
+  button was just pressed, not only whether it is down.
 - A frozen world, a dead body and a spectator still don't dig.
 
 **Done when.** Held for a second it digs as often at 20, 60 and 144 frames a
 second.
 
-## T2: materials
+## T2: materials (done)
 - A table (`h3-terrain/materials.rs`), like that of the creatures. An entry
-  has a name for saves, one for people, a colour, how many ticks a scoop
-  takes and whether it gives anything:
+  has a name for saves, one for people, a colour and how many ticks a scoop
+  takes:
 
 | Material | Where | Ticks | Gives |
 |---|---|---|---|
@@ -83,13 +83,13 @@ second.
   holds a pocket that fits inside it. Along and around the branch would be
   prettier, but that breaks at every joint. On foot you meet a pocket that
   shows about once a minute.
-- Filled ground stores its material beside the distance, only in bricks where
+- What was filled in is known from what T3 remembers, only in bricks where
   something was filled in.
 
 **Done when.** The same point has the same material from every cell; bark,
 wood and heartwood follow each other in a shaft dug to the axis.
 
-## T3: what digging gives
+## T3: what digging gives (done)
 - While an edit is baked, each grid point counts as so many whole cm³ of its
   material before and after. The difference is what was dug out. A point on a
   cell's wall counts half there and half next door.
@@ -98,9 +98,9 @@ wood and heartwood follow each other in a shaft dug to the axis.
 - Only a new edit pays. A rebake, a load or a loaded tree doesn't. A cell that
   is out of date is brought up to date first, without pay.
 - Pieces that fall off a branch are yours too: they are edits like others.
-- **Who dug** travels with the edit and comes back with the pay. The count is
-  kept under your body, not the world: death, wands and co-op need that. The
-  event says who, where, what and how much.
+- **Who dug** travels with the edit and comes back with the pay, and the event
+  says who, where, what and how much. For now there is one count, yours. It
+  outlives you until M6 has a satchel to drop.
 - Saving waits until every edit has been paid. "Remove all edits" puts the
   wood back, so it empties the count.
 - First `probe edit` learns to hold the 24 m brush: 40 ms a scoop at most.
@@ -109,7 +109,7 @@ wood and heartwood follow each other in a shaft dug to the axis.
 across the walls of cells; filling and digging a hundred times gives nothing;
 load, stream away and come back, and the count is the same.
 
-## T4: what it looks like
+## T4: what it looks like (done)
 - Voxel vertices take the colour of their material. Bark keeps the colour it
   has, so tubes and voxels still match and undug trees look as before, apart
   from resin on the surface.
@@ -124,10 +124,10 @@ load, stream away and come back, and the count is the same.
 **Done when.** Pictures of a shaft 25 m deep, by headlamp and by lamp, show
 its layers; from 1 km away nothing changes colour where voxels end.
 
-## T5: hardness, and what you see of it
+## T5: hardness, and what you see of it (done)
 - A scoop bites as deep as ever, but the next one comes later, by the
-  material where it was taken. That holds for whatever digs, not only the
-  hand.
+  material where it was taken. Bolts don't dig yet; when they do (M7), a
+  scoop of theirs has to cost them the same.
 - The narrowest brush becomes 0.9 m. At 0.6 m a scoop falls between the
   stored values: it digs nothing today.
 - The HUD names the material at the crosshair while a surface is in reach,
@@ -136,11 +136,12 @@ its layers; from 1 km away nothing changes colour where voxels end.
 **Done when.** Heartwood takes 2.4 times as long as wood with every brush;
 bark digs exactly as before.
 
-## T6: saves
-- World format 5: a table of material names, and the number of its material in
-  each edit. The living part gets the count, by name.
-- Edits of older saves that filled something in are packed. An unknown name
-  is packed too: a save never fails for it.
+## T6: saves (done)
+- The living part (version 5) gets the count, by name. An unknown name is
+  skipped: a save never fails for it.
+- The world format stays 4. Whatever is filled in is packed, so an edit has
+  no material to store. That changes once you can build with what you carry
+  (M6).
 - A save of format 4 with digs, fills, a box and a loose piece is stored
   before anything changes, and has to load whole. (Done.)
 - Holes from before M5 were never paid for, and stay so.
@@ -169,7 +170,7 @@ bark digs exactly as before.
   other places may have grown new trees.
 - An older save then no longer counts as made by other rules, and you stay
   where you stood.
-- This is world format 6. A save made by a newer game is refused with a
+- This is world format 5. A save made by a newer game is refused with a
   message.
 
 ## T9: generator 2
@@ -212,6 +213,11 @@ what you got, and a save from before M5 opens to the world it was.
   nothing with narrow brushes, points on cell walls would have paid up to 19%
   too much, and regions made of blocks would have mixed the types tree by
   tree.
+- **A wide brush is within its budget:** at most 39 ms for a scoop of 24 m, and
+  0.33 s for the first one in a place. Loading such edits again costs about
+  47 ms each (`probe edit`, `wide.*`), as it did before.
+- A layer thinner than about half a metre, filled in on top of bark, still
+  looks like bark: the stored points are farther apart than that.
 - **Slow computers didn't see what they dug.** Meshes of a chunk pushed each
   other out before they were uploaded, for as long as the button was held.
   The materials make meshes heavier, so

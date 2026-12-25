@@ -9,6 +9,7 @@
 use crate::bake::{Baker, CellEdits};
 use crate::edits::EditOp;
 use crate::lorentz::*;
+use crate::materials::{self, Makeup, Tally};
 use crate::params::SLOT;
 use crate::solid::{Capsule, CapsuleKind, Solid};
 use crate::tiling::*;
@@ -21,6 +22,8 @@ pub const BLEND: f64 = 0.04;
 pub const BARK_AMP_MAX: f64 = 0.015;
 /// The tube shader's bark pattern darkens by 0.8..1.0; voxel bark takes its average.
 pub const TUBE_BARK_SHADE: f32 = 0.9;
+/// Voxels up to this size (m) show pockets of resin; on larger ones they would flicker.
+const FINE_VOXEL_M: f64 = 2.0;
 /// Value returned far from everything.
 pub const FAR: f64 = 4.0;
 
@@ -42,6 +45,17 @@ pub struct CellField {
     pub caps: Vec<Capsule>,
     /// The player's edits, baked (None where there are none).
     pub edits: Option<Arc<CellEdits>>,
+    pub makeup: Makeup,
+}
+
+/// What is known of a point of the generated terrain.
+pub struct Spot<'a> {
+    /// How deep it lies (R), negative outside.
+    pub depth: f64,
+    /// The nearest capsule, and the radius of its branch there.
+    near: Option<(&'a Capsule, f64)>,
+    /// Whether it is in the heart of some branch.
+    heart: bool,
 }
 
 impl CellField {
@@ -66,11 +80,11 @@ impl CellField {
         let mut f = CellField {
             cell,
             caps,
-            edits: None,
+            ..Default::default()
         };
         let mut e = CellEdits::new(level);
         for op in ops {
-            e.bake_op(&f, cell, op, band);
+            e.bake_op(&f, cell, op, band, None);
         }
         f.edits = (e.bricks() > 0).then(|| Arc::new(e));
         f
@@ -82,10 +96,16 @@ impl CellField {
     }
     /// The generated terrain at `p`, before any edits.
     pub fn eval_base(&self, p: &V4) -> f64 {
+        self.eval_each(p, |_, _, _| ())
+    }
+    /// The same, showing `see` each capsule, the distance to its axis and its radius.
+    #[inline]
+    fn eval_each<'a>(&'a self, p: &V4, mut see: impl FnMut(&'a Capsule, f64, f64)) -> f64 {
         let mut f = FAR;
         for c in &self.caps {
             let (d, t, _) = c.closest(p);
             let r = c.radius_at(t);
+            see(c, d, r);
             let mut g = d - r;
             if g > f + BLEND {
                 continue;
@@ -97,23 +117,86 @@ impl CellField {
         }
         f
     }
-    /// Bark color at `p`: that of the nearest chain's tube mesh (its radius and the
-    /// solid's tint, darkened like the tube's average bark pattern), so voxel terrain
-    /// and tubes match. None when there are no chaines.
-    pub fn bark_color(&self, p: &V4) -> Option<[f32; 3]> {
-        let mut best: Option<(f64, &crate::solid::Capsule)> = None;
-        for c in &self.caps {
-            let d = c.sdf(p);
-            if best.is_none_or(|b| d < b.0) {
-                best = Some((d, c));
+    /// What the generated terrain is like at `p`.
+    pub fn spot(&self, p: &V4) -> Spot<'_> {
+        let mut near: Option<(f64, &Capsule, f64)> = None;
+        let mut heart = false;
+        let f = self.eval_each(p, |c, d, r| {
+            if near.is_none_or(|n| d - r < n.0) {
+                near = Some((d - r, c, r));
             }
+            // a plane has no axis
+            heart |= c.kind != CapsuleKind::Plane && d < self.makeup.heart(r);
+        });
+        Spot {
+            depth: -f,
+            near: near.map(|(_, c, r)| (c, r)),
+            heart,
         }
-        let (_, c) = best?;
+    }
+    /// What the generated terrain is made of at `p`, a point of this cell.
+    pub fn grown(&self, p: &V4) -> materials::Id {
+        self.grown_at(p, &self.spot(p), 0.0)
+    }
+    /// The same for a surface known to `blur` (R): that much deeper still counts as
+    /// bark, and pockets too small for it are left out.
+    fn grown_at(&self, p: &V4, s: &Spot, blur: f64) -> materials::Id {
+        let small = blur == 0.0;
+        if small && self.makeup.resin_depth(s.depth) && self.makeup.in_pocket(self.cell, p) {
+            return materials::RESIN;
+        }
+        let bark = match s.near {
+            Some((c, _)) if c.kind == CapsuleKind::Plane => self.makeup.bark_depth(1.0),
+            Some((_, r)) => self.makeup.bark_depth(r),
+            None => 0.0,
+        };
+        if s.depth < bark + blur {
+            materials::BARK
+        } else if s.heart {
+            materials::HEARTWOOD
+        } else {
+            materials::WOOD
+        }
+    }
+    /// What the terrain is made of at `p`, a point of this cell, edits included.
+    pub fn material(&self, p: &V4) -> materials::Id {
+        if self.packed(p) {
+            materials::PACKED
+        } else {
+            self.grown(p)
+        }
+    }
+    /// Whether what is at `p` was filled in.
+    fn packed(&self, p: &V4) -> bool {
+        let edits = self.edits.as_ref();
+        edits.is_some_and(|e| e.packed(p, |q| self.eval_base(q)))
+    }
+    /// The color of the surface at `p`, a point of this cell, on voxels of the size
+    /// `voxel` (R), and how deep it lies in the generated terrain (R). There is no
+    /// color where there is no branch.
+    pub fn look(&self, p: &V4, voxel: f64) -> (Option<[f32; 3]>, f64) {
+        let s = self.spot(p);
+        // a coarse surface lies off the true one: bark nobody dug must stay bark
+        let fine = voxel * self.makeup.r_meters <= FINE_VOXEL_M;
+        let what = if self.packed(p) {
+            materials::PACKED
+        } else {
+            self.grown_at(p, &s, if fine { 0.0 } else { voxel })
+        };
+        let color = match (what, s.near) {
+            (materials::BARK, near) => near.map(|(c, r)| self.bark_color(p, c, r)),
+            _ => Some(materials::ALL[what].color),
+        };
+        (color, s.depth)
+    }
+    /// Bark color at `p`, on a branch of radius `r`: that of its tube mesh (its radius
+    /// and the solid's tint, darkened like the tube's average bark pattern), so voxel
+    /// terrain and tubes match.
+    fn bark_color(&self, p: &V4, c: &Capsule, r: f64) -> [f32; 3] {
         if c.kind != CapsuleKind::Tube {
-            return Some(self.patch_color(p, c.tint));
+            return self.patch_color(p, c.tint);
         }
-        let (_, t, _) = c.closest(p);
-        Some(crate::mesh::bark_color(c.radius_at(t), c.tint).map(|x| x * TUBE_BARK_SHADE))
+        crate::mesh::bark_color(r, c.tint).map(|x| x * TUBE_BARK_SHADE)
     }
     /// Large smooth shapes are checkered, about a tenth of R to a patch, or nothing on
     /// them would show how far you go.
@@ -235,6 +318,7 @@ pub struct FieldIndex {
     cache: HashMap<Cell, Arc<CellField>>,
     /// The edits, baked per cell.
     bake: Baker,
+    makeup: Makeup,
 }
 
 impl FieldIndex {
@@ -246,8 +330,10 @@ impl FieldIndex {
             ..Default::default()
         }
     }
-    /// Set the baking grid (see `bake::bake_grid`).
-    pub fn set_bake_grid(&mut self, level: u8, band: f64) {
+    /// Take the baking grid (see `bake::bake_grid`) and the makeup of this world.
+    pub fn set_world(&mut self, params: &crate::params::WorldParams) {
+        self.makeup = Makeup::of(params);
+        let (level, band) = crate::bake::bake_grid(params);
         if (level, band) != (self.bake.level, self.bake.band) {
             self.bake.set_grid(level, band);
             self.cache.clear();
@@ -256,17 +342,19 @@ impl FieldIndex {
     pub fn bake_level(&self) -> u8 {
         self.bake.level
     }
-    /// Add an edit, baked now. Returns the cells whose field changed.
-    pub fn push_edit(&mut self, solids: &HashMap<Cell, Arc<Solid>>, op: EditOp) -> Vec<Cell> {
-        let by_cell = &self.by_cell;
+    /// Add an edit, baked now. Returns what was dug out.
+    pub fn push_edit(&mut self, solids: &HashMap<Cell, Arc<Solid>>, op: EditOp) -> Tally {
+        let (by_cell, makeup) = (&self.by_cell, self.makeup);
         let mut base = |c: Cell| CellField {
             cell: c,
             caps: caps_of(by_cell, solids, c),
             edits: None,
+            makeup,
         };
-        let cells = self.bake.push(op, Some(&mut base));
+        let mut dug = Tally::default();
+        let cells = self.bake.push(op, Some((&mut base, &mut dug)));
         self.invalidate(&cells);
-        cells
+        dug
     }
     /// Add an edit, baked when its cells are next read (loading a save).
     pub fn push_edit_later(&mut self, op: EditOp) {
@@ -346,6 +434,7 @@ impl FieldIndex {
             cell,
             caps: caps_of(&self.by_cell, solids, cell),
             edits: None,
+            makeup: self.makeup,
         };
         f.edits = self.bake.get(cell, &f).filter(|e| e.bricks() > 0);
         let f = Arc::new(f);

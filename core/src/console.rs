@@ -18,6 +18,7 @@
 //! spectator              let the camera fly on its own, or bring it back
 //! time <scale>           time scale, 0..8 (clamped); 0 freezes the world
 //! entities               every entity, with its active/dormant flag
+//! gathered               what you dug out, and what you aim at
 //! events                 how many engine events are pending
 //! preset <pc | low>      view distance and detail for a machine
 //! sun <here | back>      put the sun where the camera looks, or back in its place
@@ -29,6 +30,7 @@
 
 use crate::frame::Position;
 use crate::lorentz::to_half;
+use crate::materials::ALL;
 use crate::params::Preset;
 use crate::player::Mode;
 use crate::testworld::TestWorld;
@@ -43,7 +45,7 @@ const USAGE: &str =
     "usage: teleport <u> <v> <w> | spawn <kind | spider | centipede | beetle> [u v w] \
      | order <ahead> <turn> [climb] | order off | damage <amount> \
      | kill | param <name> <value> | fly | walk | respawn | spectator | time <scale> \
-     | entities | events | world <default|cylinder|sphere|hyperplane> [radius] \
+     | entities | gathered | events | world <default|cylinder|sphere|hyperplane> [radius] \
      | preset <pc|low> | sun <here|back>";
 
 /// Run one console line against `world`; the answer is exactly one line.
@@ -103,6 +105,12 @@ pub fn run(world: &mut World, line: &str) -> String {
             }
             entities(world)
         }
+        "gathered" => {
+            if !args.is_empty() {
+                return usage("gathered takes no arguments");
+            }
+            gathered(world)
+        }
         "world" => enter_world(world, &args),
         "sun" => match args.as_slice() {
             ["here"] => {
@@ -143,6 +151,16 @@ pub fn run(world: &mut World, line: &str) -> String {
 
 fn usage(what: &str) -> String {
     format!("error: {what} — {USAGE}")
+}
+
+/// What you dug out (m³ by material), and what the terrain you look at is made of.
+fn gathered(world: &World) -> String {
+    let have = ALL.iter().zip(world.gathered());
+    let have: Vec<String> = have
+        .map(|(m, &cm3)| format!("{} {:.1}", m.id, cm3 as f64 / 1e6))
+        .collect();
+    let aim = world.aimed_material().map_or("nothing", |m| ALL[m].id);
+    format!("{} m³, aiming at {aim}", have.join(", "))
 }
 
 /// `world <name> [radius in metres]`: a test world, or back to the trees.

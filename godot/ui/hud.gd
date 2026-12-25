@@ -292,7 +292,7 @@ func _build_panel() -> void:
 		["Save", _save],
 		["Load", _load],
 		["Put the sun back", func(): world.console("sun back")],
-		["Remove all edits", func(): world.clear_edits(); _say("Edits removed.")],
+		["Remove all edits", func(): world.clear_edits(); _say("Edits removed, and what you gathered.")],
 		["Controls", func(): _controls.visible = not _controls.visible],
 	]
 	for b in buttons:
@@ -638,9 +638,9 @@ func _process(delta: float) -> void:
 	var speed_txt := "%8.1f m/s" % h["speed_m_s"]
 	if h["mode"] == "free flight":
 		speed_txt += " (set %.0f)" % h["fly_speed"]
-	_readout.text = "%s · gravity %.1f m/s²\nspeed     %s\nsurface   %s\nhome      %s\nfuel      %3d%%\nbrush     %6.1f m\ncell      %s\nsolids %d · voxel nodes %d/%d (%d empty) · jobs %d\n%.2f of %.2fM tris · %d edits · core %.1f ms" % [
+	_readout.text = "%s · gravity %.1f m/s²\nspeed     %s\nsurface   %s\nhome      %s\nfuel      %3d%%\nbrush     %6.1f m%s\ngathered  %s\ncell      %s\nsolids %d · voxel nodes %d/%d (%d empty) · jobs %d\n%.2f of %.2fM tris · %d edits · core %.1f ms" % [
 		h["mode"], h["gravity"], speed_txt, _dist(surf) if surf >= 0.0 else "—", _dist(h["home_m"]),
-		int(h["fuel"] * 100.0), h["brush_m"], h["cell"], h["solids"], h["voxel_nodes"], h["voxel_targets"], h["nodes_empty"],
+		int(h["fuel"] * 100.0), h["brush_m"], " on " + h["aimed"].to_lower() if h["aimed"] else "", _gathered(h["gathered"]), h["cell"], h["solids"], h["voxel_nodes"], h["voxel_targets"], h["nodes_empty"],
 		h["jobs"], h["tris_drawn"] / 1.0e6, h["triangles"] / 1.0e6, h["edits"], h["core_ms"]]
 	if _toast_t > 0.0:
 		_toast_t -= delta
@@ -659,6 +659,14 @@ func _tell(before: Dictionary, now: Dictionary) -> void:
 		_say("The sun is back in its place.")
 	if now["holds_lamp"] and not before["holds_lamp"]:
 		_say("%s puts the lamp down." % Controls.key("carry_lamp"))
+
+
+## What you dug out, in m³.
+func _gathered(have: Dictionary) -> String:
+	var parts := PackedStringArray()
+	for what in have:
+		parts.append("%s %.0f m³" % [what.to_lower(), have[what]])
+	return ", ".join(parts) if parts else "nothing"
 
 
 func _dist(m: float) -> String:

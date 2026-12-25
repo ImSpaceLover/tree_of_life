@@ -8,6 +8,7 @@ pub mod field;
 pub mod gravity;
 pub mod islands;
 pub mod lod;
+pub mod materials;
 pub mod mesh;
 pub mod params;
 pub mod solid;

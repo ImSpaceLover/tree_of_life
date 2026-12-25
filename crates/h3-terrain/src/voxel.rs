@@ -338,6 +338,7 @@ pub fn mesh_node(job: &NodeJob) -> MeshData {
                     cell: *c,
                     caps,
                     edits: f.edits.clone(),
+                    makeup: f.makeup,
                 },
             )
         })
@@ -416,6 +417,8 @@ pub fn mesh_node(job: &NodeJob) -> MeshData {
     let corner = |c: usize, i: usize, j: usize, k: usize| {
         (i + (c & 1), j + ((c >> 1) & 1), k + ((c >> 2) & 1))
     };
+    // half a cell up, a voxel is this wide (R)
+    let voxel = 0.7 * h;
     let mut tris: Vec<[(i32, u8); 3]> = vec![];
     for k in 0..n {
         for j in 0..n {
@@ -471,10 +474,10 @@ pub fn mesh_node(job: &NodeJob) -> MeshData {
                             let (c, cu, cv, ct) = canonical(key.cell, u, v, tt);
                             let owner = fields.get(&c);
                             let cp = point(cu, cv, ct);
-                            let color = owner.and_then(|f| f.bark_color(&cp)).unwrap_or(job.color);
-                            let vi = m.vert(&p, &nrm, color, ex);
+                            let (color, depth) =
+                                owner.map(|f| f.look(&cp, voxel)).unwrap_or((None, 0.0));
+                            let vi = m.vert(&p, &nrm, color.unwrap_or(job.color), ex);
                             if job.cave.1 > 0.0 {
-                                let depth = owner.map(|f| -f.eval_base(&cp)).unwrap_or(0.0);
                                 let x = ((depth - job.cave.0) / (job.cave.1 - job.cave.0))
                                     .clamp(0.0, 1.0);
                                 m.col[vi as usize][3] = (1.0 - x * x * (3.0 - 2.0 * x)) as f32;
@@ -627,6 +630,60 @@ mod tests {
             kept > 1000 && skipped > 1000,
             "{kept} kept, {skipped} skipped"
         );
+    }
+
+    /// Where nobody dug the surface is bark, however coarse its voxels are, or resin
+    /// where they are fine enough for it.
+    #[test]
+    fn undug_ground_shows_no_wood() {
+        use crate::materials::{ALL, HEARTWOOD, RESIN, WOOD};
+        let (mut index, solids) = default_world();
+        let mut caps: Vec<(Cell, crate::solid::Capsule)> = solids
+            .values()
+            .flat_map(|t| t.caps.iter().map(|c| (t.slot, *c)))
+            .collect();
+        caps.sort_by_key(|(s, c)| (*s, c.chain, c.s0.to_bits()));
+        let mut rng = crate::rng::Rng::new(5);
+        let mut seen = [0; 7];
+        let mut resin = [0; 7];
+        for n in 0..560u32 {
+            // the chunk of some size that holds a random place on the bark
+            let (slot, c) = caps[(rng.next() * caps.len() as f64) as usize];
+            let a = rng.next() * std::f64::consts::TAU;
+            let out = add(&scale(&c.n0, a.cos()), &scale(&c.m0, a.sin()));
+            let (cell, to) = locate(slot, &exp_map(&c.a, &out, c.r0));
+            let [u, v, w] = to_half(&to.apply(&exp_map(&c.a, &out, c.r0)));
+            let level = (n % 7) as u8;
+            let at = |x: f64| ((x * (1 << level) as f64) as u32).min((1 << level) - 1);
+            let key = NodeKey {
+                cell,
+                level,
+                x: at(u),
+                y: at(v),
+                z: at(w.log2()),
+            };
+            let fields: HashMap<Cell, Arc<CellField>> = owner_cells(cell)
+                .into_iter()
+                .map(|c| (c, index.cell_field(&solids, c)))
+                .collect();
+            let m = mesh_node(&NodeJob {
+                key,
+                fields: Arc::new(fields),
+                n: CHUNK_N,
+                skirt: 0.0,
+                color: [1.0; 3],
+                cave: (0.0, 0.0),
+            });
+            for c in &m.col {
+                let is = |id: usize| ALL[id].color == [c[0], c[1], c[2]];
+                assert!(!is(WOOD) && !is(HEARTWOOD), "wood on {key:?}");
+                seen[key.level as usize] += 1;
+                resin[key.level as usize] += is(RESIN) as usize;
+            }
+        }
+        assert!(seen.iter().all(|&n| n > 1000), "{seen:?}");
+        assert!(resin[5] > 0 && resin[6] > 0, "{resin:?}");
+        assert_eq!(resin[..5], [0; 5], "too coarse for it");
     }
 
     #[test]

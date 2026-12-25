@@ -10,8 +10,8 @@ use h3_space::local::LocalFrame;
 
 /// The version of this part. Bump it per change and keep reading the older ones.
 /// 2: where the sun is. 3: where home is, dead or alive, and which spiders are wild.
-/// 4: creatures of several parts.
-const VERSION: u32 = 4;
+/// 4: creatures of several parts. 5: what you gathered.
+const VERSION: u32 = 5;
 /// No creature has more parts than this.
 const MAX_PARTS: u32 = 64;
 
@@ -27,6 +27,7 @@ pub(super) struct Living {
     /// None in an older save made while you were dead.
     home: Option<(Cell, V4)>,
     wild: Vec<Entity>,
+    gathered: Tally,
 }
 
 fn write_frame(out: &mut Vec<u8>, f: &Frame) {
@@ -129,6 +130,14 @@ impl World {
         for e in wild {
             out.extend_from_slice(&e.0.to_le_bytes());
         }
+        // by name: the numbers may change
+        let have: Vec<_> = materials::ALL.iter().zip(&self.gathered).collect();
+        out.extend_from_slice(&(have.len() as u32).to_le_bytes());
+        for (m, cm3) in have {
+            out.push(m.id.len() as u8);
+            out.extend_from_slice(m.id.as_bytes());
+            out.extend_from_slice(&cm3.to_le_bytes());
+        }
         out
     }
 
@@ -149,6 +158,7 @@ impl World {
         }
         self.engine.store.set_active(self.engine.camera, true);
         self.lights.sun = l.sun;
+        self.gathered = l.gathered;
         self.fights = fights::Fights::at(l.state.tick);
         self.fights.wild = l.wild.into_iter().collect();
         let r_m = self.params.r_meters;
@@ -281,6 +291,18 @@ fn read(bytes: &[u8]) -> Result<Living, save::LoadError> {
             wild.push(e);
         }
     }
+    let mut gathered = Tally::default();
+    if version >= 5 {
+        for _ in 0..r.u32()? {
+            let n = r.take(1)?[0] as usize;
+            let id = materials::by_id(&String::from_utf8_lossy(r.take(n)?));
+            let cm3 = r.u64()?;
+            // one there no longer is can't be carried
+            if let Some(id) = id {
+                gathered[id] = cm3;
+            }
+        }
+    }
     Ok(Living {
         state,
         camera,
@@ -289,6 +311,7 @@ fn read(bytes: &[u8]) -> Result<Living, save::LoadError> {
         sun,
         home,
         wild,
+        gathered,
     })
 }
 
@@ -440,6 +463,8 @@ mod tests {
         assert!(w.sun_moved());
         run(&mut w, 2);
         assert_eq!(w.creatures().next().unwrap().kind, KIND_BEETLE);
+        w.sync_streamer();
+        assert_eq!(*w.gathered(), Tally::default(), "nobody was paid back then");
     }
 
     /// From before the sun could be moved.

@@ -11,6 +11,7 @@ use crate::field::{CellField, FieldIndex, BLEND};
 use crate::frame::Position;
 use crate::gravity::CUTOFF;
 use crate::lorentz::*;
+use crate::materials::Tally;
 use crate::mesh::MeshData;
 use crate::params::*;
 use crate::solid::{spawn_slot, Capsule, Solid};
@@ -147,10 +148,10 @@ pub enum Cmd {
         /// camera leads, and every active entity.
         others: Vec<Position>,
     },
-    /// A player's edit: applied, then small pieces it cut loose are found.
-    Edit(EditOp),
+    /// An edit and who made it: applied, then small pieces it cut loose are found.
+    Edit(Digger, EditOp),
     /// Edits the world adopted from `Out::auto_edits`, applied as they are.
-    AutoEdits(Vec<EditOp>),
+    AutoEdits(Vec<(Digger, EditOp)>),
     SetParams(WorldParams),
     SetEdits(Vec<EditOp>),
     Regenerate,
@@ -165,6 +166,17 @@ pub enum Cmd {
     Shutdown,
 }
 
+/// Whoever digs: a number of the sender's, handed back with what they dug out.
+pub type Digger = u64;
+
+/// What an edit dug out.
+#[derive(Clone, Copy, Debug)]
+pub struct Yield {
+    pub by: Digger,
+    pub at: Position,
+    pub what: Tally,
+}
+
 #[derive(Default)]
 pub struct Out {
     pub events: Vec<MeshEvent>,
@@ -174,7 +186,9 @@ pub struct Out {
     /// Digs that remove small pieces a dig cut loose. The world adds them to its
     /// edit list and sends them back as `Cmd::AutoEdits`, so both lists keep the
     /// same order.
-    pub auto_edits: Vec<EditOp>,
+    pub auto_edits: Vec<(Digger, EditOp)>,
+    /// What came of each edit sent, in order, whether or not it dug anything out.
+    pub yields: Vec<Yield>,
     /// How many `SetEdits` and `Regenerate` commands this answers. What was sent
     /// before the last one describes a world that is gone.
     pub epoch: u64,
@@ -225,11 +239,12 @@ pub struct Streamer {
     snap_complete: bool,
     snap_dirty: bool,
     events: Vec<MeshEvent>,
-    auto_edits: Vec<EditOp>,
+    auto_edits: Vec<(Digger, EditOp)>,
+    yields: Vec<Yield>,
     /// Loose pieces found by island searches, tagged with the edit list generation
     /// they were searched in (a loaded save discards older results).
-    islands_tx: Sender<(u64, Vec<EditOp>)>,
-    islands_rx: Receiver<(u64, Vec<EditOp>)>,
+    islands_tx: Sender<(u64, Digger, Vec<EditOp>)>,
+    islands_rx: Receiver<(u64, Digger, Vec<EditOp>)>,
     edit_gen: u64,
     /// See `Out::epoch`.
     epoch: u64,
@@ -275,6 +290,7 @@ impl Streamer {
             snap_dirty: true,
             events: vec![],
             auto_edits: vec![],
+            yields: vec![],
             islands_tx,
             islands_rx,
             edit_gen: 0,
@@ -287,8 +303,7 @@ impl Streamer {
     /// An empty field index with `edits` to bake as cells are read.
     fn new_index(params: &WorldParams, edits: &EditLayer) -> FieldIndex {
         let mut index = FieldIndex::new(FIELD_MARGIN);
-        let (level, band) = crate::bake::bake_grid(params);
-        index.set_bake_grid(level, band);
+        index.set_world(params);
         for op in &edits.ops {
             index.push_edit_later(*op);
         }
@@ -359,7 +374,7 @@ impl Streamer {
                 self.speed_m_s = speed_m_s.max(self.speed_m_s * (-dt / 3.0).exp());
                 self.have_pos = true;
             }
-            Cmd::Edit(op) => {
+            Cmd::Edit(by, op) => {
                 // look for loose pieces on another thread (from the field before the
                 // dig, which the job applies itself): the dig shows meanwhile
                 let job = crate::islands::IslandJob::prepare(
@@ -368,18 +383,18 @@ impl Streamer {
                     &op,
                     self.params.r_meters,
                 );
-                self.apply_edit(op);
+                self.apply_edit(by, op);
                 if let Some(job) = job {
                     let tx = self.islands_tx.clone();
                     let gen = self.edit_gen;
                     std::thread::spawn(move || {
-                        let _ = tx.send((gen, job.run()));
+                        let _ = tx.send((gen, by, job.run()));
                     });
                 }
             }
             Cmd::AutoEdits(ops) => {
-                for op in ops {
-                    self.apply_edit(op);
+                for (by, op) in ops {
+                    self.apply_edit(by, op);
                 }
             }
             Cmd::SetParams(p) => {
@@ -387,14 +402,14 @@ impl Streamer {
                     self.tubes.remake();
                 }
                 self.params = p;
-                let (level, band) = crate::bake::bake_grid(&self.params);
-                self.index.set_bake_grid(level, band);
+                self.index.set_world(&self.params);
                 self.cand_dirty = true;
                 self.terrain.select_dirty = true;
                 self.snap_dirty = true;
             }
             Cmd::SetEdits(ops) => {
                 self.auto_edits.clear();
+                self.yields.clear();
                 self.edit_gen += 1;
                 self.edits.clear();
                 for op in ops {
@@ -417,10 +432,12 @@ impl Streamer {
         }
     }
 
-    fn apply_edit(&mut self, op: EditOp) {
+    fn apply_edit(&mut self, by: Digger, op: EditOp) {
         self.edits.push(op);
         // bake it in: re-meshing reads values, never the edit list
-        self.index.push_edit(&self.solids, op);
+        let what = self.index.push_edit(&self.solids, op);
+        let at = Position::new(op.cell, op.center);
+        self.yields.push(Yield { by, at, what });
         // baked values change this far around it, and what lies between two of them
         let (_, band) = crate::bake::bake_grid(&self.params);
         self.terrain
@@ -509,10 +526,10 @@ impl Streamer {
     pub fn step(&mut self) -> Out {
         let t0 = Instant::now();
         self.tick += 1;
-        while let Ok((gen, ops)) = self.islands_rx.try_recv() {
+        while let Ok((gen, by, ops)) = self.islands_rx.try_recv() {
             // the world adopts them and sends them back as `Cmd::AutoEdits`
             if gen == self.edit_gen {
-                self.auto_edits.extend(ops);
+                self.auto_edits.extend(ops.into_iter().map(|op| (by, op)));
             }
         }
         self.stream_solids();
@@ -532,6 +549,7 @@ impl Streamer {
             snapshot,
             stats: self.stats.clone(),
             auto_edits: std::mem::take(&mut self.auto_edits),
+            yields: std::mem::take(&mut self.yields),
             epoch: self.epoch,
         }
     }
@@ -1078,12 +1096,10 @@ mod tests {
         // dig into the chain
         let surf = exp_map(&mid, &cap.n0, cap.r0);
         let (ec, em) = locate(spawn_slot(), &surf);
-        s.handle(Cmd::Edit(EditOp::ball(
-            ec,
-            em.apply(&surf),
-            0.01,
-            EditMode::Dig,
-        )));
+        s.handle(Cmd::Edit(
+            0,
+            EditOp::ball(ec, em.apply(&surf), 0.01, EditMode::Dig),
+        ));
         assert!(
             !s.edited.is_empty(),
             "the dug piece should be marked edited"
@@ -1264,7 +1280,10 @@ mod tests {
                 // every third frame: a dig rate whose batch backlog drains in
                 // well under the timeout even on a handful of workers
                 if frame % 3 == 0 {
-                    s.handle(Cmd::Edit(EditOp::ball(cell, p, 2.0 / r_m, EditMode::Dig)));
+                    s.handle(Cmd::Edit(
+                        0,
+                        EditOp::ball(cell, p, 2.0 / r_m, EditMode::Dig),
+                    ));
                     scoops += 1;
                 }
             }
@@ -1334,7 +1353,10 @@ mod tests {
             &chart_map(spawn_slot(), cell).apply(&cap.t0),
         ));
         // the first dig on a branch rebuilds everything around it: its tube gives way
-        s.handle(Cmd::Edit(EditOp::ball(cell, p, 1.0 / r_m, EditMode::Dig)));
+        s.handle(Cmd::Edit(
+            0,
+            EditOp::ball(cell, p, 1.0 / r_m, EditMode::Dig),
+        ));
         for (n, (radius, mode)) in [
             (3.0, EditMode::Dig),
             (0.6, EditMode::Dig),
@@ -1367,7 +1389,7 @@ mod tests {
                 .iter()
                 .map(|k| (mesh(&mut s, *k), s.terrain.behind(k)))
                 .collect();
-            s.handle(Cmd::Edit(EditOp::ball(cell, at, radius / r_m, mode)));
+            s.handle(Cmd::Edit(0, EditOp::ball(cell, at, radius / r_m, mode)));
             let (mut changed, mut rebuilt) = (0, 0);
             for (k, (old, was)) in around.iter().zip(before) {
                 let again = s.terrain.behind(k) > was;
@@ -1431,7 +1453,10 @@ mod tests {
         let (mut worst, mut torn) = (0, 0);
         for frame in 0..70 {
             if frame < 60 {
-                s.handle(Cmd::Edit(EditOp::ball(cell, p, 3.0 / r_m, EditMode::Dig)));
+                s.handle(Cmd::Edit(
+                    0,
+                    EditOp::ball(cell, p, 3.0 / r_m, EditMode::Dig),
+                ));
             }
             let mut events = vec![];
             for _ in 0..20 {
@@ -1780,12 +1805,10 @@ pub mod probes {
                     (2.0 * a.sin()) / r_m,
                 );
                 let (ec, em) = locate(spawn_slot(), &surf);
-                s.handle(Cmd::Edit(EditOp::ball(
-                    ec,
-                    em.apply(&surf),
-                    3.0 / r_m,
-                    EditMode::Dig,
-                )));
+                s.handle(Cmd::Edit(
+                    0,
+                    EditOp::ball(ec, em.apply(&surf), 3.0 / r_m, EditMode::Dig),
+                ));
             }
             s.handle(Cmd::Pos {
                 cell,
@@ -1818,12 +1841,10 @@ pub mod probes {
             let surf = exp_map(&mid, &cap.n0, cap.r0 - n as f64 * 1.5 / r_m);
             let (ec, em) = locate(spawn_slot(), &surf);
             let t0 = Instant::now();
-            s.handle(Cmd::Edit(EditOp::ball(
-                ec,
-                em.apply(&surf),
-                2.0 / r_m,
-                EditMode::Dig,
-            )));
+            s.handle(Cmd::Edit(
+                0,
+                EditOp::ball(ec, em.apply(&surf), 2.0 / r_m, EditMode::Dig),
+            ));
             let handle = t0.elapsed().as_secs_f64();
             let (f, a, secs) = settle(&mut s, &mut front, &mut acks, 60 * 30);
             say(format_args!(
@@ -1835,6 +1856,39 @@ pub mod probes {
             out.push((format!("dig{n}.shown_seconds"), secs));
             out.push((format!("dig{n}.meshes"), a as f64));
         }
+        // the widest brush, held: a scoop every 83 ms has to be baked in time
+        let mut ops = vec![];
+        let mut worst: f64 = 0.0;
+        for n in 0..24 {
+            let at = exp_map(&mid, &cap.n0, cap.r0 + (23.65 - 0.35 * n as f64) / r_m);
+            let (ec, em) = locate(spawn_slot(), &at);
+            let op = EditOp::ball(ec, em.apply(&at), 24.0 / r_m, EditMode::Dig);
+            let t0 = Instant::now();
+            s.handle(Cmd::Edit(0, op));
+            let ms = t0.elapsed().as_secs_f64() * 1000.0;
+            if n == 0 {
+                out.push(("wide.first_ms".into(), ms));
+            } else {
+                worst = worst.max(ms);
+            }
+            ops.push(op);
+        }
+        out.push(("wide.worst_ms".into(), worst));
+        // what loading them again costs, once somebody looks
+        let mut index = FieldIndex::new(FIELD_MARGIN);
+        index.set_world(&s.params);
+        s.solids.values().for_each(|t| drop(index.add_solid(t)));
+        let mut cells = HashSet::new();
+        for op in &ops {
+            cells.extend(crate::field::cells_near(op.cell, &op.center, op.radius));
+            index.push_edit_later(*op);
+        }
+        let t0 = Instant::now();
+        for c in cells {
+            index.cell_field(&s.solids, c);
+        }
+        let ms = t0.elapsed().as_secs_f64() * 1000.0;
+        out.push(("wide.reload_ms_per_edit".into(), ms / ops.len() as f64));
         out
     }
 
@@ -1916,7 +1970,10 @@ pub mod probes {
                 others: vec![],
             });
             if frame < stop_dig_at && frame % 2 == 0 {
-                s.handle(Cmd::Edit(EditOp::ball(cell, p, 3.0 / r_m, EditMode::Dig)));
+                s.handle(Cmd::Edit(
+                    0,
+                    EditOp::ball(cell, p, 3.0 / r_m, EditMode::Dig),
+                ));
                 scoops += 1;
             }
             s.handle(Cmd::Uploaded(std::mem::take(&mut acks)));

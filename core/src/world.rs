@@ -17,11 +17,12 @@ use crate::edits::{self, EditLayer, EditMode, EditOp, Lamp};
 use crate::frame::{Frame, Position};
 use crate::gravity::GravityModifier;
 use crate::lorentz::*;
+use crate::materials::{self, Tally};
 use crate::mesh::MeshData;
 use crate::params::*;
 use crate::player::{FieldQuery, Input, Mode, Player};
 use crate::solid::spawn_slot;
-use crate::stream::{Cmd, Out, Snapshot, StreamStats, Streamer};
+use crate::stream::{Cmd, Out, Snapshot, StreamStats, Streamer, Yield};
 pub use crate::stream::{Draw, MeshEvent, MeshKind};
 use crate::testworld::TestWorld;
 use crate::tiling::*;
@@ -79,8 +80,9 @@ const DEBUG_STEP_M: f64 = 0.4;
 const DEBUG_MOVE_M: f64 = 3.0;
 
 /// Digging and filling work like Astroneer's terrain tool: while the button is
-/// held it takes (or adds) a shallow round scoop at the reticle every so many ticks...
-const SCULPT_EVERY: u64 = 5;
+/// held it takes (or adds) a shallow round scoop at the reticle every so many ticks,
+/// more of them where the ground is hard ([`materials::Material::ticks`])...
+const FILL_TICKS: u64 = 5;
 /// ...each one cutting this deep (m) at the center of the brush, so the surface
 /// gives way gradually and smoothly where you aim (~4 m/s).
 const SCULPT_BITE_M: f64 = 0.35;
@@ -254,7 +256,12 @@ pub struct World {
     /// What your hand does until the next tick (dig or fill, and the brush in metres),
     /// and the tick of the last scoop.
     digging: Option<(bool, f64)>,
-    last_scoop: Option<u64>,
+    /// When the last scoop was taken, and how many ticks it takes.
+    last_scoop: Option<(u64, u64)>,
+    /// What you carry of what you dug out (cm³).
+    gathered: Tally,
+    /// Edits whose yield the streamer has yet to send back.
+    unpaid: usize,
     pub headlamp: bool,
     lights: lights::Lights,
     stream_draws: Vec<Draw>,
@@ -372,6 +379,8 @@ impl World {
             thread: Some(thread),
             digging: None,
             last_scoop: None,
+            gathered: Tally::default(),
+            unpaid: 0,
             headlamp: false,
             lights: lights::Lights::default(),
             stream_draws: vec![],
@@ -462,10 +471,17 @@ impl World {
         let current = out.epoch == self.epoch;
         if current && !out.auto_edits.is_empty() {
             // pieces a dig cut loose fall away: they join the edit list (and saves)
-            for op in &out.auto_edits {
+            for (_, op) in &out.auto_edits {
                 self.edits.push(*op);
             }
+            self.unpaid += out.auto_edits.len();
             let _ = self.tx.send(Cmd::AutoEdits(out.auto_edits));
+        }
+        if current {
+            self.unpaid = self.unpaid.saturating_sub(out.yields.len());
+            for y in &out.yields {
+                self.gather(y);
+            }
         }
         if let Some(d) = out.draws {
             self.stream_draws = d;
@@ -485,6 +501,28 @@ impl World {
         self.stats.phase_ms[1] = s.loop_ms;
         self.stats.phase_ms[2] = s.lmax as f64;
         self.stream_stats = s;
+    }
+
+    /// Take what somebody dug out.
+    fn gather(&mut self, y: &Yield) {
+        let by = Entity(y.by);
+        // the body that dug may have died since: you still get it
+        let yours = by == self.engine.body || !self.engine.store.alive(by);
+        for (id, cm3) in y.what.iter().enumerate().filter(|(_, &cm3)| cm3 > 0) {
+            if yours {
+                self.gathered[id] = self.gathered[id].saturating_add(*cm3);
+            }
+            self.engine.bus.push(Event::Gathered {
+                by,
+                at: y.at,
+                material: materials::ALL[id].id,
+                cm3: *cm3,
+            });
+        }
+    }
+    /// What you have dug out so far and carry (cm³ of each material).
+    pub fn gathered(&self) -> &Tally {
+        &self.gathered
     }
 
     fn send_pos(&self) {
@@ -791,7 +829,15 @@ impl World {
     pub fn edits(&self) -> &EditLayer {
         &self.edits
     }
-    pub fn save(&self) -> Vec<u8> {
+    pub fn save(&mut self) -> Vec<u8> {
+        // a save holds every edit, so it must hold what came of them too; a piece that
+        // fell off meanwhile is one more edit
+        for _ in 0..8 {
+            if self.unpaid == 0 {
+                break;
+            }
+            self.sync_streamer();
+        }
         let lamps = self.lamps_to_save();
         edits::save(&self.built(), &self.edits, &lamps, &self.save_living())
     }
@@ -887,6 +933,7 @@ impl World {
         rules.density = l.rules.density;
         self.params.rules = rules;
         self.edits = l.edits;
+        self.gathered = Tally::default();
         self.clear_lamps();
         self.sun_back();
         for lamp in l.lamps {
@@ -911,8 +958,10 @@ impl World {
             (false, true) => Loaded::Whole,
         })
     }
+    /// Undo all digging and filling. The wood is back, so you no longer have it.
     pub fn clear_edits(&mut self) {
         self.edits.clear();
+        self.gathered = Tally::default();
         let _ = self.tx.send(Cmd::SetEdits(vec![]));
         self.forget_ground();
     }
@@ -920,6 +969,7 @@ impl World {
     /// everything it had already sent.
     fn forget_ground(&mut self) {
         self.epoch += 1;
+        self.unpaid = 0;
         self.snap = Arc::new(Snapshot::default());
     }
 
@@ -1197,7 +1247,8 @@ impl World {
         let q = at.in_chart(self.player.cell);
         let op = self.sculpt(&q, radius, dig);
         self.edits.push(op);
-        let _ = self.tx.send(Cmd::Edit(op));
+        self.unpaid += 1;
+        let _ = self.tx.send(Cmd::Edit(self.engine.body.0, op));
         self.engine.bus.push(Event::TerrainChanged { at: *at });
     }
 
@@ -1418,13 +1469,18 @@ impl World {
         // a load can take the clock back
         let ready = self
             .last_scoop
-            .is_none_or(|t| now.abs_diff(t) >= SCULPT_EVERY);
+            .is_none_or(|(t, takes)| now.abs_diff(t) >= takes);
         let Some((dig, brush)) = self.digging.filter(|_| ready && !self.is_dead()) else {
             return;
         };
         if let Some(q) = self.aimed_at(&self.player) {
-            self.last_scoop = Some(now);
             let at = Position::new(self.player.cell, q);
+            let hard = |m: materials::Id| materials::ALL[m].ticks;
+            let takes = self
+                .material_at(&at)
+                .filter(|_| dig)
+                .map_or(FILL_TICKS, hard);
+            self.last_scoop = Some((now, takes));
             self.push_edit(&at, brush / self.params.r_meters, dig);
         }
     }
@@ -1541,6 +1597,20 @@ impl World {
         let mut f = self.field();
         let hit = body.trace(&mut f, 40.0 / r_m, 0.05 / r_m, 0.1 / r_m)?;
         Some(hit.0)
+    }
+
+    /// What the terrain you look at is made of, while it is in reach of the brush.
+    pub fn aimed_material(&self) -> Option<materials::Id> {
+        if self.camera_leads() {
+            return None;
+        }
+        self.material_at(&Position::new(self.player.cell, self.aim()?))
+    }
+    /// What the terrain is made of at `at`, or would be if there were any. None where
+    /// it isn't loaded.
+    fn material_at(&self, at: &Position) -> Option<materials::Id> {
+        let (cell, m) = locate(at.cell, &at.p);
+        Some(self.snap.fields.get(&cell)?.material(&m.apply(&at.p)))
     }
 
     /// Where the camera is.

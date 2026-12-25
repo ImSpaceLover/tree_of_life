@@ -274,6 +274,119 @@ fn digging_does_not_depend_on_the_frame_rate() {
     assert_eq!(w.edits().len(), before + 1, "a short press");
 }
 
+/// A branch 45 m thick, hovering over it and looking down, with time to load.
+fn over_a_branch() -> World {
+    let mut w = super::creatures::tests::small_branch(45.0);
+    let mut fly = FrameInput::default();
+    fly.player.toggle_fly = true;
+    run(&mut w, 1, fly);
+    w.player.pitch = -1.5;
+    w
+}
+
+/// Hold dig until it reaches the heartwood; the ticks between scoops, by what they
+/// were taken from.
+fn dig_to_the_heart(brush: f64) -> (World, [Vec<u64>; materials::ALL.len()]) {
+    let mut w = over_a_branch();
+    let dig = FrameInput {
+        brush_scale: brush,
+        dig: true,
+        ..Default::default()
+    };
+    let mut took: [Vec<u64>; materials::ALL.len()] = Default::default();
+    let mut last: Option<(u64, materials::Id)> = None;
+    for _ in 0..3000 {
+        let before = w.unpaid + w.edits().len();
+        let aimed = w.aimed_material();
+        w.update(TICK_S, &dig);
+        if w.unpaid + w.edits().len() > before {
+            let now = w.engine_tick();
+            if let Some((t, m)) = last {
+                took[m].push(now - t);
+            }
+            last = aimed.map(|m| (now, m));
+            if took[materials::HEARTWOOD].len() > 5 {
+                break;
+            }
+        }
+        w.sync_streamer();
+    }
+    (w, took)
+}
+
+/// Heartwood takes 2.4 times as long as wood, with the narrowest brush and the widest,
+/// and no scoop of any of them is for nothing.
+#[test]
+fn hard_wood_takes_longer() {
+    for brush in [0.3, 1.0, 8.0] {
+        let (w, took) = dig_to_the_heart(brush);
+        for (id, t) in took.iter().enumerate() {
+            let want = materials::ALL[id].ticks;
+            assert!(t.iter().all(|&t| t == want), "brush {brush}: {took:?}");
+        }
+        for id in [materials::BARK, materials::WOOD, materials::HEARTWOOD] {
+            assert!(took[id].len() > 3, "brush {brush}: {took:?}");
+            assert!(
+                w.gathered()[id] > 100_000,
+                "brush {brush}: {:?}",
+                w.gathered()
+            );
+        }
+        assert_eq!(w.gathered()[materials::PACKED], 0);
+    }
+}
+
+/// What you dug out is in the save, even when you save at once; loading gives nothing
+/// more; and with the holes it goes too.
+#[test]
+fn what_you_gathered_is_saved() {
+    let mut w = over_a_branch();
+    let dig = FrameInput {
+        brush_scale: 1.0,
+        dig: true,
+        ..Default::default()
+    };
+    run(&mut w, 30, dig);
+    let bytes = w.save();
+    let have = *w.gathered();
+    assert!(have[materials::BARK] > 5_000_000, "{have:?}");
+    let told: u64 = w
+        .drain_events()
+        .iter()
+        .map(|e| match e {
+            Event::Gathered { by, cm3, .. } if *by == w.engine.body => *cm3,
+            _ => 0,
+        })
+        .sum();
+    assert_eq!(
+        told,
+        have.iter().sum::<u64>(),
+        "every event, and only those"
+    );
+    // dying costs nothing until there is a satchel to drop
+    w.engine.queue.push(Command::Damage {
+        e: w.engine.body,
+        amount: 1e6,
+    });
+    run(&mut w, 5, FrameInput::default());
+    assert!(w.is_dead());
+    w.come_back();
+    assert_eq!(*w.gathered(), have);
+
+    let mut v = World::new(params());
+    assert_eq!(v.load(&bytes), Ok(Loaded::Whole));
+    assert_eq!(*v.gathered(), have);
+    v.sync_streamer();
+    run(&mut v, 30, FrameInput::default());
+    v.sync_streamer();
+    assert_eq!(*v.gathered(), have, "loading gives nothing");
+    assert_eq!(v.save(), v.save());
+    v.clear_edits();
+    assert_eq!(*v.gathered(), Tally::default());
+    v.sync_streamer();
+    assert_eq!(*v.gathered(), Tally::default());
+}
+
 #[test]
 fn holding_dig_keeps_digging_deeper() {
     let mut w = World::new(params());
