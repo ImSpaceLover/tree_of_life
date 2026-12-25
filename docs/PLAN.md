@@ -48,9 +48,10 @@
   and snaps to the body on respawn (`docs/M1-FIXES.md` F3).
 - **GitNexus stays:** `CLAUDE.md`, `AGENTS.md` and the
   `.claude/skills/gitnexus-*` skills are part of the workflow.
-- **Detailed plans,** all finished: `docs/M0-M1-TASKS.md`,
-  `docs/M1-FIXES.md`, `docs/M2-PLAN.md` (models + culling) and
-  `docs/M3-PLAN.md` (one spider).
+- **Detailed plans.** Finished: `docs/M0-M1-TASKS.md`, `docs/M1-FIXES.md`,
+  `docs/M2-PLAN.md` (models + culling), `docs/M3-PLAN.md` (one spider),
+  `docs/M4-PLAN.md` (a fight) and `docs/CREATURES-PLAN.md`. Now:
+  `docs/M5-PLAN.md` (terrain and materials).
 - **Generation is frozen until M5:** the golden fingerprints may not change
   before old generator versions can be kept.
 
@@ -252,9 +253,10 @@ The seed is `player::FieldQuery` (`at`, `gravity`, `max_step`) on
   2. structure carve/fill (indexed per cell);
   3. edits baked into sparse 8³ bricks at the finest grid (4 m band, 2 m
      safe step, lazy rebakes).
-- **Materials:** a second channel, for colour, hardness, yields and
-  liquids.
-- **Generic `Shape` trait:** SDF in a chart, bounding ball, material,
+- **Materials,** for colour, hardness, yields and liquids. That of generated
+  wood is computed; only what you filled in is stored (`docs/M5-PLAN.md`).
+- **Generic `Shape` trait** (with M8's structures, its first second user;
+  tubes, balls and planes are a `CapsuleKind` today): SDF in a chart, bounding ball, material,
   optional gravity source, **far mesh**.
   - Primitives:
     - capsule chain;
@@ -530,11 +532,12 @@ All of it behind the `dev` feature.
 - **M4a (done): a rough slice** (details: `docs/M4-PLAN.md`). The spider can
   hurt you, one hard-coded bolt, a beacon home. After it the order was
   changed: more creatures, terrain, inventory and wands before swarms.
-- **M4b: a centipede and a beetle that flies** (details:
+- **M4b (done): a centipede and a beetle that flies** (details:
   `docs/CREATURES-PLAN.md`). Creatures become data.
-- **M5: terrain and materials.** Registry, `Shape`, region layer, generator
-  versions per region, materials and yields. Generation moves to a pure-Rust
-  maths library with the first new version.
+- **M5: terrain and materials** (details: `docs/M5-PLAN.md`).
+  - M5a: materials and what digging gives you, on the terrain there is.
+  - M5b: generator versions side by side, regions with trees of their own,
+    and generation on a pure-Rust maths library with the first new version.
 - **M6: H² inventory.**
   - Geometry and tests, Control, rules, `MoveItem`, pickups, death stash.
   - The world save (`TOL1`) gets the inventory and script state, with a

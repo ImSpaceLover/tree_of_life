@@ -514,10 +514,10 @@ impl Walker {
     ) -> Option<(LocalFrame, bool)> {
         let ease = 1.0 - (-gait.settle * dt).exp();
         let up = up_at(q, &f)?;
-        let up = add3([0.0, 1.0, 0.0], mul(sub(up, [0.0, 1.0, 0.0]), ease));
+        let eased = add3([0.0, 1.0, 0.0], mul(sub(up, [0.0, 1.0, 0.0]), ease));
         let mut f = LocalFrame::upright(
             f.anchor.pos(),
-            &f.dir_to_h(up),
+            &f.dir_to_h(eased),
             &f.dir_to_h([0.0, 0.0, -1.0]),
             f.r_meters,
         );
@@ -527,9 +527,13 @@ impl Walker {
             Probe::Miss => LOOK_DOWN,
             Probe::NotLoaded => return None,
         };
-        let most = match gait.wings {
-            Some(_) if self.fall > 0.0 => flight::GLIDE,
-            _ => LOWER + self.fall,
+        // its "down" is not where it falls to until it is upright: faster than it can
+        // turn, it would circle a thin branch or shoot off along it
+        let turning = up[1] < MAX_TILT.cos();
+        let most = if self.fall > 0.0 && (turning || gait.wings.is_some()) {
+            flight::GLIDE
+        } else {
+            LOWER + self.fall
         } * dt;
         f.step([0.0, -(above * ease).min(most), 0.0]);
         Some((f, above < LOOK_UP))
@@ -1324,6 +1328,36 @@ mod tests {
             }
         }
         assert!(off_the_ground(&g, &w).0 < 0.1);
+    }
+
+    /// Falling fast with its feet to nothing, "down" along a thin branch or past it: it
+    /// finds back to the bark and is not carried off.
+    #[test]
+    fn a_fall_ends_on_a_thin_branch() {
+        for gait in [Gait::centipede(), Gait::spider()] {
+            for r in [0.3, 0.5, 1.0] {
+                for axis in [[1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.7, 0.0, 0.7]] {
+                    let g = Ground::new(r);
+                    let mut f = g.start(0.0);
+                    f.step([0.0, 0.6, 0.0]);
+                    let mut w = Walker::stand(&gait, &g, f).unwrap();
+                    let turned = w.frame.anchor.m.mul(&rot(axis, 1.6));
+                    w.frame.anchor.m = turned;
+                    (w.fall, w.aloft) = (FALL.1, true);
+                    for foot in &mut w.feet {
+                        (foot.holds, foot.swing) = (false, None);
+                    }
+                    let from = w.frame.anchor.pos();
+                    for _ in 0..300 {
+                        w.tick(&gait, &g, Order::default(), TICK_S);
+                    }
+                    let far = from.dist(&w.frame.anchor.pos()) * R;
+                    assert!(far < 3.0, "r = {r}, about {axis:?}: {far} m away");
+                    let stands = w.standing().count();
+                    assert!(stands > 3, "r = {r}, about {axis:?}: {stands} feet stand");
+                }
+            }
+        }
     }
 
     /// Lying across a branch that gets thinner, its way gets shorter than it is.

@@ -23,7 +23,8 @@ const TOUCH: f64 = 0.2;
 /// And how fast (m/s) it goes ahead meanwhile, at most: faster, it circles a thin branch
 /// for ever.
 pub(super) const GLIDE_IN: f64 = 0.5;
-/// How fast (m/s) it falls when its feet lose hold: it opens its wings.
+/// How fast (m/s) it falls when its feet lose hold: it opens its wings. Those without
+/// fall like this while they turn the right way up.
 pub(super) const GLIDE: f64 = 4.0;
 
 impl Walker {
