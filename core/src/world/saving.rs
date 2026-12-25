@@ -299,6 +299,7 @@ mod tests {
     use h3_sim::walker::Order;
 
     const FORMAT3: &[u8] = include_bytes!("../../tests/data/world-format3.sav");
+    const FORMAT4: &[u8] = include_bytes!("../../tests/data/world-format4.sav");
     const LIVING1: &[u8] = include_bytes!("../../tests/data/world-living1.sav");
     const LIVING2: &[u8] = include_bytes!("../../tests/data/world-living2.sav");
     const LIVING3: &[u8] = include_bytes!("../../tests/data/world-living3.sav");
@@ -423,6 +424,22 @@ mod tests {
             run(&mut v, 2);
             assert_eq!(v.creatures().count(), 0);
         }
+    }
+
+    /// From before the wood had materials: digs, fills, a box, a lamp, a moved sun, and
+    /// a beetle that hunts you.
+    #[test]
+    fn a_format_4_save_still_loads() {
+        let mut w = World::new(quick());
+        w.wild = true;
+        assert_eq!(w.load(FORMAT4), Ok(Loaded::Whole));
+        let fills = w.edits().ops.iter().filter(|o| o.mode == EditMode::Fill);
+        assert_eq!((w.edits().len(), fills.count()), (10, 3));
+        assert_eq!(w.lamps().count(), 1);
+        assert_eq!(w.body_health(), Some(70.0));
+        assert!(w.sun_moved());
+        run(&mut w, 2);
+        assert_eq!(w.creatures().next().unwrap().kind, KIND_BEETLE);
     }
 
     /// From before the sun could be moved.

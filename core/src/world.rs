@@ -79,8 +79,8 @@ const DEBUG_STEP_M: f64 = 0.4;
 const DEBUG_MOVE_M: f64 = 3.0;
 
 /// Digging and filling work like Astroneer's terrain tool: while the button is
-/// held it takes (or adds) a shallow round scoop at the reticle this often (s)...
-const SCULPT_TICK_S: f64 = 0.08;
+/// held it takes (or adds) a shallow round scoop at the reticle every so many ticks...
+const SCULPT_EVERY: u64 = 5;
 /// ...each one cutting this deep (m) at the center of the brush, so the surface
 /// gives way gradually and smoothly where you aim (~4 m/s).
 const SCULPT_BITE_M: f64 = 0.35;
@@ -251,7 +251,10 @@ pub struct World {
     epoch: u64,
     thread: Option<std::thread::JoinHandle<()>>,
     sent_params: WorldParams,
-    edit_cooldown: f64,
+    /// What your hand does until the next tick (dig or fill, and the brush in metres),
+    /// and the tick of the last scoop.
+    digging: Option<(bool, f64)>,
+    last_scoop: Option<u64>,
     pub headlamp: bool,
     lights: lights::Lights,
     stream_draws: Vec<Draw>,
@@ -367,7 +370,8 @@ impl World {
             rx,
             epoch: 0,
             thread: Some(thread),
-            edit_cooldown: 0.0,
+            digging: None,
+            last_scoop: None,
             headlamp: false,
             lights: lights::Lights::default(),
             stream_draws: vec![],
@@ -1275,8 +1279,12 @@ impl World {
         if frozen || spectating || self.is_dead() {
             self.pressed = Input::default();
             self.fights.casting = false;
+            self.digging = None;
         } else {
             self.fights.casting |= input.cast;
+            if input.dig || input.fill {
+                self.digging = Some((input.dig, self.brush_m * input.brush_scale.max(0.1)));
+            }
             self.pressed.jump |= pin.jump;
             self.pressed.hook |= pin.hook;
             self.pressed.toggle_fly |= pin.toggle_fly;
@@ -1287,6 +1295,7 @@ impl World {
         }
         if due > 0 {
             self.fights.casting = false;
+            self.digging = None;
         }
         // While dead the body is frozen: no step, no sculpt, no grapple. The
         // camera spectates the death point instead (below), and the streamer
@@ -1314,20 +1323,6 @@ impl World {
         }
         if input.move_sun {
             self.move_sun();
-        }
-        // edits, in either mode; they apply to physics at once and stream to the terrain
-        self.edit_cooldown -= dt;
-        if acts && (input.dig || input.fill) && self.edit_cooldown <= 0.0 {
-            self.edit_cooldown = SCULPT_TICK_S;
-            let brush = self.brush_m * input.brush_scale.max(0.1);
-            if let Some(q) = self.aim() {
-                let b = brush / r_m;
-                let op = self.sculpt(&q, b, input.dig);
-                self.edits.push(op);
-                let _ = self.tx.send(Cmd::Edit(op));
-                let at = Position::new(self.player.cell, q);
-                self.engine.bus.push(Event::TerrainChanged { at });
-            }
         }
         if spectating {
             // the spectator flies on the real dt, alive or dead (F4); the
@@ -1388,6 +1383,7 @@ impl World {
             });
         }
         self.apply_commands();
+        self.dig_by_hand();
         self.tick_creatures();
         self.tick_fights();
         // the death timer (F3): after RESPAWN_DELAY_S of engine ticks the body
@@ -1413,6 +1409,24 @@ impl World {
         let at = self.body_pos();
         self.engine.store.set_pos(self.engine.body, at);
         self.engine.spatial.move_to(self.engine.body, at);
+    }
+
+    /// One scoop where you look, if a button is held and the last one is long enough ago.
+    /// It applies to physics at once and streams to the terrain.
+    fn dig_by_hand(&mut self) {
+        let now = self.engine.now;
+        // a load can take the clock back
+        let ready = self
+            .last_scoop
+            .is_none_or(|t| now.abs_diff(t) >= SCULPT_EVERY);
+        let Some((dig, brush)) = self.digging.filter(|_| ready && !self.is_dead()) else {
+            return;
+        };
+        if let Some(q) = self.aimed_at(&self.player) {
+            self.last_scoop = Some(now);
+            let at = Position::new(self.player.cell, q);
+            self.push_edit(&at, brush / self.params.r_meters, dig);
+        }
     }
 
     /// Whether the body, having jumped, still waits for the ground around it: it would
@@ -1517,12 +1531,16 @@ impl World {
 
     /// The point of the terrain you look at (in the body's chart).
     fn aim(&self) -> Option<V4> {
+        let q = self.aimed_at(&self.seen())?;
+        Some(chart_map(self.shown.cell, self.player.cell).apply(&q))
+    }
+
+    /// The point of the terrain that `body` looks at, in its own chart.
+    fn aimed_at(&self, body: &Player) -> Option<V4> {
         let r_m = self.params.r_meters;
         let mut f = self.field();
-        let (q, _) = self
-            .seen()
-            .trace(&mut f, 40.0 / r_m, 0.05 / r_m, 0.1 / r_m)?;
-        Some(chart_map(self.shown.cell, self.player.cell).apply(&q))
+        let hit = body.trace(&mut f, 40.0 / r_m, 0.05 / r_m, 0.1 / r_m)?;
+        Some(hit.0)
     }
 
     /// Where the camera is.

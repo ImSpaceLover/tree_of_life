@@ -240,6 +240,40 @@ fn brush_outline_marks_the_next_scoop() {
     assert!((inside - SCULPT_BITE_M).abs() < 0.1, "bite {inside} m");
 }
 
+/// The hand digs on the tick: as often whatever the frame rate, and a press that begins
+/// and ends between two ticks still counts.
+#[test]
+fn digging_does_not_depend_on_the_frame_rate() {
+    use super::creatures::tests::small_branch;
+    let mut w = small_branch(40.0);
+    w.player.pitch = -1.4;
+    let dig = FrameInput {
+        brush_scale: 1.0,
+        dig: true,
+        ..Default::default()
+    };
+    let scoops = [20.0, 60.0, 144.0].map(|fps| {
+        let before = w.edits().len();
+        let ticks = w.engine_tick() + 60;
+        while w.engine_tick() < ticks {
+            w.update(1.0 / fps, &dig);
+            w.sync_streamer();
+        }
+        // let go for as long as a scoop takes
+        for _ in 0..10 {
+            w.update(TICK_S, &FrameInput::default());
+        }
+        w.edits().len() - before
+    });
+    assert_eq!(scoops, [12, 12, 12], "scoops in a second");
+    let before = w.edits().len();
+    w.update(TICK_S / 10.0, &dig);
+    for _ in 0..10 {
+        w.update(TICK_S, &FrameInput::default());
+    }
+    assert_eq!(w.edits().len(), before + 1, "a short press");
+}
+
 #[test]
 fn holding_dig_keeps_digging_deeper() {
     let mut w = World::new(params());
