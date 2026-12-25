@@ -67,8 +67,6 @@
   (`field.rs`, `interest.rs`); it belongs in `h3-space`.
 - `versions` and `key_versions` in `terrain.rs` never shrink while you play,
   and `invalidate_region` searches every chunk.
-- `H3_SLOW_MESH_MS` slows meshing in release builds too. Move it behind the
-  `dev` feature.
 - A sleeping creature wakes only within 0.3 R (the interest region), so the
   2 R rule decides only when it sleeps again.
 
@@ -538,6 +536,7 @@ All of it behind the `dev` feature.
   - M5a: materials and what digging gives you, on the terrain there is.
   - M5b: generator versions side by side, regions with trees of their own,
     and generation on a pure-Rust maths library with the first new version.
+    Painted leaves and see-through resin, which every world gets.
 - **M6: H² inventory.**
   - Geometry and tests, Control, rules, `MoveItem`, pickups, death stash.
   - The world save (`TOL1`) gets the inventory and script state, with a

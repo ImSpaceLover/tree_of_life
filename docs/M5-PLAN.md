@@ -152,7 +152,7 @@ bark digs exactly as before.
 
 # M5b: a world that varies
 
-## T7: versions side by side
+## T7: versions side by side (done)
 - Generator 1 moves into a module of its own with its rules and numbers,
   never to be touched again. More of it is fixed by golden hashes first:
   which slots have trees, tints, leaves.
@@ -173,7 +173,22 @@ bark digs exactly as before.
 - This is world format 5. A save made by a newer game is refused with a
   message.
 
-## T9: generator 2
+## T9: generator 2, trunks and types
+Everything in T9 and T10 is one new version: new worlds get all of it, and
+places you visited in an old world keep their trees.
+
+- **Trunks look like trunks.** They stay as thick as they are (0.22 R) and
+  look longer all the same: the first fork comes later, 2 R or more up the
+  trunk, they bend less and get thinner more slowly.
+  - A thick trunk can't look long from the side, whatever its length: from
+    outside it is at most 1 / sinh r times as long as wide, 4.5 times for
+    0.22 R. Forks 0.9 R apart leave only 1.9 of that.
+- **Bark runs along the branch.** Today's pattern is measured by the thin end
+  of the trunk, which squeezes it 11 times lengthwise: that makes the rings.
+  Version 2 measures by the thickest part.
+- **Finer bark:** cracks in four sizes, down to a few metres, each fading out
+  before it gets too small to draw. You can walk on all of it.
+- You start on the trunk, not on a side branch.
 - The skeleton is grown with a pure-Rust maths library, so that Windows and
   Linux agree to the last bit. The golden hash of version 2 is exact.
 - **A tree takes the type of its parent slot;** one in ten, by its hash,
@@ -189,7 +204,82 @@ bark digs exactly as before.
 - You start in a forest.
 
 **Done when.** All stored saves load whole with the trees they had; all four
-types lie within 6 R of the start; the budgets of the low preset hold.
+types lie within 6 R of the start; a trunk has 2 R without a fork; the budgets
+of the low preset hold.
+
+## T10: generator 2, things to find on a branch
+- **Hollow limbs:** some thick limbs are empty inside, with a way in where a
+  branch broke off.
+- **Knots and knotholes:** a swelling with rings where a branch was, some of
+  them open and a few metres deep.
+- **Burls:** round lumps of the wood itself, with a denser grain.
+- **Resin drips:** resin that ran out of a crack and set, which you can dig.
+- All of these are part of the ground: you can stand on them, hook on to them
+  and dig them, and creatures walk over them.
+- What cuts into the wood needs nothing far away. What sticks out also needs a
+  far version, or it appears out of nowhere as you come closer.
+
+## T11: what grows on it
+- **Moss and lichen:** moss on the side away from the light and in hollows,
+  lichen on the sunny side. Colour only, so it costs no triangles.
+- **Glowing mushrooms** in deep cracks, knotholes and hollow limbs: small
+  things of their own, placed by the seed. A save remembers only those you
+  took or broke. They fall when the ground under them is dug.
+
+## T12: leaves
+- Today a clump of leaves is a lumpy ball of one colour. This is only drawing,
+  so it changes in every world, old ones too.
+- **The style: painted puffs.** Chosen from pictures of four, beside big green
+  leaves, stained glass and copper fans. A clump stays a ball with no more
+  triangles than today; the shader paints it with dabs in three steps, dark
+  and cool in the shade, bright and warm in the light.
+- Still wrong in the trial: up close straight edges cut through the dabs, and
+  the outline is that of a coarse ball. It should be round and ragged.
+- Far away the dabs are smaller than a pixel: they fade to one colour there, or
+  they flicker.
+- The dabs stay where they are on the clump while you walk and while the chart
+  you stand in changes.
+
+**Done when.** Pictures from ten metres, from a clump away and from afar each
+show painted leaves without cuts or flicker, and `bench_test` draws no more
+triangles than before.
+
+## T13: see-through resin
+Resin is one colour on the one surface around all ground. Made transparent as
+it is, you would look into the hollow mesh and out at the other side. So clear
+materials change how the ground is meshed, not only how it is drawn.
+
+- **A material is clear or it isn't:** a flag in `materials.rs`, true for resin
+  only. Later ones, like sap or ice, only have to set it.
+- **Two surfaces from the same samples,** in chunks that hold resin:
+  1. the opaque one, for which resin is air: `max(ground, -pocket)`. It gives
+     the wood its wall behind the resin. It is closed by itself, so you can
+     never see through the ground, even where the second one is off;
+  2. the resin's own, only where it meets air. Where it meets wood, the wood's
+     wall is all there is to draw.
+- **A pocket gives a distance,** not only yes or no (`Makeup::in_pocket`): it
+  is a ball, so its wall is smooth and the same in every chunk.
+- The wall behind the resin has the colour of the wood there, and isn't dark
+  like a cave.
+- Skirts only on the opaque surface: through the resin they would show as
+  strips.
+- **The world doesn't change.** Collision, digging, gravity, creatures and
+  saves know one solid ground. It works in every world, old ones too.
+- **Looks like amber:** the shader takes the picture and the depth behind the
+  resin and tints by the way the light has gone through it: pale gold where it
+  is thin, deep amber where it is thick. The ring of the brush lies on it.
+- **Limits, on purpose:** through one lump you see the wood behind it, not a
+  second lump. From where voxels are coarser than 2 m resin is not clear.
+- A setting turns it off, for slow computers: then resin looks as it does now.
+- It comes after T10, whose resin drips and amber wood use it most. A drip is
+  a clear shape on top of the ground, so it needs its distance too.
+- Later, not now: things inside the resin, like a beetle.
+
+**Done when.** A test looks from many points through dug and undug pockets, and
+every ray that goes into the ground ends on an opaque triangle, also across the
+walls of chunks and cells; the ground's own shape is the same as before, bit
+for bit; pictures of a pocket by day and by lamp show the wood behind it; the
+budgets of the low preset hold.
 
 ---
 
@@ -201,6 +291,8 @@ types lie within 6 R of the start; the budgets of the low preset hold.
 | Layers can't be seen in the dark | pictures of a shaft with the headlamp | brighter colours inside |
 | Heartwood is a chore | playing | thinner branches get some, or 10 ticks |
 | A wide brush gives far too much: 24 m takes 60 times what 3 m does | the count after ten minutes | tools set the brush size (M6), or a wide scoop takes longer |
+| Pockets nobody has dug cost triangles that nobody sees | the triangle count of a trunk | no wall for a pocket with no air near it, decided per pocket, never per chunk |
+| Thin branches keep their bark tube just inside the voxels, and it shows through the resin | pictures of a pocket in a thin branch | cut the tube where a pocket is |
 | Rules of version 1 change by accident | the new golden hashes | they come first |
 
 ## M5 done when
@@ -208,6 +300,32 @@ You can tell from the look of a branch whether it is worth digging, you know
 what you got, and a save from before M5 opens to the world it was.
 
 ## Findings
+- **A review of M5a** found these, all fixed, each with a test that fails
+  without the fix:
+  - regenerating right after digging lost the wood that was still being
+    counted;
+  - with the widest brush on the finest voxels the digging got seconds ahead
+    of the ground, and saving or quitting waited for all of it. Now digging
+    waits instead, at most 12 scoops ahead;
+  - the ground where two trees meet depended on which was loaded first;
+  - damage to the part of a save about creatures cost all the wood you had;
+  - a mesh of the old world could stay on screen after a load;
+  - changing R left the colours of the old one;
+  - bark thinner than a voxel looked dug;
+  - filling untouched bark gave a crumb of wood;
+  - the console kept every line of a long game;
+  - when meshing was slow, a hole across two chunks showed half dug for up to
+    some seconds. A batch now takes scoops until its meshes are started, and
+    then they are all made at once.
+- **Known, not fixed:**
+  - save in the half second after you cut a piece loose, and the piece hangs in
+    the air when you load;
+  - the first scoop into a branch removes its bark tube at once, so beyond the
+    voxels the rest of it is missing until its chunks are there: seconds on a
+    fast computer, half a minute on a slow one. The tube should stay until
+    every chunk of `edited[(slot, piece)]` is built;
+  - while you hold the button on a slow computer, only chunks you dug are
+    uploaded. One upload in four could go to the nearest other one.
 - Two critics read the first version of this plan against the code. What they
   found is worked in above. The biggest: hardness as a shallower bite dug
   nothing with narrow brushes, points on cell walls would have paid up to 19%
