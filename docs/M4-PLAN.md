@@ -109,3 +109,7 @@ Planned in detail after M4a has been played. Known already:
   4 m/s. Whether that is right is for playing to tell.
 - **A new default key can already be taken** by a binding someone chose.
   New actions keep off such keys.
+- **Spiders still froze on heavily dug ground:** all feet planted, one leg at
+  its full length, which held the body for good. 30 freezes in 72 worlds dug
+  all over; none now. Such a leg lets go. Six pits in a row had not shown it.
+- **A spider with no ground within 8 m** walked on through the air. It falls.

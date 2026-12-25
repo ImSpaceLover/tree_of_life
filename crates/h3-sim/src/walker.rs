@@ -59,6 +59,12 @@ const FOOTING: f64 = 0.7;
 /// Ticks a body that wants to go on waits for its feet before it makes do with how they
 /// stand.
 const PATIENCE: u32 = 20;
+/// The share of its length at which a leg is stretched too far to stand on for long.
+const STRETCHED: f64 = 0.9;
+/// How fast (m/s) legs let the body down.
+const LOWER: f64 = 12.0;
+/// How a body falls that nothing holds: m/s², and m/s at most.
+const FALL: (f64, f64) = (9.8, 25.0);
 
 impl Gait {
     /// The spider of `tools/make_spider.py`.
@@ -141,6 +147,9 @@ pub struct Walker {
     ahead: f64,
     turn: f64,
     pace: f64,
+    /// How fast it falls (m/s), and whether there is no ground within reach at all.
+    fall: f64,
+    aloft: bool,
     /// Whether the feet hold the body back from where it is told to go, and for how many
     /// ticks they have with none of them on its way.
     pub held_back: bool,
@@ -185,6 +194,8 @@ impl Walker {
             ahead: 0.0,
             turn: 0.0,
             pace: 1.0,
+            fall: 0.0,
+            aloft: false,
             held_back: false,
             stuck: 0,
         };
@@ -218,20 +229,24 @@ impl Walker {
         self.swing_feet(gait, dt);
         self.check_holds(gait, q);
         self.start_steps(gait, q);
-        self.make_do();
+        self.make_do(gait);
     }
 
     /// The feet have been holding the body back and none can find a better place: what
-    /// they stand on is odd, so this is how they stand at ease from now on.
-    fn make_do(&mut self) {
+    /// they stand on is odd, so this is how they stand at ease from now on. Only a leg
+    /// at its full length is never at ease: it lets go, or it would hold the body for good.
+    fn make_do(&mut self, gait: &Gait) {
         self.stuck = if self.held_back { self.stuck + 1 } else { 0 };
-        if self.stuck < PATIENCE || self.feet.iter().any(|f| f.swing.is_some()) {
+        // steps on their way may help, unless they have been going nowhere for long
+        let steps = self.feet.iter().any(|f| f.swing.is_some());
+        if self.stuck < if steps { 4 * PATIENCE } else { PATIENCE } {
             return;
         }
         self.stuck = 0;
-        for foot in &mut self.feet {
-            if foot.holds {
+        for (foot, leg) in self.feet.iter_mut().zip(&gait.legs) {
+            if foot.holds && foot.swing.is_none() {
                 foot.home = self.frame.to_m(&foot.at);
+                foot.holds = len(sub(foot.home, leg.hip)) < STRETCHED * leg.length;
             }
             foot.wait = 0;
         }
@@ -350,18 +365,29 @@ impl Walker {
             let free = (1.0 - before) / (1.0 - gait.drift / gait.reach);
             self.pace *= free.clamp(0.0, 1.0);
         }
-        self.frame = self.settled(gait, q, self.ahead_by(dt, self.pace), dt)?;
+        self.fall = if self.standing().next().is_some() {
+            0.0
+        } else {
+            (self.fall + FALL.0 * dt).min(FALL.1)
+        };
+        if self.aloft && self.fall > 0.0 {
+            self.pace = 0.0; // nothing to push off from
+        }
+        let (f, near) = self.settled(gait, q, self.ahead_by(dt, self.pace), dt)?;
+        (self.frame, self.aloft) = (f, !near);
         Some(())
     }
 
-    /// `f`, eased to the ground's height and to "up". None if the ground is unknown.
+    /// `f`, eased to the ground's height and to "up", no faster than its legs or a fall
+    /// let it down, and whether that ground is within a leg's reach. None if it is
+    /// unknown.
     fn settled(
         &self,
         gait: &Gait,
         q: &(impl TerrainQuery + ?Sized),
         f: LocalFrame,
         dt: f64,
-    ) -> Option<LocalFrame> {
+    ) -> Option<(LocalFrame, bool)> {
         let ease = 1.0 - (-gait.settle * dt).exp();
         let up = up_at(q, &f)?;
         let up = add3([0.0, 1.0, 0.0], mul(sub(up, [0.0, 1.0, 0.0]), ease));
@@ -372,15 +398,14 @@ impl Walker {
             f.r_meters,
         );
         let top = [0.0, LOOK_UP, 0.0];
-        match look(q, &f, top, [0.0; 3], LOOK_UP + LOOK_DOWN) {
-            Probe::Hit { dist, .. } => {
-                let above = dist * f.r_meters - LOOK_UP;
-                f.step([0.0, -above * ease, 0.0]);
-            }
-            Probe::Miss => {}
+        let above = match look(q, &f, top, [0.0; 3], LOOK_UP + LOOK_DOWN) {
+            Probe::Hit { dist, .. } => dist * f.r_meters - LOOK_UP,
+            Probe::Miss => LOOK_DOWN,
             Probe::NotLoaded => return None,
-        }
-        Some(f)
+        };
+        let most = (LOWER + self.fall) * dt;
+        f.step([0.0, -(above * ease).min(most), 0.0]);
+        Some((f, above < LOOK_UP))
     }
 
     fn swing_feet(&mut self, gait: &Gait, dt: f64) {
@@ -590,6 +615,8 @@ mod tests {
         up: V4,
         r: f64,
         known: f64,
+        /// Balls (centre in `cell`, radius in R) dug out or filled in, in this order.
+        scoops: Vec<(V4, f64, bool)>,
     }
 
     impl Ground {
@@ -603,6 +630,7 @@ mod tests {
                 up: b[1],
                 r,
                 known: f64::INFINITY,
+                scoops: vec![],
             }
         }
         fn point(&self, p: V4) -> Position {
@@ -642,10 +670,16 @@ mod tests {
             if len4(&log_map(&self.mid, &p)) * R > self.known {
                 return None;
             }
-            if self.r == 0.0 {
-                return Some(mdot(&p, &self.up).asinh());
+            let mut d = if self.r == 0.0 {
+                mdot(&p, &self.up).asinh()
+            } else {
+                self.axis(&p).1 - self.r / R
+            };
+            for (c, r, dig) in &self.scoops {
+                let ball = len4(&log_map(&p, c)) - r;
+                d = if *dig { d.max(-ball) } else { d.min(ball) };
             }
-            Some(self.axis(&p).1 - self.r / R)
+            Some(d)
         }
         fn gravity(&self, at: &Position) -> V4 {
             let p = at.in_chart(self.cell);
@@ -852,6 +886,107 @@ mod tests {
             assert_eq!(state, FootState::Planted);
             assert!((g.sample(&at).unwrap() * R).abs() < 1e-3);
         }
+    }
+
+    /// Pits and mounds all over each other: nowhere does it stop for good, nor jump.
+    #[test]
+    fn it_never_freezes_on_ground_dug_all_over() {
+        let gait = Gait::spider();
+        let one = |n: u64| {
+            let mut x = n.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
+            let mut dice = move || {
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                (x >> 11) as f64 / (1u64 << 53) as f64
+            };
+            let mut g = Ground::new([0.0, 40.0, 3.0][n as usize % 3]);
+            for i in 0..60 {
+                let mut f = g.start(dice() * std::f64::consts::TAU);
+                f.step([0.0, 0.0, -15.0 * dice().sqrt()]);
+                // on the surface again: down to it, or up
+                let off = g.sample(&f.anchor.pos()).unwrap() * R;
+                f.step([0.0, 2.0 * dice() - 1.0 - off, 0.0]);
+                let at = f.anchor.pos().in_chart(g.cell);
+                g.scoops.push((at, (1.5 + 2.5 * dice()) / R, i % 3 != 2));
+            }
+            let mut start = g.start(dice() * 6.0);
+            for _ in 0..20 {
+                let off = g.sample(&start.anchor.pos()).unwrap() * R;
+                start.step([0.0, -off, 0.0]);
+            }
+            let start = on_ground(&g, &start)?;
+            let mut w = Walker::stand(&gait, &g, start)?;
+            // round in wide circles, so it stays where the ground is odd
+            let order = Order {
+                ahead: 2.6,
+                turn: [0.4, -0.4][n as usize % 2],
+            };
+            let (mut from, mut still, mut went) = (w.frame.anchor.pos(), 0, 0.0);
+            for tick in 0..60 * 60 {
+                w.tick(&gait, &g, order, TICK_S);
+                let at = w.frame.anchor.pos();
+                let step = w.last.anchor.pos().dist(&at) * R;
+                assert!(step < 0.3, "walk {n} jumps {step} m in tick {tick}");
+                went += step;
+                still += 1;
+                if at.dist(&from) * R > 0.05 {
+                    (from, still) = (at, 0);
+                }
+                if still == 300 {
+                    let legs = w.feet.iter().zip(&gait.legs);
+                    let bent = legs.map(|(f, l)| len(sub(w.frame.to_m(&f.at), l.hip)) / l.length);
+                    let bent: Vec<_> = bent.map(|b| (b * 100.0).round()).collect();
+                    let states: Vec<_> = w.feet().map(|f| f.1).collect();
+                    return Some(format!(
+                        "walk {n} froze in tick {tick}, pace {}: legs {bent:?} % {states:?}",
+                        w.pace
+                    ));
+                }
+            }
+            assert!(went > 90.0, "walk {n}: {went} m in a minute");
+            Some(String::new())
+        };
+        let all: Vec<_> = std::thread::scope(|s| {
+            let part = |k: u64| s.spawn(move || (0..12).map(|n| one(4 * n + k)).collect());
+            let parts: Vec<_> = (0..4).map(part).collect();
+            let done = parts.into_iter().map(|p| p.join().unwrap());
+            done.collect::<Vec<Vec<_>>>().concat()
+        });
+        let ran = all.iter().flatten().count();
+        let froze: Vec<_> = all.iter().flatten().filter(|s| !s.is_empty()).collect();
+        assert!(froze.is_empty(), "{} of {ran}: {}", froze.len(), froze[0]);
+        assert!(ran > 40, "only {ran} of them had a place to stand");
+    }
+
+    /// The ground is gone altogether: it falls, and doesn't walk on through the air.
+    #[test]
+    fn it_falls_where_there_is_nothing_under_it() {
+        let (gait, g) = (Gait::spider(), Ground::new(3.0));
+        let mut high = g.start(0.0);
+        high.step([0.0, 30.0, 0.0]);
+        let mut w = Walker::stand(&gait, &g, high).unwrap();
+        let order = Order {
+            ahead: 2.0,
+            turn: 0.0,
+        };
+        let (mut last, mut ticks) = (30.0, 0);
+        while w.feet().all(|f| f.1 != FootState::Planted) {
+            w.tick(&gait, &g, order, TICK_S);
+            let above = g.sample(&w.frame.anchor.pos()).unwrap() * R;
+            assert!(above < last + 1e-6, "up from {last} to {above} m");
+            assert!(last - above < 0.5, "{} m in a tick", last - above);
+            (last, ticks) = (above, ticks + 1);
+            assert!(ticks < 300, "still {above} m up");
+        }
+        assert!(ticks > 60, "fell 30 m in {ticks} ticks");
+        assert!(
+            high.to_m(&w.frame.anchor.pos())[2] > -3.0,
+            "it walked on air"
+        );
+        let went = walk(&gait, &g, &mut w, Order::default(), 1.0);
+        assert!(went < 1.5);
+        assert!(walk(&gait, &g, &mut w, order, 4.0) > 5.0, "it walks on");
     }
 
     /// Six legs in two tripods: another creature, the same code.

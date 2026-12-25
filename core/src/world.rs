@@ -759,6 +759,9 @@ impl World {
             there.rechart();
             there.set_home();
             self.player.home = there.home;
+            // what walked on them has nothing under its feet
+            self.drop_creatures();
+            self.fights.wild.clear();
         }
         let _ = self.tx.send(Cmd::Regenerate);
         self.forget_ground();

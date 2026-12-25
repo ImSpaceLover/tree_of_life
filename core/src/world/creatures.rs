@@ -58,6 +58,7 @@ impl Creatures {
 }
 
 /// A creature as it is on screen.
+#[derive(Debug)]
 pub struct Shown {
     pub entity: Entity,
     pub kind: u32,
@@ -489,6 +490,79 @@ pub(super) mod tests {
         std::thread::scope(|s| {
             for c in cases {
                 s.spawn(move || walk(c));
+            }
+        });
+    }
+
+    /// Ground dug and filled all over, as after an hour of play: spiders walking about on
+    /// it never stop for good.
+    #[test]
+    fn spiders_never_freeze_on_ground_dug_all_over() {
+        let walk = |seed: u64| {
+            let mut x = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+            let mut dice = move || {
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                (x >> 11) as f64 / (1u64 << 53) as f64
+            };
+            let mut w = World::new(WorldParams {
+                view: 1.0,
+                voxel_range: 0.25,
+                voxel_m: 1.0,
+                ..WorldParams::default()
+            });
+            w.enter_world(TestWorld::Cylinder, Some([3.0, 40.0][seed as usize % 2]));
+            w.wait_for_ground(Duration::from_secs(30));
+            for _ in 0..1200 {
+                run(&mut w, 1);
+                if w.player.grounded {
+                    break;
+                }
+            }
+            let r_m = w.params.r_meters;
+            let start = w.stand_ahead(0.0, 0.0).expect("ground");
+            for i in 0..80 {
+                let mut f = start;
+                f.turn(dice() * std::f64::consts::TAU);
+                f.step([0.0, 0.0, -14.0 * dice().sqrt()]);
+                // onto the surface, as it is by now
+                let off = w.query().sample(&f.anchor.pos()).expect("ground") * r_m;
+                f.step([0.0, 1.5 * dice() - 0.75 - off, 0.0]);
+                w.push_edit(&f.anchor.pos(), (1.5 + 2.5 * dice()) / r_m, i % 3 != 2);
+                run(&mut w, 1);
+            }
+            run(&mut w, 60);
+            for _ in 0..6 {
+                if let Some(f) = w.stand_ahead(16.0 * dice() - 8.0, 16.0 * dice() - 8.0) {
+                    let (kind, at) = (KIND_SPIDER, f.anchor.pos());
+                    w.enqueue(Command::Spawn { kind, at });
+                }
+            }
+            w.order_creatures(Some(Order {
+                ahead: 2.6,
+                turn: 0.4,
+            }));
+            run(&mut w, 60);
+            let mut all: BTreeMap<Entity, (Position, usize)> = BTreeMap::new();
+            for tick in 0..60 * 40 {
+                run(&mut w, 1);
+                for s in w.creatures() {
+                    let at = s.frame.anchor.pos();
+                    let (from, still) = all.entry(s.entity).or_insert((at, 0));
+                    *still += 1;
+                    if at.dist(from) * r_m > 0.05 {
+                        (*from, *still) = (at, 0);
+                    }
+                    assert!(*still < 300, "world {seed}: froze in tick {tick}: {s:?}");
+                }
+            }
+            assert!(all.len() > 2, "world {seed}: only {} spiders", all.len());
+        };
+        std::thread::scope(|s| {
+            // worlds in which a leg at its full length used to hold the body for good
+            for seed in [5, 10, 14, 28] {
+                s.spawn(move || walk(seed));
             }
         });
     }

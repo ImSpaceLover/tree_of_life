@@ -872,13 +872,19 @@ mod tests {
         w.wait_for_ground(Duration::from_secs(30));
         run(&mut w, 200);
         w.player.set_home();
+        let e = spider(&mut w);
+        w.fights.wild.insert(e);
+        w.wild = true;
         let at = home(&w);
         w.params.surface_g = 9.0;
         w.regenerate();
         assert_eq!(home(&w), at, "the same trees");
+        assert_eq!(w.creatures().count(), 1);
         for seed in [8, 9] {
             w.params.seed = seed;
             w.regenerate();
+            assert_eq!(w.creatures().count(), 0, "left where its branch was");
+            assert!(w.fights.wild.is_empty());
             let (cell, f) = w.start();
             let off = gap(&w, &home(&w), &Position::new(cell, f.col(3)));
             assert!(off < 1e-3, "{off} m from the start");
