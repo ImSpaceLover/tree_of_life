@@ -325,6 +325,7 @@ pub mod probes {
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
+    use h3_engine::query::{dir_of, Probe};
 
     pub fn small_branch(radius_m: f64) -> World {
         let mut w = World::new(WorldParams {
@@ -398,6 +399,85 @@ pub(super) mod tests {
         run(&mut w, 1);
         assert_eq!(w.creatures().count(), 0);
         assert!(w.creatures.walkers.is_empty());
+    }
+
+    /// Dig (or fill) `times` at the same place, `ahead` metres in front of `from`.
+    fn scoops(w: &mut World, from: &LocalFrame, ahead: f64, dig: bool, times: usize) {
+        let r_m = w.params.r_meters;
+        let (over, on) = (
+            from.to_h([0.0, 10.0, -ahead]),
+            from.to_h([0.0, 0.0, -ahead]),
+        );
+        let down = dir_of(&over.p, &toward(&over.p, &on.in_chart(over.cell)));
+        for _ in 0..times {
+            let Probe::Hit { point, .. } = w.query().probe(over, down, 60.0 / r_m) else {
+                panic!("nothing to dig");
+            };
+            w.push_edit(&point, 3.0 / r_m, dig);
+            run(w, 2);
+        }
+    }
+
+    /// Pits and hills, ahead of it and made right under it: a spider walks on through all
+    /// of them at its usual pace, feet on the ground.
+    #[test]
+    fn a_spider_walks_over_dug_and_filled_ground() {
+        let cases = [
+            (6.0, true, 6),
+            (6.0, true, 30),
+            (6.0, false, 6),
+            (6.0, false, 20),
+            (3.0, true, 20),
+            (3.0, false, 20),
+        ];
+        let walk = |(ahead, dig, times): (f64, bool, usize)| {
+            let what = format!("{times} scoops at {ahead} m, dig: {dig}");
+            let mut w = World::new(WorldParams {
+                view: 1.0,
+                voxel_range: 0.25,
+                voxel_m: 1.0,
+                ..WorldParams::default()
+            });
+            w.enter_world(TestWorld::Cylinder, Some(40.0));
+            w.wait_for_ground(Duration::from_secs(30));
+            for _ in 0..1200 {
+                run(&mut w, 1);
+                if w.player.grounded {
+                    break;
+                }
+            }
+            let start = w.stand_ahead(0.0, 0.0).expect("ground");
+            spider(&mut w);
+            scoops(&mut w, &start, ahead, dig, times);
+            run(&mut w, 60);
+            w.order_creatures(Some(Order {
+                ahead: 2.0,
+                turn: 0.0,
+            }));
+            let (mut went, mut standing) = (0.0, 0);
+            const TICKS: usize = 480;
+            for _ in 0..TICKS {
+                run(&mut w, 1);
+                let s = w.creatures().next().expect("the spider");
+                went += s.speed * TICK_S;
+                let held = |f: &&([f64; 3], FootState)| f.1 == FootState::Planted;
+                standing += s.feet.iter().filter(held).count();
+                let off = w.query().sample(&s.frame.anchor.pos()).expect("ground");
+                assert!(
+                    (off * w.params.r_meters).abs() < 0.5,
+                    "{what}: off the ground"
+                );
+            }
+            let most = 2.0 * TICKS as f64 * TICK_S;
+            assert!(went > 0.75 * most, "{what}: it went {went} of {most} m");
+            let feet = standing as f64 / TICKS as f64;
+            assert!(feet > 3.0, "{what}: {feet} feet on the ground on average");
+        };
+        std::thread::scope(|s| {
+            for c in cases {
+                s.spawn(move || walk(c));
+            }
+        });
     }
 
     /// Out of range it stops where it is, on screen too; back in range it walks on.

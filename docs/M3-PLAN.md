@@ -88,7 +88,6 @@ pub struct Gait {              // data: one per kind of creature, metres, second
     pub lift: f64,
     pub accel: f64, pub turn_accel: f64,
     pub settle: f64,           // how fast (1/s) the body follows its feet
-    pub up_from_feet: f64,     // 0: up is against gravity; 1: up from the feet
 }
 pub struct Walker { pub frame: LocalFrame, /* feet, speeds */ }
 ```
@@ -209,6 +208,11 @@ up; the fingerprint repeats.
   of them would not fit a frame. It is nearly all ground probes. It was
   250 µs until hits stopped being bisected 48 times. M4 needs far spiders
   to walk with fewer probes. A thought costs 3.6 µs, ten times a second.
+- **"Up" is square to the ground** (corrected after M3). Steps were planned
+  with up against gravity, and the body stood by the plane of its feet. The
+  two agree on a grown branch and nowhere else, so on dug or filled ground
+  every foot always looked out of place and the spider stood still for good.
+  Both now take the slope of the field 0.7 m around the body.
 - **The mind forgets on a save.** `self.memory` isn't stored, so a loaded
   spider notices you again. Script state is saved with M5's format.
 - **Straight below you there is no "towards".** Walking at the target's

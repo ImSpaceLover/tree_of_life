@@ -26,7 +26,7 @@ var _vignette: ColorRect
 var _death: ColorRect
 var _death_label: Label
 # comfort settings, kept in COMFORT_PATH between runs
-var _comfort := {"fov": 100.0, "vignette": 0.6, "horizon": true, "dig_cursor": true, "third_person": false}
+var _comfort := {"fov": 100.0, "pace": 1.0, "vignette": 0.6, "horizon": true, "dig_cursor": true, "third_person": false}
 var _comfort_ui := {}
 # what the machine can take, as a console `preset`; empty until you choose one
 var _preset := ""
@@ -65,6 +65,7 @@ const SETTINGS := [
 # name, label, min, max, step, log scale, unit (the same layout as SETTINGS)
 const COMFORT_SLIDERS := [
 	["fov", "Field of view (horizontal)", 60.0, 120.0, 1.0, false, "°"],
+	["pace", "Movement speed", 0.5, 3.0, 0.1, false, "×"],
 	["vignette", "Darken edges when moving", 0.0, 1.0, 0.05, false, ""],
 ]
 const COMFORT_TOGGLES := [
@@ -196,6 +197,7 @@ func _apply_comfort() -> void:
 	camera.keep_aspect = Camera3D.KEEP_WIDTH
 	camera.fov = _comfort["fov"]
 	world.set_setting("third_person", 1.0 if _comfort["third_person"] else 0.0)
+	world.set_setting("pace", _comfort["pace"])
 	world.set_setting("dig_cursor", 1.0 if _comfort["dig_cursor"] else 0.0)
 
 

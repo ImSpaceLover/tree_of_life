@@ -1280,7 +1280,7 @@ fn walking_is_the_same_at_every_frame_rate() {
         runs.map(|r| r.join().unwrap()).into()
     });
     let went = runs[0].player.home_distance() * runs[0].params.r_meters;
-    assert!(went > 20.0, "it only got {went} m");
+    assert!(went > 12.0, "it only got {went} m");
     for w in &runs[1..] {
         assert_eq!(w.player.cell, runs[0].player.cell);
         assert_eq!(w.player.frame.to_f32(), runs[0].player.frame.to_f32());

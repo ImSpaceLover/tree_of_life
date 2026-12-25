@@ -101,6 +101,9 @@ func _run() -> void:
 	_check(w.hud()["world"] == "default" and w.hud()["edits"] == edits, "Load in a test world lost the newest digs")
 
 	# the digging cursor
+	hud._comfort_ui["pace"][0].value = 1.5
+	_check(is_equal_approx(w.get_setting("pace"), 1.5), "the movement speed is passed on")
+	hud._comfort_ui["pace"][0].value = 1.0
 	var box: CheckBox = hud._comfort_ui["dig_cursor"]
 	_check(w.get_setting("dig_cursor") == 1.0, "the cursor starts on")
 	box.button_pressed = false

@@ -224,9 +224,11 @@ The seed is `player::FieldQuery` (`at`, `gravity`, `max_step`) on
 
 ### Gravity and potential
 - **Now (`gravity.rs`):**
-  - per-branch axis gravity by Gauss's law in H³;
+  - the branch with the closest surface pulls, toward its axis; others
+    share only while they are nearly as close (15% of the distance);
+  - as hard as all pull together, by Gauss's law in H³, and never less than
+    the strongest alone;
   - zero on the axis, peak at the surface, fades outside; `CUTOFF` 2.5;
-  - pulls are summed;
   - surface g 9.8 m/s² at a main limb (radius = girth 0.22); thinner
     chains pull less (`tanh r / tanh girth`), times a per-solid `g_rel`
     and the global `GravityModifier`.
@@ -234,12 +236,13 @@ The seed is `player::FieldQuery` (`at`, `gravity`, `max_step`) on
   anomalies, zero-g pockets, spell anchors.
 - **Responses:**
   - follow (player, items);
-  - stick to the surface normal (spiders);
+  - stick to the surface normal (spiders, done);
   - ignore (flyers);
   - platform (riding).
 - **Potential:** inside `Φ ∝ ln cosh d`; outside `Φ ∝ ½ sinh 2r · ln tanh
   d`; matched at the surface; summed. Used by liquids and the
-  equipotential debug view.
+  equipotential debug view. The pull of the closest branch has no exact
+  potential: liquids need one that follows it closely enough.
 
 ### Terrain
 - **Pipeline per tree slot:** skeleton → biome → structures → decoration →

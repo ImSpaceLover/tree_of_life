@@ -42,8 +42,6 @@ pub struct Gait {
     pub turn_accel: f64,
     /// How fast (1/s) the body settles to its height and tilt.
     pub settle: f64,
-    /// What "up" is: 0 is against gravity, 1 is square to the plane of the feet.
-    pub up_from_feet: f64,
 }
 
 /// How far (m) above and below itself a creature looks for ground.
@@ -56,6 +54,11 @@ const HOLD: f64 = 0.08;
 const LOOK_AGAIN: u32 = 12;
 /// The body turns towards "up" before it goes on: past this angle (rad) it waits.
 const MAX_TILT: f64 = 0.7;
+/// The ground this far (m) around a body decides which way is up for it.
+const FOOTING: f64 = 0.7;
+/// Ticks a body that wants to go on waits for its feet before it makes do with how they
+/// stand.
+const PATIENCE: u32 = 20;
 
 impl Gait {
     /// The spider of `tools/make_spider.py`.
@@ -84,7 +87,6 @@ impl Gait {
             accel: 6.0,
             turn_accel: 12.0,
             settle: 12.0,
-            up_from_feet: 0.5,
         }
     }
 }
@@ -139,8 +141,10 @@ pub struct Walker {
     ahead: f64,
     turn: f64,
     pace: f64,
-    /// Whether the feet hold the body back from where it is told to go.
+    /// Whether the feet hold the body back from where it is told to go, and for how many
+    /// ticks they have with none of them on its way.
     pub held_back: bool,
+    stuck: u32,
 }
 
 fn sub(a: V3, b: V3) -> V3 {
@@ -154,13 +158,6 @@ fn mul(a: V3, k: f64) -> V3 {
 }
 fn len(a: V3) -> f64 {
     (a[0] * a[0] + a[1] * a[1] + a[2] * a[2]).sqrt()
-}
-fn cross(a: V3, b: V3) -> V3 {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
 }
 fn toward_by(x: f64, to: f64, most: f64) -> f64 {
     x + (to - x).clamp(-most, most)
@@ -189,6 +186,7 @@ impl Walker {
             turn: 0.0,
             pace: 1.0,
             held_back: false,
+            stuck: 0,
         };
         for leg in &gait.legs {
             let hold = foothold(q, leg, &w.frame, [0.0; 3]);
@@ -218,8 +216,25 @@ impl Walker {
         }
         self.held_back = self.pace < 0.1 && order != Order::default();
         self.swing_feet(gait, dt);
-        self.check_holds(q);
+        self.check_holds(gait, q);
         self.start_steps(gait, q);
+        self.make_do();
+    }
+
+    /// The feet have been holding the body back and none can find a better place: what
+    /// they stand on is odd, so this is how they stand at ease from now on.
+    fn make_do(&mut self) {
+        self.stuck = if self.held_back { self.stuck + 1 } else { 0 };
+        if self.stuck < PATIENCE || self.feet.iter().any(|f| f.swing.is_some()) {
+            return;
+        }
+        self.stuck = 0;
+        for foot in &mut self.feet {
+            if foot.holds {
+                foot.home = self.frame.to_m(&foot.at);
+            }
+            foot.wait = 0;
+        }
     }
 
     /// A tick in which it doesn't move.
@@ -328,7 +343,7 @@ impl Walker {
     fn move_body(&mut self, gait: &Gait, q: &(impl TerrainQuery + ?Sized), dt: f64) -> Option<()> {
         let before = self.strain(gait, &self.frame);
         // a body still turning to "up" doesn't run on ahead of its feet
-        let tilt = self.up(gait, q, &self.frame)?[1].clamp(-1.0, 1.0).acos();
+        let tilt = up_at(q, &self.frame)?[1].clamp(-1.0, 1.0).acos();
         self.pace = (1.0 - tilt / MAX_TILT).clamp(0.05, 1.0);
         if self.strain(gait, &self.ahead_by(dt, self.pace)) > before {
             // the feet are being left behind: slow down before they are
@@ -337,25 +352,6 @@ impl Walker {
         }
         self.frame = self.settled(gait, q, self.ahead_by(dt, self.pace), dt)?;
         Some(())
-    }
-
-    /// Which way is up for a body at `f`, in its axes. None if the ground is unknown.
-    fn up(&self, gait: &Gait, q: &(impl TerrainQuery + ?Sized), f: &LocalFrame) -> Option<V3> {
-        let here = f.anchor.pos();
-        q.sample(&here)?;
-        let g = f.dir_to_m(&here, &q.gravity(&here));
-        let mut up = [0.0, 1.0, 0.0];
-        if len(g) > 1e-9 {
-            up = mul(g, -1.0 / len(g));
-        }
-        if let Some(n) = self.feet_plane(f) {
-            let k = gait.up_from_feet;
-            let mix = add3(mul(up, 1.0 - k), mul(n, k));
-            if len(mix) > 0.1 {
-                up = mul(mix, 1.0 / len(mix));
-            }
-        }
-        Some(up)
     }
 
     /// `f`, eased to the ground's height and to "up". None if the ground is unknown.
@@ -367,7 +363,7 @@ impl Walker {
         dt: f64,
     ) -> Option<LocalFrame> {
         let ease = 1.0 - (-gait.settle * dt).exp();
-        let up = self.up(gait, q, &f)?;
+        let up = up_at(q, &f)?;
         let up = add3([0.0, 1.0, 0.0], mul(sub(up, [0.0, 1.0, 0.0]), ease));
         let mut f = LocalFrame::upright(
             f.anchor.pos(),
@@ -385,29 +381,6 @@ impl Walker {
             Probe::NotLoaded => return None,
         }
         Some(f)
-    }
-
-    /// The upward normal of the plane through the standing feet, in `f`'s axes.
-    fn feet_plane(&self, f: &LocalFrame) -> Option<V3> {
-        let mut at: Vec<V3> = self.standing().map(|foot| f.to_m(&foot.at)).collect();
-        if at.len() < 3 {
-            return None;
-        }
-        let n = at.len() as f64;
-        let mid = mul(at.iter().fold([0.0; 3], |a, b| add3(a, *b)), 1.0 / n);
-        // once around the body, counterclockwise from above
-        at.sort_by(|a, b| {
-            let turn = |p: &V3| (-(p[2] - mid[2])).atan2(p[0] - mid[0]);
-            turn(a).total_cmp(&turn(b))
-        });
-        let mut normal = [0.0; 3];
-        for (i, a) in at.iter().enumerate() {
-            let b = at[(i + 1) % at.len()];
-            normal = add3(normal, cross(sub(*a, mid), sub(b, mid)));
-        }
-        let l = len(normal);
-        // feet almost in a line (on a thin twig) say nothing about "up"
-        (l > 0.2 && normal[1] > 0.0).then(|| mul(normal, 1.0 / l))
     }
 
     fn swing_feet(&mut self, gait: &Gait, dt: f64) {
@@ -436,13 +409,14 @@ impl Walker {
         }
     }
 
-    /// Let go of ground that is no longer there.
-    fn check_holds(&mut self, q: &(impl TerrainQuery + ?Sized)) {
+    /// Let go of ground that is no longer there, or that the body has dropped away from.
+    fn check_holds(&mut self, gait: &Gait, q: &(impl TerrainQuery + ?Sized)) {
         let hold = HOLD / self.frame.r_meters;
-        for foot in &mut self.feet {
+        for (foot, leg) in self.feet.iter_mut().zip(&gait.legs) {
             if foot.holds && foot.swing.is_none() {
                 if let Some(d) = q.sample(&foot.at) {
-                    foot.holds = d.abs() < hold;
+                    let far = len(sub(self.frame.to_m(&foot.at), leg.hip));
+                    foot.holds = d.abs() < hold && far < leg.length;
                 }
             }
         }
@@ -515,16 +489,36 @@ impl Walker {
     }
 }
 
-/// `f` put on the ground at once: its origin on the surface, up against gravity. None
-/// if there is no ground near, or no gravity.
-fn on_ground(q: &(impl TerrainQuery + ?Sized), f: &LocalFrame) -> Option<LocalFrame> {
-    let here = f.anchor.pos();
-    let g = q.gravity(&here);
-    if len(f.dir_to_m(&here, &g)) < 1e-9 {
-        return None;
+/// Which way is up for a body at `f`, in its axes: away from the ground around it, however
+/// that lies. So it walks up walls and round branches alike. Against gravity where the
+/// ground says nothing; None if it is unknown.
+fn up_at(q: &(impl TerrainQuery + ?Sized), f: &LocalFrame) -> Option<V3> {
+    let slope = |a: V3| Some(q.sample(&f.to_h(a))? - q.sample(&f.to_h(mul(a, -1.0)))?);
+    let up = [
+        slope([FOOTING, 0.0, 0.0])?,
+        slope([0.0, FOOTING, 0.0])?,
+        slope([0.0, 0.0, FOOTING])?,
+    ];
+    let l = len(up);
+    if l * f.r_meters > 0.2 * FOOTING {
+        return Some(mul(up, 1.0 / l));
     }
+    let here = f.anchor.pos();
+    let g = f.dir_to_m(&here, &q.gravity(&here));
+    let l = len(g);
+    Some(if l > 1e-9 {
+        mul(g, -1.0 / l)
+    } else {
+        [0.0, 1.0, 0.0]
+    })
+}
+
+/// `f` put on the ground at once: its origin on the surface, upright there. None if there
+/// is no ground near.
+fn on_ground(q: &(impl TerrainQuery + ?Sized), f: &LocalFrame) -> Option<LocalFrame> {
+    let up = f.dir_to_h(up_at(q, f)?);
     let ahead = f.dir_to_h([0.0, 0.0, -1.0]);
-    let mut f = LocalFrame::upright(here, &scale(&g, -1.0), &ahead, f.r_meters);
+    let mut f = LocalFrame::upright(f.anchor.pos(), &up, &ahead, f.r_meters);
     let reach = 2.0 * LOOK_UP;
     let Probe::Hit { dist, .. } = look(q, &f, [0.0, LOOK_UP, 0.0], [0.0; 3], reach) else {
         return None;
@@ -540,7 +534,7 @@ fn hanging(leg: &Leg) -> V3 {
 
 /// The best place for a leg's foot when the body is at `f`: near its rest point moved
 /// by `ahead`, within reach of the hip. Looks straight down, then inwards, so feet hold
-/// on to a twig thinner than the creature.
+/// on to a twig thinner than the creature, and outwards from the body, for a wall.
 fn foothold(
     q: &(impl TerrainQuery + ?Sized),
     leg: &Leg,
@@ -549,16 +543,23 @@ fn foothold(
 ) -> Option<Position> {
     let want = add3(leg.rest, ahead);
     let (below, middle) = (-0.6 * leg.length, -0.1 * leg.length);
-    let from = [want[0], want[1] + LOOK_UP, want[2]];
-    let aims = [
-        [want[0], below, want[2]],
-        [0.0, below, want[2]],
-        [want[0], below, 0.0],
-        [0.0, middle, 0.0],
-        [want[0], middle, 0.0],
+    let over = [want[0], want[1] + LOOK_UP, want[2]];
+    let crown = [0.0, LOOK_UP, 0.0];
+    let looks = [
+        (over, [want[0], below, want[2]]),
+        (over, [0.0, below, want[2]]),
+        (over, [want[0], below, 0.0]),
+        (over, [0.0, middle, 0.0]),
+        (over, [want[0], middle, 0.0]),
+        (crown, want),
+        (crown, over),
     ];
     let mut best: Option<(f64, Position)> = None;
-    for to in aims {
+    for (from, to) in looks {
+        // from inside the ground there is nothing to be seen of its surface
+        if q.sample(&f.to_h(from)).is_none_or(|d| d <= 0.0) {
+            continue;
+        }
         let Probe::Hit { point, .. } = look(q, f, from, to, 2.0 * leg.length) else {
             continue;
         };

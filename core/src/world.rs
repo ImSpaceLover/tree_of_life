@@ -213,6 +213,8 @@ struct Engine {
 pub struct World {
     pub params: WorldParams,
     pub player: Player,
+    /// How many times as fast as usual you walk and fly (see `Player::pace`).
+    pub pace: f64,
     /// Brush radius in meters.
     pub brush_m: f64,
     /// Global scale on terrain gravity; spells and the console set it.
@@ -329,6 +331,7 @@ impl World {
             sent_params: params.clone(),
             params,
             player: Player::new(spawn_slot(), M4::IDENTITY),
+            pace: 1.0,
             brush_m: 3.0,
             grav_mod: GravityModifier::default(),
             time_scale: 1.0,
@@ -678,7 +681,8 @@ impl World {
     /// [`DORMANT_RADIUS`] from the body, so streaming stays sane.
     fn update_spectator(&mut self, real_dt: f64, input: &FrameInput) {
         let r_m = self.params.r_meters;
-        self.camera.spectator(r_m, real_dt, &input.player);
+        let speed = crate::player::tuning::FLY_SPEED * self.pace;
+        self.camera.spectator(r_m, real_dt, &input.player, speed);
         // clamp to DORMANT_RADIUS from the body: pull back along the geodesic
         let cam = Position::new(self.camera.frame.cell, self.camera.frame.m.col(3));
         let body = Position::new(self.player.cell, self.player.pos());
@@ -1351,6 +1355,7 @@ impl World {
             grid: Some((h, &self.grid)),
             safe: self.safe_step(),
         };
+        self.player.pace = self.pace;
         self.player.step(dt, input, &mut f, self.params.r_meters);
         self.player.rechart();
         self.player.hold_in_world();
