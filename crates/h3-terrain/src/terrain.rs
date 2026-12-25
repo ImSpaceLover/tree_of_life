@@ -36,8 +36,9 @@ const SPLIT: f64 = 1.8;
 /// Jobs queued per worker; the rest wait in the scheduler, sorted by distance.
 const QUEUE_PER_WORKER: usize = 3;
 /// An edit's new chunks wait for each other before showing, but no longer than this for
-/// the next one of them to arrive.
-const BATCH_WAIT_S: f64 = 1.0;
+/// the next one of them to arrive. Only for a mesh that got lost: on a slow, busy
+/// computer more than a second between two of them is normal.
+const BATCH_WAIT_S: f64 = 5.0;
 /// The chunks one or more recent edits changed: their new meshes are installed
 /// together, so a dug hole never shows half old and half new.
 struct Batch {
