@@ -536,6 +536,7 @@ All of it behind the `dev` feature.
   - M5a: materials and what digging gives you, on the terrain there is.
   - M5b: generator versions side by side, regions with trees of their own,
     and generation on a pure-Rust maths library with the first new version.
+    Trees are fewer and larger, and their glowing fruits are the main light.
     Painted leaves and see-through resin, which every world gets.
 - **M6: H² inventory.**
   - Geometry and tests, Control, rules, `MoveItem`, pickups, death stash.

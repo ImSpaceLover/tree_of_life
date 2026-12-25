@@ -41,7 +41,7 @@ a single branch of the worlds people already have.
 - No `Shape` trait. Tubes, balls and planes are a `CapsuleKind`; the trait
   comes with the structures that need it (M8).
 - No slippery, burning or rotting ground, no liquids.
-- Leaves and spores stay drawn only.
+- Leaves stay drawn only. So do fruits, until you can take one (M6).
 - Creatures and scripts don't sense materials.
 
 ---
@@ -183,6 +183,23 @@ places you visited in an old world keep their trees.
   - A thick trunk can't look long from the side, whatever its length: from
     outside it is at most 1 / sinh r times as long as wide, 4.5 times for
     0.22 R. Forks 0.9 R apart leave only 1.9 of that.
+- **Fewer, larger trees with more branches and many more fruits.** Fruits are
+  today's glowing spores; now they hang from the limbs, and from T14 on they
+  light the world. The numbers of a trial that looked right:
+
+  | | Version 1 | Trial |
+  |---|---|---|
+  | Chance that a slot has a tree | 0.6 | 0.3 |
+  | Farthest a tree reaches from its root | 4 R | 5 R |
+  | Limbs in a tree | 28 | 162 |
+  | Length of all its limbs | 44 R | 184 R |
+  | Clumps of leaves | 143 | 849 |
+  | Fruits | 6 | 159 |
+  | Places on wood with a fruit within 1 R | 36% | 99% |
+
+  - A tree of version 1 never follows: its limits are its own.
+  - Its leaves are most of what a tree costs to draw. More branches get fewer
+    clumps each, not as many as now.
 - **Bark runs along the branch.** Today's pattern is measured by the thin end
   of the trunk, which squeezes it 11 times lengthwise: that makes the rings.
   Version 2 measures by the thickest part.
@@ -234,8 +251,8 @@ of the low preset hold.
   paints it in four tones, dark and cool in the shade, bright and warm in the
   light, all made from the clump's own colour. So a forest type (T9) only has
   to pick that colour.
-- **The dabs** are a grey tile of brush strokes (`gd/src/dabs.rs`), read in five
-  sizes from half a clump down to two metres. They shift the light, so the
+- **The dabs** are a grey tile of brush strokes (`gd/src/dabs.rs`), read in
+  five sizes from half a clump down to two metres. They shift the light, so the
   edges between the tones run around them. Sizes too small to see are left out,
   and the tile is half grey on average: far away nothing flickers or changes
   its tone.
@@ -284,6 +301,49 @@ walls of chunks and cells; the ground's own shape is the same as before, bit
 for bit; pictures of a pocket by day and by lamp show the wood behind it; the
 budgets of the low preset hold.
 
+## T14: fruits are the light
+The great light at infinity goes. It lights everything from one side, however
+far apart, and no place looks different from another. Fruits take over: warm
+pools of light around them, cool shade between them.
+
+- **Worked out once per vertex, when a mesh is made,** on the threads that
+  make it. Fruits don't move and neither does wood, so there is nothing to
+  work out again while you look. A picture costs the same with ten fruits
+  around or a thousand.
+- **What a vertex keeps:** the sum over all fruits within 1.5 R of direction
+  times strength, and the sum of the strengths: four small numbers. The first
+  gives every bump of the bark and every dab of a leaf its light side; the
+  second is what comes round corners.
+- **The cost,** from the trial: 0.8 µs for each vertex with up to 100 fruits
+  in reach. Light changes slowly over hundreds of metres, so a chunk works it
+  out at 5³ points and takes the values between them.
+- **Where the fruits are** is known from the trees that are already loaded.
+  Growing trees again only to ask took 19 s for 60 cells.
+- **The light of a fruit** falls off as spheres grow in H³, by 1 / sinh² d.
+  Farther than 1.5 R it is part of an even glow from all around, the colour of
+  the haze.
+- **You, creatures and things you carry** move, so they add up the fruits
+  around them once a frame, each as a whole.
+- **Lamps, bolts and the headlamp** stay lights of the moment, as now. Caves
+  stay dark: how open a place is counts for fruits too.
+- **Fruits look like fruits:** round, with a glow around them that fades with
+  distance; far ones are points of light. That shows you where trees are.
+- **A fruit you take** goes out. The meshes around it work out their light
+  again, a little at a time, without being made again.
+- **No shadows.** A limb is dark on the side away from a fruit, but throws no
+  shadow on the next limb.
+- **Trees of version 1** have too few fruits: their places get more of the
+  even glow, so old worlds don't go dark.
+- With the great light, the key that moves it goes too (K). Trees still grow
+  toward that point, and moss (T11) is where fruits don't shine.
+- It comes after T9 and before T11.
+
+**Done when.** Pictures of a trunk, a twig and a clump of leaves can be told
+apart by their light alone; the light has no edge between two chunks, two
+levels of detail or two cells; a frame costs no more than before; making a
+chunk takes no more than a tenth longer, and a new world is ready no more than
+a second later; the budgets of the low preset hold.
+
 ---
 
 ## Risks
@@ -296,6 +356,9 @@ budgets of the low preset hold.
 | A wide brush gives far too much: 24 m takes 60 times what 3 m does | the count after ten minutes | tools set the brush size (M6), or a wide scoop takes longer |
 | Pockets nobody has dug cost triangles that nobody sees | the triangle count of a trunk | no wall for a pocket with no air near it, decided per pocket, never per chunk |
 | Thin branches keep their bark tube just inside the voxels, and it shows through the resin | pictures of a pocket in a thin branch | cut the tube where a pocket is |
+| Larger trees cost triangles | `cull_test` and `bench_test`; two views of the trial drew up to 0.71 million, the low preset allows 1.5 | fewer clumps on each limb, larger ones |
+| Trees that reach 1 R farther make far more slots worth a look | time until you stand in a new world | keep the reach at 4 R and grow denser instead |
+| Between trees it is too dark to play | playing, pictures far from any fruit | more of the even glow; you carry a lamp |
 | Rules of version 1 change by accident | the new golden hashes | they come first |
 
 ## M5 done when
