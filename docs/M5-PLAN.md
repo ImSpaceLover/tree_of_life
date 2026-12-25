@@ -165,23 +165,32 @@ bark digs exactly as before.
   version of that time, a new one wherever none is within 1 R. Regions in sight
   would be thousands.
 - A slot has the version of the oldest place within 8 R of it, else the
-  newest. What counts is where version 1 roots its tree, whatever the version:
-  from the middle of a slot to a root can be 3.8 R.
+  newest. What counts is where its tree is rooted.
+- **Every version roots a slot's tree at the same point** and throws the same
+  first dice for whether there is one. If the root moved, version 3 could take
+  away a tree of version 2 you stood on.
+- A place may be 1 R from where you were, so what is sure to stay whole is
+  8 − 1 − the reach of a tree: 3 R around you now, 2 R once trees reach 5 R.
+  Beyond that you can see new limbs from an old home. A wider ring would keep
+  far more of the world on old rules.
 - Places of the newest version change nothing. So walking never changes a tree,
   and the generator only asks the older ones, which stay the same while you
   play.
-- **The question comes tens of thousands of times a look.** Asked as distances
-  it took up to ten times as long as the look itself. Now places lie in balls
-  within balls and squares are compared: 4 ms with 300 places, 35 ms with
-  3,000, on the streamer's thread, once every 200 m.
+- **A look asks 200,000 slots.** Asking each for its version costs up to ten
+  times as much as the look itself. So the order is: may any version grow a
+  tree here, is its root near enough, do the versions differ, and only then the
+  places, which lie in balls within balls.
 - Older saves don't say where you were. They get version 1 around the start,
-  home, you, creatures, lamps and everything you dug. The game says so when it
-  has newer trees; once you save, the list is there and it says nothing.
+  home, you, creatures, lamps and everything you dug. The list says that it was
+  guessed, so the first game with newer trees can tell you, even if you saved
+  in between.
 - An older save no longer counts as made by other rules, and you stay where
   you stood.
-- Other rules or another seed make another world: it forgets the places.
+- Other rules or another seed make another world with places of its own: home,
+  lamps and digs, which stay. Put the settings back and the old places are
+  back too, until you load or leave.
 - This is world format 5. A save made by a newer game is refused with a
-  message.
+  message on screen, and the autosave is kept beside the new one.
 - Until there is a version 2, nothing in the game looks different. The tests
   use made-up versions; T9 repeats them with real trees.
 
@@ -234,6 +243,8 @@ places you visited in an old world keep their trees.
 - **Finer bark:** cracks in four sizes, down to a few metres, each fading out
   before it gets too small to draw. You can walk on all of it.
 - You start on the trunk, not on a side branch.
+- **The game goes on growing version 1 until T10 is done too.** Else saves
+  would write down version 2 for places whose trees still change.
 - The skeleton is grown with a pure-Rust maths library, so that Windows and
   Linux agree to the last bit. The golden hash of version 2 is exact.
 - **A tree takes the type of its parent slot;** one in ten, by its hash,

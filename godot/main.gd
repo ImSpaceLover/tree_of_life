@@ -44,9 +44,10 @@ func _ready() -> void:
 	world = ClassDB.instantiate("HyperWorld")
 	add_child(world)
 	world.attach(cam, sky_mat)
+	var msg := ""
 	if FileAccess.file_exists(AUTOSAVE):
-		var msg: String = world.load_world(AUTOSAVE)
-		if msg.begins_with("Could not read") or "damaged" in msg:
+		msg = world.load_world(AUTOSAVE)
+		if msg != "" and not msg.begins_with("Loaded."):
 			# quitting writes a new autosave; keep the one that did not load whole
 			DirAccess.copy_absolute(AUTOSAVE, AUTOSAVE + ".unread")
 		if msg != "":
@@ -61,6 +62,8 @@ func _ready() -> void:
 	hud.world = world
 	hud.camera = cam
 	add_child(hud)
+	if msg != "":
+		hud.say(msg, 12.0)
 	get_tree().set_auto_accept_quit(false)
 
 

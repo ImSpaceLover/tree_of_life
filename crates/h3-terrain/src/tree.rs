@@ -2,9 +2,12 @@
 //! world is kept as a module of its own and never changes again; [`version_of`] says
 //! which one a slot has, and nobody outside this file needs to know.
 //!
-//! What versions share is a promise to the rest of the game: a tree is rooted within
-//! [`ROOT_BOX`] of its slot, stays within `SOLID_REACH` of its root and `SLOT_MARGIN` of
-//! its slot. The general geometry (chains, capsules, [`Solid`], chunk pieces) lives in
+//! What versions share is a promise to the rest of the game. A slot's tree is rooted at
+//! its [`anchor`] in every version: the version is chosen by that point, so ground you
+//! stood on can't get a version that puts the tree elsewhere. The anchor is within
+//! [`ROOT_BOX`] of the slot, and the tree stays within `SOLID_REACH` of it and
+//! `SLOT_MARGIN` of the slot. Whether there is a tree depends on one throw that all
+//! versions share. The general geometry (chains, capsules, [`Solid`], chunk pieces) lives in
 //! [`crate::solid`].
 
 use crate::frame::Position;
@@ -20,10 +23,9 @@ pub mod v1;
 /// coordinates, and that of the height.
 pub const ROOT_BOX: ([f64; 2], [f64; 2]) = ([0.25, 0.75], [1.0 / 32.0, 6.0 / 32.0]);
 
-/// The point of a slot that decides which version it has: where version 1 roots its tree,
-/// whatever the version.
-pub fn anchor(seed: u32, rules: &Rules, slot: Cell) -> Position {
-    Position::new(slot, v1::seed_of(seed, rules, slot).0)
+/// Where the tree of a slot is rooted, whatever its version.
+pub fn anchor(seed: u32, slot: Cell) -> Position {
+    Position::new(slot, v1::Seed::of(seed, slot).root())
 }
 
 /// The rules the tree of a slot grows by: those of the oldest place near it that was ever
@@ -35,20 +37,56 @@ pub fn version_of(params: &WorldParams, slot: Cell) -> i64 {
     if params.older.is_empty() {
         return GEN_VERSION;
     }
-    let at = anchor(params.seed, &params.rules, slot);
+    let at = anchor(params.seed, slot);
     params.older.at(&at).unwrap_or(GEN_VERSION)
 }
 
 /// Where a slot's tree is rooted and whether it has one. Cheap: used to reject slots
 /// before generating them.
 pub fn seed_of(params: &WorldParams, slot: Cell) -> (V4, bool) {
-    let (root, grows) = match version_of(params, slot) {
-        v1::VERSION => v1::seed_of(params.seed, &params.rules, slot),
-        v => unreachable!("generator {v}"),
-    };
-    // Test worlds put a solid in every slot: `candidate_slots` rejects slots
-    // through this, so there they must all exist.
-    (root, grows || params.test != TestWorld::Default)
+    let seed = Seed::of(params, slot);
+    (seed.root(), seed.grows(params))
+}
+
+/// What there is to know about a slot before asking for its version.
+///
+/// A look around asks hundreds of thousands of slots: ask first whether there may be a
+/// tree, then whether its root is near enough to matter, and last whether there is one.
+pub struct Seed {
+    slot: Cell,
+    first: v1::Seed,
+}
+
+impl Seed {
+    pub fn of(params: &WorldParams, slot: Cell) -> Seed {
+        let first = v1::Seed::of(params.seed, slot);
+        Seed { slot, first }
+    }
+
+    pub fn root(&self) -> V4 {
+        self.first.root()
+    }
+
+    fn grows_by(&self, params: &WorldParams, version: i64) -> bool {
+        // test worlds put a solid in every slot
+        params.test != TestWorld::Default
+            || match version {
+                v1::VERSION => self.first.grows(&params.rules),
+                v => unreachable!("generator {v}"),
+            }
+    }
+
+    /// Whether the slot has a tree in one of the versions this world may have.
+    pub fn may_grow(&self, params: &WorldParams) -> bool {
+        self.grows_by(params, GEN_VERSION)
+            || !params.older.is_empty()
+                && (v1::VERSION..GEN_VERSION).any(|v| self.grows_by(params, v))
+    }
+
+    /// Whether the slot has a tree.
+    pub fn grows(&self, params: &WorldParams) -> bool {
+        self.grows_by(params, version_of(params, self.slot))
+    }
 }
 
 /// A tree as it grows, before anything is built from it: enough to draw one that is far
@@ -125,7 +163,7 @@ mod tests {
         use crate::places::{Place, Places, KEEP};
         let mut p = WorldParams::default();
         let old = v1::VERSION - 1;
-        let here = anchor(p.seed, &p.rules, spawn_slot());
+        let here = anchor(p.seed, spawn_slot());
         assert_eq!(version_of(&p, spawn_slot()), GEN_VERSION);
         let at = |at| Place { at, version: old };
         p.older = Places::new(vec![at(here)]).older(GEN_VERSION);
@@ -133,7 +171,7 @@ mod tests {
         for a in -40..=40 {
             for b in [-300, -9, 0, 9, 300] {
                 let slot = spawn_slot().offset(a, b);
-                let kept = anchor(p.seed, &p.rules, slot).dist(&here) <= KEEP;
+                let kept = anchor(p.seed, slot).dist(&here) <= KEEP;
                 let want = if kept { old } else { GEN_VERSION };
                 assert_eq!(version_of(&p, slot), want);
                 near += kept as u32;

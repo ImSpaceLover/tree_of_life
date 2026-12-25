@@ -5,7 +5,7 @@
 use crate::lorentz::*;
 use crate::params::*;
 use crate::tiling::*;
-use crate::tree::{seed_of, ROOT_BOX};
+use crate::tree::{seed_of, Seed, ROOT_BOX};
 use std::cmp::Ordering;
 use std::collections::{BinaryHeap, HashSet};
 
@@ -79,14 +79,14 @@ pub fn rooted_within(params: &WorldParams, cell: Cell, p: &V4, lim: f64) -> Vec<
                 let hb = (h * h - da * da).max(0.0).sqrt();
                 for b in (v - hb - hi).ceil() as i64..=(v + hb - lo).floor() as i64 {
                     let slot = Cell::new(i + a, j + b, k);
-                    let (root, exists) = seed_of(params, slot);
-                    if !exists {
+                    let seed = Seed::of(params, slot);
+                    if !seed.may_grow(params) {
                         continue;
                     }
-                    let r = to_half(&root);
+                    let r = to_half(&seed.root());
                     let at = [r[0] + a as f64, r[1] + b as f64, r[2]];
                     let d = half_dist([u, v, z / sig], at);
-                    if d < lim {
+                    if d < lim && seed.grows(params) {
                         out.push(SlotCand { slot, d });
                     }
                 }

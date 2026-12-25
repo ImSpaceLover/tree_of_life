@@ -3,10 +3,21 @@ extends SceneTree
 ## reload, optionally take screenshots. Run with:
 ##   godot --path godot --script res://tests/smoke_test.gd [-- --shots]
 
+const AUTOSAVE := "user://autosave.tol"
+const UNREAD := AUTOSAVE + ".unread"
+
 var main
+var newer := false
 
 
 func _initialize() -> void:
+	# an autosave from a newer game, unless there is a real one: that is not ours to touch
+	newer = not (FileAccess.file_exists(AUTOSAVE) or FileAccess.file_exists(UNREAD))
+	if newer:
+		var f := FileAccess.open(AUTOSAVE, FileAccess.WRITE)
+		f.store_buffer("TOL1".to_ascii_buffer())
+		f.store_32(999)
+		f.close()
 	main = load("res://main.tscn").instantiate()
 	root.add_child(main)
 	_run.call_deferred()
@@ -36,6 +47,12 @@ func _shot(name: String) -> void:
 
 func _run() -> void:
 	var w = main.world
+	if newer:
+		var kept := FileAccess.file_exists(UNREAD)
+		DirAccess.remove_absolute(AUTOSAVE)
+		DirAccess.remove_absolute(UNREAD)
+		_check(kept, "an autosave that can't be read should be kept")
+		_check("newer version" in main.hud._toast.text, "and the screen should say why")
 	var t0 := Time.get_ticks_msec()
 	while Time.get_ticks_msec() - t0 < 60000:
 		await _frames(30)

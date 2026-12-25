@@ -294,7 +294,7 @@ func _build_panel() -> void:
 		["Save", _save],
 		["Load", _load],
 		["Put the sun back", func(): world.console("sun back")],
-		["Remove all edits", func(): world.clear_edits(); _say("Edits removed, and what you gathered.")],
+		["Remove all edits", func(): world.clear_edits(); say("Edits removed, and what you gathered.")],
 		["Controls", func(): _controls.visible = not _controls.visible],
 	]
 	for b in buttons:
@@ -379,23 +379,23 @@ func _finish_binding(event: InputEvent) -> void:
 	if event is InputEventKey and event.physical_keycode == KEY_ESCAPE:
 		_binding = ""
 	elif code != 0 and code < KEY_SPACE and not Controls.can_be_mouse(action):
-		_say("This one needs a key: a mouse button would keep you from using the settings.")
+		say("This one needs a key: a mouse button would keep you from using the settings.")
 		return
 	elif code != 0:
 		_binding = ""
 		Controls.rebind(action, code)
 		var others := Controls.also_on(action, code)
 		if not others.is_empty():
-			_say("%s is also: %s" % [Controls.name_of(code), ", ".join(others)])
+			say("%s is also: %s" % [Controls.name_of(code), ", ".join(others)])
 	else:
-		_say("That can't be bound. Press another key, or Esc to leave it.")
+		say("That can't be bound. Press another key, or Esc to leave it.")
 		return
 	_show_keys()
 
 
 func _go_to_world(name_and_radius: String) -> void:
 	var answer: String = await _console_line("world " + name_and_radius)
-	_say(answer.substr(0, 1).to_upper() + answer.substr(1).trim_suffix(".") + ".")
+	say(answer.substr(0, 1).to_upper() + answer.substr(1).trim_suffix(".") + ".")
 
 
 ## Bring the world picker in step with the world you are in.
@@ -438,20 +438,20 @@ func _on_setting(value: float, s: Array, val_l: Label, initial := false) -> void
 		return
 	if world.set_setting(s[0], value):
 		_pending_regen = true
-		_say("Press Apply to rebuild the world with the new settings.")
+		say("Press Apply to rebuild the world with the new settings.")
 
 
 func _apply() -> void:
 	world.regenerate()
 	_pending_regen = false
-	_say("World rebuilt.")
+	say("World rebuilt.")
 
 
 func _save() -> void:
 	if _world_shown != "default":
-		_say("Test worlds are not saved.")
+		say("Test worlds are not saved.")
 		return
-	_say("Saved." if world.save_world(SAVE_PATH) else "Could not write the save file.")
+	say("Saved." if world.save_world(SAVE_PATH) else "Could not write the save file.")
 
 
 func _load() -> void:
@@ -461,7 +461,7 @@ func _load() -> void:
 		return
 	var msg: String = world.load_world(SAVE_PATH)
 	_hud = {}  # what differs from before the load has not just happened
-	_say(msg if msg != "" else "Loaded.")
+	say(msg if msg != "" else "Loaded.")
 	_show_settings()
 
 
@@ -473,9 +473,9 @@ func _show_settings() -> void:
 		_on_setting(pair[0].value, s, pair[1], true)
 
 
-func _say(text: String) -> void:
+func say(text: String, seconds := 4.0) -> void:
 	_toast.text = text
-	_toast_t = 4.0
+	_toast_t = seconds
 
 
 # _input, not _unhandled_input: a focused slider would otherwise swallow Tab for
@@ -621,7 +621,7 @@ func _on_world_events(batch: PackedStringArray) -> void:
 		if not line.begins_with("gathered "):
 			_print_line(line)
 		if line.begins_with("script_failed "):
-			_say(line.trim_prefix("script_failed "))
+			say(line.trim_prefix("script_failed "))
 
 
 func _process(delta: float) -> void:
@@ -665,11 +665,11 @@ func _tell(before: Dictionary, now: Dictionary) -> void:
 	if now["health"] < before["health"]:
 		_hurt.color.a = 0.35
 	if now["sun_moved"] and not before["sun_moved"]:
-		_say("The sun is where you look. %s while you look at it puts it back." % Controls.key("sun"))
+		say("The sun is where you look. %s while you look at it puts it back." % Controls.key("sun"))
 	elif before["sun_moved"] and not now["sun_moved"]:
-		_say("The sun is back in its place.")
+		say("The sun is back in its place.")
 	if now["holds_lamp"] and not before["holds_lamp"]:
-		_say("%s puts the lamp down." % Controls.key("carry_lamp"))
+		say("%s puts the lamp down." % Controls.key("carry_lamp"))
 
 
 ## What you dug out, in m³.

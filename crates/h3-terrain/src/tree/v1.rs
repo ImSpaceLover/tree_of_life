@@ -50,11 +50,32 @@ const REACH: f64 = 4.0;
 const SLOT_BOTTOM: f64 = 1.0 / 64.0;
 const _: () = assert!(MARGIN <= SLOT_MARGIN && REACH <= SOLID_REACH);
 
-/// Where a slot's tree is rooted and whether it has one.
-pub fn seed_of(seed: u32, rules: &Rules, slot: Cell) -> (V4, bool) {
-    let mut r = Rng::new(hash_n(seed, &[slot.i, slot.j, slot.k, 991, VERSION]));
-    let root = root_point(&mut r);
-    (root, slot == spawn_slot() || r.next() < rules.density)
+/// The first throws of a slot's dice. Every later version uses these too.
+pub struct Seed {
+    slot: Cell,
+    at: [f64; 3],
+    /// Decides whether there is a tree.
+    pub roll: f64,
+}
+
+impl Seed {
+    pub fn of(seed: u32, slot: Cell) -> Seed {
+        let mut r = Rng::new(hash_n(seed, &[slot.i, slot.j, slot.k, 991, VERSION]));
+        let at = [r.next(), r.next(), r.next()];
+        let roll = r.next();
+        Seed { slot, at, roll }
+    }
+
+    /// Where the tree is rooted.
+    pub fn root(&self) -> V4 {
+        let [x, y, z] = self.at;
+        to_h(0.25 + 0.5 * x, 0.25 + 0.5 * y, (1.0 / 32.0) * 6f64.powf(z))
+    }
+
+    /// Whether the slot has a tree.
+    pub fn grows(&self, rules: &Rules) -> bool {
+        self.slot == spawn_slot() || self.roll < rules.density
+    }
 }
 
 /// The dice everything else about a slot's tree is thrown with, and its tint, which is
@@ -65,13 +86,6 @@ pub(crate) fn dice(seed: u32, slot: Cell) -> (Rng, f64) {
     (rng, tint)
 }
 
-fn root_point(r: &mut Rng) -> V4 {
-    to_h(
-        0.25 + 0.5 * r.next(),
-        0.25 + 0.5 * r.next(),
-        (1.0 / 32.0) * 6f64.powf(r.next()),
-    )
-}
 fn rand_tan(p: &V4, r: &mut Rng) -> V4 {
     snorm(&tangent_at(
         p,
@@ -217,7 +231,8 @@ impl<'a> Grow<'a> {
 
 /// Grow the tree of a slot (nothing if the slot has none).
 pub fn grow(seed: u32, rules: &Rules, slot: Cell) -> Growth {
-    let (root, exists) = seed_of(seed, rules, slot);
+    let first = Seed::of(seed, slot);
+    let root = first.root();
     let (rng, tint) = dice(seed, slot);
     let mut tree = Growth {
         root,
@@ -225,7 +240,7 @@ pub fn grow(seed: u32, rules: &Rules, slot: Cell) -> Growth {
         limbs: vec![],
         balls: vec![],
     };
-    if !exists {
+    if !first.grows(rules) {
         return tree;
     }
     let ru = rules;

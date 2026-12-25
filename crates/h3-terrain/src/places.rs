@@ -10,13 +10,16 @@
 //! while you play.
 
 use crate::frame::{Position, EDGE};
-use crate::lorentz::to_half;
+use crate::lorentz::{to_half, valid_point};
+use crate::params::SOLID_REACH;
 use crate::tiling::{half_in, Cell};
 use std::sync::Arc;
 
-/// Trees rooted this close (R) to a place stay as they were. They reach 4 R toward it, so
-/// everything within 4 R of where you have been is kept, whole.
+/// Trees rooted this close (R) to a place stay as they were. You can be [`APART`] from the
+/// place that stands for you, and trees reach `SOLID_REACH` toward it, so everything
+/// within `KEEP - APART - SOLID_REACH` of where you have been is kept, whole.
 pub const KEEP: f64 = 8.0;
+const _: () = assert!(KEEP - APART - SOLID_REACH >= 2.0);
 /// Places are at least this far (R) apart.
 pub const APART: f64 = 1.0;
 
@@ -30,7 +33,7 @@ pub struct Place {
 impl Place {
     /// Whether it can be in a world. Creatures walk a little past the edge.
     pub fn is_valid(&self) -> bool {
-        self.at.from_start() <= EDGE + 5.0
+        valid_point(&self.at.p) && self.at.from_start() <= EDGE + 5.0
     }
 }
 
@@ -40,11 +43,16 @@ pub struct Places {
     all: Vec<Place>,
     /// The one you were near last.
     here: usize,
+    /// Whether they come from a save that didn't have the list: then some may be missing.
+    pub guessed: bool,
 }
 
 impl Places {
     pub fn new(all: Vec<Place>) -> Places {
-        Places { all, here: 0 }
+        Places {
+            all,
+            ..Default::default()
+        }
     }
     pub fn all(&self) -> &[Place] {
         &self.all
@@ -209,7 +217,9 @@ mod tests {
             }
             let to = |v: [f64; 3]| {
                 let d = snorm(&tangent_at(&at.p, &[v[0], v[1], v[2], 0.0]));
-                let mut p = Position::new(at.cell, exp_map(&at.p, &d, 0.3));
+                // straight steps in a row add up their rounding errors
+                let q = exp_map(&at.p, &d, 0.3);
+                let mut p = Position::new(at.cell, hnorm(&q));
                 p.rechart();
                 p
             };
@@ -247,6 +257,8 @@ mod tests {
         // nor does a point that is nowhere
         let nowhere = Position::new(Cell::new(1 << 60, 3, -40), to_h(0.5, 0.5, 1.0));
         been.visit(nowhere, 1);
+        // or one that isn't on the hyperboloid: a save with it could not be read
+        been.visit(Position::new(way[0].cell, [40.0, 0.0, 0.0, 9.0]), 1);
         assert_eq!(been.all().len(), n);
     }
 
@@ -265,7 +277,7 @@ mod tests {
             near.map(|p| p.version).filter(|v| *v < newest).min()
         };
         let mut seen = std::collections::HashSet::new();
-        for p in walk(&mut Rng::new(31), 2000).iter().step_by(3) {
+        for p in been.all().iter().map(|p| p.at).cycle().take(700) {
             let d = snorm(&tangent_at(
                 &p.p,
                 &[r.next() - 0.5, r.next() - 0.5, 0.1, 0.0],

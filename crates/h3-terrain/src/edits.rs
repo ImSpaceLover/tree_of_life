@@ -8,7 +8,7 @@ use crate::field::cells_near;
 use crate::frame::Position;
 use crate::lorentz::*;
 use crate::params::{Rules, WorldParams, GEN_VERSION};
-use crate::places::Place;
+use crate::places::{Place, Places};
 use crate::tiling::*;
 use std::collections::HashMap;
 
@@ -188,7 +188,7 @@ pub fn save(
     params: &WorldParams,
     edits: &EditLayer,
     lamps: &[Lamp],
-    places: &[Place],
+    places: &Places,
     tail: &[u8],
 ) -> Vec<u8> {
     let mut b = Vec::with_capacity(64 + edits.len() * 64);
@@ -226,8 +226,9 @@ pub fn save(
     for l in lamps {
         put_cell_point(&mut b, l.cell, &l.pos);
     }
-    b.extend_from_slice(&(places.len() as u32).to_le_bytes());
-    for p in places {
+    b.push(places.guessed as u8);
+    b.extend_from_slice(&(places.all().len() as u32).to_le_bytes());
+    for p in places.all() {
         put_cell_point(&mut b, p.at.cell, &p.at.p);
         b.extend_from_slice(&p.version.to_le_bytes());
     }
@@ -251,11 +252,6 @@ pub enum LoadError {
 /// world makes (24 m at R = 20 m).
 const MAX_RADIUS: f64 = 10.0;
 
-/// Whether `p` can be a point of a chart: finite and on the hyperboloid.
-fn valid_point(p: &V4) -> bool {
-    p.iter().all(|x| x.is_finite()) && p[3] > 0.0 && (mdot(p, p) + 1.0).abs() < 1e-3 * p[3] * p[3]
-}
-
 pub struct Loaded {
     /// The newest generator version when it was saved.
     pub gen_version: i64,
@@ -265,7 +261,7 @@ pub struct Loaded {
     pub edits: EditLayer,
     pub lamps: Vec<Lamp>,
     /// Where you had been; None before format 5, when nobody wrote it down.
-    pub places: Option<Vec<Place>>,
+    pub places: Option<Places>,
     /// What the caller of `save` added; empty before format 4.
     pub tail: Vec<u8>,
 }
@@ -386,6 +382,7 @@ pub fn load(data: &[u8]) -> Result<Loaded, LoadError> {
     }
     let mut places = None;
     if fmt >= 5 {
+        let guessed = take(1)?[0] != 0;
         let n = u32::from_le_bytes(take(4)?.try_into().unwrap());
         let mut all = vec![];
         for _ in 0..n {
@@ -401,12 +398,14 @@ pub fn load(data: &[u8]) -> Result<Loaded, LoadError> {
                 at: Position::new(Cell::new(i[0], i[1], i[2]), p),
                 version: known(i64::from_le_bytes(take(8)?.try_into().unwrap()))?,
             };
-            if !valid_point(&p) || !place.is_valid() {
+            if !place.is_valid() {
                 return Err(LoadError::Corrupt);
             }
             all.push(place);
         }
-        places = Some(all);
+        let mut listed = Places::new(all);
+        listed.guessed = guessed;
+        places = Some(listed);
     }
     let mut tail = vec![];
     if fmt >= 4 {
@@ -457,10 +456,11 @@ mod tests {
             cell: Cell::new(2, 3, -1),
             pos: to_h(0.5, 0.5, 1.5),
         }];
-        let places = vec![Place {
+        let mut places = Places::new(vec![Place {
             at: Position::new(Cell::new(-7, 5, 2), to_h(0.2, 0.7, 1.9)),
             version: GEN_VERSION,
-        }];
+        }]);
+        places.guessed = true;
         let bytes = save(&params, &e, &lamps, &places, b"tail");
         let l = load(&bytes).unwrap();
         assert_eq!(l.seed, params.seed);
@@ -488,8 +488,8 @@ mod tests {
         let mut e = EditLayer::default();
         e.push(op);
         // format 4 has no places, not even a number of them
-        let v5 = save(&params, &e, &[], &[], &[]);
-        let mut v4 = v5[..v5.len() - 4].to_vec();
+        let v5 = save(&params, &e, &[], &Places::default(), &[]);
+        let mut v4 = v5[..v5.len() - 5].to_vec();
         v4[4..8].copy_from_slice(&4u32.to_le_bytes());
         let l4 = load(&v4).unwrap();
         assert_eq!((l4.edits.ops, l4.places), (vec![op], None));
@@ -523,9 +523,9 @@ mod tests {
             EditMode::Dig,
         ));
         let here = Position::new(Cell::new(0, 0, 0), to_h(0.5, 0.5, 1.5));
-        let place = |at, version| [Place { at, version }];
-        let with = |p: &[Place]| save(&params, &e, &[], p, &[]);
-        let good = with(&place(here, GEN_VERSION));
+        let place = |at, version| Place { at, version };
+        let with = |p: Place| save(&params, &e, &[], &Places::new(vec![p]), &[]);
+        let good = with(place(here, GEN_VERSION));
         assert!(load(&good).is_ok());
         let r_meters = 4 + 4 + 8 + 4;
         let center = r_meters + 5 * 8 + 4 + 3 * 8;
@@ -547,13 +547,13 @@ mod tests {
         let nowhere = Position::new(Cell::new(1 << 60, 3, -40), here.p);
         let off = Position::new(here.cell, [0.0, 0.0, 0.0, 2.0]);
         for at in [nowhere, off] {
-            let bad = with(&place(at, GEN_VERSION));
+            let bad = with(place(at, GEN_VERSION));
             assert_eq!(load(&bad).err(), Some(LoadError::Corrupt), "{at:?}");
         }
         // trees this game can't grow, nearby or anywhere
         let newer = GEN_VERSION + 1;
         let unknown = Some(LoadError::UnknownRules(newer));
-        assert_eq!(load(&with(&place(here, newer))).err(), unknown);
+        assert_eq!(load(&with(place(here, newer))).err(), unknown);
         let mut bad = good.clone();
         bad[8..16].copy_from_slice(&newer.to_le_bytes());
         assert_eq!(load(&bad).err(), unknown);

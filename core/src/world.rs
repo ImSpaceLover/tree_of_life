@@ -252,6 +252,9 @@ pub struct World {
     edits: EditLayer,
     /// Where you have been in this world.
     been: Places,
+    /// The same for those you made with other settings since you loaded or started: with
+    /// the old settings back, the old trees are back too.
+    been_elsewhere: Vec<((u32, Rules), Places)>,
     snap: Arc<Snapshot>,
     tx: Sender<Cmd>,
     rx: Receiver<Out>,
@@ -381,6 +384,7 @@ impl World {
             minds: minds::Minds::default(),
             edits: EditLayer::default(),
             been: Places::default(),
+            been_elsewhere: vec![],
             snap: Arc::new(Snapshot::default()),
             tx,
             rx,
@@ -808,9 +812,14 @@ impl World {
     pub fn regenerate(&mut self) {
         let other = self.built() != self.params;
         if other {
-            // nobody has been to this one, so all of it is of the newest version
-            self.been = Places::default();
-            self.params.older = Older::default();
+            // where nobody has been, everything is of the newest version
+            let world = |p: &WorldParams| (p.seed, p.rules);
+            let known = &mut self.been_elsewhere;
+            known.push((world(&self.sent_params), std::mem::take(&mut self.been)));
+            if let Some(i) = known.iter().position(|k| k.0 == world(&self.params)) {
+                self.been = known.swap_remove(i).1;
+            }
+            self.params.older = self.been.older(GEN_VERSION);
         }
         let _ = self.tx.send(Cmd::SetParams(self.params.clone()));
         self.sent_params = self.params.clone();
@@ -820,6 +829,13 @@ impl World {
             there.rechart();
             there.set_home();
             self.player.home = there.home;
+            // you will come back there, and your digging and lamps are still where they were
+            if self.params.test == TestWorld::Default {
+                let home = Position::new(there.home.0, there.home.1);
+                self.been.visit(home, GEN_VERSION);
+                let lamps = self.lamps_to_save();
+                saving::visit_works(&mut self.been, GEN_VERSION, &self.edits, &lamps);
+            }
             // what walked on them has nothing under its feet
             self.drop_creatures();
             self.fights.wild.clear();
@@ -841,6 +857,7 @@ impl World {
         self.been = Places::default();
         self.params.older = Older::default();
         self.regenerate();
+        self.been_elsewhere.clear();
         self.start_over();
         self.wait_for_ground(Duration::from_secs(30));
     }
@@ -863,7 +880,7 @@ impl World {
             &self.built(),
             &self.edits,
             &lamps,
-            self.been.all(),
+            &self.been,
             &self.save_living(),
         )
     }
@@ -960,11 +977,11 @@ impl World {
                 (None, true)
             }
         };
-        let listed = l.places.is_some();
         self.been = match &l.places {
-            Some(all) => Places::new(all.clone()),
+            Some(places) => places.clone(),
             None => saving::places_of(&l, living.as_ref()),
         };
+        self.been_elsewhere.clear();
         self.params.seed = l.seed;
         self.params.set_scale(l.r_meters);
         self.params.rules = l.rules;
@@ -990,7 +1007,7 @@ impl World {
         self.wait_for_ground(Duration::from_secs(30));
         Ok(if damaged {
             Loaded::TerrainOnly
-        } else if !listed && l.gen_version < GEN_VERSION {
+        } else if self.been.guessed && l.gen_version < GEN_VERSION {
             Loaded::NewTrees
         } else {
             Loaded::Whole

@@ -198,22 +198,27 @@ impl World {
 /// are, and wherever you dug or left something.
 pub(super) fn places_of(l: &edits::Loaded, living: Option<&Living>) -> Places {
     let mut been = Places::default();
+    been.guessed = true;
     let mut visit = |at: Position| been.visit(at, l.gen_version);
-    visit(crate::tree::anchor(l.seed, &l.rules, spawn_slot()));
+    visit(crate::tree::anchor(l.seed, spawn_slot()));
     if let Some(living) = living {
         let homes = living.home.iter();
         let homes = homes.chain(living.you.iter().map(|y| &y.1.home));
         homes.for_each(|(cell, p)| visit(Position::new(*cell, *p)));
         living.state.entities.iter().for_each(|e| visit(e.pos));
     }
-    l.lamps
-        .iter()
-        .for_each(|x| visit(Position::new(x.cell, x.pos)));
-    l.edits
-        .ops
-        .iter()
-        .for_each(|o| visit(Position::new(o.cell, o.center)));
+    visit_works(&mut been, l.gen_version, &l.edits, &l.lamps);
     been
+}
+
+/// Wherever you dug, filled in or put a lamp, you have been.
+pub(super) fn visit_works(been: &mut Places, version: i64, edits: &EditLayer, lamps: &[Lamp]) {
+    for x in lamps {
+        been.visit(Position::new(x.cell, x.pos), version);
+    }
+    for o in &edits.ops {
+        been.visit(Position::new(o.cell, o.center), version);
+    }
 }
 
 /// Why this part can't be used.
@@ -669,7 +674,7 @@ mod tests {
         let here = w.body_pos();
         assert!(here.from_start() > 5.0, "{} R", here.from_start());
         assert!(!w.is_dead() && w.player.home_distance() < 0.05);
-        let start = crate::tree::anchor(w.params.seed, &w.params.rules, spawn_slot());
+        let start = crate::tree::anchor(w.params.seed, spawn_slot());
         let all = w.been.all();
         assert!(all.iter().all(|p| p.version == 1));
         for (what, at) in [("start", start), ("you", here)] {
@@ -680,6 +685,12 @@ mod tests {
             assert!(all.iter().any(|p| p.at.dist(&at) <= 1.0));
         }
         assert!(all.len() < 6, "{}", all.len());
+        // some may be missing, and later saves of this world still say so
+        let bytes = w.save();
+        assert_eq!(w.load(&bytes), Ok(Loaded::Whole));
+        assert!(w.been.guessed);
+        w.enter_world(TestWorld::Default, None);
+        assert!(!w.been.guessed);
     }
 
     /// Where you go is in the save, a place for each R, and comes back with it.
@@ -711,14 +722,46 @@ mod tests {
         v.teleport_to(start);
         run(&mut v, 1);
         assert_eq!(v.been.all(), been.all());
-        // other trees are another world, and so is a new start
+        // other trees are another world: all you know of it is where you come back to...
         v.params.seed += 1;
         v.regenerate();
-        assert!(v.been.all().is_empty());
-        v.load(&bytes).unwrap();
+        let home = Position::new(v.player.home.0, v.player.home.1);
+        assert_eq!(v.been.all().len(), 1);
+        assert!(v.been.all()[0].at.dist(&home) < 1e-9);
+        // ...until you put the settings back
+        v.params.seed -= 1;
+        v.regenerate();
+        assert_eq!(v.been.all(), been.all());
+        // and so is a new start
         v.enter_world(TestWorld::Cylinder, Some(5.0));
         run(&mut v, 1);
         assert!(v.been.all().is_empty(), "no trees, no places");
+    }
+
+    /// Other settings keep your digging and your lamps, so those places are known.
+    #[test]
+    fn digging_and_lamps_have_places_in_a_rebuilt_world() {
+        let mut w = World::new(quick());
+        assert_eq!(w.load(LIVING6), Ok(Loaded::Whole));
+        w.params.rules.foliage = 0.5;
+        w.regenerate();
+        assert!(!w.been.guessed);
+        let works: Vec<Position> = w
+            .edits()
+            .ops
+            .iter()
+            .map(|o| Position::new(o.cell, o.center))
+            .chain(
+                w.lamps_to_save()
+                    .iter()
+                    .map(|x| Position::new(x.cell, x.pos)),
+            )
+            .collect();
+        assert!(works.len() > 4);
+        for at in works {
+            assert!(w.been.all().iter().any(|p| p.at.dist(&at) <= 1.0));
+        }
+        assert!(w.been.all().iter().all(|p| p.version == GEN_VERSION));
     }
 
     /// One from a newer game changes nothing here.

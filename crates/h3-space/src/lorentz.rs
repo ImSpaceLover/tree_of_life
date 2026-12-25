@@ -50,6 +50,10 @@ pub fn snorm(v: &V4) -> V4 {
 pub fn hdist(a: &V4, b: &V4) -> f64 {
     (-mdot(a, b)).max(1.0).acosh()
 }
+/// Whether `p` can be a point of H³: finite and on the hyperboloid.
+pub fn valid_point(p: &V4) -> bool {
+    p.iter().all(|x| x.is_finite()) && p[3] > 0.0 && (mdot(p, p) + 1.0).abs() < 1e-3 * p[3] * p[3]
+}
 /// Project `v` onto the tangent space at the hyperboloid point `p`.
 #[inline]
 pub fn tangent_at(p: &V4, v: &V4) -> V4 {
