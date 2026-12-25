@@ -35,12 +35,9 @@ const CHUNK_CACHE: usize = 1500;
 const SPLIT: f64 = 1.8;
 /// Jobs queued per worker; the rest wait in the scheduler, sorted by distance.
 const QUEUE_PER_WORKER: usize = 3;
-/// An edit's new chunks wait at most this long for each other before showing.
+/// An edit's new chunks wait for each other before showing, but no longer than this for
+/// the next one of them to arrive.
 const BATCH_WAIT_S: f64 = 1.0;
-/// Extra reach (R) around an edit's bounding radius when finding the chunks it
-/// changes: one cube of the finest chunks plus rounding.
-const EDIT_MARGIN: f64 = 0.003;
-
 /// The chunks one or more recent edits changed: their new meshes are installed
 /// together, so a dug hole never shows half old and half new.
 struct Batch {
@@ -48,6 +45,7 @@ struct Batch {
     need: HashMap<NodeKey, u64>,
     /// (cell, center, radius) of each edit in the batch.
     regions: Vec<(Cell, V4, f64)>,
+    /// When the last of its meshes arrived, or its turn came.
     since: Instant,
 }
 
@@ -126,6 +124,9 @@ pub struct Terrain {
     /// because no surface can be there.
     pub considered: usize,
     pub skipped: usize,
+    /// Batches that were shown before all their meshes were there.
+    #[cfg(test)]
+    pub(crate) torn: usize,
 }
 
 impl Drop for Terrain {
@@ -235,6 +236,8 @@ impl Terrain {
             range: 0.0,
             considered: 0,
             skipped: 0,
+            #[cfg(test)]
+            torn: 0,
         }
     }
 
@@ -309,7 +312,7 @@ impl Terrain {
         self.versions.get(&key.cell).unwrap_or(&0) + self.key_versions.get(key).unwrap_or(&0)
     }
 
-    /// An edit changed the field within `radius` of `center` (chart of `cell`): rebuild
+    /// An edit changed values within `radius` of `center` (chart of `cell`): rebuild
     /// only the chunks that reach it, first, and show them all at once.
     pub fn invalidate_region(&mut self, cell: Cell, center: &V4, radius: f64) {
         let mut keys: HashSet<NodeKey> = HashSet::new();
@@ -318,7 +321,7 @@ impl Terrain {
         keys.extend(self.incoming.keys().cloned());
         keys.extend(self.pending.keys().cloned());
         keys.extend(self.held.keys().cloned());
-        let mut centers: HashMap<Cell, V4> = HashMap::new();
+        let mut centers: HashMap<Cell, [f64; 3]> = HashMap::new();
         let wanted: HashSet<NodeKey> = self
             .targets
             .iter()
@@ -336,12 +339,12 @@ impl Terrain {
         for k in keys {
             let c = *centers.entry(k.cell).or_insert_with(|| {
                 if k.cell == cell {
-                    *center
+                    to_half(center)
                 } else {
-                    hnorm(&chart_map(cell, k.cell).apply(center))
+                    to_half(&hnorm(&chart_map(cell, k.cell).apply(center)))
                 }
             });
-            if hdist(&c, &k.center()) < k.radius() + radius + EDIT_MARGIN {
+            if k.dist(c) < radius {
                 *self.key_versions.entry(k).or_default() += 1;
                 if wanted.contains(&k) {
                     bumped.push(k);
@@ -370,7 +373,7 @@ impl Terrain {
             } else {
                 hnorm(&chart_map(*cell, key.cell).apply(center))
             };
-            hdist(&c, &key.center()) < key.radius() + radius + EDIT_MARGIN
+            key.dist(to_half(&c)) < *radius
         })
     }
 
@@ -387,7 +390,15 @@ impl Terrain {
             if !(ready || b.since.elapsed().as_secs_f64() > BATCH_WAIT_S) {
                 return;
             }
+            #[cfg(test)]
+            if !ready {
+                self.torn += 1;
+            }
             let b = self.batches.pop_front().unwrap();
+            // the next one's meshes are only made from now on
+            if let Some(next) = self.batches.front_mut() {
+                next.since = Instant::now();
+            }
             for k in b.need.keys() {
                 if let Some(x) = self.held.remove(k) {
                     self.install(*k, x, events, tick);
@@ -418,6 +429,12 @@ impl Terrain {
 
     fn hold_or_install(&mut self, key: NodeKey, b: Built, events: &mut Vec<MeshEvent>, tick: u64) {
         if self.batched(&key) {
+            // a slow computer takes long over a batch: that is no reason to give it up
+            if let Some(first) = self.batches.front_mut() {
+                if first.need.get(&key).is_some_and(|v| b.version >= *v) {
+                    first.since = Instant::now();
+                }
+            }
             if let Some(old) = self.held.insert(key, b) {
                 events.push(MeshEvent::Remove { id: old.id });
             }
@@ -644,15 +661,20 @@ impl Terrain {
                 continue;
             }
             let v = self.version(key);
-            let fresh = [
+            // The batch that shows next is content with the version it asks for. While
+            // you dig there is always a newer one; made at once, it would push out the
+            // mesh that is on its way, again and again if uploads are slow.
+            let first = self.batches.front().and_then(|b| b.need.get(key));
+            let enough = first.map_or(v, |need| v.min(*need));
+            let ready = [
                 self.built.get(key),
                 self.incoming.get(key),
                 self.held.get(key),
             ]
             .iter()
             .flatten()
-            .any(|b| b.version == v);
-            if fresh || self.pending.get(key) == Some(&v) {
+            .any(|b| b.version >= enough);
+            if ready || self.pending.get(key).is_some_and(|p| *p >= enough) {
                 continue;
             }
             let mut map = HashMap::new();
@@ -785,6 +807,12 @@ impl Terrain {
     /// Chunks wanted and not on screen yet (queued, meshing or uploading).
     pub fn in_flight(&self) -> usize {
         self.pending.len() + self.incoming.len() + self.held.len()
+    }
+
+    /// How many edits the mesh on screen for `key` is behind.
+    #[cfg(test)]
+    pub(crate) fn behind(&self, key: &NodeKey) -> u64 {
+        self.version(key) - self.built.get(key).map_or(0, |b| b.version)
     }
 
     /// Whether an edit's chunks are still being rebuilt.

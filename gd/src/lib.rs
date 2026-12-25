@@ -201,7 +201,7 @@ impl INode3D for HyperWorld {
         frame.player.pitch += inj.player.pitch;
         frame.player.yaw += inj.player.yaw;
         self.world.update(delta.min(0.05), &frame);
-        self.apply_events();
+        self.apply_events(delta);
         // Engine events (spawns, deaths, terrain changes) go to the HUD as
         // one batched signal per frame; the mesh stream above is separate.
         let evs = self.world.drain_events();

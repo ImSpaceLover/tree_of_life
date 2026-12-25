@@ -421,8 +421,10 @@ impl Streamer {
         self.edits.push(op);
         // bake it in: re-meshing reads values, never the edit list
         self.index.push_edit(&self.solids, op);
+        // baked values change this far around it, and what lies between two of them
+        let (_, band) = crate::bake::bake_grid(&self.params);
         self.terrain
-            .invalidate_region(op.cell, &op.center, op.radius);
+            .invalidate_region(op.cell, &op.center, op.radius + 1.5 * band);
         self.terrain.select_dirty = true;
         self.snap_dirty = true;
         let slots: Vec<Cell> = self.solids.keys().cloned().collect();
@@ -901,7 +903,7 @@ impl Streamer {
 
 /// A stand-in for the Godot front end: meshes become drawable only after an
 /// upload, only `budget` uploads happen per frame (like the 3 ms budget), and
-/// the nearest (smallest priority) go first.
+/// the nearest (smallest priority) go first, the oldest of equals.
 pub struct FakeFront {
     pub queue: Vec<(f32, u64)>,
     uploaded: HashSet<u64>,
@@ -931,7 +933,8 @@ impl FakeFront {
                 }
             }
         }
-        self.queue.sort_by(|a, b| b.0.total_cmp(&a.0));
+        self.queue
+            .sort_by(|a, b| b.0.total_cmp(&a.0).then(b.1.cmp(&a.1)));
         let mut done = vec![];
         for _ in 0..self.budget {
             let Some((_, id)) = self.queue.pop() else {
@@ -1283,6 +1286,169 @@ mod tests {
             "a batch waited {worst_age:.2}s: dug chunks left the targets and \
              nothing re-queued them (the timeout is 1 s)"
         );
+    }
+
+    /// An edit rebuilds the chunks whose look it changes, all of them, and few others.
+    #[test]
+    fn an_edit_rebuilds_the_chunks_it_changes() {
+        let params = WorldParams {
+            voxel_range: 0.05,
+            ..WorldParams::default()
+        };
+        let r_m = params.r_meters;
+        let mut s = Streamer::new(params);
+        let t = generate(&s.params, spawn_slot());
+        let thick = |a: &&Capsule, b: &&Capsule| a.r0.total_cmp(&b.r0);
+        let cap = *t.caps.iter().max_by(thick).unwrap();
+        let p0 = exp_map(&cap.a, &cap.n0, cap.r0);
+        let (cell, m) = locate(spawn_slot(), &p0);
+        let p = m.apply(&p0);
+        s.handle(Cmd::Pos {
+            cell,
+            p,
+            speed_m_s: 0.0,
+            others: vec![],
+        });
+        while !s.settled() || s.tick < 3 {
+            let events = s.step().events;
+            let acks = FakeFront::new(1000).frame(events);
+            s.handle(Cmd::Uploaded(acks));
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let mesh = |s: &mut Streamer, key: NodeKey| {
+            let owners = crate::voxel::owner_cells(key.cell).into_iter();
+            let fields = owners.map(|c| (c, s.index.cell_field(&s.solids, c)));
+            let fields = Arc::new(fields.collect());
+            let m = crate::voxel::mesh_node(&crate::voxel::NodeJob {
+                key,
+                fields,
+                n: crate::voxel::CHUNK_N,
+                skirt: 2.0,
+                color: crate::mesh::BARK,
+                cave: (2.0 / r_m, 14.0 / r_m),
+            });
+            (m.pos, m.idx)
+        };
+        let along = snorm(&tangent_at(
+            &p,
+            &chart_map(spawn_slot(), cell).apply(&cap.t0),
+        ));
+        // the first dig on a branch rebuilds everything around it: its tube gives way
+        s.handle(Cmd::Edit(EditOp::ball(cell, p, 1.0 / r_m, EditMode::Dig)));
+        for (n, (radius, mode)) in [
+            (3.0, EditMode::Dig),
+            (0.6, EditMode::Dig),
+            (3.0, EditMode::Fill),
+            (12.0, EditMode::Dig),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let at = exp_map(&p, &along, (7.3 * n as f64 + 2.0) / r_m);
+            // on the surface: deep in the wood a fill would change nothing
+            let up = snorm(&tangent_at(
+                &at,
+                &chart_map(spawn_slot(), cell).apply(&cap.n0),
+            ));
+            let deep = -s.index.eval(&s.solids, cell, &at);
+            let at = exp_map(&at, &up, deep);
+            let near = |k: &NodeKey| {
+                let ph = to_half(&chart_map(cell, k.cell).apply(&at));
+                k.dist(ph) < (radius + 30.0) / r_m
+            };
+            let around: Vec<NodeKey> = s
+                .terrain
+                .targets
+                .iter()
+                .filter(|k| near(k))
+                .copied()
+                .collect();
+            let before: Vec<_> = around
+                .iter()
+                .map(|k| (mesh(&mut s, *k), s.terrain.behind(k)))
+                .collect();
+            s.handle(Cmd::Edit(EditOp::ball(cell, at, radius / r_m, mode)));
+            let (mut changed, mut rebuilt) = (0, 0);
+            for (k, (old, was)) in around.iter().zip(before) {
+                let again = s.terrain.behind(k) > was;
+                let differs = mesh(&mut s, *k) != old;
+                assert!(
+                    again || !differs,
+                    "{radius} m: {k:?} changed and stays as it was"
+                );
+                changed += differs as usize;
+                rebuilt += again as usize;
+            }
+            assert!(changed > 0 || radius < 1.0, "{radius} m: nothing changed");
+            // a small one next to a corner of the finest chunks reaches eight of them
+            assert!(
+                rebuilt <= 8 || radius > 3.0,
+                "{radius} m: {rebuilt} chunks rebuilt for {changed} that changed"
+            );
+        }
+    }
+
+    /// On a computer that draws ten frames a second and takes one mesh in each, holding
+    /// the dig button makes meshes faster than they are taken. They must not push each
+    /// other out for as long as you dig, with the ground looking as if nothing happened.
+    #[test]
+    fn a_slow_computer_sees_what_it_digs() {
+        const FRAME_S: f64 = 0.1;
+        let params = WorldParams {
+            voxel_range: 0.1,
+            ..WorldParams::default()
+        };
+        let r_m = params.r_meters;
+        let mut s = Streamer::new(params);
+        let t = generate(&s.params, spawn_slot());
+        let thick = |a: &&Capsule, b: &&Capsule| a.r0.total_cmp(&b.r0);
+        let cap = *t.caps.iter().max_by(thick).unwrap();
+        let p0 = exp_map(&cap.a, &cap.n0, cap.r0 + 2.0 / r_m);
+        let (cell, m) = locate(spawn_slot(), &p0);
+        let p = m.apply(&p0);
+        s.handle(Cmd::Pos {
+            cell,
+            p,
+            speed_m_s: 0.0,
+            others: vec![],
+        });
+        let mut fast = FakeFront::new(100);
+        let t0 = Instant::now();
+        while !s.settled() || s.tick < 3 {
+            let events = s.step().events;
+            let acks = fast.frame(events);
+            s.handle(Cmd::Uploaded(acks));
+            std::thread::sleep(Duration::from_millis(4));
+            assert!(t0.elapsed().as_secs() < 60, "the world should settle");
+        }
+        let dug = |s: &Streamer| {
+            let here = |k: &&NodeKey| k.cell == cell && k.dist(to_half(&p)) < 1.0 / r_m;
+            let near = s.terrain.shown.iter().filter(here);
+            near.map(|k| s.terrain.behind(k)).max().unwrap_or(0)
+        };
+        assert_eq!(dug(&s), 0);
+        let mut front = FakeFront::new(1);
+        let (mut worst, mut torn) = (0, 0);
+        for frame in 0..70 {
+            if frame < 60 {
+                s.handle(Cmd::Edit(EditOp::ball(cell, p, 3.0 / r_m, EditMode::Dig)));
+            }
+            let mut events = vec![];
+            for _ in 0..20 {
+                events.extend(s.step().events);
+                std::thread::sleep(Duration::from_secs_f64(FRAME_S / 20.0));
+            }
+            let acks = front.frame(events);
+            s.handle(Cmd::Uploaded(acks));
+            worst = worst.max(dug(&s));
+            torn = torn.max(s.terrain.torn);
+        }
+        assert!(
+            worst < 25,
+            "what is drawn was {worst} scoops behind, at ten a second"
+        );
+        assert_eq!(torn, 0, "holes that were shown before they were whole");
+        assert_eq!(dug(&s), 0, "one second after the last scoop");
     }
 }
 /// Headless probes. Each returns named numbers for `h3-cli probe`; set

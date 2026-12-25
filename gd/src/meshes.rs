@@ -26,6 +26,10 @@ pub(crate) struct Inst {
     pub(crate) tris: usize,
 }
 
+/// The part of a frame that uploading meshes may take, if that is more than
+/// `HyperWorld::upload_budget_ms`.
+const UPLOAD_SHARE: f64 = 0.1;
+
 pub(crate) fn v4(m: &[f32; 16], c: usize) -> Vector4 {
     Vector4::new(m[c * 4], m[c * 4 + 1], m[c * 4 + 2], m[c * 4 + 3])
 }
@@ -200,8 +204,10 @@ impl HyperWorld {
     }
 
     /// Removals apply at once; new meshes are uploaded nearest first within a
-    /// per-frame time budget, so bursts never stall a frame.
-    pub(crate) fn apply_events(&mut self) {
+    /// per-frame time budget, so bursts never stall a frame. Where frames are slow
+    /// (`delta` seconds) it is a share of them, or little would ever arrive.
+    pub(crate) fn apply_events(&mut self, delta: f64) {
+        let budget_ms = self.upload_budget_ms.max(UPLOAD_SHARE * delta * 1000.0);
         let mut added = false;
         for e in std::mem::take(&mut self.world.events) {
             match e {
@@ -230,7 +236,10 @@ impl HyperWorld {
             return;
         }
         if added {
-            self.uploads.sort_by(|a, b| b.0.total_cmp(&a.0));
+            // of equals the oldest first: the chunks of an edit all matter the same, and
+            // those of the next one must not hold up what the screen waits for
+            self.uploads
+                .sort_by(|a, b| b.0.total_cmp(&a.0).then(b.1.cmp(&a.1)));
         }
         let scenario = match self.base().get_world_3d() {
             Some(w) => w.get_scenario(),
@@ -266,7 +275,7 @@ impl HyperWorld {
                     tris: data.tris(),
                 },
             );
-            if t0.elapsed().as_secs_f64() * 1000.0 > self.upload_budget_ms {
+            if t0.elapsed().as_secs_f64() * 1000.0 > budget_ms {
                 break;
             }
         }
