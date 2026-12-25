@@ -9,8 +9,9 @@ use std::collections::HashMap;
 
 #[derive(Default)]
 pub(crate) struct Creatures {
-    /// The model of each creature.
-    models: HashMap<Entity, i64>,
+    /// The model of each creature. With its kind: a save that is loaded can bring back
+    /// another kind under a handle that is in use.
+    models: HashMap<(Entity, u32), i64>,
     /// What the scripts see; one entry per creature, all in the same order.
     ids: PackedInt64Array,
     speeds: PackedFloat32Array,
@@ -52,14 +53,14 @@ impl HyperWorld {
         self.creatures.parts = Array::new();
         for c in shown {
             // `model clear` may have taken it
-            let old = had.remove(&c.entity);
+            let old = had.remove(&(c.entity, c.kind));
             let old = old.filter(|id| self.models.all.contains_key(id));
             let made = old.or_else(|| self.add_model(&scene_of(c.kind)?, c.frame).ok());
             let Some(id) = made else { continue };
             if let Some(m) = self.models.all.get_mut(&id) {
                 m.frame = c.frame;
             }
-            self.creatures.models.insert(c.entity, id);
+            self.creatures.models.insert((c.entity, c.kind), id);
             ids.push(id);
             speeds.push(c.speed as f32);
             flies.push(c.flies as u8);

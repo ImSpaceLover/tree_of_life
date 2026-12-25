@@ -346,9 +346,11 @@ impl HyperWorld {
         }
     }
 
-    /// The creatures that have a model, for the script that poses them: `time_scale`
-    /// (0 = frozen), `models` (ids), `speeds` (m/s) and `feet`, eight each, in the model's metres; w is 0 for a foot
-    /// that hangs, 1 for one that stands and 2 for one that steps.
+    /// The creatures that have a model, for the script that poses them. `time_scale` is 0
+    /// while the world is frozen. `models` (ids), `speeds` (m/s) and `flies` (1 in the air)
+    /// have one entry for each. `feet`, one for each leg of its kind, and `parts`, those of
+    /// a long body behind the first, are in the model's metres and follow each other in the
+    /// order of `models`. A foot's w is 0 if it hangs, 1 if it stands and 2 if it steps.
     #[func]
     fn creatures(&self) -> VarDictionary {
         self.creatures_info()

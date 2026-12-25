@@ -178,8 +178,9 @@ impl World {
     }
 
     /// Throw your body `way` (in its own axes) and up, by `speed` m/s. What is in the way
-    /// stops it as it stops any other step of yours.
-    fn throw(&mut self, way: [f64; 3], speed: f64) {
+    /// stops it as it stops any other step of yours. Where little pulls you back, such as
+    /// on a twig, it takes less to throw you as far.
+    pub(super) fn throw(&mut self, way: [f64; 3], speed: f64) {
         let flat = way[0].hypot(way[2]);
         let (x, z) = if flat > 1e-6 {
             (way[0] / flat, way[2] / flat)
@@ -187,10 +188,10 @@ impl World {
             (0.0, 1.0)
         };
         let by = [x, LIFT, z].map(|v| v * speed / self.params.r_meters);
-        for vel in [&mut self.player.vel, &mut self.player.fly_vel] {
-            for (v, b) in vel.iter_mut().zip(by) {
-                *v += b;
-            }
+        let light = (self.player.gravity_ms2 / 9.8).sqrt().clamp(0.2, 1.0);
+        for (i, b) in by.into_iter().enumerate() {
+            self.player.vel[i] += light * b;
+            self.player.fly_vel[i] += b;
         }
     }
 

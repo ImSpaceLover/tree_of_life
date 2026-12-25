@@ -6,8 +6,11 @@ use std::collections::VecDeque;
 
 /// How far apart (m) the way is remembered.
 const CRUMB: f64 = 0.1;
-/// How many crumbs a tick looks whether the ground is still under them.
+/// How many crumbs a tick looks whether the ground is still under them, while it is.
 const CHECKS: usize = 6;
+/// How fast they go to the ground: this share of the way a tick, but at least and at most
+/// so much (m). About as fast as the head does, or the body tears.
+const SINK: (f64, f64, f64) = (0.18, 0.01, 0.2);
 /// Off the ground by less than this (m) is on it.
 const ON: f64 = 0.04;
 
@@ -23,6 +26,8 @@ pub(super) struct Trail {
     /// Newest first.
     crumbs: VecDeque<Crumb>,
     checked: usize,
+    /// Some of it was off the ground when last looked at.
+    astir: bool,
 }
 
 fn apart(a: &LocalFrame, b: &LocalFrame) -> f64 {
@@ -88,9 +93,13 @@ impl Trail {
     }
 
     /// Ground dug away from under it, or filled in: that part of the way sinks or rises
-    /// to what is there now.
+    /// to what is there now. All of it moves together, or it would get jagged, and the body
+    /// that hangs on it by distance would twitch.
     pub(super) fn settle(&mut self, q: &(impl TerrainQuery + ?Sized)) {
-        for _ in 0..CHECKS.min(self.crumbs.len()) {
+        let all = self.crumbs.len();
+        let looks = if self.astir { all } else { CHECKS.min(all) };
+        self.astir = false;
+        for _ in 0..looks {
             self.checked = (self.checked + 1) % self.crumbs.len();
             let i = self.checked;
             let f = self.crumbs[i].at;
@@ -101,18 +110,65 @@ impl Trail {
                 continue;
             }
             let Some(up) = up_at(q, &f) else { continue };
-            let by = off.abs().min((0.3 * off.abs()).clamp(0.06, 0.5));
+            self.astir = true;
+            let (share, least, most) = SINK;
+            let by = off.abs().min((share * off.abs()).clamp(least, most));
             let ahead = f.dir_to_h([0.0, 0.0, -1.0]);
             let mut f = LocalFrame::upright(f.anchor.pos(), &f.dir_to_h(up), &ahead, f.r_meters);
             f.step([0.0, -by.copysign(off), 0.0]);
             self.crumbs[i].at = f;
-            if i > 0 {
-                self.crumbs[i].gap = apart(&self.crumbs[i - 1].at, &f);
-            }
-            if let Some(older) = self.crumbs.get_mut(i + 1) {
-                older.gap = apart(&f, &older.at);
-            }
         }
+        if self.astir {
+            self.even_out();
+        }
+    }
+
+    /// Crumbs that moved are strewn anew: one more where two got far apart, as over a hole
+    /// whose walls drew them to both sides, and one less where they crowd.
+    fn even_out(&mut self) {
+        let old = std::mem::take(&mut self.crumbs);
+        let last = old.len().saturating_sub(1);
+        for (i, mut c) in old.into_iter().enumerate() {
+            if let Some(newer) = self.crumbs.back().map(|n| n.at) {
+                c.gap = apart(&newer, &c.at);
+                if c.gap < 0.3 * CRUMB && i < last {
+                    continue;
+                }
+                if c.gap > 2.0 * CRUMB {
+                    c.gap *= 0.5;
+                    let half = newer.anchor.between(&c.at.anchor, 0.5);
+                    self.crumbs.push_back(Crumb {
+                        at: LocalFrame::new(half, newer.r_meters),
+                        gap: c.gap,
+                    });
+                }
+            }
+            self.crumbs.push_back(c);
+        }
+    }
+
+    /// The way got shorter than the `length` metres of the body, which happens where it
+    /// sinks towards a branch: it goes on over the ground behind.
+    pub(super) fn reach(&mut self, q: &(impl TerrainQuery + ?Sized), length: f64) {
+        let mut far: f64 = self.crumbs.iter().map(|c| c.gap).sum();
+        while far < length {
+            let Some(last) = self.crumbs.back().map(|c| c.at) else {
+                return;
+            };
+            let mut f = last;
+            f.step([0.0, 0.0, CRUMB]);
+            let at = on_ground(q, &f).unwrap_or(f);
+            // where there is no way on, it still has to end
+            let gap = apart(&last, &at).max(0.1 * CRUMB);
+            self.crumbs.push_back(Crumb { at, gap });
+            far += gap;
+        }
+    }
+
+    /// Whether all of it lay on the ground when last looked at.
+    #[cfg(test)]
+    pub(super) fn is_still(&self) -> bool {
+        !self.astir
     }
 
     /// The places 1, 2, ... `n` times `every` metres behind the first of `ahead`, which

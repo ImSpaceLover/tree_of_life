@@ -19,7 +19,7 @@ local HEIGHT = 3.5 -- it flies this high
 local NEAR = 8 -- it charges from between
 local FAR = 16 -- these distances
 local AIM = 8 -- thoughts it aims for
-local REST = 200 -- ticks it rests
+local REST = 150 -- ticks it rests once it is down
 
 local beetle = {}
 
@@ -88,7 +88,8 @@ local function hunt(self, world, at)
 		end
 	else
 		m.aim = if math.abs(left) < 0.15 then (m.aim or 0) + 1 else 0
-		self:fly(0, turn, hold(self, HEIGHT))
+		-- keep up with whoever walks away
+		self:fly(clamp(flat - 10, 0, CRUISE), turn, hold(self, HEIGHT))
 		if m.aim >= AIM then
 			m.aim = nil
 			m.back = nil
@@ -105,6 +106,9 @@ function beetle.think(self, world)
 	end
 	m.health = health
 	if m.rest then
+		if self:flies() then
+			m.rest = world.tick + REST
+		end
 		if world.tick < m.rest then
 			self:walk(0, 0) -- in the air this lands it
 			return

@@ -279,7 +279,11 @@ impl Walker {
                 self.take_off();
             }
             if self.flying {
-                self.ahead = toward_by(self.ahead, order.ahead, wings.accel * dt);
+                let ahead = match order.climb {
+                    Some(_) => order.ahead,
+                    None => order.ahead.clamp(-flight::GLIDE_IN, flight::GLIDE_IN),
+                };
+                self.ahead = toward_by(self.ahead, ahead, wings.accel * dt);
                 self.turn = toward_by(self.turn, order.turn, gait.turn_accel * dt);
                 if self.fly(wings, q, order, dt).is_none() {
                     (self.ahead, self.turn, self.climb) = (0.0, 0.0, 0.0);
@@ -491,6 +495,7 @@ impl Walker {
         if gait.segments > 1 {
             self.trail.settle(q);
             self.trail.follow(&self.frame, gait.length());
+            self.trail.reach(q, gait.length());
             let n = gait.segments - 1;
             self.tail = self.trail.behind(&[self.frame], gait.apart, n);
         }
@@ -1237,6 +1242,119 @@ mod tests {
         assert_eq!(tail, 11);
     }
 
+    /// Like a scoop of the player's: a ball of `brush` metres, 0.35 m into (or out of) the
+    /// ground that is there now, `back` metres behind `f`.
+    fn scoop(g: &mut Ground, f: &LocalFrame, back: f64, brush: f64, dig: bool) {
+        let mut at = *f;
+        at.step([0.0, 5.0, back]);
+        let from = at.anchor.pos();
+        let down = at.dir_to_h([0.0, -1.0, 0.0]);
+        let Probe::Hit { point, .. } = g.probe(from, dir_of(&from.p, &down), 60.0 / R) else {
+            return; // all the way through
+        };
+        at.step([0.0, -at.to_m(&point)[1].abs(), 0.0]);
+        let up = at.dir_to_h(up_at(g, &at).unwrap());
+        let out = (brush - 0.35) / R * if dig { 1.0 } else { -1.0 };
+        let centre = exp_map(&at.anchor.pos().p, &up, out);
+        let centre = Position::new(at.anchor.cell, centre).in_chart(g.cell);
+        g.scoops.push((centre, brush / R, dig));
+    }
+
+    /// How far (m) each part is off the ground, at most, and how many legs hang.
+    fn off_the_ground(g: &Ground, w: &Walker) -> (f64, usize) {
+        let off = |f: &LocalFrame| (g.sample(&f.anchor.pos()).unwrap() * w.frame.r_meters).abs();
+        let hang = w.feet().filter(|f| f.1 == FootState::Hanging).count();
+        (w.body().map(off).fold(0.0, f64::max), hang)
+    }
+
+    /// Dug under its middle while it stands, it sinks to the floor of the hole, narrow or
+    /// wide, and no part of it jumps, not even where nobody digs.
+    #[test]
+    fn a_long_body_sinks_into_a_hole() {
+        let gait = Gait::centipede();
+        for (r, brush, dig) in [
+            (0.0, 1.0, true),
+            (0.0, 1.5, true),
+            (0.0, 3.0, true),
+            (0.0, 3.0, false),
+            (40.0, 1.0, true),
+            (3.0, 3.0, true),
+            (1.0, 3.0, false),
+        ] {
+            let mut g = Ground::new(r);
+            let f = g.start(0.0);
+            let mut w = Walker::stand(&gait, &g, f).unwrap();
+            let mut most = 0.0f64;
+            for tick in 0..400 {
+                if tick % 5 == 0 && tick < 40 {
+                    scoop(&mut g, &f, 2.2, brush, dig);
+                }
+                let was: Vec<_> = w.body().map(|f| f.anchor.pos()).collect();
+                w.tick(&gait, &g, Order::default(), TICK_S);
+                for (a, b) in was.iter().zip(w.body()) {
+                    most = most.max(a.dist(&b.anchor.pos()) * R);
+                }
+            }
+            let what = format!("r = {r}, {brush} m, dig {dig}");
+            assert!(most < 0.25, "{what}: a part jumps {most} m in a tick");
+            let (off, hang) = off_the_ground(&g, &w);
+            assert!(off < 0.1, "{what}: {off} m off the ground");
+            assert!(hang <= 2, "{what}: {hang} legs hang");
+            assert!(w.trail.is_still(), "{what}: the way never comes to rest");
+        }
+    }
+
+    /// The ground gone from under all of it at once: it falls in one piece.
+    #[test]
+    fn a_long_body_falls_in_one_piece() {
+        let (gait, mut g) = (Gait::centipede(), Ground::new(0.0));
+        let mut w = Walker::stand(&gait, &g, g.start(0.0)).unwrap();
+        let low = exp_map(&g.mid, &g.up, -10.0 / R);
+        (g.up, g.along) = (
+            transport(&g.mid, &low, &g.up),
+            transport(&g.mid, &low, &g.along),
+        );
+        g.mid = low;
+        for tick in 0..400 {
+            let was: Vec<_> = w.body().map(|f| f.anchor.pos()).collect();
+            w.tick(&gait, &g, Order::default(), TICK_S);
+            for (k, (a, b)) in was.iter().zip(w.body()).enumerate() {
+                let step = a.dist(&b.anchor.pos()) * R;
+                assert!(step < 0.6, "part {k} jumps {step} m in tick {tick}");
+            }
+        }
+        assert!(off_the_ground(&g, &w).0 < 0.1);
+    }
+
+    /// Lying across a branch that gets thinner, its way gets shorter than it is.
+    #[test]
+    fn a_long_body_lies_on_a_branch_that_shrinks() {
+        let gait = Gait::centipede();
+        for (from, to) in [(3.0, 2.0), (2.0, 1.0), (30.0, 25.0)] {
+            for angle in [0.8, std::f64::consts::FRAC_PI_2] {
+                let mut g = Ground::new(from);
+                let mut w = Walker::stand(&gait, &g, g.start(angle)).unwrap();
+                g.r = to;
+                for _ in 0..600 {
+                    w.tick(&gait, &g, Order::default(), TICK_S);
+                }
+                let (off, _) = off_the_ground(&g, &w);
+                assert!(off < 0.1, "{from} to {to} m, {angle}: {off} m off");
+            }
+        }
+        // or the world changes its size
+        for scale in [0.5, 0.25, 2.0] {
+            let g = Ground::new(3.0);
+            let mut w = Walker::stand(&gait, &g, g.start(0.8)).unwrap();
+            for _ in 0..300 {
+                w.set_scale(scale * R);
+                w.tick(&gait, &g, Order::default(), TICK_S);
+            }
+            let (off, _) = off_the_ground(&g, &w);
+            assert!(off < 0.1, "scale {scale}: {off} m off");
+        }
+    }
+
     /// Fly for `secs`; returns the lowest it was over the ground (m).
     fn fly(gait: &Gait, g: &Ground, w: &mut Walker, order: Order, secs: f64) -> f64 {
         let mut least = f64::INFINITY;
@@ -1309,6 +1427,63 @@ mod tests {
             assert!(w.flies(), "put down in the air, it flies");
             let down = f.to_m(&land(&gait, &g, &mut w));
             assert!(len(sub(down, [0.0, -7.0, 0.0])) < 0.6, "{angle}: {down:?}");
+        }
+    }
+
+    /// Told to walk while it is over a branch, it comes down first, however fast it is to
+    /// go and however thin the branch.
+    #[test]
+    fn it_lands_to_walk() {
+        let gait = Gait::beetle();
+        for r in [0.1, 0.5, 2.0, 24.0] {
+            for ahead in [0.7, 1.6, 6.0] {
+                let g = Ground::new(r);
+                let mut f = g.start(std::f64::consts::FRAC_PI_2);
+                f.step([0.0, 3.5, 0.0]);
+                let mut w = Walker::stand(&gait, &g, f).unwrap();
+                let order = Order::walk(ahead, 0.0);
+                let landed = (0..600).any(|_| {
+                    w.tick(&gait, &g, order, TICK_S);
+                    !w.flies()
+                });
+                assert!(landed, "r = {r}, {ahead} m/s: still flying after 10 s");
+            }
+        }
+    }
+
+    /// The room between two flat walls, so many metres to either side of the middle.
+    struct Slot(Ground, f64);
+    impl TerrainQuery for Slot {
+        fn sample(&self, at: &Position) -> Option<f64> {
+            Some(self.1 / R - self.0.sample(at)?.abs())
+        }
+        fn gravity(&self, at: &Position) -> V4 {
+            self.0.gravity(at)
+        }
+        fn max_step(&self) -> f64 {
+            0.05
+        }
+    }
+
+    /// Where there is no room to keep clear of both walls it keeps to the middle.
+    #[test]
+    fn it_flies_steadily_in_a_narrow_tunnel() {
+        let gait = Gait::beetle();
+        for half in [0.4, 0.6, 0.7, 0.8, 1.0] {
+            for order in [up_in_the_air(0.0, 0.0, 0.0), up_in_the_air(6.0, 0.0, 2.0)] {
+                let slot = Slot(Ground::new(0.0), half);
+                let mut f = slot.0.start(0.0);
+                f.step([0.0, -half, 0.0]);
+                let mut w = Walker::stand(&gait, &slot, f).unwrap();
+                for tick in 0..300 {
+                    let from = w.frame.anchor.pos();
+                    w.tick(&gait, &slot, order, TICK_S);
+                    let at = w.frame.anchor.pos();
+                    let step = from.dist(&at) * R;
+                    assert!(step < 0.15, "half {half}: {step} m in tick {tick}");
+                    assert!(slot.sample(&at).unwrap() * R > -0.05);
+                }
+            }
         }
     }
 

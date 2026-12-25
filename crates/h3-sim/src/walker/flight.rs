@@ -20,6 +20,9 @@ const LIFT_OFF: f64 = 3.0;
 /// Coming down: the slowest and fastest (m/s), and how near (m) the legs take over.
 const DOWN: (f64, f64) = (1.0, 6.0);
 const TOUCH: f64 = 0.2;
+/// And how fast (m/s) it goes ahead meanwhile, at most: faster, it circles a thin branch
+/// for ever.
+pub(super) const GLIDE_IN: f64 = 0.5;
 /// How fast (m/s) it falls when its feet lose hold: it opens its wings.
 pub(super) const GLIDE: f64 = 4.0;
 
@@ -76,7 +79,13 @@ impl Walker {
         };
         let off = q.sample(&f.anchor.pos())? * r_m;
         if off < self.lift {
-            f.step(mul(up_at(q, &f)?, self.lift - off));
+            let away = up_at(q, &f)?;
+            f.step(mul(away, self.lift - off));
+            // too near another wall now: there is no room, so half way between the two
+            let short = self.lift - q.sample(&f.anchor.pos())? * r_m;
+            if short > 0.0 {
+                f.step(mul(away, -0.5 * short));
+            }
         }
         self.frame = f;
         if landing && off < TOUCH {

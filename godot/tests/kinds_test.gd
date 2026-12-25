@@ -133,5 +133,33 @@ func _run() -> void:
 	var was := rig.skeleton.get_bone_pose_rotation(wing)
 	await _frames(20)
 	_check(was.is_equal_approx(rig.skeleton.get_bone_pose_rotation(wing)), "its wings beat while the world is frozen")
+
+	# a save can bring back a spider under the handle a centipede has now
+	w.console("time 1")
+	w.console("world default")
+	for i in 3000:
+		await process_frame
+		if w.hud()["mode"] == "walking" and w.hud()["surface_m"] < 1.0:
+			break
+	w.console("order 0 0")
+	var empty := "user://kinds_empty.tol"
+	var spider := "user://kinds_spider.tol"
+	_check(w.save_world(empty), "it does not save")
+	w.console("spawn spider")
+	await _frames(20)
+	_check(w.save_world(spider), "it does not save")
+	_check(w.load_world(empty) == "", "it does not load")
+	w.console("spawn centipede")
+	await _frames(20)
+	rig = _rig()
+	_check(rig != null and rig.legs == 24, "no centipede in its place")
+	# slow enough that no frame shows the world between the two
+	Engine.max_fps = 30
+	await _frames(5)
+	_check(w.load_world(spider) == "", "it does not load")
+	await _frames(20)
+	rig = _rig()
+	_check(rig != null and rig.legs == 8, "the spider has another's model")
+	_check(w.creatures()["feet"].size() == 8, "its feet do not match its legs")
 	print("SMOKE OK")
 	quit()

@@ -228,6 +228,72 @@ mod tests {
         assert!(!w.creatures.walkers[&e].flies(), "it rests on its feet");
     }
 
+    /// The hop is about as high on a twig, whose pull is soon behind you.
+    #[test]
+    fn the_throw_is_no_trip_into_space() {
+        for r in [1.0, 3.0, 40.0] {
+            let mut w = small_branch(r);
+            w.throw([1.0, 0.0, 0.0], 9.0);
+            let mut up = 0.0f64;
+            for tick in 0.. {
+                run(&mut w, 1);
+                let off = w.query().sample(&w.body_pos()).unwrap() * w.params.r_meters;
+                up = up.max(off);
+                if tick > 10 && w.player.grounded {
+                    break;
+                }
+                assert!(tick < 60 * 10, "r = {r}: {off} m up after 10 s");
+            }
+            assert!(up > 1.4 && up < 15.0, "r = {r}: {up} m up");
+        }
+    }
+
+    /// You can't get rid of it by walking on.
+    #[test]
+    fn the_beetle_catches_up_with_a_walker() {
+        let mut w = small_branch(40.0);
+        let e = creature(&mut w, KIND_BEETLE);
+        put(&mut w, e, 40.0, -12.0, 0.0);
+        w.order_creatures(None);
+        let on = FrameInput {
+            player: Input {
+                forward: 1.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let mut most = 0.0f64;
+        for _ in 0..60 * 25 {
+            w.update(TICK_S, &on);
+            w.sync_streamer();
+            most = most.max(w.creatures.walkers[&e].speed());
+            if w.body_health() != Some(100.0) {
+                return;
+            }
+        }
+        panic!("not hit in 25 s; its fastest was {most} m/s");
+    }
+
+    /// However high it met you, it comes down and rests.
+    #[test]
+    fn the_beetle_rests_on_its_feet() {
+        let mut w = small_branch(40.0);
+        let e = creature(&mut w, KIND_BEETLE);
+        put(&mut w, e, 40.0, 14.0, 0.0);
+        // you hover 10 m up
+        w.player.mode = Mode::Fly;
+        let up = crate::lorentz::boost([0.0, 1.0, 0.0], 10.0 / w.params.r_meters);
+        w.player.frame = w.player.frame.mul(&up);
+        w.order_creatures(None);
+        until_hurt(&mut w, 60 * 20);
+        let mut stood = 0;
+        for _ in 0..60 * 8 {
+            run(&mut w, 1);
+            stood += !w.creatures.walkers[&e].flies() as usize;
+        }
+        assert!(stood > 90, "on its feet for {stood} ticks of 480");
+    }
+
     /// Whoever walks across its way is missed.
     #[test]
     fn a_charge_can_be_dodged() {

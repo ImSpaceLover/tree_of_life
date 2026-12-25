@@ -98,7 +98,9 @@ impl World {
                 out.extend_from_slice(&x.to_le_bytes());
             }
         }
-        let creatures: Vec<_> = self.creatures.places().collect();
+        // one that was just killed is still among them, but no longer in the store
+        let alive = |e: Entity| self.engine.store.alive(e);
+        let creatures: Vec<_> = self.creatures.places().filter(|c| alive(c.0)).collect();
         out.extend_from_slice(&(creatures.len() as u32).to_le_bytes());
         for (e, body) in creatures {
             out.extend_from_slice(&e.0.to_le_bytes());
@@ -406,6 +408,21 @@ mod tests {
         assert_eq!((w.edits().len(), w.lamps().count()), (20, 1));
         assert!(!w.is_dead());
         assert!(w.player.home_distance() < 1e-6, "at the spawn");
+    }
+
+    /// Killed, but the tick that takes it away is still to come: time may stand still.
+    #[test]
+    fn a_save_in_the_moment_of_a_kill_is_whole() {
+        for kind in [KIND_SPIDER, KIND_CENTIPEDE] {
+            let mut w = small_branch(3.0);
+            let e = creature(&mut w, kind);
+            w.hurt(e, 1e9);
+            let bytes = w.save();
+            let mut v = small_branch(3.0);
+            assert_eq!(v.load(&bytes), Ok(Loaded::Whole));
+            run(&mut v, 2);
+            assert_eq!(v.creatures().count(), 0);
+        }
     }
 
     /// From before the sun could be moved.

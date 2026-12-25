@@ -97,3 +97,20 @@ who steps aside is missed.
   the cheaper walk planned for them.
 - **Folded wings showed** behind the cases. They are folded to half their
   length, as real ones are.
+
+An independent review of the finished work found these, all fixed, each with a
+test that failed before:
+- **A narrow hole under a long body** left it hanging. The remembered way slid
+  to the walls of the hole and the body spanned the gap. The way is strewn
+  anew now wherever it moved, and all of it moves together: before, parts
+  jumped half a metre a tick while you dug.
+- **The beetle could be outwalked.** It stopped to aim, and whoever walked on
+  was out of range before it was done. It keeps up now while it aims.
+- **It never rested** after a hit high above the ground: the rest ran out on
+  the way down. It counts from the landing now.
+- **Its throw** sent you 40 m up from a 1 m branch, whose pull is soon behind
+  you. It is weaker where the pull is.
+- **In a tunnel narrower than 1.6 m** it was thrown from wall to wall. It
+  keeps to the middle.
+- **A save under a reused handle** showed a spider with the centipede's model,
+  and one made in the moment of a kill lost where everybody was.
