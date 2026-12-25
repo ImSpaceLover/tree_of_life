@@ -28,6 +28,9 @@ pub struct MeshData {
     pub parts: Vec<Around>,
 }
 
+/// Sides of a clump of leaves up close.
+const LEAF_SIDES: usize = 24;
+
 /// Segments around a ball of radius `r` (R) in full detail.
 pub(crate) fn round_sides(r: f64, most: usize) -> usize {
     ((std::f64::consts::TAU * r.sinh() / 0.04).ceil() as usize).clamp(8, most)
@@ -136,7 +139,29 @@ impl MeshData {
         n_lon: usize,
         n_lat: usize,
     ) {
-        let [f1, f2, f3] = complete_basis(cen, &[]);
+        let frame = complete_basis(cen, &[]);
+        self.ball_in(frame, cen, r, c, mat, lumps, n_lon, n_lat);
+    }
+    /// A clump of leaves or a spore, with `n_lon` segments around. `map` takes the chart
+    /// of its solid to that of the mesh. It is turned the same way in every mesh, or its
+    /// lumps and the paint on it would jump as you come closer.
+    pub(crate) fn clump(&mut self, map: &M4, b: &Ball, n_lon: usize, n_lat: usize) {
+        let (r, col, mat, lumps) = ball_look(b);
+        let frame = complete_basis(&b.c, &[]).map(|f| map.apply(&f));
+        self.ball_in(frame, &map.apply(&b.c), r, col, mat, lumps, n_lon, n_lat);
+    }
+    #[allow(clippy::too_many_arguments)]
+    fn ball_in(
+        &mut self,
+        [f1, f2, f3]: [V4; 3],
+        cen: &V4,
+        r: f64,
+        c: [f32; 3],
+        mat: f32,
+        lumps: Option<f64>,
+        n_lon: usize,
+        n_lat: usize,
+    ) {
         let base = self.pos.len() as i32;
         for la in 0..=n_lat {
             let ph = std::f64::consts::PI * la as f64 / n_lat as f64;
@@ -152,13 +177,18 @@ impl MeshData {
                     r
                 };
                 let (cs, sn) = (rr.cosh(), rr.sinh());
-                let u = lin(&lin(&f1, sp * th.cos(), &f2, sp * th.sin()), 1.0, &f3, cp);
-                self.vert(
-                    &lin(cen, cs, &u, sn),
-                    &lin(cen, sn, &u, cs),
-                    c,
-                    [(ph * 3.0) as f32, (lo as f64 / n_lon as f64) as f32, mat],
-                );
+                let (x, y) = (sp * th.cos(), sp * th.sin());
+                let u = lin(&lin(&f1, x, &f2, y), 1.0, &f3, cp);
+                let ex = if mat == MAT_LEAF {
+                    // the direction from the middle, to paint on; the rest of it below
+                    [x as f32, y as f32, mat]
+                } else {
+                    [(ph * 3.0) as f32, (lo as f64 / n_lon as f64) as f32, mat]
+                };
+                self.vert(&lin(cen, cs, &u, sn), &lin(cen, sn, &u, cs), c, ex);
+                if mat == MAT_LEAF {
+                    self.ex.last_mut().unwrap()[3] = cp as f32;
+                }
             }
         }
         // a row at a pole has one triangle per segment, the rest two
@@ -208,7 +238,8 @@ pub fn avatar_mesh(r_m: f64) -> MeshData {
 
 pub const BARK: [f32; 3] = [0.68, 0.49, 0.42];
 pub const BARK_THIN: [f32; 3] = [0.55, 0.45, 0.36];
-pub const LEAF: [f32; 3] = [0.36, 0.64, 0.5];
+/// Leaves between light and shade. The shader makes the other tones from it.
+pub const LEAF: [f32; 3] = [0.32, 0.58, 0.41];
 pub const SPORE: [f32; 3] = [1.0, 0.8, 0.45];
 
 pub fn bark_color(r: f64, tint: f64) -> [f32; 3] {
@@ -289,10 +320,9 @@ pub fn mesh_piece(solid: &Solid, piece: &Piece, bark: bool, leaves: bool, rscale
     if leaves {
         for &bi in &piece.balls {
             let b = &solid.balls[bi];
-            let (r, col, mat, lumps) = ball_look(b);
-            let most = if lumps.is_some() { 14 } else { 10 };
-            let seed = lumps.unwrap_or(0.0);
-            m.ball(&map.apply(&b.c), r, col, mat, lumps.is_some(), seed, most);
+            let (r, _, _, lumps) = ball_look(b);
+            let n = round_sides(r, if lumps.is_some() { LEAF_SIDES } else { 10 });
+            m.clump(map, b, n, (n / 2).max(4));
         }
     }
     m
@@ -321,6 +351,41 @@ mod tests {
                 }
             }
             assert!(edges.values().all(|n| *n == 2), "{n} sides: open");
+        }
+    }
+
+    /// A clump of leaves has the same shape and the same paint in every chart and in
+    /// every detail, or it would jump when you come closer.
+    #[test]
+    fn clumps_keep_their_paint() {
+        let t = generate(&WorldParams::default(), spawn_slot());
+        let leaf = |b: &&Ball| matches!(b.kind, BallKind::Leaf);
+        let b = t
+            .balls
+            .iter()
+            .filter(leaf)
+            .max_by(|a, b| a.r.total_cmp(&b.r));
+        let b = b.unwrap();
+        let turned = boost([0.6, 0.0, 0.8], 0.7);
+        let make = |map: &M4, n: usize| {
+            let mut m = MeshData::default();
+            m.clump(map, b, n, n / 2);
+            m
+        };
+        let (near, far) = (make(&M4::IDENTITY, 24), make(&turned, 8));
+        for (i, e) in far.ex.iter().enumerate() {
+            assert_eq!(e[2], MAT_LEAF);
+            let (la, lo) = (i / 9, i % 9);
+            let j = la * 3 * 25 + lo * 3;
+            for k in [0, 1, 3] {
+                assert!((e[k] - near.ex[j][k]).abs() < 1e-5, "vertex {i}");
+            }
+            let want = turned.apply(&near.pos[j].map(|x| x as f64));
+            let got = far.pos[i].map(|x| x as f64);
+            assert!(
+                (0..4).all(|k| (want[k] - got[k]).abs() < 1e-5),
+                "vertex {i}"
+            );
         }
     }
 

@@ -964,7 +964,8 @@ mod tests {
         }));
         t.settle();
         let coarse = t.s.tubes.count().0;
-        assert!(coarse * 2 < fine, "{coarse} triangles, {fine} before");
+        // what is next to you is in full detail, whatever the setting
+        assert!(coarse * 3 < fine * 2, "{coarse} triangles, {fine} before");
         // every mesh the front end holds is one the streamer still knows
         let known: HashSet<u64> = t.s.known_meshes();
         let lost: Vec<_> = t.has.difference(&known).collect();

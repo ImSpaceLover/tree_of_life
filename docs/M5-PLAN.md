@@ -226,23 +226,26 @@ of the low preset hold.
   things of their own, placed by the seed. A save remembers only those you
   took or broke. They fall when the ground under them is dug.
 
-## T12: leaves
-- Today a clump of leaves is a lumpy ball of one colour. This is only drawing,
-  so it changes in every world, old ones too.
+## T12: leaves (done)
+- A clump of leaves was a lumpy ball of one colour. This is only drawing, so it
+  changed in every world, old ones too.
 - **The style: painted puffs.** Chosen from pictures of four, beside big green
-  leaves, stained glass and copper fans. A clump stays a ball with no more
-  triangles than today; the shader paints it with dabs in three steps, dark
-  and cool in the shade, bright and warm in the light.
-- Still wrong in the trial: up close straight edges cut through the dabs, and
-  the outline is that of a coarse ball. It should be round and ragged.
-- Far away the dabs are smaller than a pixel: they fade to one colour there, or
-  they flicker.
-- The dabs stay where they are on the clump while you walk and while the chart
-  you stand in changes.
+  leaves, stained glass and copper fans. A clump stays a ball. The shader
+  paints it in four tones, dark and cool in the shade, bright and warm in the
+  light, all made from the clump's own colour. So a forest type (T9) only has
+  to pick that colour.
+- **The dabs** are a grey tile of brush strokes (`gd/src/dabs.rs`), read in five
+  sizes from half a clump down to two metres. They shift the light, so the
+  edges between the tones run around them. Sizes too small to see are left out,
+  and the tile is half grey on average: far away nothing flickers or changes
+  its tone.
+- **The outline** is cut ragged and round, however few triangles the ball has.
+- A clump is turned the same way in every mesh, so the paint stays where it is
+  when you come closer. Up close it has 24 sides instead of 14.
+- **Spores**, one ball in 25, are still plain glowing balls.
 
-**Done when.** Pictures from ten metres, from a clump away and from afar each
-show painted leaves without cuts or flicker, and `bench_test` draws no more
-triangles than before.
+**Done when.** Pictures from next to a clump, from a clump away and from afar
+each show painted leaves without cuts, and the budgets of the low preset hold.
 
 ## T13: see-through resin
 Resin is one colour on the one surface around all ground. Made transparent as

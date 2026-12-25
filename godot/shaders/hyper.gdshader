@@ -41,6 +41,53 @@ float hdist_near(vec4 a, vec4 b) {
 	return 2.0 * asinh(0.5 * chord);
 }
 
+// Grey brush strokes, half on average (see gd/src/dabs.rs).
+uniform sampler2D dabs : repeat_enable, filter_linear_mipmap;
+
+// The dabs at `at`, a direction from the middle of a clump, `size` tiles to its radius:
+// -0.5 to 0.5, and nothing where they are too small to see. `side` says how much of each
+// of the three planes they are painted on, `px` how far apart two pixels are.
+float dab(vec3 at, vec3 side, float size, float px) {
+	if (px * size > 0.5) {
+		return 0.0;
+	}
+	vec3 q = at * size;
+	float lod = log2(max(px * size * 256.0, 1e-6));
+	vec3 t = vec3(textureLod(dabs, q.yz, lod).r, textureLod(dabs, q.zx + 0.31, lod).r, textureLod(dabs, q.xy + 0.67, lod).r);
+	return dot(t, side) - 0.5;
+}
+
+// A clump of leaves, painted: the light on it falls in four tones, cool in the shade and
+// warm in the sun, and the dabs move the edges between them. No light has a gradient.
+vec3 painted(vec4 h, float d, vec4 n, vec3 base, vec3 at, float open) {
+	float px = length(fwidth(at));
+	at = normalize(at);
+	vec3 side = pow(abs(at), vec3(8.0));
+	side /= side.x + side.y + side.z;
+	// no two clumps have the same dabs
+	at += fract(base.g * vec3(91.7, 57.3, 33.1)) * 4.0;
+	float broad = dab(at, side, 0.7, px);
+	float mid = dab(at, side, 2.3, px);
+	float fine = dab(at, side, 7.0, px);
+	float head = hyp_facing(h, n);
+	// The outline is ragged and round, however few triangles the ball has. Close to it
+	// you look along its surface, so there less is cut off.
+	float rim = (0.26 + 0.35 * mid + 0.35 * fine) * smoothstep(0.0, 0.25, d);
+	float small = 0.6 * dab(at, side, 22.0, px) + 0.4 * dab(at, side, 70.0, px);
+	float l = hyp_sky(h, n) + 0.6 * broad + 0.6 * mid + 0.5 * fine + 0.5 * small;
+	float soft = 0.02 + 0.7 * fwidth(l);
+	vec3 col = mix(base, vec3(0.01, 0.06, 0.17), 0.7);
+	col = mix(col, base, smoothstep(-soft, soft, l + 0.20));
+	col = mix(col, mix(base, vec3(0.50, 0.66, 0.10), 0.6), smoothstep(-soft, soft, l - 0.26));
+	col = mix(col, mix(base, vec3(1.0, 0.90, 0.32), 0.85), smoothstep(-soft, soft, l - 0.92));
+	// single strokes show within a tone, too
+	col *= 1.0 + 0.22 * mid + 0.30 * fine + 0.35 * small;
+	if (abs(head) < rim) {
+		discard;
+	}
+	return col * open + mix(base, col, 0.5) * hyp_lamps(h, d, n, head);
+}
+
 void vertex() {
 	mat4 chart = mat4(c0, c1, c2, c3);
 	vh = hyp_view_m * (chart * CUSTOM0);
@@ -90,7 +137,8 @@ void fragment() {
 		float plates = sin(a * 2.1 + 2.4 * sin(t * 7.0 + a * 0.6)) * sin(t * 13.0 + 1.7 * sin(a * 1.3));
 		base *= 0.8 + 0.2 * smoothstep(-0.6, 0.6, plates);
 	}
-	vec3 col = hyp_lit(h, d, n, base, mat, open);
+	vec3 col = mat > 0.4 && mat < 0.75 ? painted(h, d, n, base, vec3(vex.x, vex.y, vex.w), open)
+		: hyp_lit(h, d, n, base, mat, open);
 	if (hyp_brush_r > 0.0 && mat < 0.75) {
 		// ring where the scoop's ball meets the surface, a faint tint inside it
 		float db = hdist_near(h, hyp_brush) - hyp_brush_r;

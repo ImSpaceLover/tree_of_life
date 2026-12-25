@@ -22,7 +22,7 @@ const LONGEST: usize = 12;
 /// widened to its average thickness, which halves the error, and a leaf is a lump anyway.
 const TUBE_ROUND: f64 = 2.0;
 const LEAF_ROUND: f64 = 4.0;
-/// Sides of the most detailed leaf.
+/// Sides of the most detailed leaf here. Those next to you have more (`mesh_piece`).
 const LEAF_SIDES: usize = 14;
 
 /// How many sides keep a circle of radius `r` within `tol` of round.
@@ -140,10 +140,9 @@ fn next_ring(ch: &Chain, k: usize, end: usize, tol: impl Fn(usize) -> f64) -> us
 }
 
 fn add_ball(m: &mut MeshData, map: &M4, b: &Ball, tol: f64) {
-    let c = map.apply(&b.c);
-    let (r, col, mat, lumps) = ball_look(b);
+    let r = ball_look(b).0;
     let n = sides_for(r, LEAF_ROUND * tol).min(round_sides(r, LEAF_SIDES));
-    m.ball_low(&c, r, col, mat, lumps, n);
+    m.clump(map, b, n, (n / 2).max(2));
 }
 
 /// How finely a piece at some distance is meshed. Level 0 is everything there is.

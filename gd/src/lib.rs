@@ -14,6 +14,7 @@
 mod api;
 mod creatures;
 mod culling;
+mod dabs;
 mod glows;
 mod hud_info;
 mod meshes;
@@ -149,7 +150,11 @@ impl INode3D for HyperWorld {
 
     fn ready(&mut self) {
         // its global uniforms (hyp_*) are declared in project.godot [shader_globals]
-        self.shader = Some(load::<Shader>("res://shaders/hyper.gdshader"));
+        let mut shader = load::<Shader>("res://shaders/hyper.gdshader");
+        if let Some(dabs) = dabs::texture() {
+            shader.set_default_texture_parameter("dabs", &dabs);
+        }
+        self.shader = Some(shader);
     }
 
     fn unhandled_input(&mut self, event: Gd<InputEvent>) {

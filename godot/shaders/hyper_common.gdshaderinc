@@ -67,17 +67,24 @@ float hyp_dist(vec4 h) {
 	return log(h.w + sqrt(max(h.w * h.w - 1.0, 0.0)));
 }
 
-// The color of a surface point `h` with unit normal `n`, before the haze. `kind` is a
-// mesh material: above 0.75 it glows, above 0.4 it is foliage, below that bark.
-// `open` says how open to the sky the point is: 1 outside, 0 deep in a dug cave.
-vec3 hyp_lit(vec4 h, float d, vec4 n, vec3 base, float kind, float open) {
+// How much a surface point `h` with unit normal `n` faces
+// the camera: 1 straight on, 0 at its outline.
+float hyp_facing(vec4 h, vec4 n) {
 	vec4 e = vec4(0.0, 0.0, 0.0, 1.0) - h.w * h;
 	float el = md(e, e);
-	float head = el > 1e-14 ? md(n, e) * inversesqrt(el) : 1.0;
+	return el > 1e-14 ? md(n, e) * inversesqrt(el) : 1.0;
+}
+
+// How much it faces the great light.
+float hyp_sky(vec4 h, vec4 n) {
 	vec4 sv = vec4(normalize(hyp_sky_dir), 1.0); // the light's ideal point, a null vector
 	// the direction to it at h is sv + md(sv, h) h, of length -md(sv, h), and h is
 	// orthogonal to n: said this way no digits are lost far from the camera
-	float sky = md(n, sv) / max(-md(sv, h), 1e-9);
+	return md(n, sv) / max(-md(sv, h), 1e-9);
+}
+
+// The light of lamps and of the headlamp on it.
+vec3 hyp_lamps(vec4 h, float d, vec4 n, float head) {
 	// Headlamp: a spotlight from the camera along -Z.
 	vec3 lit = vec3(0.0);
 	if (hyp_headlamp > 0.0) {
@@ -94,11 +101,18 @@ vec3 hyp_lit(vec4 h, float d, vec4 n, vec3 base, float kind, float open) {
 		float lam = ll > 1e-20 ? max(md(n, l) * inversesqrt(ll), 0.0) : 1.0;
 		lit += light_col[i].rgb * 1.4 * lam * falloff(dl, 6.0 / hyp_r_meters, light_col[i].w);
 	}
+	return lit;
+}
+
+// The color of a surface point `h` with unit normal `n`, before the haze. `kind` is a
+// mesh material: above 0.75 it glows. `open` says how open to the sky the point is: 1
+// outside, 0 deep in a dug cave.
+vec3 hyp_lit(vec4 h, float d, vec4 n, vec3 base, float kind, float open) {
+	float head = hyp_facing(h, n);
+	float sky = hyp_sky(h, n);
+	vec3 lit = hyp_lamps(h, d, n, head);
 	if (kind > 0.75) { // glowing spores and lamps
 		return base * (0.85 + 0.35 * max(head, 0.0));
-	}
-	if (kind > 0.4) { // foliage: soft light
-		return base * (open * (0.42 + 0.5 * max(sky, 0.0) + 0.12 * max(head, 0.0)) + lit);
 	}
 	return base * (open * (0.28 + 0.62 * max(sky, 0.0) + 0.16 * max(head, 0.0) + 0.06 * max(-sky, 0.0)) + lit);
 }
