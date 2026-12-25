@@ -1,8 +1,9 @@
 //! Creatures' minds: which script a kind of creature runs, when it thinks, and what
 //! happens when its script fails.
 
-use super::creatures::{MAX_AHEAD, MAX_TURN};
+use super::creatures::{MAX_AHEAD, MAX_CLIMB, MAX_FLY, MAX_TURN};
 use super::*;
+use h3_engine::query::TerrainQuery;
 use h3_script::{Script, Seen, Senses};
 use h3_sim::walker::{Order, Walker};
 use std::collections::{BTreeMap, BTreeSet};
@@ -15,13 +16,6 @@ const SIGHT: f64 = 100.0;
 const THINK_EVERY: u64 = 6;
 /// How often to look whether a script's file has changed.
 const LOOK_EVERY: Duration = Duration::from_millis(500);
-
-/// A creature kind's script: its name in the content folder, and the copy built in.
-const SCRIPTS: [(u32, &str, &str); 1] = [(
-    KIND_SPIDER,
-    "spider.luau",
-    include_str!("../../../content/creatures/spider.luau"),
-)];
 
 struct Mind {
     /// None if it doesn't load: its creatures stand still.
@@ -47,12 +41,13 @@ impl Minds {
     /// (Re)load the scripts that are new or whose file has changed. Returns errors.
     fn refresh(&mut self) -> Vec<String> {
         let mut errors = vec![];
-        for (kind, name, built_in) in SCRIPTS {
+        for kind in &KINDS {
+            let (name, built_in) = kind.script;
             let file = self.dir.as_ref().map(|d| d.join(name));
             let changed = file
                 .as_ref()
                 .and_then(|f| std::fs::metadata(f).and_then(|m| m.modified()).ok());
-            if self.minds.get(&kind).is_some_and(|m| m.from == changed) {
+            if self.minds.get(&kind.id).is_some_and(|m| m.from == changed) {
                 continue;
             }
             let source = match (&file, changed) {
@@ -64,7 +59,7 @@ impl Minds {
             let script = source.and_then(|s| Script::load(name, &s));
             let script = script.map_err(|e| errors.push(e)).ok();
             self.minds.insert(
-                kind,
+                kind.id,
                 Mind {
                     script,
                     from: changed,
@@ -93,7 +88,7 @@ impl Minds {
     pub(super) fn order(
         &mut self,
         e: Entity,
-        kind: u32,
+        kind: &Kind,
         tick: u64,
         sense: impl FnOnce() -> Senses,
     ) -> (Order, bool, Option<String>) {
@@ -101,7 +96,7 @@ impl Minds {
         if let Some(o) = known.filter(|_| !(tick + e.0).is_multiple_of(THINK_EVERY)) {
             return (o, false, None);
         }
-        let Some(mind) = self.minds.get_mut(&kind) else {
+        let Some(mind) = self.minds.get_mut(&kind.id) else {
             return (Order::default(), false, None);
         };
         let script = mind.script.as_mut().filter(|_| !mind.failed.contains(&e));
@@ -109,9 +104,15 @@ impl Minds {
         let order = match script.map(|s| s.think(e.0, sense())) {
             Some(Ok(d)) => {
                 bite = d.bite;
+                let most = if d.climb.is_some() {
+                    MAX_FLY
+                } else {
+                    MAX_AHEAD
+                };
                 Order {
-                    ahead: d.ahead.clamp(-MAX_AHEAD, MAX_AHEAD),
+                    ahead: d.ahead.clamp(-most, most),
                     turn: d.turn.clamp(-MAX_TURN, MAX_TURN),
+                    climb: d.climb.map(|c| c.clamp(-MAX_CLIMB, MAX_CLIMB)),
                 }
             }
             Some(Err(text)) => {
@@ -158,8 +159,7 @@ impl World {
                 let kind = match store.kind(o)? {
                     KIND_CAMERA => return None,
                     KIND_BODY => "player".to_string(),
-                    KIND_SPIDER => "spider".to_string(),
-                    other => other.to_string(),
+                    other => Kind::of(other).map_or(other.to_string(), |k| k.name.into()),
                 };
                 Some(Seen {
                     id: o.0,
@@ -171,6 +171,8 @@ impl World {
         Senses {
             tick: self.engine.now,
             speed: w.speed(),
+            height: Ground(self.field()).sample(&here).unwrap_or(0.0) * w.frame.r_meters,
+            flies: w.flies(),
             health: store.health(e).unwrap_or(0.0),
             near,
         }
@@ -179,30 +181,12 @@ impl World {
 
 #[cfg(test)]
 mod tests {
-    use super::super::creatures::tests::{run, small_branch, spider};
+    use super::super::creatures::tests::{put, run, small_branch, spider};
     use super::*;
 
     /// How far (m) the spider is from you.
     fn gap(w: &World, e: Entity) -> f64 {
         w.engine.store.pos(e).unwrap().dist(&w.body_pos()) * w.params.r_meters
-    }
-
-    /// Put the only spider somewhere else: `ahead` metres on, `round` radians round a
-    /// branch of `radius` metres that you stand on top of.
-    fn put(w: &mut World, e: Entity, radius: f64, ahead: f64, round: f64) {
-        let mut f = w.stand_ahead(0.0, 0.0).unwrap();
-        for _ in 0..40 {
-            f.step([0.0, 0.0, -ahead / 40.0]);
-            f = w.stand(&f).unwrap();
-        }
-        f.turn(std::f64::consts::FRAC_PI_2);
-        for _ in 0..40 {
-            f.step([0.0, 0.0, -radius * round / 40.0]);
-            f = w.stand(&f).unwrap();
-        }
-        w.creatures.set_down(std::iter::once((e, f)));
-        w.engine.store.set_pos(e, f.anchor.pos());
-        w.engine.spatial.move_to(e, f.anchor.pos());
     }
 
     /// Wherever it starts within sight, straight below you too, it comes to you and

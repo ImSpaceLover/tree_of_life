@@ -426,7 +426,7 @@ fn queued_commands_apply_at_tick_boundaries_in_order() {
         value: 12.0,
     });
     w.enqueue(Command::Dig { at, radius: 0.01 });
-    w.enqueue(Command::Spawn { kind: 3, at });
+    w.enqueue(Command::Spawn { kind: 9, at });
     // one slow frame: two ticks due, the queue flushes on the first
     w.update(2.0 / 60.0, &f);
     // the dig went through the same edit path as the dig button
@@ -439,11 +439,11 @@ fn queued_commands_apply_at_tick_boundaries_in_order() {
     // the spawn made an entity of its kind, and reported it
     let mut spawned = None;
     w.engine.store.each(&mut |e| {
-        if w.engine.store.kind(e) == Some(3) {
+        if w.engine.store.kind(e) == Some(9) {
             spawned = Some(e);
         }
     });
-    let e = spawned.expect("no entity of kind 3");
+    let e = spawned.expect("no entity of kind 9");
     assert!(
         ev.contains(&Event::Spawned { e }),
         "spawn not reported: {ev:?}"

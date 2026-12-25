@@ -74,7 +74,7 @@ const COMFORT_TOGGLES := [
 	["third_person", "Third-person camera"],
 	["horizon", "Horizon ring around the crosshair"],
 	["dig_cursor", "Digging cursor on the terrain"],
-	["wild", "Wild spiders among the trees"],
+	["wild", "Wild creatures among the trees"],
 ]
 
 # name in the console, label

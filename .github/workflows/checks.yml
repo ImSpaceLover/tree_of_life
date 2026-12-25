@@ -42,6 +42,9 @@ jobs:
       - name: Creature test (a spider walks, its feet stay put)
         run: tools/smoke.sh tests/creature_test.gd
 
+      - name: Kinds test (a centipede bends, a beetle flies and lands)
+        run: tools/smoke.sh tests/kinds_test.gd
+
       - name: Settings test (test worlds and back, digging cursor, key binds)
         run: tools/smoke.sh tests/settings_test.gd
 

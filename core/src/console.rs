@@ -6,8 +6,9 @@
 //! ```text
 //! teleport <u> <v> <w>   move the player in its cell's chart
 //! spawn <kind> [u v w]   queue a spawn at the player's feet, or in the chart; the
-//!                        kind is a number or `spider`, which appears ahead of you
+//!                        kind is a number, or a creature, which appears ahead of you
 //! order <ahead> <turn>   send every creature on (m/s, rad/s to the left)
+//! order <ahead> <turn> <climb>  the same in the air (m/s up), for those with wings
 //! order off              let them decide for themselves again
 //! damage <amount>        queue damage on the player entity
 //! kill                   kill the body: the camera spectates its death point
@@ -32,14 +33,15 @@ use crate::params::Preset;
 use crate::player::Mode;
 use crate::testworld::TestWorld;
 use crate::world::{
-    creatures::{MAX_AHEAD, MAX_TURN},
-    kind_named, World, ACTIVE_RADIUS, KIND_SPIDER, MAX_TIME_SCALE, PARAM_RANGES, RESPAWN_DELAY_S,
+    creatures::{MAX_AHEAD, MAX_CLIMB, MAX_FLY, MAX_TURN},
+    kind_named, Kind, World, ACTIVE_RADIUS, MAX_TIME_SCALE, PARAM_RANGES, RESPAWN_DELAY_S,
 };
 use h3_engine::commands::Command;
 use h3_sim::walker::Order;
 
-const USAGE: &str = "usage: teleport <u> <v> <w> | spawn <kind | spider> [u v w] \
-     | order <ahead> <turn> | order off | damage <amount> \
+const USAGE: &str =
+    "usage: teleport <u> <v> <w> | spawn <kind | spider | centipede | beetle> [u v w] \
+     | order <ahead> <turn> [climb] | order off | damage <amount> \
      | kill | param <name> <value> | fly | walk | respawn | spectator | time <scale> \
      | entities | events | world <default|cylinder|sphere|hyperplane> [radius] \
      | preset <pc|low> | sun <here|back>";
@@ -210,8 +212,9 @@ fn spawn(world: &mut World, args: &[&str]) -> String {
     }
     let Some(kind) = kind_named(args[0]) else {
         return format!(
-            "error: bad kind `{}` — expected spider or a number",
-            args[0]
+            "error: bad kind `{}` — expected {} or a number",
+            args[0],
+            Kind::names()
         );
     };
     let at = if args.len() == 4 {
@@ -226,9 +229,9 @@ fn spawn(world: &mut World, args: &[&str]) -> String {
             Some(at) => at,
             None => return PAST_THE_EDGE.to_string(),
         }
-    } else if kind == KIND_SPIDER {
-        // not where you stand
-        match world.stand_ahead(4.0, 0.0) {
+    } else if let Some(gait) = world.gait(kind) {
+        // not where you stand, whichever way its tail lies
+        match world.stand_ahead(4.0 + gait.length(), 0.0) {
             Some(f) => f.anchor.pos(),
             None => return "error: no ground ahead of you".to_string(),
         }
@@ -246,7 +249,7 @@ fn spawn(world: &mut World, args: &[&str]) -> String {
     }
 }
 
-/// `order <ahead> <turn>`: what all creatures do until `order off`.
+/// `order <ahead> <turn> [climb]`: what all creatures do until `order off`.
 fn order(world: &mut World, args: &[&str]) -> String {
     if args == ["off"] {
         world.order_creatures(None);
@@ -255,11 +258,19 @@ fn order(world: &mut World, args: &[&str]) -> String {
     let v: Vec<f64> = args.iter().filter_map(|a| a.parse().ok()).collect();
     match (args.len(), v.as_slice()) {
         (2, &[ahead, turn]) if ahead.abs() <= MAX_AHEAD && turn.abs() <= MAX_TURN => {
-            world.order_creatures(Some(Order { ahead, turn }));
+            world.order_creatures(Some(Order::walk(ahead, turn)));
             format!("creatures: {ahead} m/s ahead, turning {turn} rad/s")
         }
+        (3, &[ahead, turn, climb])
+            if ahead.abs() <= MAX_FLY && turn.abs() <= MAX_TURN && climb.abs() <= MAX_CLIMB =>
+        {
+            let climb = Some(climb);
+            world.order_creatures(Some(Order { ahead, turn, climb }));
+            format!("creatures with wings: {ahead} m/s ahead, turning {turn} rad/s, in the air")
+        }
         _ => format!(
-            "error: order takes `off`, or a speed up to {MAX_AHEAD} m/s and a turn up to {MAX_TURN} rad/s"
+            "error: order takes `off`, or a speed up to {MAX_AHEAD} m/s and a turn up to {MAX_TURN} rad/s, \
+             or up to {MAX_FLY} m/s, a turn and a climb up to {MAX_CLIMB} m/s"
         ),
     }
 }

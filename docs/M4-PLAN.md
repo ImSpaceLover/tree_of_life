@@ -1,8 +1,8 @@
-# M4: a fight, then swarms — development plan
+# M4a: a fight — development plan
 
-A plan in two parts: **M4a**, a rough slice you can lose at, and **M4b**,
-forty spiders at once. M4a is a few days of work and is played before M4b
-is planned in detail.
+**M4a** is a rough slice you can lose at: a few days of work. What comes
+after it is in `docs/CREATURES-PLAN.md`; what is known about swarms, once the
+second part of this plan, is at the end.
 
 ## Why a slice first
 - Everything so far is a place. Nothing in it wants anything from you, and
@@ -24,7 +24,7 @@ is planned in detail.
   respawn and teleport.
 
 ## Non-goals
-- No wand, no items, no loot: M5 and M7.
+- No wand, no items, no loot: M6 and M7.
 - No new creature and no attack animation.
 - No difficulty curve. Spiders come at a fixed pace.
 
@@ -83,9 +83,9 @@ and a save knows which ones are wild.
 
 ---
 
-# M4b: swarms
+# Swarms (now M10)
 
-Planned in detail after M4a has been played. Known already:
+They come after the wands. Known already:
 - **Fewer ground probes per walk.** A spider costs 45–200 µs a tick, nearly
   all of it probes. A hundred need under 20 µs: far ones step on a plane
   fitted to the ground, the farthest only slide.

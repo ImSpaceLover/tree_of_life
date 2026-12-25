@@ -51,11 +51,11 @@
 - **Detailed plans,** all finished: `docs/M0-M1-TASKS.md`,
   `docs/M1-FIXES.md`, `docs/M2-PLAN.md` (models + culling) and
   `docs/M3-PLAN.md` (one spider).
-- **Generation is frozen until M6:** the golden fingerprints may not change
+- **Generation is frozen until M5:** the golden fingerprints may not change
   before old generator versions can be kept.
 
 **Risks:**
-- 40 creatures with IK on the preferred specs (decided by M4's probe;
+- 40 creatures with IK on the preferred specs (decided by M10's probe;
   fallback: fewer far IK legs).
 - Every generator version kept forever (guarded by golden hashes).
 
@@ -442,7 +442,7 @@ copying from it:
   renet or quinn with Steam relays.
 - **Free:**
   - terrain (seed, settings, versions, mod hash), once generation uses a
-    pure-Rust maths library (M6): one differing bit can add a branch;
+    pure-Rust maths library (M5): one differing bit can add a branch;
   - the ordered edit list (~100 KB per 1,500 scoops, lazy bakes);
   - legs computed locally.
 - **Synced:**
@@ -528,20 +528,17 @@ All of it behind the `dev` feature.
 - **M3b (done): the spider decides.**
   - `h3-script` with Luau; the spider's wander/chase behaviour in Luau.
 - **M4a (done): a rough slice** (details: `docs/M4-PLAN.md`). The spider can
-  hurt you, one hard-coded bolt, a beacon home. What feels missing decides
-  the order of M4b–M8.
-- **M4b: swarms.**
-  - Stats, damage, effects, controller.
-  - AI LOD, instancing, group agents, nav graph.
-  - Presets 100/40.
-  - Probe: 40 spiders on the budget of the low preset, 100 on a PC.
-- **M5: H² inventory.**
+  hurt you, one hard-coded bolt, a beacon home. After it the order was
+  changed: more creatures, terrain, inventory and wands before swarms.
+- **M4b: a centipede and a beetle that flies** (details:
+  `docs/CREATURES-PLAN.md`). Creatures become data.
+- **M5: terrain and materials.** Registry, `Shape`, region layer, generator
+  versions per region, materials and yields. Generation moves to a pure-Rust
+  maths library with the first new version.
+- **M6: H² inventory.**
   - Geometry and tests, Control, rules, `MoveItem`, pickups, death stash.
   - The world save (`TOL1`) gets the inventory and script state, with a
     migration from the format before it, tested on a stored file.
-- **M6:** registry, `Shape`, region layer, generator versions per region,
-  materials and yields. Generation moves to a pure-Rust maths library with
-  the first new version.
 - **M7: wands.**
   - Rules, compiler, preview.
   - Spells (Luau + data): dig and fill bolts, splitter, light, trigger.
@@ -549,6 +546,11 @@ All of it behind the `dev` feature.
 - **M8:** structures.
 - **M9:** first playable slice, with a HUD that reads at 1280×800 and the
   first sounds (steps, digging, wind).
+- **M10: swarms.**
+  - Effects, controller.
+  - AI LOD, instancing, group agents, nav graph.
+  - Presets 100/40.
+  - Probe: 40 spiders on the budget of the low preset, 100 on a PC.
 - **After the slice:**
   - liquids;
   - giants;

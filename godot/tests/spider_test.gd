@@ -48,7 +48,7 @@ func _run() -> void:
 		print(w.hud())
 		_check(false, "the spider was not placed")
 		return
-	var spider := Spider.attach(w.model_node(id))
+	var spider := CreatureRig.attach(w.model_node(id))
 	await _frames(3)
 
 	# standing, body level, then tilted 20 degrees: the feet stay on the bark
@@ -60,7 +60,7 @@ func _run() -> void:
 		await _frames(3)
 		var worst := 0.0
 		var lowest_knee := 9.0
-		for n in Spider.LEGS:
+		for n in spider.legs:
 			worst = maxf(worst, _height(w, id, spider.feet[n]))
 			lowest_knee = minf(lowest_knee, spider.knees[n].y - spider.feet[n].y)
 		print("tilt %d: worst foot %.4f m from the bark, lowest knee %.2f m above its foot" % [tilt, worst, lowest_knee])

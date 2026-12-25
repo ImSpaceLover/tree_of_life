@@ -10,7 +10,10 @@ use h3_space::local::LocalFrame;
 
 /// The version of this part. Bump it per change and keep reading the older ones.
 /// 2: where the sun is. 3: where home is, dead or alive, and which spiders are wild.
-const VERSION: u32 = 3;
+/// 4: creatures of several parts.
+const VERSION: u32 = 4;
+/// No creature has more parts than this.
+const MAX_PARTS: u32 = 64;
 
 /// The parts of a save that aren't terrain, read and checked but not yet in use.
 pub(super) struct Living {
@@ -18,7 +21,8 @@ pub(super) struct Living {
     camera: Entity,
     /// None if you were dead: you come back at home.
     you: Option<(Entity, Player)>,
-    creatures: Vec<(Entity, Frame)>,
+    /// The parts of their bodies.
+    creatures: Vec<(Entity, Vec<Frame>)>,
     sun: Option<Ideal>,
     /// None in an older save made while you were dead.
     home: Option<(Cell, V4)>,
@@ -96,9 +100,12 @@ impl World {
         }
         let creatures: Vec<_> = self.creatures.places().collect();
         out.extend_from_slice(&(creatures.len() as u32).to_le_bytes());
-        for (e, f) in creatures {
+        for (e, body) in creatures {
             out.extend_from_slice(&e.0.to_le_bytes());
-            write_frame(&mut out, &f);
+            out.extend_from_slice(&(body.len() as u32).to_le_bytes());
+            for f in body {
+                write_frame(&mut out, &f);
+            }
         }
         out.push(self.lights.sun.is_some() as u8);
         if let Some(s) = self.lights.sun {
@@ -143,11 +150,11 @@ impl World {
         self.fights = fights::Fights::at(l.state.tick);
         self.fights.wild = l.wild.into_iter().collect();
         let r_m = self.params.r_meters;
-        self.creatures.set_down(
-            l.creatures
-                .into_iter()
-                .map(|(e, f)| (e, LocalFrame::new(f, r_m))),
-        );
+        self.creatures
+            .set_down(l.creatures.into_iter().map(|(e, body)| {
+                let parts = body.into_iter().map(|f| LocalFrame::new(f, r_m));
+                (e, parts.collect())
+            }));
         if let Some((body, _)) = l.you {
             self.engine.body = body;
         }
@@ -200,10 +207,13 @@ fn read(bytes: &[u8]) -> Result<Living, save::LoadError> {
     }
     let n = r.u32()? as usize;
     let state = save::load(r.take(n)?)?;
-    let is = |e: Entity, kind: u32| {
+    let kind_of = |e: Entity| {
         let mut all = state.entities.iter();
-        all.any(|s| Entity::new(s.slot, s.gen) == e && s.kind == kind)
+        let s = all.find(|s| Entity::new(s.slot, s.gen) == e)?;
+        Some(s.kind)
     };
+    let is = |e: Entity, kind: u32| kind_of(e) == Some(kind);
+    let is_creature = |e: Entity| kind_of(e).and_then(Kind::of).is_some();
     let place = |r: &mut Reader<'_>| {
         let at = read_position(r)?;
         let on = (mdot(&at.p, &at.p) + 1.0).abs() < 1e-3 * at.p[3] * at.p[3];
@@ -242,8 +252,11 @@ fn read(bytes: &[u8]) -> Result<Living, save::LoadError> {
     let mut creatures = vec![];
     for _ in 0..n {
         let e = Entity(r.u64()?);
-        there(is(e, KIND_SPIDER))?;
-        creatures.push((e, read_frame(&mut r)?));
+        there(is_creature(e))?;
+        let parts = if version >= 4 { r.u32()? } else { 1 };
+        there((1..=MAX_PARTS).contains(&parts))?;
+        let body: Result<_, _> = (0..parts).map(|_| read_frame(&mut r)).collect();
+        creatures.push((e, body?));
     }
     let sun = if version >= 2 && r.take(1)?[0] != 0 {
         let cell = Cell::new(r.i64()?, r.i64()?, r.i64()?);
@@ -262,7 +275,7 @@ fn read(bytes: &[u8]) -> Result<Living, save::LoadError> {
         home = Some(place(&mut r)?);
         for _ in 0..r.u32()? {
             let e = Entity(r.u64()?);
-            there(is(e, KIND_SPIDER))?;
+            there(is_creature(e))?;
             wild.push(e);
         }
     }
@@ -279,13 +292,14 @@ fn read(bytes: &[u8]) -> Result<Living, save::LoadError> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::creatures::tests::{run, small_branch, spider};
+    use super::super::creatures::tests::{creature, run, small_branch, spider};
     use super::*;
     use h3_sim::walker::Order;
 
     const FORMAT3: &[u8] = include_bytes!("../../tests/data/world-format3.sav");
     const LIVING1: &[u8] = include_bytes!("../../tests/data/world-living1.sav");
     const LIVING2: &[u8] = include_bytes!("../../tests/data/world-living2.sav");
+    const LIVING3: &[u8] = include_bytes!("../../tests/data/world-living3.sav");
 
     fn quick() -> WorldParams {
         WorldParams {
@@ -302,10 +316,7 @@ mod tests {
     fn a_save_brings_back_you_and_the_creatures() {
         let mut w = small_branch(3.0);
         let e = spider(&mut w);
-        w.order_creatures(Some(Order {
-            ahead: 1.5,
-            turn: 0.4,
-        }));
+        w.order_creatures(Some(Order::walk(1.5, 0.4)));
         w.player.pitch = -0.4;
         run(&mut w, 200);
         w.enqueue(Command::Damage {
@@ -424,6 +435,63 @@ mod tests {
         assert!(w.fights.wild.is_empty());
         run(&mut w, 2);
         assert_eq!(w.creatures().count(), 1);
+    }
+
+    /// From before creatures had several parts.
+    #[test]
+    fn a_save_from_before_long_bodies_still_loads() {
+        let mut w = World::new(quick());
+        assert_eq!(w.load(LIVING3), Ok(Loaded::Whole));
+        assert_eq!(w.body_health(), Some(70.0));
+        assert!(w.sun_moved());
+        assert_eq!(w.fights.wild.len(), 1);
+        w.wild = true; // or a wild one is taken away
+        run(&mut w, 2);
+        let all: Vec<_> = w.creatures().collect();
+        assert_eq!((all.len(), all[0].kind), (1, KIND_SPIDER));
+        assert_eq!(w.engine.store.health(all[0].entity), Some(60.0));
+    }
+
+    /// Bent round a branch, or in the air, they are as they were.
+    #[test]
+    fn a_save_keeps_bent_and_flying_bodies() {
+        let mut w = small_branch(3.0);
+        let e = creature(&mut w, KIND_CENTIPEDE);
+        w.order_creatures(Some(Order::walk(2.0, 1.2)));
+        run(&mut w, 200);
+        let mut v = small_branch(3.0);
+        assert_eq!(v.load(&w.save()), Ok(Loaded::Whole));
+        run(&mut v, 2);
+        let parts = |w: &World| {
+            let body = w.creatures.walkers[&e].body();
+            body.map(|f| f.anchor.pos()).collect::<Vec<_>>()
+        };
+        let (a, b) = (parts(&w), parts(&v));
+        assert_eq!((a.len(), b.len()), (12, 12));
+        for (a, b) in a.iter().zip(&b) {
+            assert!(a.dist(b) * w.params.r_meters < 0.1);
+        }
+
+        let mut w = small_branch(3.0);
+        let e = creature(&mut w, KIND_BEETLE);
+        let climb = Some(3.0);
+        w.order_creatures(Some(Order {
+            ahead: 0.0,
+            turn: 0.0,
+            climb,
+        }));
+        run(&mut w, 120);
+        assert_eq!(v.load(&w.save()), Ok(Loaded::Whole));
+        v.order_creatures(Some(Order {
+            ahead: 0.0,
+            turn: 0.0,
+            climb: Some(0.0),
+        }));
+        run(&mut v, 60);
+        let (a, b) = (&w.creatures.walkers[&e], &v.creatures.walkers[&e]);
+        assert!(b.flies());
+        let apart = a.frame.anchor.pos().dist(&b.frame.anchor.pos()) * w.params.r_meters;
+        assert!(apart < 0.5, "it is {apart} m from where it flew");
     }
 
     #[test]

@@ -30,17 +30,22 @@ pub struct Senses {
     pub tick: u64,
     /// How fast it goes (m/s).
     pub speed: f64,
+    /// How far (m) it is from the nearest ground, and whether it is flying.
+    pub height: f64,
+    pub flies: bool,
     /// 100 is unhurt.
     pub health: f64,
     /// Everything in sight but itself.
     pub near: Vec<Seen>,
 }
 
-/// What it decided: where to go (m/s ahead, rad/s to the left), and whether to bite.
+/// What it decided: where to go (m/s ahead, rad/s to the left, and if it is to fly, m/s
+/// up), and whether to bite.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Decision {
     pub ahead: f64,
     pub turn: f64,
+    pub climb: Option<f64>,
     pub bite: bool,
 }
 
@@ -201,9 +206,19 @@ fn offer(lua: &Lua, me: &Table, world: &Table, now: &Shared) -> mlua::Result<()>
         let d = &mut n.get().decision;
         d.ahead = number(ahead, "the speed")?;
         d.turn = number(turn.unwrap_or(0.0), "the turn")?;
+        d.climb = None;
         Ok(())
     };
     me.set("walk", lua.create_function(walk)?)?;
+    let n = now.clone();
+    let fly = move |_: &Lua, (_, ahead, turn, climb): (Table, f64, Option<f64>, Option<f64>)| {
+        let d = &mut n.get().decision;
+        d.ahead = number(ahead, "the speed")?;
+        d.turn = number(turn.unwrap_or(0.0), "the turn")?;
+        d.climb = Some(number(climb.unwrap_or(0.0), "the climb")?);
+        Ok(())
+    };
+    me.set("fly", lua.create_function(fly)?)?;
     let n = now.clone();
     let bite = move |_: &Lua, _: Table| {
         n.get().decision.bite = true;
@@ -216,6 +231,12 @@ fn offer(lua: &Lua, me: &Table, world: &Table, now: &Shared) -> mlua::Result<()>
     let n = now.clone();
     let speed = move |_: &Lua, _: Table| Ok(n.get().senses.speed);
     me.set("speed", lua.create_function(speed)?)?;
+    let n = now.clone();
+    let height = move |_: &Lua, _: Table| Ok(n.get().senses.height);
+    me.set("height", lua.create_function(height)?)?;
+    let n = now.clone();
+    let flies = move |_: &Lua, _: Table| Ok(n.get().senses.flies);
+    me.set("flies", lua.create_function(flies)?)?;
 
     let place = |lua: &Lua, s: &Seen| {
         let t = lua.create_table()?;
@@ -285,6 +306,8 @@ mod tests {
         Senses {
             tick: 7,
             speed: 1.5,
+            height: 3.0,
+            flies: true,
             health: 60.0,
             near: vec![
                 Seen {
@@ -318,9 +341,21 @@ mod tests {
         let want = Decision {
             ahead: 2.0,
             turn: -0.5,
+            climb: None,
             bite: true,
         };
         assert_eq!(d, Ok(want));
+        let d = think("self:walk(1) if self:flies() then self:fly(5, 1, self:height()) end");
+        let want = Decision {
+            ahead: 5.0,
+            turn: 1.0,
+            climb: Some(3.0),
+            bite: false,
+        };
+        assert_eq!(d, Ok(want));
+        let d = think("self:fly(5) self:walk(1)");
+        assert_eq!(d.unwrap().climb, None, "the last word counts");
+        assert!(think("self:fly(1, 0, 0/0)").is_err());
     }
 
     #[test]

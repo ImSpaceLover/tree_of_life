@@ -4,3 +4,4 @@
 *.import
 /build
 screenshots/
+__pycache__/

@@ -1,7 +1,6 @@
 //! Fights: what hurts and heals, the bolts you cast, the spiders that come by themselves
 //! and the beacon you come back to. All of it happens on the tick.
 
-use super::creatures::KIND_SPIDER;
 use super::lights::{Glow, Source, LAMP_RANGE_M};
 use super::*;
 use h3_engine::query::{dir_of, Probe, TerrainQuery};
@@ -12,24 +11,16 @@ use std::collections::{BTreeMap, BTreeSet};
 /// The one program there is for [`Command::Cast`]: a bolt.
 pub const BOLT: u64 = 1;
 
-/// What a bite takes, how far (m) from the creature it reaches, and the ticks between
-/// two of the same creature.
-const BITE: f64 = 12.0;
-const BITE_REACH_M: f64 = 2.8;
-const BITE_EVERY: u64 = 60;
-/// The middle of a spider's body: metres above its feet.
-const BODY_M: f64 = 0.5;
-
+/// Something that throws you also lifts you: by this share of the push.
+const LIFT: f64 = 0.45;
 /// You heal this much a second, once nothing has hurt you for so many ticks.
 const HEAL: f64 = 5.0;
 const HEAL_AFTER: u64 = 300;
 /// Ticks for which nothing bites you after you came back.
 const GRACE: u64 = 180;
 
-/// A bolt: what it takes, how close (m) to a creature's middle it has to pass, metres a
-/// second, how far it goes, and the ticks between two.
+/// A bolt: what it takes, metres a second, how far it goes, and the ticks between two.
 const BOLT_DAMAGE: f64 = 40.0;
-const BOLT_HIT_M: f64 = 0.9;
 const BOLT_SPEED: f64 = 60.0;
 const BOLT_RANGE_M: f64 = 90.0;
 const BOLT_EVERY: u64 = 24;
@@ -42,7 +33,7 @@ const BOLT_COLOR: [f32; 3] = [0.45, 0.9, 1.0];
 const FLASH: u64 = 9;
 const HURT_COLOR: [f32; 3] = [1.0, 0.45, 0.3];
 
-/// Wild spiders: a try every so many ticks, how many (and within what distance, m) are
+/// Wild creatures: a try every so many ticks, how many (and within what distance, m) are
 /// enough, how far away they appear and beyond what distance they are forgotten.
 const WILD_EVERY: u64 = 1200;
 const WILD_RETRY: u64 = 60;
@@ -108,6 +99,12 @@ impl Fights {
         self.bite_at = tick + GRACE;
     }
 
+    /// Don't make the next wild creature wait.
+    #[cfg(test)]
+    pub(super) fn come_now(&mut self) {
+        self.next_wild = 0;
+    }
+
     fn new_id(&mut self) -> u64 {
         self.last_id += 1;
         self.last_id
@@ -132,8 +129,10 @@ fn chance(seed: u64, n: u64) -> f64 {
 }
 
 impl World {
-    /// Take `amount` health from `e`, with all that follows.
+    /// Take `amount` health from `e`, or less if it is tough, with all that follows.
     pub(super) fn hurt(&mut self, e: Entity, amount: f64) {
+        let kind = self.engine.store.kind(e).and_then(Kind::of);
+        let amount = amount / kind.map_or(1.0, |k| k.tough);
         if e == self.engine.body && amount > 0.0 {
             self.fights.heal_at = self.engine.now + HEAL_AFTER;
         }
@@ -153,13 +152,14 @@ impl World {
         if self.is_dead() || !ready || now < self.fights.bite_at {
             return;
         }
-        let Some(w) = self.creatures.walkers.get(&e) else {
+        let kind = self.engine.store.kind(e).and_then(Kind::of);
+        let (Some(w), Some(kind)) = (self.creatures.walkers.get(&e), kind) else {
             return;
         };
-        let from = w.frame.to_h([0.0, BODY_M, 0.0]);
+        let from = w.frame.to_h([0.0, kind.middle, 0.0]);
         let you = self.body_pos();
         let far = from.dist(&you);
-        if far * self.params.r_meters > BITE_REACH_M {
+        if far * self.params.r_meters > kind.bite.reach {
             return;
         }
         // not through wood
@@ -168,8 +168,30 @@ impl World {
         if !matches!(way, Probe::Miss) {
             return;
         }
-        self.fights.next_bite.insert(e, now + BITE_EVERY);
-        self.hurt(self.engine.body, BITE);
+        self.fights.next_bite.insert(e, now + kind.bite.every);
+        if kind.bite.push > 0.0 {
+            let frame = LocalFrame::new(self.body_at(), self.params.r_meters);
+            let away = frame.to_m(&from).map(|x| -x);
+            self.throw(away, kind.bite.push);
+        }
+        self.hurt(self.engine.body, kind.bite.damage);
+    }
+
+    /// Throw your body `way` (in its own axes) and up, by `speed` m/s. What is in the way
+    /// stops it as it stops any other step of yours.
+    fn throw(&mut self, way: [f64; 3], speed: f64) {
+        let flat = way[0].hypot(way[2]);
+        let (x, z) = if flat > 1e-6 {
+            (way[0] / flat, way[2] / flat)
+        } else {
+            (0.0, 1.0)
+        };
+        let by = [x, LIFT, z].map(|v| v * speed / self.params.r_meters);
+        for vel in [&mut self.player.vel, &mut self.player.fly_vel] {
+            for (v, b) in vel.iter_mut().zip(by) {
+                *v += b;
+            }
+        }
     }
 
     /// Cast a bolt from your eyes. False if you can't, or not yet.
@@ -266,14 +288,16 @@ impl World {
         let at = f.anchor.pos();
         let all = self.creatures.walkers.iter();
         let near = all.filter_map(|(&e, w)| {
-            let far = w.frame.to_h([0.0, BODY_M, 0.0]).dist(&at) * f.r_meters;
-            let there = self.engine.store.alive(e) && self.engine.store.is_active(e);
-            (there && far < BOLT_HIT_M).then_some((far, e))
+            let store = &self.engine.store;
+            let kind = store.kind(e).and_then(Kind::of)?;
+            let part = |p: &LocalFrame| p.to_h([0.0, kind.middle, 0.0]).dist(&at) * f.r_meters;
+            let far = w.body().map(part).fold(f64::INFINITY, f64::min);
+            (store.is_active(e) && far < kind.hit).then_some((far, e))
         });
         near.min_by(|a, b| a.0.total_cmp(&b.0)).map(|x| x.1)
     }
 
-    /// Spiders come by themselves, and are forgotten when you are far away or want none.
+    /// Creatures come by themselves, and are forgotten when you are far away or want none.
     fn tick_wild(&mut self) {
         let now = self.engine.now;
         if !self.wild {
@@ -308,11 +332,17 @@ impl World {
             return;
         }
         self.fights.next_wild = now + WILD_RETRY;
-        let Some(w) = self.wild_spot() else {
+        let mut dice = chance(self.params.seed as u64, now ^ 0x5eed);
+        let kind = KINDS.iter().find(|k| {
+            dice -= k.wild;
+            dice < 0.0
+        });
+        let kind = kind.unwrap_or(&KINDS[0]);
+        let Some(w) = self.wild_spot(kind) else {
             return;
         };
         let at = w.frame.anchor.pos();
-        let e = self.engine.store.spawn(KIND_SPIDER, at);
+        let e = self.engine.store.spawn(kind.id, at);
         self.engine.spatial.insert(e, at);
         self.engine.bus.push(Event::Spawned { e });
         self.creatures.walkers.insert(e, w);
@@ -320,8 +350,8 @@ impl World {
         self.fights.next_wild = now + WILD_EVERY;
     }
 
-    /// A spider standing somewhere around you, if this tick's direction has a place.
-    fn wild_spot(&self) -> Option<Walker> {
+    /// A creature standing somewhere around you, if this tick's direction has a place.
+    fn wild_spot(&self, kind: &Kind) -> Option<Walker> {
         let seed = self.params.seed as u64 ^ self.engine.now.rotate_left(32);
         let (near, far) = WILD_FROM_M;
         let mut f = self.body_frame();
@@ -333,7 +363,7 @@ impl World {
         }
         let ground = Ground(self.field());
         let f = placing::stand_on(&ground, &f)?;
-        Walker::stand(&self.creatures.gait, &ground, f)
+        Walker::stand(self.creatures.gait(kind), &ground, f)
     }
 
     /// Whether the ground around the body is known.
@@ -466,26 +496,14 @@ mod tests {
     /// Put the spider `ahead` metres on, then `round` radians round a branch of
     /// `radius` metres.
     fn put(w: &mut World, e: Entity, radius: f64, ahead: f64, round: f64) {
-        let mut f = w.stand_ahead(0.0, 0.0).unwrap();
-        for _ in 0..40 {
-            f.step([0.0, 0.0, -ahead / 40.0]);
-            f = w.stand(&f).unwrap();
-        }
-        f.turn(std::f64::consts::FRAC_PI_2);
-        for _ in 0..40 {
-            f.step([0.0, 0.0, -radius * round / 40.0]);
-            f = w.stand(&f).unwrap();
-        }
-        w.creatures.set_down(std::iter::once((e, f)));
-        w.engine.store.set_pos(e, f.anchor.pos());
-        w.engine.spatial.move_to(e, f.anchor.pos());
+        creatures::tests::put(w, e, radius, ahead, round);
         run(w, 1);
     }
     /// Look at a creature.
     fn look_at(w: &mut World, e: Entity) {
         for _ in 0..3 {
             let eyes = w.eyes();
-            let at = w.creatures.walkers[&e].frame.to_h([0.0, BODY_M, 0.0]);
+            let at = w.creatures.walkers[&e].frame.to_h([0.0, 0.5, 0.0]);
             let [x, y, z] = eyes.to_m(&at);
             let look = FrameInput {
                 player: Input {
@@ -531,7 +549,7 @@ mod tests {
         };
         let bites = fight();
         assert_eq!(bites.len(), 9);
-        assert!(bites.windows(2).all(|b| b[1] - b[0] >= BITE_EVERY));
+        assert!(bites.windows(2).all(|b| b[1] - b[0] >= KINDS[0].bite.every));
         assert_eq!(bites, fight());
     }
 
@@ -551,9 +569,13 @@ mod tests {
         put(&mut w, e, 3.0, 2.0, 0.0);
         assert!(bitten(&mut w), "from 2 m");
         w.bite(e);
-        assert_eq!(w.body_health(), Some(100.0 - BITE), "twice at once");
+        assert_eq!(
+            w.body_health(),
+            Some(100.0 - KINDS[0].bite.damage),
+            "twice at once"
+        );
         // a wall between you
-        let from = w.creatures.walkers[&e].frame.to_h([0.0, BODY_M, 0.0]);
+        let from = w.creatures.walkers[&e].frame.to_h([0.0, 0.5, 0.0]);
         let you = w.body_pos().in_chart(from.cell);
         let far = from.dist(&w.body_pos());
         let mid = exp_map(&from.p, &toward(&from.p, &you), 0.5 * far);
@@ -772,7 +794,7 @@ mod tests {
         assert_eq!(w.body_health(), Some(100.0));
         run(&mut w, GRACE as usize);
         w.bite(e);
-        assert_eq!(w.body_health(), Some(100.0 - BITE));
+        assert_eq!(w.body_health(), Some(100.0 - KINDS[0].bite.damage));
     }
 
     /// Among the trees, wild spiders come by themselves: never more than enough, the same

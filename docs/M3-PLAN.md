@@ -214,7 +214,7 @@ up; the fingerprint repeats.
   every foot always looked out of place and the spider stood still for good.
   Both now take the slope of the field 0.7 m around the body.
 - **The mind forgets on a save.** `self.memory` isn't stored, so a loaded
-  spider notices you again. Script state is saved with M5's format.
+  spider notices you again. Script state is saved with M6's format.
 - **Straight below you there is no "towards".** Walking at the target's
   projection stops above it. The script goes on while that brings it
   closer, and tries a quarter turn when it doesn't.
