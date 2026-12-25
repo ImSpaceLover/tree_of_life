@@ -202,8 +202,8 @@ places whose trees still change. Built with `NEXT_TREES=1` it grows version 2,
 to try it out, and the online checks run both ways.
 
 - **Few, giant trees.** You see one or two at a time, rarely more than four,
-  and what was spread over many is gathered in them. Fruits are today's glowing spores; from T14
-  on they light the world. One tree of an ordinary forest:
+  and what was spread over many is gathered in them. Fruits are today's glowing
+  spores; from T14 on they light the world. One tree of an ordinary forest:
 
   | | Version 1 | Version 2 |
   |---|---|---|

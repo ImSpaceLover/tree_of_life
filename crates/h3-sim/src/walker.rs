@@ -72,6 +72,10 @@ const LOOK_AGAIN: u32 = 12;
 const MAX_TILT: f64 = 0.7;
 /// The ground this far (m) around a body decides which way is up for it.
 const FOOTING: f64 = 0.7;
+/// So many ticks without getting anywhere are too many, and it goes on without waiting for
+/// its feet for so many.
+const NOWHERE: u32 = 60;
+const SCRAMBLE: u32 = 30;
 /// Ticks a body that wants to go on waits for its feet before it makes do with how they
 /// stand.
 const PATIENCE: u32 = 20;
@@ -171,6 +175,11 @@ pub struct Walker {
     /// ticks they have with none of them on its way.
     pub held_back: bool,
     stuck: u32,
+    /// Where it was when somebody last looked whether it gets anywhere, and how many ticks
+    /// ago that is.
+    since: (Position, u32),
+    /// For so many more ticks it doesn't wait for its feet.
+    scramble: u32,
 }
 
 fn sub(a: V3, b: V3) -> V3 {
@@ -241,6 +250,8 @@ impl Walker {
             lift: 0.0,
             held_back: false,
             stuck: 0,
+            since: (frame.anchor.pos(), 0),
+            scramble: 0,
         };
         for leg in &gait.legs {
             let f = *w.part(leg);
@@ -313,10 +324,29 @@ impl Walker {
             return;
         }
         self.held_back = self.pace < 0.1 && order != Order::default();
+        self.get_on(ahead, dt);
         self.swing_feet(gait, dt);
         self.check_holds(gait, q);
         self.start_steps(gait, q, ahead);
         self.make_do(gait);
+    }
+
+    /// In a narrow pit the ground turns so fast that the body keeps waiting for its feet,
+    /// now this way and now that. One that is told to go `ahead` (m/s) and gets nowhere
+    /// goes on without them for a moment; they follow.
+    fn get_on(&mut self, ahead: f64, dt: f64) {
+        self.scramble = self.scramble.saturating_sub(1);
+        let here = self.frame.anchor.pos();
+        self.since.1 += 1;
+        if self.since.1 < NOWHERE {
+            return;
+        }
+        let went = self.since.0.dist(&here) * self.frame.r_meters;
+        let meant = ahead.abs() * dt * NOWHERE as f64;
+        if meant > 0.0 && went < 0.1 * meant {
+            self.scramble = SCRAMBLE;
+        }
+        self.since = (here, 0);
     }
 
     /// The feet have been holding the body back and none can find a better place: what
@@ -481,6 +511,9 @@ impl Walker {
             // the feet are being left behind: slow down before they are
             let free = (1.0 - before) / (1.0 - gait.drift / gait.reach);
             self.pace *= free.clamp(0.0, 1.0);
+        }
+        if self.scramble > 0 {
+            self.pace = self.pace.max(0.5);
         }
         self.fall = if self.standing().next().is_some() {
             0.0
@@ -1034,10 +1067,12 @@ mod tests {
     /// Pits and mounds all over each other: nowhere does it stop for good, nor jump.
     #[test]
     fn it_never_freezes_on_ground_dug_all_over() {
-        dug_all_over(&Gait::spider(), 2.6, 60);
+        // one in 200 used to spend most of its time in the same pit: walk 72 did
+        dug_all_over(&Gait::spider(), 2.6, 60, (80, 0.5));
     }
 
-    fn dug_all_over(gait: &Gait, speed: f64, secs: usize) {
+    /// So many walks, and each goes at least this share of the way it would on flat ground.
+    fn dug_all_over(gait: &Gait, speed: f64, secs: usize, (walks, least): (u64, f64)) {
         let one = |n: u64| {
             let mut x = n.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
             let mut dice = move || {
@@ -1096,13 +1131,13 @@ mod tests {
                 }
             }
             assert!(
-                went > 0.25 * speed * secs as f64,
+                went > least * speed * secs as f64,
                 "walk {n}: {went} m in {secs} s"
             );
             Some(String::new())
         };
         let all: Vec<_> = std::thread::scope(|s| {
-            let part = |k: u64| s.spawn(move || (0..12).map(|n| one(4 * n + k)).collect());
+            let part = |k: u64| s.spawn(move || (0..walks / 4).map(|n| one(4 * n + k)).collect());
             let parts: Vec<_> = (0..4).map(part).collect();
             let done = parts.into_iter().map(|p| p.join().unwrap());
             done.collect::<Vec<Vec<_>>>().concat()
@@ -1225,7 +1260,7 @@ mod tests {
 
     #[test]
     fn a_long_body_never_freezes_on_ground_dug_all_over() {
-        dug_all_over(&Gait::centipede(), 3.2, 15);
+        dug_all_over(&Gait::centipede(), 3.2, 15, (48, 0.25));
     }
 
     /// It can't turn on the spot nor go backwards, and it can be put down as it was.
@@ -1431,7 +1466,7 @@ mod tests {
                 );
             }
         }
-        dug_all_over(&gait, 1.6, 30);
+        dug_all_over(&gait, 1.6, 30, (48, 0.25));
     }
 
     /// Off the top of a branch, away, and down again on whatever side it is told to.
