@@ -45,7 +45,7 @@ it: fruits and mushrooms.
 
 # M6a: the satchel
 
-## T1: a piece of H²
+## T1: a piece of H² (done)
 - `h3-space` gets the tiling {7,3}: heptagons, three at each corner. Points
   are vectors of three numbers, moves are 3×3 Lorentz matrices.
 - **A slot** is a number. They count outwards ring by ring, 1, 7, 21, 56, so
@@ -59,7 +59,7 @@ it: fruits and mushrooms.
 goes both ways; every inner slot has seven different ones; the numbers of the
 first 232 slots are fixed by a test.
 
-## T2: items and containers
+## T2: items and containers (done)
 - A new crate `h3-game`, without Godot and without terrain.
 - **A kind of item** is data: a name for saves, a name to show, a colour and
   shape for its icon, and how much of it fits in one slot. The first are the

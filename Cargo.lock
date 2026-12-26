@@ -192,6 +192,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "h3-game"
+version = "0.1.0"
+dependencies = [
+ "h3-space",
+]
+
+[[package]]
 name = "h3-script"
 version = "0.1.0"
 dependencies = [

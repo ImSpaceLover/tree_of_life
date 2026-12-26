@@ -116,6 +116,7 @@ crates/h3-space/    H³/H² maths: Lorentz matrices, binary tiling, RNG, Positio
 crates/h3-engine/   minimal game kernel: fixed tick, entities, commands, events, saves, replay
 crates/h3-script/   creatures' minds: sandboxed Luau scripts, senses in, an order out
 crates/h3-sim/      how creatures move: a body on legs whose feet stay where they are put
+crates/h3-game/     items and what holds them: slots on a piece of the hyperbolic plane
 crates/h3-terrain/  generation, distance field, edits and baking, streaming, meshing, gravity
 crates/h3-cli/      headless runner: probes, scenarios, console
 core/               h3core: player, world facade and debug views (plain Rust, unit-tested)
