@@ -354,39 +354,40 @@ materials change how the ground is meshed, not only how it is drawn.
 **Done when.** A test looks from many points through dug and undug pockets, and
 every ray that goes into the ground ends on an opaque triangle, also across the
 walls of chunks and cells; the ground's own shape is the same as before, bit
-for bit; pictures of a pocket by day and by lamp show the wood behind it; the
+for bit; pictures of a pocket by a fruit and by lamp show the wood behind it; the
 budgets of the low preset hold.
 
-## T14: fruits are the light
-The great light at infinity goes. It lights everything from one side, however
-far apart, and no place looks different from another. Fruits take over: warm
-pools of light around them, cool shade between them.
+## T14: fruits are the light (done)
+The great light at infinity is gone. It lit everything from one side, however
+far apart, and no place looked different from another. Fruits took over: warm
+pools of light around them, night between them.
 
 - **Worked out once per vertex, when a mesh is made,** on the threads that
   make it. Fruits don't move and neither does wood, so there is nothing to
   work out again while you look. A picture costs the same with ten fruits
   around or a thousand.
 - **What a vertex keeps:** the sum over all fruits within 1.5 R of direction
-  times strength, and the sum of the strengths: four small numbers. The first
-  gives every bump of the bark and every dab of a leaf its light side; the
-  second is what comes round corners.
+  times strength, and the sum of the strengths: four small numbers
+  (`shine.rs`). The first gives every bump of the bark and every dab of a leaf
+  its light side; the second is what comes round corners.
+- **A tree is lit by its own fruits only.** Measured, those of all others add
+  3 % on average. So every mesh of a tree has the same light, whatever else is
+  loaded, and no edge shows between chunks, levels of detail or cells. Only
+  where two trees grow through each other can you notice.
+  - What you fill in is lit by the tree it lies on. Far from any wood it gets
+    no light but that of lamps.
+- **The light of a fruit** falls off as spheres grow in H³, by 1 / sinh² d,
+  and ends at 1.5 R without an edge.
 - **Leaves beside a fruit stay green.** Their light has a limit, so that only
   single dabs get the brightest tone: else they look like fruits themselves.
-- **The cost,** from the trial: 0.8 µs for each vertex with up to 100 fruits
-  in reach. Light changes slowly over hundreds of metres, so a chunk works it
-  out at 5³ points and takes the values between them.
-- **Where the fruits are** is known from the trees that are already loaded.
-  Growing trees again only to ask took 19 s for 60 cells.
-- **The light of a fruit** falls off as spheres grow in H³, by 1 / sinh² d.
-  Farther than 1.5 R it is part of an even glow from all around, the colour of
-  the haze.
 - **You, creatures and things you carry** move, so they add up the fruits
   around them once a frame, each as a whole.
-- **Lamps, bolts and the headlamp** stay lights of the moment, as now. Caves
-  stay dark: how open a place is counts for fruits too.
+- **Lamps, bolts and the headlamp** stay lights of the moment. Caves stay
+  dark: how open a place is counts for fruits too.
 - **It is night.** Chosen from pictures of dusk, a darker dusk and night: the
   sky is nearly black blue and gives hardly any light of its own, so what no
-  fruit reaches is a silhouette. One row of colours sets it:
+  fruit reaches is a silhouette. One row of colours sets it
+  (`hyper_common.gdshaderinc`, and `sky.gdshader` for the sky):
 
   | | Colour |
   |---|---|
@@ -395,28 +396,32 @@ pools of light around them, cool shade between them.
   | Sky away from it | 0.045, 0.07, 0.15 |
   | Even glow on wood and leaves | 0.075, 0.10, 0.17 |
 
-  - It comes together with the light of the fruits: alone, it would only be
-    dark.
-- **Fruits look like fruits:** round, with a soft glow around them that fades
-  with distance; far ones are points of light. That shows you where trees are.
-- **The same light in every kind of mesh:** chunks, the bark tubes, and the far
-  trees that share one mesh. The trial first forgot the far ones, and whole
-  trees stood black beside their own fruits.
-- **A fruit you take** goes out. The meshes around it work out their light
-  again, a little at a time, without being made again.
+- **Fruits look like fruits:** round from near and far, hot in the middle,
+  with a soft glow around them. That shows you where trees are.
+- **The same colours in both renderers.** Forward+, the one the game uses,
+  takes what a shader gives for linear light and makes it brighter. Every
+  picture the colours were chosen from came from the other one, so the game
+  was paler than those. The last step of every shader evens that out.
+  - Pictures for choosing are taken with Forward+ from now on.
+  - A single broken pixel at an outline becomes a white blob with the glow.
+    Colours are kept above 0 for that.
+- **Far trees nobody has been near** keep their fruits unknown until they
+  would be seen. Till then an even light stands in for them.
 - **No shadows.** A limb is dark on the side away from a fruit, but throws no
   shadow on the next limb.
-- **Trees of version 1** have too few fruits: their places get more of the
-  even glow, so old worlds don't go dark.
-- With the great light, the key that moves it goes too (K). Trees still grow
-  toward that point, and moss (T11) is where fruits don't shine.
-- It comes after T9 and before T11.
+- **Trees of version 1** have too few fruits, and test worlds none: there the
+  light from infinity stays, at 0.3 of a fruit, so old worlds don't go dark.
+- The key that moves the great light (K) only moves the paler side of the sky
+  now. Trees still grow toward the old point, and moss (T11) is where fruits
+  don't shine.
+- **Left for M6:** a fruit you take goes out, and the meshes around it work
+  out their light again.
 
 **Done when.** Pictures of a trunk, a twig and a clump of leaves can be told
-apart by their light alone; the light has no edge between two chunks, two
-levels of detail or two cells; a frame costs no more than before; making a
-chunk takes no more than a tenth longer, and a new world is ready no more than
-a second later; the budgets of the low preset hold.
+apart by their light alone; the light is the same in chunks of every size and
+in far trees (tested point by point); a new world is ready no more than a
+second later (6.96 s, 6.90 s before); the budgets of the low preset hold
+(1.39 of 1.5 million triangles at worst).
 
 ---
 

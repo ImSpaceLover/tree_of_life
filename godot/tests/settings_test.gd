@@ -59,6 +59,17 @@ func _run() -> void:
 		w.console(line)
 	_check(await _land(), "landing on the trees")
 
+	# the glow is only for those who can afford it
+	var env := root.find_world_3d().environment
+	var was: String = hud._preset
+	for p in ["low", "pc"]:
+		hud._console_line("preset " + p)
+		_check(env.glow_enabled == (p == "pc"), "glow on preset " + p)
+	hud._preset = was
+	hud._save_comfort()
+	for line in ["param view 1.5", "param voxel_range 0.2", "param voxel_m 4"]:
+		w.console(line)
+
 	# test worlds, and your trees as you left them
 	w.inject_input({"pitch": -0.9})
 	await _frames(3)

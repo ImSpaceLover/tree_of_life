@@ -177,6 +177,7 @@ func _ready() -> void:
 	_load_comfort()
 	if _preset != "":
 		world.console("preset " + _preset)
+		_use_glow()
 	_build_panel()
 	_build_controls()
 	_build_console()
@@ -293,7 +294,7 @@ func _build_panel() -> void:
 		["Back to spawn", func(): world.respawn()],
 		["Save", _save],
 		["Load", _load],
-		["Put the sun back", func(): world.console("sun back")],
+		["Put the pale side of the sky back", func(): world.console("sun back")],
 		["Remove all edits", func(): world.clear_edits(); say("Edits removed, and what you gathered.")],
 		["Controls", func(): _controls.visible = not _controls.visible],
 	]
@@ -599,6 +600,7 @@ func _console_line(text: String) -> String:
 	if words.size() == 2 and words[0] == "preset" and not answer.begins_with("error"):
 		_preset = words[1]
 		_preset_ui.selected = 1 if _preset == "low" else 0
+		_use_glow()
 		_save_comfort()
 		_show_settings()
 	return answer
@@ -660,14 +662,19 @@ func _process(delta: float) -> void:
 	_overlay.queue_redraw()
 
 
+## The glow around fruits and lamps is worked out over the whole picture: not on slow PCs.
+func _use_glow() -> void:
+	get_viewport().find_world_3d().environment.glow_enabled = _preset != "low"
+
+
 ## Say what a key has just done where the picture alone may not.
 func _tell(before: Dictionary, now: Dictionary) -> void:
 	if now["health"] < before["health"]:
 		_hurt.color.a = 0.35
 	if now["sun_moved"] and not before["sun_moved"]:
-		say("The sun is where you look. %s while you look at it puts it back." % Controls.key("sun"))
+		say("The pale side of the sky is where you look. %s while you look at it puts it back." % Controls.key("sun"))
 	elif before["sun_moved"] and not now["sun_moved"]:
-		say("The sun is back in its place.")
+		say("The sky is as it was.")
 	if now["holds_lamp"] and not before["holds_lamp"]:
 		say("%s puts the lamp down." % Controls.key("carry_lamp"))
 

@@ -26,7 +26,7 @@ const ACTIONS := [
 	["headlamp", "Headlamp", [KEY_T]],
 	["lamp", "Place or remove a lamp", [KEY_L]],
 	["carry_lamp", "Take a lamp, put it down", [KEY_G]],
-	["sun", "Sun to where you look, or back", [KEY_K]],
+	["sun", "Pale side of the sky to where you look, or back", [KEY_K]],
 	["set_home", "Set home here", [KEY_H]],
 	["respawn", "Back to spawn, or home when dead", [KEY_R]],
 	["spectator", "Spectator camera", [KEY_V]],
@@ -164,7 +164,7 @@ static func hint() -> String:
 		key("sprint") + " sprint", key("fly") + " fly", key("pause") + " pause", key("spectator") + " spectator",
 		"%s grapple (%s reel fast)" % [key("grapple"), key("reel_fast")], key("dig") + " dig", key("fill") + " fill", key("cast") + " bolt",
 		"wheel speed/brush", key("brush_size") + "+wheel brush", key("headlamp") + " headlamp", key("lamp") + " lamp",
-		key("carry_lamp") + " carry lamp", key("sun") + " move sun",
+		key("carry_lamp") + " carry lamp", key("sun") + " move sky",
 		key("collision_view") + " collision view", key("set_home") + " home", key("respawn") + " respawn",
 		key("settings") + " settings", key("save") + " save", key("console") + " console", key("load") + " load",
 	])

@@ -250,12 +250,15 @@ impl HyperWorld {
             }
             let to_cam = view.mul(&m.frame.matrix_in(cell)).to_f32();
             let open = self.world.openness(&m.frame.anchor.pos()) as f32;
+            let shine = self.world.shine_on(&m.frame.anchor.pos());
+            let shine = crate::meshes::shine_v4(&shine);
             for g in &mut m.meshes {
                 for (c, name) in ["m0", "m1", "m2", "m3"].iter().enumerate() {
                     let v = crate::meshes::v4(&to_cam, c);
                     g.set_instance_shader_parameter(*name, &v.to_variant());
                 }
                 g.set_instance_shader_parameter("open_sky", &open.to_variant());
+                g.set_instance_shader_parameter("fruit_light", &shine.to_variant());
             }
         }
     }

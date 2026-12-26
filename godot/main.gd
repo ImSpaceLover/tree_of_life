@@ -26,6 +26,12 @@ func _ready() -> void:
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
 	env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
+	# a soft glow around what is brighter than white: fruits and lamps
+	env.glow_enabled = true
+	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_ADDITIVE
+	env.glow_hdr_threshold = 1.0
+	env.glow_intensity = 0.9
+	env.glow_bloom = 0.0
 	var we := WorldEnvironment.new()
 	we.environment = env
 	add_child(we)

@@ -34,6 +34,12 @@ pub(crate) fn v4(m: &[f32; 16], c: usize) -> Vector4 {
     Vector4::new(m[c * 4], m[c * 4 + 1], m[c * 4 + 2], m[c * 4 + 3])
 }
 
+/// The light of the fruits on something that moves: direction times strength in camera
+/// space, and the sum of the strengths.
+pub(crate) fn shine_v4(light: &[f32; 4]) -> Vector4 {
+    Vector4::new(light[0], light[1], light[2], light[3])
+}
+
 /// Put a chart → player-chart matrix (column-major) into a material's c0..c3.
 pub(crate) fn set_matrix(mat: &mut Gd<ShaderMaterial>, m: &[f32; 16]) {
     for (c, name) in ["c0", "c1", "c2", "c3"].iter().enumerate() {
@@ -51,11 +57,13 @@ impl HyperWorld {
         let mut c0 = PackedFloat32Array::new();
         let mut c1 = PackedFloat32Array::new();
         let mut c2 = PackedFloat32Array::new();
+        let mut c3 = PackedFloat32Array::new();
         verts.resize(n);
         cols.resize(n);
         c0.resize(n * 4);
         c1.resize(n * 4);
         c2.resize(n * 4);
+        c3.resize(n * 4);
         {
             let vs = verts.as_mut_slice();
             let cs = cols.as_mut_slice();
@@ -70,6 +78,9 @@ impl HyperWorld {
                 b[i * 4..i * 4 + 4].copy_from_slice(&data.nor[i]);
                 c[i * 4..i * 4 + 4].copy_from_slice(&data.ex[i]);
             }
+        }
+        for (to, from) in c3.as_mut_slice().chunks_mut(4).zip(&data.lit) {
+            to.copy_from_slice(from);
         }
         let idx = if lines {
             let mut seen: HashSet<(i32, i32)> = HashSet::new();
@@ -93,10 +104,11 @@ impl HyperWorld {
         arrays.set(6, &c0.to_variant());
         arrays.set(7, &c1.to_variant());
         arrays.set(8, &c2.to_variant());
+        arrays.set(9, &c3.to_variant());
         arrays.set(12, &idx.to_variant());
         const RGBA_FLOAT: u64 = 7;
-        let fmt =
-            ArrayFormat::from_ord((RGBA_FLOAT << 13) | (RGBA_FLOAT << 16) | (RGBA_FLOAT << 19));
+        let custom = [13, 16, 19, 22].map(|shift| RGBA_FLOAT << shift);
+        let fmt = ArrayFormat::from_ord(custom.iter().sum());
         let mut rs = RenderingServer::singleton();
         let mesh = rs.mesh_create();
         let prim = if lines {
@@ -180,8 +192,10 @@ impl HyperWorld {
         };
         let mut rs = RenderingServer::singleton();
         rs.instance_set_visible(inst, frame.is_some());
+        let shine = self.world.shine_on(&self.world.body_pos());
         if let (Some(m), Some(mat)) = (frame, &mut self.avatar_mat) {
             set_matrix(mat, &m);
+            mat.set_shader_parameter("moving_light", &shine_v4(&shine).to_variant());
         }
     }
 

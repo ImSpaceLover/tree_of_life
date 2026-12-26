@@ -21,6 +21,9 @@ global uniform float hyp_tube_hide;
 // Voxel level of detail keeps the voxel size at d below about d / 40, so a branch
 // thicker than 2.5 voxels (radius > d * tube_res) is drawn faithfully by voxels.
 uniform float tube_res = 0.0625;
+// The light of the fruits on what moves (the avatar), in camera space: see shine_on() in
+// core/src/world/lights.rs. What stands still has it in its vertices.
+uniform vec4 moving_light = vec4(0.0);
 // Brush outline: the ball the next dig scoop takes (camera coordinates, radius in R;
 // radius 0 hides it), and whether the fill button is held (changes its color).
 global uniform vec4 hyp_brush;
@@ -31,6 +34,8 @@ varying vec4 vh;
 varying vec4 vn;
 varying vec4 vex;
 varying vec4 vcol;
+varying vec4 vshine;
+varying float vall;
 
 // Distance between two nearby hyperboloid points without the precision loss of
 // acosh(-<a,b>) in 32-bit floats: from the chord, with w - 1 = |xyz|² / (w + 1).
@@ -75,7 +80,7 @@ float bark_ridges(float a, float t, float r, float d) {
 		float x = 0.5 * n * t + turn;
 		float one = abs(sin(x + lean + w));
 		float two = abs(sin(x - 0.8 * lean + 1.3 * w + 1.0));
-		float crack = pow(1.0 - min(one, two), 5.0);
+		float crack = pow(max(1.0 - min(one, two), 0.0), 5.0);
 		light *= 1.0 - DARK[i] * mix(0.187, crack, shown);
 		turn += 0.6 * one;
 	}
@@ -83,8 +88,8 @@ float bark_ridges(float a, float t, float r, float d) {
 }
 
 // A clump of leaves, painted: the light on it falls in four tones, cool in the shade and
-// warm in the sun, and the dabs move the edges between them. No light has a gradient.
-vec3 painted(vec4 h, float d, vec4 n, vec3 base, vec3 at, float open) {
+// warm by a fruit, and the dabs move the edges between them. No light has a gradient.
+vec3 painted(vec4 h, float d, vec4 n, vec3 base, vec3 at, float open, float e) {
 	at = normalize(at);
 	float px = length(fwidth(at));
 	vec3 side = pow(abs(at), vec3(8.0));
@@ -99,7 +104,8 @@ vec3 painted(vec4 h, float d, vec4 n, vec3 base, vec3 at, float open) {
 	// you look along its surface, so there less is cut off.
 	float rim = (0.26 + 0.35 * mid + 0.35 * fine) * smoothstep(0.0, 0.25, d);
 	float small = 0.6 * dab(at, side, 22.0, px) + 0.4 * dab(at, side, 70.0, px);
-	float l = hyp_sky(h, n) + 0.6 * broad + 0.6 * mid + 0.5 * fine + 0.5 * small;
+	// however near a fruit is, only single dabs get the brightest tone
+	float l = min(1.5 * sqrt(e) - 0.5, 0.55) + 0.6 * broad + 0.6 * mid + 0.5 * fine + 0.5 * small;
 	float soft = 0.02 + 0.7 * fwidth(l);
 	vec3 col = mix(base, vec3(0.01, 0.06, 0.17), 0.7);
 	col = mix(col, base, smoothstep(-soft, soft, l + 0.20));
@@ -112,7 +118,7 @@ vec3 painted(vec4 h, float d, vec4 n, vec3 base, vec3 at, float open) {
 	if ((d < 0.25 ? abs(head) : head) < rim) {
 		discard;
 	}
-	return col * open + mix(base, col, 0.5) * hyp_lamps(h, d, n, head);
+	return col * open * (0.13 + 1.08 * smoothstep(0.0, 0.5, e)) + mix(base, col, 0.5) * hyp_lamps(h, d, n, head);
 }
 
 void vertex() {
@@ -121,6 +127,11 @@ void vertex() {
 	vn = hyp_view_m * (chart * CUSTOM1);
 	vex = CUSTOM2;
 	vcol = COLOR;
+	// a tangent vector's last number follows from the others (see shine.rs)
+	vec4 lit = vec4(CUSTOM3.xyz, dot(CUSTOM3.xyz, CUSTOM0.xyz) / CUSTOM0.w);
+	vshine = hyp_view_m * (chart * lit);
+	vshine += vec4(moving_light.xyz, dot(moving_light.xyz, vh.xyz) / vh.w);
+	vall = CUSTOM3.w + moving_light.w;
 	POSITION = PROJECTION_MATRIX * vec4(vh.xyz * klein_scale, vh.w);
 }
 
@@ -155,9 +166,11 @@ void fragment() {
 			n = md(f, n) < 0.0 ? -f : f;
 		}
 	}
-	vec3 base = pow(vcol.rgb, vec3(2.2));
+	// At an outline a pixel's middle can lie outside the triangle, and its color below 0:
+	// pow() makes that no number at all, and the glow a white blob.
+	vec3 base = pow(max(vcol.rgb, 0.0), vec3(2.2));
 	// How open to the sky this point is: 1 outside, 0 deep in a dug cave.
-	float open = vcol.a;
+	float open = clamp(vcol.a, 0.0, 1.0);
 	if (mat > 0.02 && mat <= 0.07) {
 		base *= pow(bark_ridges(vex.x / 1.5, vex.y * 6.2831853, vex.w, d), 2.2);
 	} else if (mat <= 0.02) { // plates and cracks in the branch's own coordinates
@@ -166,8 +179,9 @@ void fragment() {
 		float plates = sin(a * 2.1 + 2.4 * sin(t * 7.0 + a * 0.6)) * sin(t * 13.0 + 1.7 * sin(a * 1.3));
 		base *= 0.8 + 0.2 * smoothstep(-0.6, 0.6, plates);
 	}
-	vec3 col = mat > 0.4 && mat < 0.75 ? painted(h, d, n, base, vec3(vex.x, vex.y, vex.w), open)
-		: hyp_lit(h, d, n, base, mat, open);
+	float e = hyp_shine(n, vshine, vall);
+	vec3 col = mat > 0.4 && mat < 0.75 ? painted(h, d, n, base, vec3(vex.x, vex.y, vex.w), open, e)
+		: hyp_lit(h, d, n, base, mat, open, e);
 	if (hyp_brush_r > 0.0 && mat < 0.75) {
 		// ring where the scoop's ball meets the surface, a faint tint inside it
 		float db = hdist_near(h, hyp_brush) - hyp_brush_r;
@@ -178,5 +192,5 @@ void fragment() {
 		vec3 bc = mix(vec3(0.35, 0.9, 1.0), vec3(0.45, 1.0, 0.45), hyp_brush_fill);
 		col = mix(col, bc, 0.85 * ring) + bc * 0.07 * inside;
 	}
-	ALBEDO = hyp_haze(col, h, d, mat > 0.75, open);
+	ALBEDO = hyp_out(hyp_haze(col, h, d, mat > 0.75, open));
 }

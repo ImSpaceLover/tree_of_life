@@ -17,6 +17,7 @@ use crate::features;
 use crate::field::{CellField, BLEND};
 use crate::lorentz::*;
 use crate::mesh::MeshData;
+use crate::shine::{self, Shine};
 use crate::tiling::*;
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
@@ -341,10 +342,20 @@ pub fn mesh_node(job: &NodeJob) -> MeshData {
                     features: features::near(&f.features, &ctr, reach),
                     edits: f.edits.clone(),
                     makeup: f.makeup,
+                    shine: f.shine.clone(),
                 },
             )
         })
         .collect();
+    // what shines on it, in its chart
+    let mut shine: HashMap<Cell, Shine> = HashMap::new();
+    for (slot, s) in fields.values().flat_map(|f| &f.shine) {
+        shine.entry(*slot).or_insert_with(|| {
+            let mid = chart_map(key.cell, *slot).apply(&center);
+            let near = s.near(&mid, key.radius());
+            near.moved(&chart_map(*slot, key.cell))
+        });
+    }
     // Baked edits of the node's own cell, if its samples are points of their grid:
     // sample i is grid point (origin + i)·step.
     let baked = fields
@@ -476,9 +487,11 @@ pub fn mesh_node(job: &NodeJob) -> MeshData {
                             let (c, cu, cv, ct) = canonical(key.cell, u, v, tt);
                             let owner = fields.get(&c);
                             let cp = point(cu, cv, ct);
-                            let (color, depth) =
-                                owner.map(|f| f.look(&cp, voxel)).unwrap_or((None, 0.0));
+                            let (color, depth, tree) =
+                                owner.map_or((None, 0.0, None), |f| f.look(&cp, voxel));
                             let vi = m.vert(&p, &nrm, color.unwrap_or(job.color), ex);
+                            let light = tree.and_then(|t| shine.get(&t)).map(|s| s.at(&p));
+                            m.lit.push(light.map_or([0.0; 4], |l| shine::packed(&l)));
                             if job.cave.1 > 0.0 {
                                 let x = ((depth - job.cave.0) / (job.cave.1 - job.cave.0))
                                     .clamp(0.0, 1.0);
@@ -513,6 +526,7 @@ pub fn mesh_node(job: &NodeJob) -> MeshData {
                 let e = m.ex[vi as usize];
                 let w = m.vert(&q, &n, [c[0], c[1], c[2]], [e[0], e[1], e[2]]);
                 m.col[w as usize][3] = c[3];
+                m.lit.push(m.lit[vi as usize]);
                 w
             })
         };
@@ -731,6 +745,20 @@ mod tests {
                 assert!(!is(WOOD) && !is(HEARTWOOD), "wood on {key:?}");
                 seen[key.level as usize] += 1;
                 resin[key.level as usize] += is(RESIN) as usize;
+            }
+            // the light is that of the tree it is on, the same as its tubes have
+            assert_eq!(m.lit.len(), m.pos.len());
+            let near = &index.cell_field(&solids, cell).shine;
+            for (p, lit) in m.pos.iter().zip(&m.lit).step_by(41) {
+                let p = p.map(|x| x as f64);
+                let own = solids.iter().any(|(slot, t)| {
+                    let map = chart_map(*slot, cell);
+                    let (v, all) = t.shine.at(&map.linv().apply(&p));
+                    let want = shine::packed(&(map.apply(&v), all));
+                    let off = |(a, b): (&f32, &f32)| (a - b).abs() < 2e-3 * (1.0 + a.abs());
+                    want.iter().zip(lit).all(off)
+                });
+                assert!(own, "{lit:?} in {key:?} is no tree's of {}", near.len());
             }
         }
         (seen, resin)

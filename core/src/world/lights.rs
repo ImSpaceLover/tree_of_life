@@ -153,6 +153,26 @@ impl World {
         [s[0] / l, s[1] / l, s[2] / l]
     }
 
+    /// The light of the fruits on something that moves, as a whole: the sum of the
+    /// directions to them times their strength, in camera coordinates and without its last
+    /// number (it is tangent to where the thing is), and the sum of the strengths.
+    pub fn shine_on(&self, at: &Position) -> [f32; 4] {
+        let (mut v, mut all, mut moon) = ([0.0; 4], 0.0, false);
+        for (slot, s) in &self.snap.shine {
+            let p = at.in_chart(*slot);
+            if !s.reaches(&p) {
+                continue;
+            }
+            // each tree has its own light from infinity, but it is one light
+            let (from, sum) = if moon { s.fruits_at(&p) } else { s.at(&p) };
+            moon |= s.has_moon();
+            let map = chart_map(*slot, self.render_cell());
+            v = add(&v, &map.apply(&from));
+            all += sum;
+        }
+        crate::shine::packed(&(self.view().apply(&v), all))
+    }
+
     pub fn lamps(&self) -> impl Iterator<Item = &Lamp> {
         self.lights.lamps.iter().map(|l| &l.0)
     }

@@ -272,6 +272,7 @@ impl IslandJob {
                         features: features::near(&f.features, &ctr, near),
                         edits: f.edits.clone(),
                         makeup: f.makeup,
+                        shine: vec![],
                     }),
                 )
             })

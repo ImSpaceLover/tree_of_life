@@ -309,6 +309,7 @@ pub fn grow_limbs(seed: u32, rules: &Rules, slot: Cell) -> Growth {
         },
         // nothing pulls harder than the world says a main limb does
         g_rel: (exact::tanh(rules.girth) / exact::tanh(girth)).min(1.0),
+        moon: 0.0,
         limbs: vec![],
         balls: vec![],
         features: vec![],

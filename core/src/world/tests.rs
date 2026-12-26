@@ -1748,3 +1748,56 @@ fn a_lamp_at_home_is_far_from_far_away() {
         assert!(w.lights_camera(15).is_empty(), "it shines at {half:?}");
     }
 }
+
+/// What moves is lit by the fruits around it: from where they are, whichever way you look
+/// and whichever cell its place is given in.
+#[test]
+fn a_creature_beside_a_fruit_is_lit_from_there() {
+    use crate::solid::{spawn_slot, BallKind};
+    let mut w = settled();
+    let t = generate(&w.params, spawn_slot());
+    let near = |b: &&crate::solid::Ball| hdist(&b.c, &t.caps[0].a);
+    let fruits: Vec<_> = t
+        .balls
+        .iter()
+        .filter(|b| b.kind == BallKind::Fruit)
+        .collect();
+    // one that doesn't hang in a bunch
+    let alone = |b: &&&crate::solid::Ball| {
+        let close = |o: &&&crate::solid::Ball| hdist(&o.c, &b.c) < 0.15;
+        fruits.iter().filter(close).count() == 1
+    };
+    let lone = fruits.iter().filter(alone);
+    let fruit = lone.min_by(|a, b| near(a).total_cmp(&near(b))).unwrap();
+    let away = snorm(&tangent_at(&fruit.c, &[0.3, -0.5, 0.8, 0.0]));
+    let mut last = f32::INFINITY;
+    for off in [1.5 * fruit.r, 3.0 * fruit.r, 0.5] {
+        let p = exp_map(&fruit.c, &away, off);
+        let (cell, m) = locate(t.slot, &p);
+        let at = Position::new(cell, m.apply(&p));
+        let lit = w.shine_on(&at);
+        assert!(lit[3] > 0.0 && lit[3] < last, "{lit:?} at {off}");
+        last = lit[3];
+        // the same place, written down in the next cell
+        let next = cell.offset(1, 0);
+        let same = w.shine_on(&Position::new(next, chart_map(cell, next).apply(&at.p)));
+        for (a, b) in lit.iter().zip(&same) {
+            assert!((a - b).abs() < 1e-4 * lit[3], "{lit:?} {same:?}");
+        }
+        if off > 2.0 * fruit.r {
+            continue;
+        }
+        // look straight at the fruit from there: its light comes from ahead
+        let to = m.apply(&toward(&p, &fruit.c));
+        let b = complete_basis(&at.p, &[scale(&snorm(&to), -1.0)]);
+        let kept = w.camera.frame;
+        w.camera.frame = Frame {
+            cell,
+            m: M4::from_cols([b[1], b[2], b[0], at.p]),
+        };
+        let lit = w.shine_on(&at);
+        let long = lit[0].hypot(lit[1]).hypot(lit[2]);
+        assert!(lit[2] < -0.95 * long && long > 0.5 * lit[3], "{lit:?}");
+        w.camera.frame = kept;
+    }
+}

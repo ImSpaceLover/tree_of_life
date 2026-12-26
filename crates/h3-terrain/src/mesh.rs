@@ -27,6 +27,9 @@ pub struct MeshData {
     pub col: Vec<[f32; 4]>,
     /// (pattern along, pattern around, material, chain radius in R for tube bark)
     pub ex: Vec<[f32; 4]>,
+    /// The light on it (see `shine`). Empty: what the mesh shows moves, and is lit as a
+    /// whole, or glows.
+    pub lit: Vec<[f32; 4]>,
     pub idx: Vec<i32>,
     /// Balls around parts of it that together hold it all, to tell whether any of it is
     /// in view. Empty: nobody has worked them out.
@@ -36,7 +39,7 @@ pub struct MeshData {
 /// Sides of a clump of leaves up close.
 pub(crate) const LEAF_SIDES: usize = 24;
 /// Segments around a fruit up close.
-pub(crate) const FRUIT_SIDES: usize = 16;
+pub(crate) const FRUIT_SIDES: usize = 24;
 
 /// Segments around a ball of radius `r` (R) in full detail.
 pub(crate) fn round_sides(r: f64, most: usize) -> usize {
@@ -309,7 +312,7 @@ pub const BARK_THIN: [f32; 3] = [0.55, 0.45, 0.36];
 pub const BARK_GOLD: [f32; 3] = [0.86, 0.62, 0.28];
 /// Leaves between light and shade. The shader makes the other tones from it.
 pub const LEAF: [f32; 3] = [0.32, 0.58, 0.41];
-pub const SPORE: [f32; 3] = [1.0, 0.8, 0.45];
+pub const SPORE: [f32; 3] = [1.0, 0.79, 0.53];
 
 /// The colour of the bark on a branch of radius `r`.
 /// What the shader draws the bark of a tube as.

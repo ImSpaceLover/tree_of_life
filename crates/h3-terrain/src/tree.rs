@@ -14,9 +14,11 @@ use crate::features::Feature;
 use crate::frame::Position;
 use crate::lorentz::*;
 use crate::params::*;
+use crate::shine::Shine;
 use crate::solid::{build_caps, build_pieces, make_chain, Ball, BallKind, Chain, Grain, Solid};
 use crate::testworld::TestWorld;
 use crate::tiling::*;
+use std::sync::Arc;
 
 pub mod v1;
 pub mod v2;
@@ -103,6 +105,8 @@ pub struct Growth {
     pub grain: Grain,
     /// How hard it pulls, next to what the world says (see [`Solid::g_rel`]).
     pub g_rel: f64,
+    /// The light from infinity on it (see [`Shine`]).
+    pub moon: f64,
     /// The trunk first.
     pub limbs: Vec<Limb>,
     pub balls: Vec<Ball>,
@@ -256,6 +260,7 @@ pub fn build(slot: Cell, g: Growth) -> Solid {
     let mut tree = Solid {
         slot,
         chains: g.limbs.into_iter().filter_map(chain).collect(),
+        shine: Arc::new(Shine::of(&g.balls, g.moon)),
         balls: g.balls,
         features: g.features,
         caps: vec![],

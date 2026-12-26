@@ -582,7 +582,8 @@ impl World {
     fn camera_leads(&self) -> bool {
         self.is_dead() || self.is_spectating()
     }
-    pub(crate) fn body_pos(&self) -> Position {
+    /// Where your body is.
+    pub fn body_pos(&self) -> Position {
         Position::new(self.player.cell, self.player.pos())
     }
     /// The settings the generated world was built from, with the live ones on top.

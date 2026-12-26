@@ -50,7 +50,7 @@ func _run() -> void:
 	await _press({"yaw": PI / 20.0, "pitch": 0.05}, 10)
 	await _press({"sun": true})
 	_check(w.hud()["sun_moved"], "K should move the sun")
-	_check("The sun is where you look" in main.hud._toast.text, "it says so")
+	_check("The pale side of the sky is where you look" in main.hud._toast.text, "it says so")
 	await _press({"pitch": -0.03}, 10)
 	await _shot("light_low_sun")
 	await _press({"yaw": PI / 30.0}, 30)

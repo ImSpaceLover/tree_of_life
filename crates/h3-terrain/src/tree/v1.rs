@@ -8,6 +8,7 @@ use super::Growth;
 use crate::lorentz::*;
 use crate::params::{Rules, SLOT_MARGIN, SOLID_REACH};
 use crate::rng::{hash_n, Rng};
+use crate::shine::MOON;
 use crate::solid::{spawn_slot, Ball, BallKind, Grain};
 use crate::tiling::*;
 
@@ -239,6 +240,7 @@ pub fn grow(seed: u32, rules: &Rules, slot: Cell) -> Growth {
         root,
         grain: Grain::plates(tint),
         g_rel: 1.0,
+        moon: MOON,
         limbs: vec![],
         balls: vec![],
         features: vec![],

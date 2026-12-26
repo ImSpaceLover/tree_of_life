@@ -10,6 +10,7 @@ use crate::cuts::Gap;
 use crate::lorentz::*;
 use crate::mesh::{self, *};
 use crate::params::WorldParams;
+use crate::shine::Shine;
 use crate::solid::{make_chain, Ball, BallKind, Chain, Grain, Piece, Solid};
 use crate::tiling::*;
 use crate::tree::{grow_bare, largest_fruit, Fruits, AROUND_LIMBS};
@@ -316,19 +317,23 @@ pub fn piece_seen(
 /// faces `v`.
 fn add_ball(m: &mut MeshData, map: &M4, b: &Ball, grain: &Grain, d: f64, v: &Viewer) {
     let (r, tol) = (ball_look(b, grain).0, v.tolerance(d));
+    // only leaves have a ragged outline
+    let round = match b.kind {
+        BallKind::Leaf => LEAF_ROUND,
+        _ => TUBE_ROUND,
+    };
     if d > ONE_SIDE * v.margin && r < FAN * (d - v.margin).sinh() {
         let sides = if r < TINY * tol {
             3
         } else {
-            sides_for(r, LEAF_ROUND * tol).min(round_sides(r, LEAF_SIDES))
+            sides_for(r, round * tol).min(round_sides(r, LEAF_SIDES))
         };
         m.puff(map, b, grain, &v.at, sides);
     } else {
-        let n = match b.kind {
-            BallKind::Leaf => sides_for(r, LEAF_ROUND * tol).min(round_sides(r, mesh::LEAF_SIDES)),
-            // its outline isn't ragged
-            _ => sides_for(r, TUBE_ROUND * tol).min(mesh::FRUIT_SIDES),
-        };
+        let n = sides_for(r, round * tol).min(match b.kind {
+            BallKind::Leaf => round_sides(r, mesh::LEAF_SIDES),
+            _ => mesh::FRUIT_SIDES,
+        });
         m.clump(map, b, grain, n, (n / 2).max(2));
     }
 }
@@ -419,7 +424,7 @@ pub fn far_solid(m: &mut MeshData, map: &M4, t: &Solid, v: &Viewer) -> Drawn {
         .iter()
         .filter(|c| look.limb(&c.pts, &c.rs))
         .collect();
-    far_mesh(m, map, &seen, &t.balls, &t.grain, look)
+    far_mesh(m, map, &seen, &t.balls, &t.grain, &t.shine, look)
 }
 
 /// The same for a tree nobody has been near: grown for this and forgotten. Its fruits take
@@ -455,7 +460,11 @@ pub fn far_growth(
     let seen: Vec<&Chain> = seen.iter().collect();
     let mut balls = g.balls;
     balls.extend(fruits.iter().flat_map(|f| f.balls()));
-    far_mesh(m, map, &seen, &balls, &g.grain, look)
+    let shine = match fruits {
+        None if fruit > 0.0 => Shine::unknown(g.moon),
+        _ => Shine::of(&balls, g.moon),
+    };
+    far_mesh(m, map, &seen, &balls, &g.grain, &shine, look)
 }
 
 fn far_mesh(
@@ -464,6 +473,7 @@ fn far_mesh(
     chains: &[&Chain],
     balls: &[Ball],
     grain: &Grain,
+    shine: &Shine,
     mut look: Look,
 ) -> Drawn {
     let v = look.v;
@@ -477,6 +487,7 @@ fn far_mesh(
             add_ball(m, map, b, grain, d, v);
         }
     }
+    shine.light(m, map, first);
     m.parts.extend(Around::around(&m.pos[first..]));
     Drawn {
         any: look.any,

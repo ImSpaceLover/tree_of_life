@@ -19,8 +19,10 @@
 
 use crate::lorentz::*;
 use crate::params::*;
+use crate::shine::{Shine, MOON};
 use crate::solid::{build_caps, build_pieces, make_chain, spawn_slot, Capsule, Grain, Solid};
 use crate::tiling::*;
+use std::sync::Arc;
 
 /// Which synthetic world a slot's solid is built as.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -131,6 +133,7 @@ fn cylinder(params: &WorldParams, slot: Cell, root: &V4) -> Solid {
         slot,
         chains: vec![make_chain(pts, vec![r; 2], &grain).expect("two distinct points")],
         balls: vec![],
+        shine: Arc::new(Shine::of(&[], MOON)),
         features: vec![],
         caps: vec![],
         pieces: vec![],
@@ -154,6 +157,7 @@ fn whole(params: &WorldParams, slot: Cell, root: &V4, mut shape: Capsule) -> Sol
         slot,
         chains: vec![],
         balls: vec![],
+        shine: Arc::new(Shine::of(&[], MOON)),
         features: vec![],
         caps: vec![shape],
         pieces: vec![],

@@ -42,10 +42,22 @@ global uniform vec4 hyp_lc14;
 global uniform float hyp_headlamp;
 // Meters in one R, for light falloff distances.
 global uniform float hyp_r_meters;
-uniform vec3 fog_color : source_color = vec3(0.66, 0.80, 0.90);
-uniform vec3 glow_color : source_color = vec3(1.0, 0.98, 0.93);
-uniform vec3 deep_color : source_color = vec3(0.22, 0.50, 0.80);
+uniform vec3 fog_color = vec3(0.085, 0.13, 0.21);
+uniform vec3 glow_color = vec3(0.14, 0.18, 0.26);
+uniform vec3 deep_color = vec3(0.045, 0.07, 0.15);
 
+
+// Colors here are what the screen is to show. Forward+ takes a shader's output for linear
+// light and makes it brighter, the Compatibility renderer shows it as it is: the last step
+// of every shader, so both show the same.
+vec3 hyp_out(vec3 c) {
+#if CURRENT_RENDERER == RENDERER_COMPATIBILITY
+	return c;
+#else
+	c = max(c, 0.0);
+	return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(0.04045, c));
+#endif
+}
 
 float md(vec4 a, vec4 b) { return dot(a.xyz, b.xyz) - a.w * b.w; }
 
@@ -72,15 +84,7 @@ float hyp_dist(vec4 h) {
 float hyp_facing(vec4 h, vec4 n) {
 	vec4 e = vec4(0.0, 0.0, 0.0, 1.0) - h.w * h;
 	float el = md(e, e);
-	return el > 1e-14 ? md(n, e) * inversesqrt(el) : 1.0;
-}
-
-// How much it faces the great light.
-float hyp_sky(vec4 h, vec4 n) {
-	vec4 sv = vec4(normalize(hyp_sky_dir), 1.0); // the light's ideal point, a null vector
-	// the direction to it at h is sv + md(sv, h) h, of length -md(sv, h), and h is
-	// orthogonal to n: said this way no digits are lost far from the camera
-	return md(n, sv) / max(-md(sv, h), 1e-9);
+	return el > 1e-14 ? clamp(md(n, e) * inversesqrt(el), -1.0, 1.0) : 1.0;
 }
 
 // The light of lamps and of the headlamp on it.
@@ -98,28 +102,43 @@ vec3 hyp_lamps(vec4 h, float d, vec4 n, float head) {
 		float dl = acosh(max(-md(h, L), 1.0));
 		vec4 l = L + md(L, h) * h;
 		float ll = md(l, l);
-		float lam = ll > 1e-20 ? max(md(n, l) * inversesqrt(ll), 0.0) : 1.0;
+		float lam = ll > 1e-20 ? clamp(md(n, l) * inversesqrt(ll), 0.0, 1.0) : 1.0;
 		lit += light_col[i].rgb * 1.4 * lam * falloff(dl, 6.0 / hyp_r_meters, light_col[i].w);
 	}
 	return lit;
 }
 
+// The light of the night sky, where no fruit shines.
+const vec3 NIGHT = vec3(0.075, 0.10, 0.17);
+// The light of a fruit.
+const vec3 FRUIT = vec3(1.0, 0.83, 0.58);
+
+// How bright fruits make a surface with normal `n`. `shine` is the sum of the directions to
+// them times their strength, and `all` that of the strengths: a quarter of the light comes
+// round corners.
+float hyp_shine(vec4 n, vec4 shine, float all) {
+	// a pixel whose normal is off must not outshine the fruits: the glow would show it
+	all = max(all, 0.0);
+	return 0.75 * clamp(md(n, shine), 0.0, all) + 0.25 * all;
+}
+
 // The color of a surface point `h` with unit normal `n`, before the haze. `kind` is a
 // mesh material: above 0.75 it glows. `open` says how open to the sky the point is: 1
-// outside, 0 deep in a dug cave.
-vec3 hyp_lit(vec4 h, float d, vec4 n, vec3 base, float kind, float open) {
+// outside, 0 deep in a dug cave. `e` is from hyp_shine.
+vec3 hyp_lit(vec4 h, float d, vec4 n, vec3 base, float kind, float open, float e) {
 	float head = hyp_facing(h, n);
-	float sky = hyp_sky(h, n);
-	vec3 lit = hyp_lamps(h, d, n, head);
-	if (kind > 0.75) { // glowing spores and lamps
-		return base * (0.85 + 0.35 * max(head, 0.0));
+	if (kind > 0.75) { // fruits and lamps
+		// hot in the middle; more than 1 is what glows around it (see main.gd)
+		return mix(1.1 * base * base, 1.7 * mix(base, vec3(1.0), 0.3), pow(max(head, 0.0), 1.5));
 	}
-	return base * (open * (0.28 + 0.62 * max(sky, 0.0) + 0.16 * max(head, 0.0) + 0.06 * max(-sky, 0.0)) + lit);
+	vec3 fruit = 2.3 * e / (1.0 + 0.9 * e) * FRUIT;
+	return base * (open * (NIGHT * (0.8 + 0.2 * head) + fruit) + hyp_lamps(h, d, n, head));
 }
 
 // Fade `col` into the sky's color with distance.
 vec3 hyp_haze(vec3 col, vec4 h, float d, bool glows, float open) {
-	float f = 1.0 - exp(-d * 0.22);
+	// you see what glows from farther away
+	float f = 1.0 - exp(-d * (glows ? 0.10 : 0.22));
 	f = max(f, smoothstep(hyp_view_dist - 1.0, hyp_view_dist, d));
 	// underground, the haze is dark too (glowing things keep the sky haze)
 	vec3 fog = fogc(normalize(h.xyz)) * (glows ? 1.0 : mix(0.03, 1.0, open));

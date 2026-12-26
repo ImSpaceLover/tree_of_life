@@ -16,6 +16,7 @@ use crate::lorentz::*;
 use crate::materials::Tally;
 use crate::mesh::MeshData;
 use crate::params::*;
+use crate::shine::Shine;
 use crate::solid::{spawn_slot, Capsule, Solid};
 use crate::terrain::{Ctx, Forced, Terrain};
 use crate::tiling::*;
@@ -133,6 +134,8 @@ pub struct Snapshot {
     /// start, a load or a long jump some are still being generated, and an empty
     /// place only means "not known yet".
     pub complete: bool,
+    /// What shines, tree by tree, each in the chart of its slot.
+    pub shine: Vec<(Cell, Arc<Shine>)>,
 }
 
 pub enum Cmd {
@@ -1011,6 +1014,11 @@ impl Streamer {
             ops_seen: self.edits.len(),
             edited,
             complete,
+            shine: self
+                .solids
+                .values()
+                .map(|t| (t.slot, t.shine.clone()))
+                .collect(),
         }))
     }
 

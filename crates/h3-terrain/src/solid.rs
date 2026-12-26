@@ -9,10 +9,11 @@ use crate::features::Feature;
 use crate::lorentz::*;
 use crate::params::*;
 use crate::rng::hash_n;
+use crate::shine::Shine;
 use crate::stream::FIELD_MARGIN;
 use crate::tiling::*;
 use std::collections::HashMap;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 /// What the wood of a tree is like, the same all over it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -188,6 +189,8 @@ pub struct Capsule {
     /// What its wood is like, so voxel terrain takes the same colour as its tube.
     pub grain: Grain,
     pub kind: CapsuleKind,
+    /// Whose light falls on it: which one of `CellField::shine`.
+    pub shine: u32,
 }
 
 impl Capsule {
@@ -223,6 +226,7 @@ impl Capsule {
             g_rel: 0.0,
             grain: Grain::plates(1.0),
             kind: CapsuleKind::Tube,
+            shine: 0,
         }
     }
     /// A ball of radius `r` around `c`.
@@ -250,6 +254,7 @@ impl Capsule {
             g_rel: 0.0,
             grain: Grain::plates(1.0),
             kind: CapsuleKind::Ball,
+            shine: 0,
         }
     }
     /// The half-space behind the plane with unit normal `n`.
@@ -491,6 +496,8 @@ pub struct Solid {
     pub slot: Cell,
     pub chains: Vec<Chain>,
     pub balls: Vec<Ball>,
+    /// The light of its fruits.
+    pub shine: Arc<Shine>,
     /// Lumps, holes and resin, in the slot chart.
     pub features: Vec<Feature>,
     /// Capsules in the slot chart (the input to the distance field).

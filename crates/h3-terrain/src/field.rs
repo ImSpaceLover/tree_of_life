@@ -13,6 +13,7 @@ use crate::features::{self, smin, Feature, Shaped};
 use crate::lorentz::*;
 use crate::materials::{self, Makeup, Tally};
 use crate::params::SLOT;
+use crate::shine::Shine;
 use crate::solid::{Capsule, CapsuleKind, Grain, Solid};
 use crate::tiling::*;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -41,6 +42,8 @@ pub struct CellField {
     /// The player's edits, baked (None where there are none).
     pub edits: Option<Arc<CellEdits>>,
     pub makeup: Makeup,
+    /// What shines on each tree in here.
+    pub shine: Vec<(Cell, Arc<Shine>)>,
 }
 
 /// What is known of a point of the generated terrain.
@@ -197,9 +200,9 @@ impl CellField {
         edits.is_some_and(|e| e.packed(p, |q| self.eval_base(q)))
     }
     /// The color of the surface at `p`, a point of this cell, on voxels of the size
-    /// `voxel` (R), and how deep it lies in the generated terrain (R). There is no
-    /// color where there is no branch.
-    pub fn look(&self, p: &V4, voxel: f64) -> (Option<[f32; 3]>, f64) {
+    /// `voxel` (R), how deep it lies in the generated terrain (R), and which slot's tree
+    /// it is on. There is no color where there is no branch.
+    pub fn look(&self, p: &V4, voxel: f64) -> (Option<[f32; 3]>, f64, Option<Cell>) {
         let s = self.spot(p);
         // a coarse surface lies off the true one: bark nobody dug must stay bark
         let fine = voxel * self.makeup.r_meters <= FINE_VOXEL_M;
@@ -221,7 +224,8 @@ impl CellField {
             (materials::BARK, near) => near.map(|(c, r)| self.bark_color(p, c, r, voxel)),
             _ => Some(materials::ALL[what].color),
         };
-        (color, s.depth)
+        let tree = s.near.map_or(0, |(c, _)| c.shine as usize);
+        (color, s.depth, self.shine.get(tree).map(|t| t.0))
     }
     /// Bark color at `p`, on a branch of radius `r`: that of its tube mesh (its radius
     /// and the solid's tint) with the cracks that show on voxels of the size `voxel`, or
@@ -332,16 +336,23 @@ pub fn cells_from(c0: Cell, p: &V4, wanted: impl Fn(Cell) -> bool) -> Vec<Cell> 
     out
 }
 
-/// The capsules and features that matter in `cell`, in its chart.
-fn shapes_of(
+/// What grew in `cell`, in its chart, with no edits.
+fn grown_in(
     by_cell: &HashMap<Cell, Vec<Cell>>,
     solids: &HashMap<Cell, Arc<Solid>>,
     cell: Cell,
-) -> (Vec<Capsule>, Vec<Feature>) {
-    let (mut caps, mut features) = (vec![], vec![]);
-    if let Some(whole) = solids.get(&block_of(cell, SLOT)).and_then(|t| t.whole()) {
-        let whole = whole.transformed(&chart_map(block_of(cell, SLOT), cell));
-        return (vec![whole], features);
+    makeup: Makeup,
+) -> CellField {
+    let mut f = CellField {
+        cell,
+        makeup,
+        ..Default::default()
+    };
+    let slot = block_of(cell, SLOT);
+    if let Some((t, whole)) = solids.get(&slot).and_then(|t| Some((t, t.whole()?))) {
+        f.caps = vec![whole.transformed(&chart_map(slot, cell))];
+        f.shine = vec![(slot, t.shine.clone())];
+        return f;
     }
     for slot in by_cell.get(&cell).into_iter().flatten() {
         let Some(t) = solids.get(slot) else {
@@ -351,12 +362,18 @@ fn shapes_of(
         let Some(here) = t.by_cell().get(&cell) else {
             continue;
         };
-        let cap = |i: &u32| t.caps[*i as usize].transformed(&m);
-        caps.extend(here.caps.iter().map(cap));
+        let shine = f.shine.len() as u32;
+        let cap = |i: &u32| {
+            let mut c = t.caps[*i as usize].transformed(&m);
+            c.shine = shine;
+            c
+        };
+        f.caps.extend(here.caps.iter().map(cap));
+        f.shine.push((*slot, t.shine.clone()));
         let feature = |i: &u32| t.features[*i as usize].transformed(&m);
-        features.extend(here.features.iter().map(feature));
+        f.features.extend(here.features.iter().map(feature));
     }
-    (caps, features)
+    f
 }
 
 /// Which solids matter in which cells, cached per-cell fields, and the baked edits.
@@ -393,16 +410,7 @@ impl FieldIndex {
     /// Add an edit, baked now. Returns what was dug out.
     pub fn push_edit(&mut self, solids: &HashMap<Cell, Arc<Solid>>, op: EditOp) -> Tally {
         let (by_cell, makeup) = (&self.by_cell, self.makeup);
-        let mut base = |cell: Cell| {
-            let (caps, features) = shapes_of(by_cell, solids, cell);
-            CellField {
-                cell,
-                caps,
-                features,
-                edits: None,
-                makeup,
-            }
-        };
+        let mut base = |cell: Cell| grown_in(by_cell, solids, cell, makeup);
         let mut dug = Tally::default();
         let cells = self.bake.push(op, Some((&mut base, &mut dug)));
         self.invalidate(&cells);
@@ -433,7 +441,7 @@ impl FieldIndex {
             return vec![];
         }
         if solid.whole().is_some() {
-            // `shapes_of` finds it; only what was read too early is out of date
+            // `grown_in` finds it; only what was read too early is out of date
             let mut touched: Vec<Cell> = self.cache.keys().cloned().collect();
             touched.retain(|c| block_of(*c, SLOT) == solid.slot);
             self.invalidate(&touched);
@@ -478,14 +486,7 @@ impl FieldIndex {
         if let Some(f) = self.cache.get(&cell) {
             return f.clone();
         }
-        let (caps, features) = shapes_of(&self.by_cell, solids, cell);
-        let mut f = CellField {
-            cell,
-            caps,
-            features,
-            edits: None,
-            makeup: self.makeup,
-        };
+        let mut f = grown_in(&self.by_cell, solids, cell, self.makeup);
         f.edits = self.bake.get(cell, &f).filter(|e| e.bricks() > 0);
         let f = Arc::new(f);
         self.cache.insert(cell, f.clone());

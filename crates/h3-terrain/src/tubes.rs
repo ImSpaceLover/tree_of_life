@@ -561,6 +561,7 @@ impl Tubes {
                         margin: look.margin(),
                     };
                     let mut m = piece_seen(t, pc, &look.left_out, look.level, TUBE_SCALE, &v);
+                    t.shine.light(&mut m, &pc.map, 0);
                     m.parts = Ball::around(&m.pos).into_iter().collect();
                     m
                 })
