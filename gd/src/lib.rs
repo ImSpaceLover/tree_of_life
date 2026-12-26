@@ -78,8 +78,11 @@ pub struct HyperWorld {
     pub(crate) base: Base<Node3D>,
     pub(crate) world: World,
     pub(crate) shader: Option<Gd<Shader>>,
-    /// One material per cell drawn, with that cell's chart matrix.
-    pub(crate) cell_mats: HashMap<Cell, Gd<ShaderMaterial>>,
+    /// What draws resin and all else you see through.
+    pub(crate) clear_shader: Option<Gd<Shader>>,
+    /// One material per cell drawn, with that cell's chart matrix, and one for what is
+    /// clear in it.
+    pub(crate) cell_mats: HashMap<(Cell, bool), Gd<ShaderMaterial>>,
     pub(crate) sky: Option<Gd<ShaderMaterial>>,
     pub(crate) camera: Option<Gd<Camera3D>>,
     pub(crate) insts: HashMap<u64, Inst>,
@@ -122,6 +125,7 @@ impl INode3D for HyperWorld {
             base,
             world: World::new(WorldParams::default()),
             shader: None,
+            clear_shader: None,
             cell_mats: HashMap::new(),
             sky: None,
             camera: None,
@@ -155,6 +159,7 @@ impl INode3D for HyperWorld {
             shader.set_default_texture_parameter("dabs", &dabs);
         }
         self.shader = Some(shader);
+        self.clear_shader = Some(load::<Shader>("res://shaders/hyper_clear.gdshader"));
     }
 
     fn unhandled_input(&mut self, event: Gd<InputEvent>) {

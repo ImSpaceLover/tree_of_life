@@ -18,17 +18,14 @@ uniform vec4 c3;
 // Tube bark nearer than this (R) is hidden where the voxel terrain is complete and
 // fine enough to draw the branch (see the fragment shader).
 global uniform float hyp_tube_hide;
+// Nearer than this (R) you see through resin.
+global uniform float hyp_clear_dist;
 // Voxel level of detail keeps the voxel size at d below about d / 40, so a branch
 // thicker than 2.5 voxels (radius > d * tube_res) is drawn faithfully by voxels.
 uniform float tube_res = 0.0625;
 // The light of the fruits on what moves (the avatar), in camera space: see shine_on() in
 // core/src/world/lights.rs. What stands still has it in its vertices.
 uniform vec4 moving_light = vec4(0.0);
-// Brush outline: the ball the next dig scoop takes (camera coordinates, radius in R;
-// radius 0 hides it), and whether the fill button is held (changes its color).
-global uniform vec4 hyp_brush;
-global uniform float hyp_brush_r;
-global uniform float hyp_brush_fill;
 
 varying vec4 vh;
 varying vec4 vn;
@@ -36,15 +33,6 @@ varying vec4 vex;
 varying vec4 vcol;
 varying vec4 vshine;
 varying float vall;
-
-// Distance between two nearby hyperboloid points without the precision loss of
-// acosh(-<a,b>) in 32-bit floats: from the chord, with w - 1 = |xyz|² / (w + 1).
-float hdist_near(vec4 a, vec4 b) {
-	vec3 dx = a.xyz - b.xyz;
-	float dw = dot(a.xyz, a.xyz) / (a.w + 1.0) - dot(b.xyz, b.xyz) / (b.w + 1.0);
-	float chord = sqrt(max(dot(dx, dx) - dw * dw, 0.0));
-	return 2.0 * asinh(0.5 * chord);
-}
 
 // Grey brush strokes, half on average (see gd/src/dabs.rs).
 uniform sampler2D dabs : repeat_enable, filter_linear_mipmap;
@@ -171,31 +159,16 @@ void fragment() {
 	float mat = vex.z;
 	// Thinner branches keep their tube as well: it sits just inside the voxel surface,
 	// so it only shows where coarse voxels are too blocky to draw the branch whole.
-	if (mat < 0.1 && d < hyp_tube_hide && vex.w > d * tube_res) {
+	// The stand-ins for drips of resin would show inside the clear ones.
+	bool drip = mat > 0.07 && mat < 0.1 && d < hyp_clear_dist;
+	if (mat < 0.1 && d < hyp_tube_hide && (drip || vex.w > d * tube_res)) {
 		discard;
 	}
 	vec4 n = vn + md(vn, h) * h;
 	n *= inversesqrt(max(md(n, n), 1e-30));
 	vec4 smooth_n = n;
 	if (mat > 0.1 && mat < 0.4) {
-		// voxel terrain is shaded flat, a facet per triangle: the face normal is the
-		// tangent direction Minkowski-orthogonal to the point and its screen-space
-		// derivatives (both tangent to the flat Klein triangle)
-		vec4 a = h;
-		vec4 b = dFdx(vh);
-		vec4 c = dFdy(vh);
-		vec4 f;
-		f.x = a.y * (b.z * c.w - b.w * c.z) - a.z * (b.y * c.w - b.w * c.y) + a.w * (b.y * c.z - b.z * c.y);
-		f.y = -(a.x * (b.z * c.w - b.w * c.z) - a.z * (b.x * c.w - b.w * c.x) + a.w * (b.x * c.z - b.z * c.x));
-		f.z = a.x * (b.y * c.w - b.w * c.y) - a.y * (b.x * c.w - b.w * c.x) + a.w * (b.x * c.y - b.y * c.x);
-		f.w = -(a.x * (b.y * c.z - b.z * c.y) - a.y * (b.x * c.z - b.z * c.x) + a.z * (b.x * c.y - b.y * c.x));
-		f.w = -f.w; // lower the index: Minkowski-orthogonal instead of Euclidean
-		f += md(f, h) * h;
-		float fl = md(f, f);
-		if (fl > 1e-30) {
-			f *= inversesqrt(fl);
-			n = md(f, n) < 0.0 ? -f : f;
-		}
+		n = hyp_flat(h, vh, n);
 	}
 	// At an outline a pixel's middle can lie outside the triangle, and its color below 0:
 	// pow() makes that no number at all, and the glow a white blob.
@@ -226,15 +199,8 @@ void fragment() {
 	float e = hyp_shine(n, vshine, vall);
 	vec3 col = mat > 0.4 && mat < 0.75 ? painted(h, d, n, base, vec3(vex.x, vex.y, vex.w), open, e)
 		: hyp_lit(h, d, n, base, mat, open, e);
-	if (hyp_brush_r > 0.0 && mat < 0.75) {
-		// ring where the scoop's ball meets the surface, a faint tint inside it
-		float db = hdist_near(h, hyp_brush) - hyp_brush_r;
-		// about two pixels wide at any distance
-		float aa = max(fwidth(db), 1e-9);
-		float ring = 1.0 - smoothstep(1.0 * aa, 2.0 * aa, abs(db));
-		float inside = 1.0 - smoothstep(0.0, aa, db);
-		vec3 bc = mix(vec3(0.35, 0.9, 1.0), vec3(0.45, 1.0, 0.45), hyp_brush_fill);
-		col = mix(col, bc, 0.85 * ring) + bc * 0.07 * inside;
+	if (mat < 0.75) {
+		col = hyp_ring(col, h);
 	}
 	ALBEDO = hyp_out(hyp_haze(col, h, d, mat > 0.75, open));
 }

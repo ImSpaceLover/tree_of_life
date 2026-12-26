@@ -9,7 +9,7 @@
 use crate::bake::{Baker, CellEdits};
 use crate::bark;
 use crate::edits::EditOp;
-use crate::features::{self, smin, Feature, Shaped};
+use crate::features::{self, smin, Feature, Shaped, Stuff};
 use crate::lorentz::*;
 use crate::materials::{self, Makeup, Tally};
 use crate::params::SLOT;
@@ -71,7 +71,8 @@ pub struct Spot<'a> {
     /// Whether it is in the heart of some branch.
     heart: bool,
     burl: bool,
-    resin: bool,
+    /// See `Shaped::resin`.
+    resin: f64,
 }
 
 impl CellField {
@@ -177,16 +178,58 @@ impl CellField {
     /// The same for a surface known to `blur` (R): that much deeper still counts as
     /// bark, and pockets too small for it are left out.
     fn grown_at(&self, p: &V4, s: &Spot, blur: f64) -> materials::Id {
-        if s.resin {
+        if s.resin < 0.0 {
             return materials::RESIN;
         }
         let small = blur == 0.0;
-        if small && self.makeup.resin_depth(s.depth) {
-            let resin = s.near.map_or(0.0, |(c, _)| c.grain.resin);
-            if self.makeup.in_pocket(self.cell, p, resin) {
-                return materials::RESIN;
-            }
+        if small && self.pocket(p, s) < 0.0 {
+            return materials::RESIN;
         }
+        self.wood_at(s, blur)
+    }
+    /// How far (R) it is to the pocket of resin around `p`, below 0 inside.
+    fn pocket(&self, p: &V4, s: &Spot) -> f64 {
+        let deep = self.makeup.too_deep_for_resin(s.depth);
+        if deep >= 0.0 {
+            return FAR;
+        }
+        let resin = s.near.map_or(0.0, |(c, _)| c.grain.resin);
+        self.makeup.pocket(self.cell, p, resin).max(deep)
+    }
+    /// How far (R) it is from `p` to what you can see through: below 0 it is in there,
+    /// just where [`CellField::material`] is clear.
+    pub fn clear(&self, p: &V4) -> f64 {
+        if !materials::ALL[materials::RESIN].clear || self.packed(p) {
+            return FAR;
+        }
+        let s = self.spot(p);
+        s.resin.min(self.pocket(p, &s))
+    }
+    /// How much resin there is where its wood has the most: see `Grain::resin`.
+    pub fn most_resin(&self) -> f64 {
+        (self.caps.iter()).fold(0.0, |most: f64, c| most.max(c.grain.resin))
+    }
+    /// Whether resin that ran down reaches into the ball of radius `r` around `mid`.
+    pub fn resin_ran(&self, mid: &V4, r: f64) -> bool {
+        let ran = |f: &Feature| f.stuff == Stuff::Resin && f.sdf(mid) < r;
+        self.features.iter().any(ran)
+    }
+    /// Whether something clear may have a wall within the part `lo` to `hi` of this cell,
+    /// all of it ground that is at least `deep` (R) down. `around` is a ball around it.
+    pub fn clear_across(&self, lo: [f64; 3], hi: [f64; 3], deep: f64, around: (&V4, f64)) -> bool {
+        if !materials::ALL[materials::RESIN].clear {
+            return false;
+        }
+        let (mid, r) = around;
+        // this deep, resin that ran down is only where it is that thick itself
+        self.resin_ran(mid, r - deep + features::RUN)
+            || self.makeup.too_deep_for_resin(deep) < 0.0
+                && self
+                    .makeup
+                    .pocket_across(self.cell, lo, hi, self.most_resin())
+    }
+    /// The material at a place like `s`, resin aside.
+    fn wood_at(&self, s: &Spot, blur: f64) -> materials::Id {
         let bark = match s.near {
             Some((c, _)) if c.kind == CapsuleKind::Plane => self.makeup.bark_depth(1.0),
             Some((_, r)) => self.makeup.bark_depth(r),
@@ -210,6 +253,10 @@ impl CellField {
             self.grown(p)
         }
     }
+    /// Whether voxels of this size (R) are small enough to show pockets of resin.
+    pub fn shows_resin(&self, voxel: f64) -> bool {
+        voxel * self.makeup.r_meters <= FINE_VOXEL_M
+    }
     /// Whether what is at `p` was filled in.
     fn packed(&self, p: &V4) -> bool {
         let edits = self.edits.as_ref();
@@ -218,11 +265,17 @@ impl CellField {
     /// What the surface looks like at `p`, a point of this cell, on voxels of the size
     /// `voxel` (R).
     pub fn look(&self, p: &V4, voxel: f64) -> Looks {
+        self.look_past(p, voxel, false)
+    }
+    /// The same. If `past` what is clear, it is what lies behind that.
+    pub fn look_past(&self, p: &V4, voxel: f64, past: bool) -> Looks {
         let s = self.spot(p);
         // a coarse surface lies off the true one: bark nobody dug must stay bark
-        let fine = voxel * self.makeup.r_meters <= FINE_VOXEL_M;
+        let fine = self.shows_resin(voxel);
         let mut what = if self.packed(p) {
             materials::PACKED
+        } else if past {
+            self.wood_at(&s, if fine { 0.0 } else { voxel })
         } else {
             self.grown_at(p, &s, if fine { 0.0 } else { voxel })
         };
@@ -240,9 +293,11 @@ impl CellField {
             _ => Some(materials::ALL[what].color),
         };
         let tree = s.near.map_or(0, |(c, _)| c.shine as usize);
+        // nothing grows on the wall behind a pocket
+        let bare = past && s.depth > voxel;
         let ridges = s
             .near
-            .filter(|n| n.0.grain.ridges && what == materials::BARK);
+            .filter(|n| n.0.grain.ridges && what == materials::BARK && !bare);
         let patches = ridges.map(|(c, r)| {
             let (a, th) = c.on_bark(p, c.reach(p).map_or(0.0, |r| r.1));
             bark::patches(a, th, r, voxel)

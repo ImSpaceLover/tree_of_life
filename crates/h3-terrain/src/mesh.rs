@@ -35,6 +35,8 @@ pub struct MeshData {
     /// whole, or glows.
     pub lit: Vec<[f32; 4]>,
     pub idx: Vec<i32>,
+    /// The triangles you can see through.
+    pub clear: Vec<i32>,
     /// Balls around parts of it that together hold it all, to tell whether any of it is
     /// in view. Empty: nobody has worked them out.
     pub parts: Vec<Around>,
@@ -52,10 +54,27 @@ pub(crate) fn round_sides(r: f64, most: usize) -> usize {
 
 impl MeshData {
     pub fn is_empty(&self) -> bool {
-        self.idx.is_empty()
+        self.idx.is_empty() && self.clear.is_empty()
     }
     pub fn tris(&self) -> usize {
-        self.idx.len() / 3
+        (self.idx.len() + self.clear.len()) / 3
+    }
+    /// What you can see through, as a mesh of its own.
+    pub fn clear_part(&self) -> MeshData {
+        let mut part = MeshData::default();
+        let mut new = vec![-1; self.pos.len()];
+        for i in self.clear.iter().map(|i| *i as usize) {
+            if new[i] < 0 {
+                new[i] = part.pos.len() as i32;
+                part.pos.push(self.pos[i]);
+                part.nor.push(self.nor[i]);
+                part.col.push(self.col[i]);
+                part.ex.push(self.ex[i]);
+                part.lit.extend(self.lit.get(i));
+            }
+            part.idx.push(new[i]);
+        }
+        part
     }
     #[inline]
     pub fn vert(&mut self, p: &V4, n: &V4, c: [f32; 3], ex: [f32; 3]) -> i32 {

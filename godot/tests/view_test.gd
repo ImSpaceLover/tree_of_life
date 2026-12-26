@@ -15,20 +15,24 @@ func _check(ok: bool, what: String) -> void:
 		bad += 1
 		print("SMOKE FAILED: " + what)
 
-## Wait until nothing new has been uploaded for a while; the fewest meshes on the way.
+## Wait until nothing new has been uploaded for a while; the fewest meshes on the way. The
+## while is one of time: frames that draw nothing are over before the work has begun.
 func _settle() -> int:
 	var w = main.world
 	var quiet := 0
+	var since := Time.get_ticks_msec()
 	var least := 1 << 30
 	var last := -1
-	for i in 4000:
+	for i in 40000:
 		await process_frame
 		var h: Dictionary = w.hud()
 		least = mini(least, h["meshes"])
 		var still: bool = h["uploads_pending"] == 0 and h["jobs"] == 0 and h["meshes"] == last
 		last = h["meshes"]
 		quiet = quiet + 1 if still else 0
-		if quiet > 40:
+		if not still:
+			since = Time.get_ticks_msec()
+		if quiet > 40 and Time.get_ticks_msec() - since > 2000:
 			break
 	var h: Dictionary = w.hud()
 	print("view %.1f: %d meshes, %d chunks of %d, %d triangles, %d trees" % [w.get_setting("view"), h["meshes"], h["voxel_nodes"], h["voxel_targets"], h["triangles"], h["solids"]])

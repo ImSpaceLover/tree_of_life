@@ -446,6 +446,9 @@ impl Streamer {
                     // pockets, bark and heartwood are measured in metres
                     self.terrain.invalidate_all();
                 }
+                if p.see_through != self.params.see_through {
+                    self.terrain.invalidate_all();
+                }
                 self.params = p;
                 self.index.set_world(&self.params);
                 self.cand_dirty = true;
@@ -921,6 +924,7 @@ impl Streamer {
             next_id: &mut self.next_id,
             events: &mut self.events,
             tick: self.tick,
+            see_through: self.params.see_through,
         };
         self.terrain.limit_workers(self.params.mesh_workers);
         if self.terrain.update(
@@ -1565,6 +1569,7 @@ mod tests {
                 skirt: 2.0,
                 color: crate::mesh::BARK,
                 cave: (2.0 / r_m, 14.0 / r_m),
+                see_through: false,
             });
             (m.pos, m.idx)
         };

@@ -86,6 +86,9 @@ pub struct WorldParams {
     pub test_radius: f64,
     /// At most this many threads mesh terrain at once; 0 is all of them.
     pub mesh_workers: usize,
+    /// Whether you see through what is clear, like resin. Where not, it is drawn like all
+    /// other ground.
+    pub see_through: bool,
 }
 
 /// How much a machine can take. Changes what is drawn, never what is generated.
@@ -123,6 +126,7 @@ impl WorldParams {
             Preset::Pc => (VIEW, 0.001),
             Preset::Low => (4.0, 0.002),
         };
+        self.see_through = preset == Preset::Pc;
         (self.voxel_range, self.voxel_m, self.mesh_workers) = match preset {
             Preset::Pc => (range, 1.0, 0),
             // 8 threads share their power with the GPU: leave it some
@@ -174,6 +178,7 @@ impl Default for WorldParams {
             test: TestWorld::default(),
             test_radius: crate::testworld::CYL_R,
             mesh_workers: 0,
+            see_through: true,
         }
     }
 }

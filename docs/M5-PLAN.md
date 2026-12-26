@@ -350,42 +350,51 @@ with it, and the shape of a tree and its fixed test values stay the same.
 **Done when.** Pictures from next to a clump, from a clump away and from afar
 each show painted leaves without cuts, and the budgets of the low preset hold.
 
-## T13: see-through resin
-Resin is one colour on the one surface around all ground. Made transparent as
-it is, you would look into the hollow mesh and out at the other side. So clear
-materials change how the ground is meshed, not only how it is drawn.
+## T13: see-through resin (done)
+Resin was one colour on the one surface around all ground. Made transparent as
+it was, you would have looked into the hollow mesh and out at the other side.
+So clear materials change how the ground is meshed, not only how it is drawn.
 
 - **A material is clear or it isn't:** a flag in `materials.rs`, true for resin
-  only. Later ones, like sap or ice, only have to set it.
-- **Two surfaces from the same samples,** in chunks that hold resin:
-  1. the opaque one, for which resin is air: `max(ground, -pocket)`. It gives
-     the wood its wall behind the resin. It is closed by itself, so you can
-     never see through the ground, even where the second one is off;
+  only. Another, like sap or ice, sets it and says how far it is to it
+  (`CellField::clear`).
+- **Two surfaces from the same samples,** in chunks that hold resin
+  (`mesh_node` in `voxel.rs`):
+  1. the opaque one, for which resin is air like any other. It gives the wood
+     its wall behind the resin;
   2. the resin's own, only where it meets air. Where it meets wood, the wood's
      wall is all there is to draw.
-- **A pocket gives a distance,** not only yes or no (`Makeup::in_pocket`): it
-  is a ball, so its wall is smooth and the same in every chunk.
-- The wall behind the resin has the colour of the wood there, and isn't dark
-  like a cave.
+- **A pocket gives a distance,** not only yes or no (`Makeup::pocket`): it is a
+  ball, so its wall is smooth and the same in every chunk. So do drips.
+- **A chunk that is all ground may hold a wall.** It used to be skipped. Now it
+  is made if a pocket lies across its faces, also one that nobody can see yet:
+  digging in the next chunk may open it, and would not make this one anew.
+- **A closed pocket gets no wall.** Most are buried, and nobody would see it.
+  It is closed if it touches neither the air nor the faces of its chunk:
+  whoever opens it changes that chunk, which is then made anew.
+- The wall behind the resin has the colour of the wood there and the light of
+  the surface: it isn't dark like a cave. No moss grows on it.
 - Skirts only on the opaque surface: through the resin they would show as
   strips.
 - **The world doesn't change.** Collision, digging, gravity, creatures and
   saves know one solid ground. It works in every world, old ones too.
-- **Looks like amber:** the shader takes the picture and the depth behind the
-  resin and tints by the way the light has gone through it: pale gold where it
-  is thin, deep amber where it is thick. The ring of the brush lies on it.
+- **Looks like amber** (`hyper_clear.gdshader`): the shader takes the picture
+  and the depth behind the resin and tints by the way the light has gone
+  through it: pale gold where it is thin, deep amber where it is thick. Fruits
+  shine on it. The ring of the brush lies on it.
 - **Limits, on purpose:** through one lump you see the wood behind it, not a
-  second lump. From where voxels are coarser than 2 m resin is not clear.
-- A setting turns it off, for slow computers: then resin looks as it does now.
-- It comes after T10, whose resin drips and amber wood use it most. A drip is
-  a clear shape on top of the ground, so it needs its distance too.
+  second lump. From where voxels are coarser than 2 m, 120 m and more away,
+  resin is not clear.
+- **"See through resin" in the settings turns it off.** The preset for slower
+  PCs does so too. Then resin looks as it did before.
 - Later, not now: things inside the resin, like a beetle.
 
-**Done when.** A test looks from many points through dug and undug pockets, and
-every ray that goes into the ground ends on an opaque triangle, also across the
-walls of chunks and cells; the ground's own shape is the same as before, bit
-for bit; pictures of a pocket by a fruit and by lamp show the wood behind it;
-the budgets of the low preset hold.
+**Tested.** 800 rays from around 42 places with resin, dug and undug, also
+across the walls of chunks and cells: before the wood behind it, each meets an
+opaque triangle. Chunks that are all ground are left out only if no wall
+reaches their faces. Turned off, 13.6 million triangles of ground are the same
+as before, bit for bit; turned on, those of the ground are still all there. The
+first load takes as long as before, 8.2 s in `probe edit`.
 
 ## T14: fruits are the light (done)
 The great light at infinity is gone. It lit everything from one side, however
@@ -463,7 +472,6 @@ second later (6.96 s, 6.90 s before); the budgets of the low preset hold
 | Layers can't be seen in the dark | pictures of a shaft with the headlamp | brighter colours inside |
 | Heartwood is a chore | playing | thinner branches get some, or 10 ticks |
 | A wide brush gives far too much: 24 m takes 60 times what 3 m does | the count after ten minutes | tools set the brush size (M6), or a wide scoop takes longer |
-| Pockets nobody has dug cost triangles that nobody sees | the triangle count of a trunk | no wall for a pocket with no air near it, decided per pocket, never per chunk |
 | Thin branches keep their bark tube just inside the voxels, and it shows through the resin | pictures of a pocket in a thin branch | cut the tube where a pocket is |
 | Larger trees cost triangles | `cull_test` and `bench_test`; two views of the trial drew up to 0.71 million, the low preset allows 1.5 | fewer clumps on each limb, larger ones |
 | Trees that reach 1 R farther make far more slots worth a look | time until you stand in a new world | keep the reach at 4 R and grow denser instead |

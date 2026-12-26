@@ -192,7 +192,7 @@ pub enum Loaded {
 
 /// The parameters a `SetParam` command may change, with the values that make a
 /// world: outside them it hangs, falls apart or fills with NaN.
-pub const PARAM_RANGES: [(&str, f64, f64); 9] = [
+pub const PARAM_RANGES: [(&str, f64, f64); 10] = [
     ("r_meters", 20.0, 10_000.0),
     ("surface_g", 0.0, 100.0),
     ("grav_scale", -10.0, 10.0),
@@ -201,6 +201,7 @@ pub const PARAM_RANGES: [(&str, f64, f64); 9] = [
     ("detail", 0.0003, 0.02),
     ("voxel_range", 0.1, 2.0),
     ("voxel_m", 0.25, 32.0),
+    ("see_through", 0.0, 1.0),
     ("time_scale", 0.0, MAX_TIME_SCALE),
 ];
 /// The fastest the world runs.
@@ -1335,6 +1336,7 @@ impl World {
             "detail" => self.params.detail = value,
             "voxel_range" => self.params.voxel_range = value,
             "voxel_m" => self.params.voxel_m = value,
+            "see_through" => self.params.see_through = value > 0.5,
             "r_meters" => self.params.r_meters = value,
             "time_scale" => self.time_scale = value,
             _ => {}

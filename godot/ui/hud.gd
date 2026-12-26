@@ -30,7 +30,7 @@ var _death_label: Label
 # red for a moment when something hurts you
 var _hurt: ColorRect
 # comfort settings, kept in COMFORT_PATH between runs
-var _comfort := {"fov": 100.0, "pace": 1.0, "vignette": 0.6, "horizon": true, "dig_cursor": true, "third_person": false, "wild": true}
+var _comfort := {"fov": 100.0, "pace": 1.0, "vignette": 0.6, "horizon": true, "dig_cursor": true, "third_person": false, "wild": true, "see_through": true}
 var _comfort_ui := {}
 # what the machine can take, as a console `preset`; empty until you choose one
 var _preset := ""
@@ -77,6 +77,7 @@ const COMFORT_TOGGLES := [
 	["horizon", "Horizon ring around the crosshair"],
 	["dig_cursor", "Digging cursor on the terrain"],
 	["wild", "Wild creatures among the trees"],
+	["see_through", "See through resin"],
 ]
 
 # name in the console, label
@@ -196,6 +197,7 @@ func _load_comfort() -> void:
 	# the second preset has had another name
 	if _preset != "" and _preset != "pc":
 		_preset = "low"
+	_comfort["see_through"] = cfg.get_value("comfort", "see_through", _preset != "low")
 
 
 func _save_comfort() -> void:
@@ -213,6 +215,7 @@ func _apply_comfort() -> void:
 	world.set_setting("pace", _comfort["pace"])
 	world.set_setting("dig_cursor", 1.0 if _comfort["dig_cursor"] else 0.0)
 	world.set_setting("wild", 1.0 if _comfort["wild"] else 0.0)
+	world.set_setting("see_through", 1.0 if _comfort["see_through"] else 0.0)
 
 
 func _add_slider(v: VBoxContainer, s: Array, value: float, on_change: Callable) -> Array:
@@ -601,6 +604,8 @@ func _console_line(text: String) -> String:
 		_preset = words[1]
 		_preset_ui.selected = 1 if _preset == "low" else 0
 		_use_glow()
+		# a preset decides this too, but you can change it after
+		_comfort_ui["see_through"].button_pressed = world.get_setting("see_through") > 0.5
 		_save_comfort()
 		_show_settings()
 	return answer

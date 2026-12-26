@@ -572,6 +572,7 @@ mod tests {
                 skirt: 2.0,
                 color: [1.0; 3],
                 cave: (2.0 / r_m, 14.0 / r_m),
+                see_through: false,
             };
             let t0 = Instant::now();
             let m = mesh_node(&job);

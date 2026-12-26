@@ -59,6 +59,16 @@ vec3 hyp_out(vec3 c) {
 #endif
 }
 
+// The other way: what a color on the screen was given as.
+vec3 hyp_in(vec3 c) {
+#if CURRENT_RENDERER == RENDERER_COMPATIBILITY
+	return c;
+#else
+	c = max(c, 0.0);
+	return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c));
+#endif
+}
+
 float md(vec4 a, vec4 b) { return dot(a.xyz, b.xyz) - a.w * b.w; }
 
 vec3 fogc(vec3 dir) {
@@ -149,4 +159,57 @@ vec3 hyp_haze(vec3 col, vec4 h, float d, bool glows, float open) {
 	// underground, the haze is dark too (glowing things keep the sky haze)
 	vec3 fog = fogc(normalize(h.xyz)) * (glows ? 1.0 : mix(0.03, 1.0, open));
 	return mix(col, fog, clamp(f, 0.0, 1.0));
+}
+
+// Brush outline: the ball the next dig scoop takes (camera coordinates, radius in R;
+// radius 0 hides it), and whether the fill button is held (changes its color).
+global uniform vec4 hyp_brush;
+global uniform float hyp_brush_r;
+global uniform float hyp_brush_fill;
+
+// Distance between two nearby hyperboloid points without the precision loss of
+// acosh(-<a,b>) in 32-bit floats: from the chord, with w - 1 = |xyz|² / (w + 1).
+float hdist_near(vec4 a, vec4 b) {
+	vec3 dx = a.xyz - b.xyz;
+	float dw = dot(a.xyz, a.xyz) / (a.w + 1.0) - dot(b.xyz, b.xyz) / (b.w + 1.0);
+	float chord = sqrt(max(dot(dx, dx) - dw * dw, 0.0));
+	return 2.0 * asinh(0.5 * chord);
+}
+
+// `col` with the ring where the ball of the next scoop meets the surface, and a faint tint
+// inside it.
+vec3 hyp_ring(vec3 col, vec4 h) {
+	if (hyp_brush_r <= 0.0) {
+		return col;
+	}
+	float db = hdist_near(h, hyp_brush) - hyp_brush_r;
+	// about two pixels wide at any distance
+	float aa = max(fwidth(db), 1e-9);
+	float ring = 1.0 - smoothstep(1.0 * aa, 2.0 * aa, abs(db));
+	float inside = 1.0 - smoothstep(0.0, aa, db);
+	vec3 bc = mix(vec3(0.35, 0.9, 1.0), vec3(0.45, 1.0, 0.45), hyp_brush_fill);
+	return mix(col, bc, 0.85 * ring) + bc * 0.07 * inside;
+}
+
+// Voxel terrain is shaded flat, a facet per triangle: the face normal is the tangent
+// direction Minkowski-orthogonal to the point and its screen-space derivatives (both
+// tangent to the flat Klein triangle). `vh` is `h` as it comes from the vertices, `n` the
+// normal that does come from them.
+vec4 hyp_flat(vec4 h, vec4 vh, vec4 n) {
+	vec4 a = h;
+	vec4 b = dFdx(vh);
+	vec4 c = dFdy(vh);
+	vec4 f;
+	f.x = a.y * (b.z * c.w - b.w * c.z) - a.z * (b.y * c.w - b.w * c.y) + a.w * (b.y * c.z - b.z * c.y);
+	f.y = -(a.x * (b.z * c.w - b.w * c.z) - a.z * (b.x * c.w - b.w * c.x) + a.w * (b.x * c.z - b.z * c.x));
+	f.z = a.x * (b.y * c.w - b.w * c.y) - a.y * (b.x * c.w - b.w * c.x) + a.w * (b.x * c.y - b.y * c.x);
+	f.w = -(a.x * (b.y * c.z - b.z * c.y) - a.y * (b.x * c.z - b.z * c.x) + a.z * (b.x * c.y - b.y * c.x));
+	f.w = -f.w; // lower the index: Minkowski-orthogonal instead of Euclidean
+	f += md(f, h) * h;
+	float fl = md(f, f);
+	if (fl > 1e-30) {
+		f *= inversesqrt(fl);
+		return md(f, n) < 0.0 ? -f : f;
+	}
+	return n;
 }

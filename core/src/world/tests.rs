@@ -105,6 +105,7 @@ fn collision_matches_the_drawn_surface_after_a_dig() {
         skirt: 0.0,
         color: [1.0; 3],
         cave: (0.0, 0.0),
+        see_through: false,
     });
     assert!(mesh.tris() > 50, "the chunk should hold the dug surface");
     let cache = RefCell::new(GridCache::default());

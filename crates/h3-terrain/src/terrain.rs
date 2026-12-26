@@ -96,6 +96,8 @@ pub struct Ctx<'a> {
     pub next_id: &'a mut u64,
     pub events: &'a mut Vec<MeshEvent>,
     pub tick: u64,
+    /// Whether you see through what is clear.
+    pub see_through: bool,
 }
 
 /// Ground that is to be there outside the voxel range as well, in one cell.
@@ -366,6 +368,7 @@ impl Terrain {
     /// Every chunk is rebuilt, nearest first; the old ones stay on screen meanwhile.
     pub fn invalidate_all(&mut self) {
         self.base += 1;
+        self.surface.clear();
         self.built.values_mut().for_each(|b| b.stale = true);
     }
 
@@ -679,7 +682,9 @@ impl Terrain {
             while let Some(n) = stack.pop() {
                 self.considered += 1;
                 let has = known.entry(n);
-                if !*has.or_insert_with(|| voxel::node_may_have_surface(&fields, &n)) {
+                if !*has
+                    .or_insert_with(|| voxel::node_may_have_surface(&fields, &n, ctx.see_through))
+                {
                     self.skipped += 1;
                     continue;
                 }
@@ -792,6 +797,7 @@ impl Terrain {
                 skirt: 2.0,
                 color: crate::mesh::BARK,
                 cave: voxel::cave(r_meters),
+                see_through: ctx.see_through,
             };
             self.pending.insert(*key, v);
             jobs.push(Job {

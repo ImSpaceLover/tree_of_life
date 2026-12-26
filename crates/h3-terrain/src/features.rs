@@ -10,7 +10,7 @@ use h3_space::exact;
 
 /// How round the edge of a hole is, and how far resin melts into what it lies on (R).
 const EDGE: f64 = 0.0012;
-const RUN: f64 = 0.0006;
+pub const RUN: f64 = 0.0006;
 /// Several that melt together are nearer than each of them, by less than this.
 const MELT: f64 = 0.01;
 
@@ -59,7 +59,9 @@ pub struct Shaped {
     /// The same as if nothing were cut out and no resin had run.
     pub whole: f64,
     pub burl: bool,
-    pub resin: bool,
+    /// How much farther away resin that ran down is than the wood under it: below 0 it is
+    /// resin.
+    pub resin: f64,
 }
 
 impl Shaped {
@@ -68,7 +70,7 @@ impl Shaped {
             f,
             whole: f,
             burl: false,
-            resin: false,
+            resin: crate::field::FAR,
         }
     }
 }
@@ -269,7 +271,7 @@ pub fn shape(features: &[Feature], p: &V4, f: f64) -> Shaped {
         whole,
         burl: burl && whole < 0.0,
         // on its own surface it is 0, give or take: only the wood tells which it is
-        resin: resin < cut,
+        resin: resin - cut,
     }
 }
 

@@ -4,6 +4,7 @@
 //! in ([`crate::field::CellField::material`]): computed, never stored, and apart from
 //! the shape. Only what was filled in is remembered (see `bake`).
 
+use crate::field::FAR;
 use crate::lorentz::*;
 use crate::params::WorldParams;
 use crate::rng::{hash_n, Rng};
@@ -30,6 +31,8 @@ pub struct Material {
     pub color: [f32; 3],
     /// How many ticks a scoop of it takes.
     pub ticks: u64,
+    /// You see what is behind it.
+    pub clear: bool,
 }
 
 pub const ALL: [Material; 6] = [
@@ -38,36 +41,42 @@ pub const ALL: [Material; 6] = [
         label: "Wood",
         color: [0.72, 0.50, 0.30],
         ticks: 5,
+        clear: false,
     },
     Material {
         id: "bark",
         label: "Bark",
         color: crate::mesh::BARK,
         ticks: 5,
+        clear: false,
     },
     Material {
         id: "heartwood",
         label: "Heartwood",
         color: [0.60, 0.30, 0.26],
         ticks: 12,
+        clear: false,
     },
     Material {
         id: "resin",
         label: "Resin",
         color: [1.0, 0.72, 0.15],
         ticks: 7,
+        clear: true,
     },
     Material {
         id: "packed",
         label: "Packed wood",
         color: [0.60, 0.50, 0.42],
         ticks: 5,
+        clear: false,
     },
     Material {
         id: "burl",
         label: "Burl wood",
         color: [0.50, 0.36, 0.17],
         ticks: 9,
+        clear: false,
     },
 ];
 
@@ -127,28 +136,92 @@ impl Makeup {
             0.0
         }
     }
-    /// Whether resin may lie this deep (R).
-    pub fn resin_depth(&self, depth: f64) -> bool {
-        self.r_meters >= RESIN_FROM_R_M && depth * self.r_meters < RESIN_DEPTH_M
+    /// How much deeper than resin ever lies this is (both R). Below 0 there may be some.
+    pub fn too_deep_for_resin(&self, depth: f64) -> f64 {
+        if self.r_meters >= RESIN_FROM_R_M {
+            depth - RESIN_DEPTH_M / self.r_meters
+        } else {
+            FAR
+        }
     }
-    /// Whether `p`, a point of `cell` in its own chart, is in a pocket of resin,
-    /// should there be ground. A pocket never crosses the walls of its box, so no
-    /// neighbour has to be asked. `more` is how many more there are than usual.
-    pub fn in_pocket(&self, cell: Cell, p: &V4, more: f64) -> bool {
-        // the boxes keep their size in metres whatever the world's scale
-        let n = (self.r_meters / RESIN_BOX_M).round().max(1.0);
-        let [u, v, w] = to_half(p);
-        let at = [u * n, v * n, w.log2() * n];
-        if !at.iter().all(|x| (0.0..n).contains(x)) {
-            return false;
-        }
-        let b = at.map(|x| x.floor());
-        let [i, j, k] = b.map(|x| x as i64);
+    /// How many boxes go into a cell each way. They keep their size in metres whatever the
+    /// world's scale.
+    fn boxes(&self) -> f64 {
+        (self.r_meters / RESIN_BOX_M).round().max(1.0)
+    }
+    /// What decides whether there is a pocket in box `b` of `cell` and where, if there is
+    /// one. `more` is how many more there are than usual.
+    fn pocket_dice(&self, cell: Cell, b: [i64; 3], more: f64) -> Option<Rng> {
+        let [i, j, k] = b;
         let h = hash_n(self.seed, &[RESIN_TAG, cell.i, cell.j, cell.k, i, j, k]);
-        if (h % RESIN_ONE_IN) as f64 >= more {
+        (((h % RESIN_ONE_IN) as f64) < more).then(|| Rng::new(h))
+    }
+    /// The pockets in all boxes that reach between `lo` and `hi` (from 0 to 1 across
+    /// `cell`), as `pocket_in` gives them.
+    pub fn pockets(
+        &self,
+        cell: Cell,
+        lo: [f64; 3],
+        hi: [f64; 3],
+        more: f64,
+    ) -> Vec<([f64; 3], f64)> {
+        if self.r_meters < RESIN_FROM_R_M || more <= 0.0 {
+            return vec![];
+        }
+        let n = self.boxes();
+        let [x, y, z] = [0, 1, 2].map(|a| {
+            let least = (lo[a] * n).floor().max(0.0) as i64;
+            least..((hi[a] * n).ceil().min(n) as i64)
+        });
+        x.flat_map(|i| y.clone().map(move |j| (i, j)))
+            .flat_map(|(i, j)| z.clone().map(move |k| [i, j, k]))
+            .filter_map(|b| self.pocket_in(cell, b, more))
+            .collect()
+    }
+    /// Whether a pocket lies across the faces of the part `lo` to `hi` of `cell`: it has a
+    /// wall in there, even if everything in there is ground.
+    pub fn pocket_across(&self, cell: Cell, lo: [f64; 3], hi: [f64; 3], more: f64) -> bool {
+        if self.r_meters < RESIN_FROM_R_M || more <= 0.0 {
             return false;
         }
-        let mut dice = Rng::new(h);
+        let n = self.boxes();
+        // a pocket doesn't leave its box, so only boxes that a face goes through count
+        let through = |x: f64| (x * n).fract() != 0.0;
+        let last = n as i64 - 1;
+        let first = lo.map(|x| ((x * n).floor() as i64).clamp(0, last));
+        let end = hi.map(|x| ((x * n).ceil() as i64 - 1).clamp(0, last));
+        (0..3).any(|a| {
+            let (b, c) = ((a + 1) % 3, (a + 2) % 3);
+            [lo[a], hi[a]]
+                .into_iter()
+                .filter(|x| through(*x))
+                .any(|face| {
+                    (first[b]..=end[b]).any(|j| {
+                        (first[c]..=end[c]).any(|k| {
+                            let mut at = [0; 3];
+                            (at[a], at[b], at[c]) = ((face * n).floor() as i64, j, k);
+                            self.pocket_in(cell, at, more)
+                                .is_some_and(|([u, v, w], r)| {
+                                    // how far it reaches each way, and a little more
+                                    let r = 1.05 * r;
+                                    let wide = [r * w, r * w, r / std::f64::consts::LN_2];
+                                    let mid = [u, v, w.log2()];
+                                    let meets = |x: usize| {
+                                        mid[x] + wide[x] > lo[x] && mid[x] - wide[x] < hi[x]
+                                    };
+                                    (mid[a] - face).abs() < wide[a] && meets(b) && meets(c)
+                                })
+                        })
+                    })
+                })
+        })
+    }
+    /// The pocket in box `b` of `cell`, if there is one: its middle in the upper half-space
+    /// and its radius (R). It never crosses the walls of its box.
+    fn pocket_in(&self, cell: Cell, b: [i64; 3], more: f64) -> Option<([f64; 3], f64)> {
+        let n = self.boxes();
+        let mut dice = self.pocket_dice(cell, b, more)?;
+        let b = b.map(|x| x as f64);
         // the largest ball that fits, seen from the box's middle: its height is
         // ln 2 / n, its width 1 / (n w)
         let mid = 2f64.powf((b[2] + 0.5) / n);
@@ -165,10 +238,25 @@ impl Makeup {
             place(b[1], n * mid * 2f64.powf(0.5 / n)),
             place(b[2], n / std::f64::consts::LN_2),
         ];
-        let wc = 2f64.powf(c[2] / n);
-        let d2 = (u - c[0] / n).powi(2) + (v - c[1] / n).powi(2) + (w - wc).powi(2);
+        Some(([c[0] / n, c[1] / n, 2f64.powf(c[2] / n)], r))
+    }
+    /// How far (R) `p`, a point of `cell` in its own chart, is from the pocket of resin in
+    /// its box, should there be ground: below 0 in the pocket, and `FAR` without one. No
+    /// neighbouring box has to be asked.
+    pub fn pocket(&self, cell: Cell, p: &V4, more: f64) -> f64 {
+        let n = self.boxes();
+        let [u, v, w] = to_half(p);
+        let at = [u * n, v * n, w.log2() * n];
+        if !at.iter().all(|x| (0.0..n).contains(x)) {
+            return FAR;
+        }
+        let b = at.map(|x| x.floor() as i64);
+        let Some((c, r)) = self.pocket_in(cell, b, more) else {
+            return FAR;
+        };
+        let d2 = (u - c[0]).powi(2) + (v - c[1]).powi(2) + (w - c[2]).powi(2);
         // distances this small are Euclidean, scaled by the height
-        d2 < r * r * w * wc
+        (d2 / (w * c[2])).sqrt() - r
     }
 }
 
@@ -364,7 +452,7 @@ mod tests {
                             (o as f64 + (s as f64 / fine as f64).min(1.0 - 1e-9)) / n as f64
                         };
                         let p = to_h(at(i, x), at(j, y), 2f64.powf(at(k, z)));
-                        if mk.in_pocket(cell, &p, 1.0) {
+                        if mk.pocket(cell, &p, 1.0) < 0.0 {
                             inside += 1;
                             sum = sum.rotate_left(5) ^ (b * 4096 + x * 256 + y * 16 + z);
                             let edge = [x, y, z].iter().any(|&s| s == 0 || s == fine);
@@ -388,7 +476,7 @@ mod tests {
             r_meters: 300.0,
             ..mk
         };
-        assert!(!small.resin_depth(0.001));
+        assert!(small.too_deep_for_resin(0.001) > 0.0);
     }
 
     /// What twenty scoops give is the volume of the hole they leave, whichever cells it

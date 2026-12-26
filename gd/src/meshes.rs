@@ -3,7 +3,7 @@
 
 use crate::{HyperWorld, KLEIN_SCALE};
 use godot::classes::rendering_server::{ArrayFormat, PrimitiveType, ShadowCastingSetting};
-use godot::classes::{RenderingServer, ShaderMaterial};
+use godot::classes::{RenderingServer, Shader, ShaderMaterial};
 use godot::obj::EngineBitfield;
 use godot::prelude::*;
 use h3core::cull::Ball;
@@ -24,7 +24,13 @@ pub(crate) struct Inst {
     /// Balls around its parts, in `cell`'s chart: it may be on screen if one is.
     pub(crate) parts: Vec<Ball>,
     pub(crate) tris: usize,
+    /// For each surface of the mesh, whether you see through it.
+    pub(crate) clear: Vec<bool>,
 }
+
+/// Nearer than this (m) voxels are always small enough to see through resin (see
+/// `CellField::shows_resin`): the first that aren't come at about 120 m.
+const CLEAR_M: f64 = 90.0;
 
 /// The part of a frame that uploading meshes may take, if that is more than
 /// `HyperWorld::upload_budget_ms`.
@@ -48,8 +54,20 @@ pub(crate) fn set_matrix(mat: &mut Gd<ShaderMaterial>, m: &[f32; 16]) {
 }
 
 impl HyperWorld {
-    /// Upload a mesh; with `lines`, its triangles' edges are drawn instead (debug).
+    /// Upload a mesh; with `lines`, its triangles' edges are drawn instead (debug). What is
+    /// clear is a surface of its own, after the other if there is one.
     pub(crate) fn make_mesh(&self, data: &MeshData, lines: bool) -> Rid {
+        let mesh = RenderingServer::singleton().mesh_create();
+        if !data.idx.is_empty() {
+            Self::add_surface(mesh, data, lines);
+        }
+        if !data.clear.is_empty() {
+            Self::add_surface(mesh, &data.clear_part(), lines);
+        }
+        mesh
+    }
+
+    fn add_surface(mesh: Rid, data: &MeshData, lines: bool) {
         let n = data.pos.len();
         let s = KLEIN_SCALE;
         let mut verts = PackedVector3Array::new();
@@ -110,7 +128,6 @@ impl HyperWorld {
         let custom = [13, 16, 19, 22].map(|shift| RGBA_FLOAT << shift);
         let fmt = ArrayFormat::from_ord(custom.iter().sum());
         let mut rs = RenderingServer::singleton();
-        let mesh = rs.mesh_create();
         let prim = if lines {
             PrimitiveType::LINES
         } else {
@@ -119,7 +136,6 @@ impl HyperWorld {
         rs.mesh_add_surface_from_arrays_ex(mesh, prim, &arrays.upcast_any_array())
             .compress_format(fmt)
             .done();
-        mesh
     }
 
     /// Third person: draw your body at your position (its chart matrix is your frame).
@@ -200,21 +216,29 @@ impl HyperWorld {
     }
 
     pub(crate) fn new_material(&self) -> Option<Gd<ShaderMaterial>> {
-        let shader = self.shader.as_ref()?;
+        Self::material_of(self.shader.as_ref()?)
+    }
+
+    fn material_of(shader: &Gd<Shader>) -> Option<Gd<ShaderMaterial>> {
         let mut mat = ShaderMaterial::new_gd();
         mat.set_shader(shader);
         mat.set_shader_parameter("klein_scale", &KLEIN_SCALE.to_variant());
         Some(mat)
     }
 
-    /// The material of `cell`'s meshes, made on first use.
-    fn cell_material(&mut self, cell: Cell) -> Option<Rid> {
-        if !self.cell_mats.contains_key(&cell) {
-            let mut mat = self.new_material()?;
+    /// The material of `cell`'s meshes, or of what is `clear` in them, made on first use.
+    fn cell_material(&mut self, cell: Cell, clear: bool) -> Option<Rid> {
+        if !self.cell_mats.contains_key(&(cell, clear)) {
+            let shader = if clear {
+                &self.clear_shader
+            } else {
+                &self.shader
+            };
+            let mut mat = Self::material_of(shader.as_ref()?)?;
             set_matrix(&mut mat, &self.world.chart_to_player(cell));
-            self.cell_mats.insert(cell, mat);
+            self.cell_mats.insert((cell, clear), mat);
         }
-        self.cell_mats.get(&cell).map(|m| m.get_rid())
+        self.cell_mats.get(&(cell, clear)).map(|m| m.get_rid())
     }
 
     /// Removals apply at once; new meshes are uploaded nearest first within a
@@ -287,6 +311,11 @@ impl HyperWorld {
                         p => p,
                     },
                     tris: data.tris(),
+                    clear: [(&data.idx, false), (&data.clear, true)]
+                        .into_iter()
+                        .filter(|(idx, _)| !idx.is_empty())
+                        .map(|(_, clear)| clear)
+                        .collect(),
                 },
             );
             if t0.elapsed().as_secs_f64() * 1000.0 > budget_ms {
@@ -311,17 +340,23 @@ impl HyperWorld {
         if rechart {
             // cells no longer drawn lose their material; the rest follow the new chart
             let used: HashSet<Cell> = draws.iter().map(|d| d.cell).collect();
-            let gone: Vec<Cell> = self
+            let gone: Vec<(Cell, bool)> = self
                 .cell_mats
                 .keys()
-                .filter(|c| !used.contains(c))
+                .filter(|(c, _)| !used.contains(c))
                 .cloned()
                 .collect();
             if !gone.is_empty() {
-                let gone_set: HashSet<Cell> = gone.iter().cloned().collect();
+                let gone_set: HashSet<Cell> = gone.iter().map(|g| g.0).collect();
                 for i in self.insts.values_mut() {
                     if gone_set.contains(&i.cell) {
-                        rs.instance_geometry_set_material_override(i.instance, Rid::Invalid);
+                        for s in 0..i.clear.len() {
+                            rs.instance_set_surface_override_material(
+                                i.instance,
+                                s as i32,
+                                Rid::Invalid,
+                            );
+                        }
                         i.cell = Cell::new(i64::MIN, 0, 0);
                     }
                 }
@@ -329,22 +364,21 @@ impl HyperWorld {
                     self.cell_mats.remove(&c);
                 }
             }
-            for (c, mat) in self.cell_mats.iter_mut() {
+            for ((c, _), mat) in self.cell_mats.iter_mut() {
                 set_matrix(mat, &self.world.chart_to_player(*c));
             }
         }
         for d in draws {
-            let (instance, needs_mat) = match self.insts.get_mut(&d.id) {
-                Some(i) => {
-                    let needs = i.cell != d.cell;
+            let (instance, surfaces) = match self.insts.get_mut(&d.id) {
+                Some(i) if i.cell != d.cell => {
                     i.cell = d.cell;
-                    (i.instance, needs)
+                    (i.instance, i.clear.clone())
                 }
-                None => continue,
+                _ => continue,
             };
-            if needs_mat {
-                if let Some(mat) = self.cell_material(d.cell) {
-                    rs.instance_geometry_set_material_override(instance, mat);
+            for (s, clear) in surfaces.into_iter().enumerate() {
+                if let Some(mat) = self.cell_material(d.cell, clear) {
+                    rs.instance_set_surface_override_material(instance, s as i32, mat);
                 }
             }
         }
@@ -362,6 +396,13 @@ impl HyperWorld {
         rs.global_shader_parameter_set("hyp_sky_dir", &sky_v.to_variant());
         rs.global_shader_parameter_set("hyp_view_dist", &view.to_variant());
         rs.global_shader_parameter_set("hyp_tube_hide", &hide.to_variant());
+        let p = &self.world.params;
+        let clear = if p.see_through {
+            CLEAR_M / p.r_meters
+        } else {
+            0.0
+        };
+        rs.global_shader_parameter_set("hyp_clear_dist", &(clear as f32).to_variant());
         rs.global_shader_parameter_set(
             "hyp_r_meters",
             &(self.world.params.r_meters as f32).to_variant(),

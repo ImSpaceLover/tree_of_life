@@ -48,6 +48,7 @@ pub(crate) fn get_setting(hw: &HyperWorld, name: GString) -> f64 {
         "surface_g" => p.surface_g,
         "voxel_range" => p.voxel_range,
         "voxel_m" => p.voxel_m,
+        "see_through" => p.see_through as i32 as f64,
         "seed" => p.seed as f64,
         "third_person" => hw.world.third_person as i32 as f64,
         "dig_cursor" => hw.dig_cursor as i32 as f64,
@@ -100,6 +101,10 @@ pub(crate) fn set_setting(hw: &mut HyperWorld, name: GString, value: f64) -> boo
         "voxel_m" => {
             p.voxel_m = value;
             true
+        }
+        "see_through" => {
+            p.see_through = value > 0.5;
+            false
         }
         "seed" => {
             p.seed = value as u32;

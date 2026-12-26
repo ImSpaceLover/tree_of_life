@@ -65,6 +65,12 @@ func _run() -> void:
 	for p in ["low", "pc"]:
 		hud._console_line("preset " + p)
 		_check(env.glow_enabled == (p == "pc"), "glow on preset " + p)
+		_check(w.get_setting("see_through") == (1.0 if p == "pc" else 0.0), "resin on preset " + p)
+		_check(hud._comfort_ui["see_through"].button_pressed == (p == "pc"), "resin in the panel on " + p)
+	hud._comfort_ui["see_through"].button_pressed = false
+	await _frames(3)
+	_check(w.get_setting("see_through") == 0.0, "resin can be turned off")
+	hud._comfort_ui["see_through"].button_pressed = true
 	hud._preset = was
 	hud._save_comfort()
 	for line in ["param view 1.5", "param voxel_range 0.2", "param voxel_m 4"]:
