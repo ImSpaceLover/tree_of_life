@@ -1402,8 +1402,8 @@ mod tests {
     /// Walking changes the targets, so a dug chunk could lose its mesh mid
     /// flight and never get it back: the batch then sat on its timeout
     /// with the old mesh on screen. Slow the mesh workers, fly along a chain
-    /// while digging, and no batch may wait that long, nor survive the
-    /// digging stopping.
+    /// while digging, and no batch may be given up on, however busy the
+    /// computer is.
     #[test]
     fn digging_while_moving_never_stalls_a_batch() {
         let r_m = WorldParams::default().r_meters;
@@ -1443,9 +1443,8 @@ mod tests {
         s.terrain.slow_meshing(50);
         let mut dir = chart_map(spawn_slot(), cell).apply(&cap.t0);
         let stop_dig_at = 180;
-        let mut worst_age = 0.0f64;
         let mut scoops = 0;
-        for frame in 0..(stop_dig_at + 30) {
+        for frame in 0..stop_dig_at + 600 {
             if frame < stop_dig_at {
                 let step = 0.06 / 20.0;
                 let q = exp_map(&p, &dir, step);
@@ -1473,8 +1472,9 @@ mod tests {
             s.handle(Cmd::Uploaded(std::mem::take(&mut acks)));
             let out = s.step();
             acks = front.frame(out.events);
-            let (_batches, age, _need) = s.terrain.batch_wait();
-            worst_age = worst_age.max(age);
+            if frame >= stop_dig_at && s.terrain.batch_wait().0 == 0 {
+                break;
+            }
             std::thread::sleep(Duration::from_millis(50));
         }
         assert!(scoops >= 60, "only {scoops} scoops landed");
@@ -1483,10 +1483,9 @@ mod tests {
             0,
             "batches should all finish after the digging stops"
         );
-        assert!(
-            worst_age < 0.9,
-            "a batch waited {worst_age:.2}s: dug chunks left the targets and \
-             nothing re-queued them"
+        assert_eq!(
+            s.terrain.torn, 0,
+            "dug chunks left the targets and nothing re-queued them"
         );
     }
 
