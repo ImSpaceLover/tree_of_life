@@ -1,77 +1,122 @@
-# Tree of Life visual guide
+# Tree of Life · Visual style guide
 
-Read this before making a character, creature, prop, texture, effect or interface. The reference character is Wick v2, the travelling lantern mage. His design is established in the concept art. The procedural avatar in the game is still a placeholder. The enemy and interface advice below extends that direction and remains open to playtesting.
+A small wizard walks around the underside of an enormous branch. Light from his lantern catches the bark. High above him, a cluster of fruit answers with the same warm colour. Keep the traveller easy to find and the scale of the tree a little unsettling.
 
-## Art direction from Diver Down
+Use this guide when making models, materials, effects, icons and interfaces. The images are design studies. The procedural avatar and existing game screens can still differ from the target.
 
-These decisions come from the Diver Down visual guide, revision 1.0, and the Wick v2 character study.
+| Decision | Reference |
+| --- | --- |
+| Chosen player | [W2 Timber, Wick the lantern mage](visual/Wick.png) |
+| Chosen creatures | [S2 Spindle, C3 Retort and B3 Cradle](visual/Creatures.png), revised textures in the lower row |
+| Chosen interface | Cinder, a rough copper Gothic frame around an [open pouch](visual/Pouch.png) and a [seven-sided loom](visual/Loom.png) |
+| Current direction | [3D items and organic spell forms](visual/Collection.png). The exact graft shapes are proposals. |
+| Chosen item detail | [F3 sap flask](visual/Sap-flask.png). Use its broad facets, selective bevels and restrained texture as the reference for new items. |
 
-**Established.** Third-person fantasy survival, grappling and gravity, staff combat, modular building, an ornate interface and organic alchemy. Use coarse texture maps on clean angular geometry. Keep edges, atmosphere and UI at display resolution. The emotional arc moves from the warmth of a handmade shelter through curious encounters to immense, unsettling living structures. Retain the same small wizard throughout.
+## Shape and texture
 
-**Working direction.** Frame gameplay in landscape from behind and slightly above. Show the boots, the next landing and one distant mystery. Light cool, layered forest depths locally with fruit clusters, fungal gills or cultivated sacs. Show what each light touches. Reserve warm metal for physical fittings. Show casting through a pod opening, tension in silk or a root gripping bark. Avoid gold energy showers and glowing purple crystals. Keep violet in dyed cloth.
+Use Valheim as a reference for coarse texels on angular surfaces, Deep Rock Galactic for strong functional shapes and Astroneer for readable equipment. Noita and YAPYAP inform the scale and mystery of the mage. The darker medieval interface takes cues from Diablo. Draw original silhouettes and surface marks.
 
-**Open.** Costume dyes, specific interface layouts, final ecology, cosmology, global up and the distant light model. The project name does not imply a literal ocean. Numerical asset settings below describe a study, not a budget.
+1. Block out the silhouette. Give each subject one feature that explains its purpose at a distance. Spend triangles on the contour, moving joints and visible gaps.
+2. Apply the same high-contrast pixel treatment to the player, creatures and carryable items. Start with a broad midtone. Darken under overlapping plates, flaps, rims and cuffs. Place a lighter band on the exposed plane. Keep these changes readable with scene lighting switched off.
+3. Group neighbouring texels into a few stepped marks. Follow the fold of the cloth, curve of the shell or grain of the wood. Leave quiet areas next to the focal detail. Avoid uniform speckle and repeated glitter.
+4. Use nearest sampling on the base colour. Keep the world camera at display resolution. Check the imported material and any shader overrides. Terrain has its own coarser scale in `godot/shaders/hyper.gdshader`.
+5. Give luminous organs and lantern cores separate emission. Use lights when the glow must reach nearby bark or cloth. Preserve shape and movement cues with bloom disabled.
 
-### Equipment and ecology
+The studies use roughly 33–43 texels per metre on creatures and 38 on Wick. A small item can use more texels per metre to keep a readable rim at pouch size. Judge the visible size of the marks. Atlas dimensions also include UV padding and unused space.
 
-Keep the lantern crook separate from the forked casting staff. Show its binding, replaceable core and active organ. Fit a small ribbed Rootpack and harness spool around the existing pouch, keeping the hat and staff clear. Show loose silk settling toward local down. Use chitin guards and living grafts sparingly as the traveller progresses.
+### Colour
 
-Build each creature around a familiar organism and one adaptation. Show the action before contact and leave an environmental clue, such as a sheared bark edge. Early insects should feel at home on a branch. Later encounters can use parasitism, mimicry and colonial bodies. Ground machines in visible joins, valves and material flow.
+Use these sRGB starting swatches before lighting. Reuse value relationships across species and reserve the full violet and red outfit for Wick.
 
-### Camera, interface and geometry
-
-Use a single H³ curvature radius of 2,000 m. Show distance through giant limbs and occlusion. Keep rooms visually ordinary. Use engine captures to judge projection. Mark composited HUDs as studies.
-
-Frame controls with carved wood, shell ribs, paper, ink and knotted cord. Keep ornament at joins. Group health, staff reserve and stamina, with tools low and local orientation near an edge. Show anchor and line during travel, cast readiness in combat, and connection and cost when building. Prototype fuel and proposed staff reserve are distinct.
-
-Rootpack and Living Weave both use regular H² {7,3} tilings. In a Poincaré disk use heptagons with three meeting at 120 degrees and geodesic edges orthogonal to the boundary. The first two rings plus centre contain 29 cells. Only shared edges connect. There is no opposite edge.
-
-- Rootpack uses passive adjacency. Highlight neighbours, item counts and the effect of a move.
-- Living Weave uses directed outputs. Trace a pulse from Root through sequential modifiers. Fork copies pending modifiers. Echo carries a continuation to impact. Mark consumed modifiers, branch identity and termination. Do not imply four fixed spell slots. Costs and loop rules remain open.
-
-## The world in one image
-
-A tiny figure in a bent hat walks around an enormous branch at night. A brass lantern catches the grain in the bark. High above it, luminous fruit repeats the same warm point of light. Keep the sense of scale, the darkness between lights and the traveller's slightly comic proportions.
-
-Use Valheim for the relationship between coarse pixels and angular planes, Deep Rock Galactic for chunky shapes that communicate function, and Astroneer for the clarity of silhouettes and equipment. Noita and YAPYAP inform the mysterious little mage. Design original shapes and paint original textures.
-
-## Wick v2
-
-- Start with a short bell-shaped coat, two small boots, oversized cuffs and a dark hood containing two amber pinlights. Leave the face otherwise blank.
-- Give the broad brim a wave. Bend the tall felt cone to one side and hang a tiny ember from its tip. Keep the hat larger than the shoulders.
-- Wrap a vermilion scarf high under the eyes. Two unequal tails reach towards the ankles, with paired gold stripes and cut fringe. Keep the tails clear of the legs and visible from behind.
-- A leather belt holds a flap pouch with a brass stud on the wearer's left hip. A bound wooden crook rises from the back and carries a warm caged lantern clear of the brim. Let the scarf sweep away from the pole.
-- In the chase camera, preserve the gap between hat and lantern. Use third person for ordinary gameplay views. Movement should follow acceleration and local gravity, which can change around a branch.
-
-## Swatches and surfaces
-
-These are sRGB starting colours from the concept, before lighting. Reuse the contrast relationships across species. Reserve the complete violet and red outfit for Wick.
-
-| Role | Hex | Use |
+| Role | Starting colours | Placement |
 | --- | --- | --- |
-| Shadow | #17172B | Hood interior, deep shell breaks |
-| Felt | #534593 / #30275E | Coat planes and shaded folds |
-| Wool | #DF4E36 / #AE2930 | Scarf and hat ribbon |
-| Leather | #633329 / #C77034 | Belt, flap and worn edges |
-| Ash wood | #643329 | Crook, grips |
-| Brass | #F7AC47 | Narrow bands, studs and clasps |
-| Ember | #FF9231 / #FFB738 | Eyes, lantern glass and tiny magical cues |
+| Shadow | `#17172B` | Hood interior, deep shell breaks |
+| Felt | `#534593` and `#30275E` | Large coat planes, folded hat |
+| Wool | `#DF4E36` and `#AE2930` | Scarf and hat ribbon |
+| Leather and ash | `#633329`, `#C77034`, `#643329` | Belt, flap, crook and grips |
+| Brass | `#F7AC47` | Narrow bands, studs and clasps |
+| Ember | `#FF9231` and `#FFB738` | Eyes, lantern core and occasional warm cues |
+| Cinder | `#160F16`, `#643B31`, `#CA8546`, `#FFD88A` | Dark wells, seams, copper and lit edges |
 
-Model the outline first. Use broad flat faces, a few tapered bevels and irregular edges. Give each piece a job. Resolve a buckle or horn in geometry and a stitch or patch of wear in pixels. Keep large matte areas quiet around a focal point.
+## Wick · W2 Timber
 
-Wick uses repeating 64 × 64 colour maps at roughly 54 texels per metre. Start there for handheld and character assets. Group neighbouring pixels by value, follow grain and seams, and draw a few deliberate stepped motifs. Use nearest sampling and inspect the actual game shader for filtering. Avoid photographic grain, smooth gradients on cloth and uniform glitter. Terrain has its own much coarser scale in godot/shaders/hyper.gdshader.
+![Wick with the revised pixel textures from the front, side and rear](visual/Wick.png)
 
-Fruit, fungi, resin and lamps motivate colour in darkness. Separate emissive parts from ordinary albedo. A glowing mesh alone will not illuminate bark. Test a pale rim or light-catching plane before increasing emission.
+Keep the short bell coat, oversized cuffs, little boots and a dark hood with two amber pinlights. Leave the rest of the face blank. The broad wavy brim extends past both shoulders. Bend the felt cone sideways and suspend a small ember from its tip.
 
-## Creatures and interface
+Wrap vermilion wool high under the eyes. Two unequal tails reach towards the ankles, with paired gold stripes and cut fringe. Sweep them away from the pole and clear of the legs. A leather flap pouch with a brass stud sits on the **wearer's left**. A bound wooden crook rises from the back and carries a caged lantern clear of the brim. Check the gap from the chase camera.
 
-- Read behaviour in silhouette. Emphasise the spider's biting face and bent knees, the beetle's forward horn and opening wing cases, and the centipede's leading jaws and repeating segments. Use shell, wood grain and sap to relate them to the tree. Leave the brightest small marks near the dangerous end.
-- Preserve the procedural rigs in tools/make_*.py, including bone names, rest positions, wing hinges, feet and animation names. Export GLB in metres, Y up, forward −Z, feet at zero. Inspect godot/creatures/rig.gd and the species in content/creatures before changing articulation.
-- Keep the centre available for aiming, the hook and landing cues. Leave the lower centre clear for the avatar. Group health and fuel near an edge, give both distinct shapes and labels, and keep diagnostic text separate. Use high contrast text over both dark bark and lit fruit. The frame is ornate. The exact layout is open.
+Keep the lantern crook separate from the forked casting wand. Add a ribbed Rootpack, a harness spool or a small chitin guard sparingly as the traveller progresses. Preserve the outline of the hat. Let loose silk and cloth settle towards local down and respond to acceleration. The W2 study has 1,830 triangles and is static. Its scale and triangle count are useful comparison points.
 
-## Review before handoff
+## Creatures and their mechanics
 
-1. Compare front, side and rear at full size and about 80 pixels tall. Check that the silhouette and direction survive without colour.
-2. Check the asset against dark bark, bright leaves and the headlamp. Compare alternatives in the same position. Verify visible pixels, small highlights and clear joints.
-3. For creatures, preview locomotion and attacks, including procedural poses. Check feet, wing clearance, segment gaps and agreement with collision.
-4. Save editable source, embedded textures and a preview. Record what was actually tested, outstanding integration work and any deliberate deviation from this guide.
+![Three selected creature designs with original and revised materials](visual/Creatures.png)
+
+Start with a familiar organism and one adaptation. Let the player see the action before contact and recognise it later in a tool or interface. The species associations are a design direction. Habitat examples and encounter timing remain open.
+
+| Species | Mechanic | Readable feature and environmental clue |
+| --- | --- | --- |
+| S2 Spindle spider | Magic, storage and H² {7,3} patterns | Indigo abdomen, one rust band and two pale spinnerets. Tension passes along a strand between branch forks. |
+| B3 Cradle beetle | Local gravity | Broad steel-blue wing cases, one rust seam and an open horn. The amber mass is a balance weight. A shift in the weight and loose bark can signal a change in pull. |
+| C3 Retort centipede | Potions and alchemy | Three warm sap glands interrupt quiet teal plates. A travelling contraction suggests ingredient order on damp shelves. |
+| Ants and bees | Building | Ants can demonstrate bracing across gaps. Bees can seal a cracked panel with wax. Their division of work is exploratory. |
+
+Keep dark moving parts separate from the shell and pale cutting edges clear of the background. Use a shed fork, dried secretion or abandoned web to teach a rule even when the animal is absent. Let later encounters explore mimicry, parasitism or colonies without filling every surface with ornament.
+
+## Items and spells
+
+![Eight 3D pouch items above eight proposed living spell forms](visual/Collection.png)
+
+**Pouch items.** Build a small 3D object first. Derive the pickup, inspection view and inventory portrait from the same model. Keep the camera and lighting consistent across a set. Angle the object to expose its identifying feature, such as a cut end, liquid line or unfurling tip. Physical equipment can have bindings, a cork, a cast collar or brass fittings.
+
+**Spells.** Show a living process or natural structure that performs the action. Avoid manufactured tools, nautical anchors, scissors and other human-made pictograms. The wand can appear in the equipment dock. The Root node gets its own living symbol. Preserve mechanical names so the trace stays understandable.
+
+| Action | Proposed silhouette | Meaning |
+| --- | --- | --- |
+| Root | Germinating seed with two leaves | Begin a pulse |
+| Fork | Branching coral with two bright tips | Copy to both arms |
+| Swift | Swept moth wing | Accelerate a shot |
+| Thorn | Barbed spine | Pierce on impact |
+| Echo | Whorled shell | Carry a continuation to impact |
+| Silk | Cocoon paying out one strand | Launch a line |
+| Anchor | Roots gripping a stone | Pin at the hit |
+| Cut | Paired mandibles around broken silk | Clear a socket |
+
+Render item and spell portraits at higher resolution than their surrounding GUI. Keep the broad shapes simple. Preserve the source resolution when reducing decorative detail. The current review atlas is 1,254 × 1,254 RGBA with four rows of four. Inspect 64 px and 32 px crops and the smallest outer pockets.
+
+### F3 · Item detail reference
+
+[Compare the five flasks under matching light](visual/Sap-flask.png). F1 through F5 use 62, 96, 218, 410 and 1,370 exported triangles. **F3 is the selected treatment.** Its eight-sided body, flared lip, brass collar and one painted reflection still read at 32 px. F4 preserves the original study. F5 adds a cord and leaf.
+
+For a new item, spend geometry on one identifying contour change and paint the smaller reflection or wear mark. Check it at pouch scale before adding a fitting. Match the visual density of F3 across different shapes. The 218 triangles describe this flask only. The five versions are design alternatives. Automatic distance switching remains open.
+
+## Cinder interface
+
+Keep the Gothic character through dark recessed wells, worn copper, leather, carved wood, shell ribs and knotted thread. Concentrate ornament at joins. Rasterise **all frame elements** on one coarse pixel grid, including lettering, needles, gems, curves, bevels, highlights and rivets. Keep the sharper item and spell portraits on their own layer. Check that the pointer, selection and active routes stay legible.
+
+Keep the centre clear for aiming, the hook and landing cues. Leave space below for the avatar. Group health, staff reserve and stamina near an edge with distinct shapes and labels. Keep tools low, diagnostics separate and the **local-down compass unlabelled with no tooltip**. Show the grapple line during travel, cast readiness in combat and connection and cost when building. Prototype fuel and proposed staff reserve are distinct.
+
+| [Rootpack · open pouch](visual/Pouch.png) | [Living Weave · spider loom](visual/Loom.png) |
+| --- | --- |
+| A loose leather mouth, visible lining and slack silk. Emphasise stacks, shared edges and the passive effect of moving an item. | Seven structural points follow the web. Use taut threads, visible tension and directed outputs. Wand programming is available only at a spider loom. |
+| Drag to change the centre. Keep item movement a separate action. | Drag to change the centre without editing the spell. Retain the wand and selection while inspecting a branch. |
+
+Keep each view's centre independent. Provide a way to focus a cell and return home. Neither frame carries a spider logo. The silk and the geometry identify its maker.
+
+Both networks use the regular H² {7,3} tiling. In a Poincaré disk, three heptagons meet at 120 degrees. Geodesic edges follow diameters or circular arcs orthogonal to the boundary. The centre and first two rings contain 29 cells. Only shared edges connect. A heptagon has no directly opposite edge.
+
+In Living Weave, trace the pulse from Root through sequential modifiers. Fork copies pending modifiers. Echo carries a continuation to impact. Distinguish branches by labels as well as colour. Show consumed modifiers and termination. A useful test sends Swift into Thorn on one arm and Echo into Silk followed by Anchor on the other. Keep programming independent of the four quick-access tools. Costs and loop rules remain open.
+
+## World and camera
+
+Frame ordinary play in landscape, behind and slightly above Wick. Show the boots, the next landing and one distant mystery. Retain the warmth of a handmade shelter as the player moves into cooler forest depths and immense living structures. Use occlusion and giant limbs to show distance. The working H³ curvature radius is 2,000 m. Keep rooms visually ordinary and verify projection in engine captures. Global up, cosmology and the distant light model remain open.
+
+Fruit clusters, fungal gills and cultivated sacs cast local light. Show what they illuminate. Explain a machine through visible joins, valves and material flow. For magic, show an opening pod, taut thread or roots biting into bark. Keep violet primarily in dyed cloth. Avoid generic gold particle showers and luminous purple crystals.
+
+## Handoff checks
+
+- Compare front, profile and rear at full size and about 80 pixels tall. Check silhouettes against bark, bright leaves and the headlamp. Compare options at matching scale and lighting.
+- Test the smallest pouch and loom cells, panning, focus and a branched cast. Confirm that selection and flow remain legible without colour.
+- Export GLB in metres, Y up, forward −Z. Place character feet at zero. Preserve procedural creature rigs in `tools/make_*.py`, bone names, rest poses, wing hinges and animation names. Check `godot/creatures/rig.gd` and the species in `content/creatures` before changing articulation.
+- Preview locomotion, attacks and procedural poses. Check foot placement, wing clearance, segment gaps and collision. Verify nearest filtering in the actual game shader.
+- Deliver editable source, embedded textures and review views. Label composites and prototypes. Record what was tested and what remains to be integrated.
