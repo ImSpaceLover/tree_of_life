@@ -299,12 +299,12 @@ with it, and the shape of a tree and its fixed test values stay the same.
 - **Moss and lichen:** moss where little light falls on the bark, lichen where
   a fruit shines on it. Colour only, so it costs no triangles.
   - Patches of five sizes, from a third of the way round a trunk down to a few
-    metres. Each fades out before it is too small to see (`patches` in
-    `bark.rs`). The shader draws the same on far limbs, so nothing changes as
-    you come closer.
+    metres. Each fades out before it is too small to see. T15 redrew them in
+    pixels, with two smaller sizes.
   - Which of the two grows is up to the light a place has anyway. Nothing has
     to be stored for it.
-  - What you dig, fill in or build has none.
+  - What you fill in or build has none, nor has dug wood. In a hole in bark it
+    ends a few metres down.
 - **Glowing mushrooms** in hollow limbs and knotholes (`mushrooms.rs`), placed
   by the seed with dice of their own.
   - 7 of 10 hollow limbs have five to nine clusters of them, on the floor and
@@ -461,6 +461,44 @@ apart by their light alone; the light is the same in chunks of every size and
 in far trees (tested point by point); a new world is ready no more than a
 second later (6.96 s, 6.90 s before); the budgets of the low preset hold
 (1.39 of 1.5 million triangles at worst).
+
+## T15: bark and leaves in pixels (done)
+The bark near you was blurred, because voxels kept its colour only at their
+corners, 0.7 m apart at best. Now the shader draws it, in the coarse square
+pixels of old games, and moss and lichen with it.
+
+- **Every corner knows its place on the branch:** how far along, how far
+  around and how thick it is there. Near ground and far limbs are drawn by the
+  same code, so nothing changes where one takes over from the other.
+- **Pixels of about 15 cm**, lined up with the grain. 25 cm looked good from
+  the air, but was too coarse to stand on. They fit around the branch without
+  a seam. Where it gets so thin that their number halves, the edges still
+  meet.
+- **The light stays soft.** Only what is painted on the bark has pixels: few
+  tones, streaks along the grain, tufts in the moss. Which pixel is moss is
+  decided once for all of it, so patches have blocky edges.
+- **Nothing is stretched on thin limbs.** The pattern was measured by the
+  thickest part of a branch, so it got longer as the branch got thinner. Now
+  each stretch is measured by how thick the branch is there. Only cracks that
+  are in the shape of the ground keep the old measure, or they would be drawn
+  beside themselves.
+- **Three finer sizes of cracks**, down to less than a metre. They are only
+  drawn, so the ground to walk on is the same.
+- **Far away they fade out** before they are as small as a pixel of the
+  screen, or they would flicker.
+- **Triangles between two branches**, or where the way around begins again,
+  get corners of their own. Otherwise the whole pattern would be squeezed into
+  one triangle.
+- **Leaves have pixels of about 1.6 m**, in all worlds: clumps are 100 m wide
+  and more, and mostly seen from afar. They keep their dabs and four tones,
+  but a pixel is all of one tone, and the outline is cut along pixels too.
+  They lie on the six sides of a cube around the clump.
+- Trees of version 1 keep their plates. Wood, resin and what you fill in or
+  build have no pixels yet.
+
+**Done when.** Bark, moss and lichen are sharp in pictures from 12 m away; in
+those from 120 m the pixels have given way to cracks and patches; nearly no
+triangle has bark that is stretched over it (tested: fewer than 2 in 1,000).
 
 ---
 

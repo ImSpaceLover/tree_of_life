@@ -93,8 +93,10 @@ impl HyperWorld {
                 let col = data.col[i];
                 cs[i] = Color::from_rgba(col[0], col[1], col[2], col[3]);
                 a[i * 4..i * 4 + 4].copy_from_slice(&p);
-                b[i * 4..i * 4 + 4].copy_from_slice(&data.nor[i]);
-                c[i * 4..i * 4 + 4].copy_from_slice(&data.ex[i]);
+                // a normal's last number follows from the others, so there is room for one more
+                let (nor, ex) = (&data.nor[i], &data.ex[i]);
+                b[i * 4..i * 4 + 4].copy_from_slice(&[nor[0], nor[1], nor[2], ex[4]]);
+                c[i * 4..i * 4 + 4].copy_from_slice(&ex[..4]);
             }
         }
         for (to, from) in c3.as_mut_slice().chunks_mut(4).zip(&data.lit) {

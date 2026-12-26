@@ -58,8 +58,24 @@ pub struct Looks {
     pub depth: f64,
     /// Whose slot's tree it is on.
     pub tree: Option<Cell>,
-    /// What moss and lichen make of it (see `bark::patches`), where there can be any.
-    pub patches: Option<f32>,
+    /// Whether it is ridged bark, on which moss and lichen grow. The shader draws all that.
+    pub ridges: bool,
+    /// Where it is on the nearest branch, if that has such bark anywhere.
+    pub on_bark: Option<OnBark>,
+}
+
+/// A place on a branch, in the coordinates that its bark is drawn in.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct OnBark {
+    pub chain: u64,
+    /// How far along it, in radii of its thickest part.
+    pub along: f64,
+    /// The same, but in the radius that it has at each place on the way.
+    pub run: f64,
+    /// How far around it, in whole turns.
+    pub turn: f64,
+    /// Its radius there (R).
+    pub r: f64,
 }
 
 /// What is known of a point of the generated terrain.
@@ -289,25 +305,39 @@ impl CellField {
             what = materials::BARK;
         }
         let color = match (what, s.near) {
-            (materials::BARK, near) => near.map(|(c, r)| self.bark_color(p, c, r, voxel)),
+            (materials::BARK, near) => near.map(|(c, r)| self.bark_color(p, c, r)),
             _ => Some(materials::ALL[what].color),
         };
         let tree = s.near.map_or(0, |(c, _)| c.shine as usize);
         // nothing grows on the wall behind a pocket
         let bare = past && s.depth > voxel;
-        let ridges = s
-            .near
-            .filter(|n| n.0.grain.ridges && what == materials::BARK && !bare);
-        let patches = ridges.map(|(c, r)| {
-            let (a, th) = c.on_bark(p, c.reach(p).map_or(0.0, |r| r.1));
-            bark::patches(a, th, r, voxel)
-        });
+        let ridged = s.near.filter(|n| n.0.grain.ridges);
         Looks {
             color,
             depth: s.depth,
             tree: self.shine.get(tree).map(|t| t.0),
-            patches,
+            ridges: ridged.is_some() && what == materials::BARK && !bare,
+            on_bark: ridged.map(|(c, _)| Self::place(c, p)),
         }
+    }
+    fn place(c: &Capsule, p: &V4) -> OnBark {
+        let t = c.reach(p).map_or(0.0, |r| r.1);
+        let (along, th) = c.on_bark(p, t);
+        OnBark {
+            chain: c.chain,
+            along,
+            run: c.run_at(along),
+            turn: th / std::f64::consts::TAU,
+            r: c.radius_at(t),
+        }
+    }
+    /// Where `p` is on the branch `chain`, although another may be nearer.
+    pub fn on_chain(&self, p: &V4, chain: u64) -> Option<OnBark> {
+        let caps = self.caps.iter().filter(|c| c.chain == chain);
+        let off = |c: &Capsule| c.reach(p).map(|(d, t)| d - c.radius_at(t));
+        caps.filter_map(|c| Some((off(c)?, c)))
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, c)| Self::place(c, p))
     }
     /// Whether a mushroom that grew at `at`, with `up` away from the ground, is still
     /// there: nobody dug the ground from under it, buried it or filled in ground there.
@@ -318,18 +348,13 @@ impl CellField {
                 && !self.packed(at)
     }
     /// Bark color at `p`, on a branch of radius `r`: that of its tube mesh (its radius
-    /// and the solid's tint) with the cracks that show on voxels of the size `voxel`, or
-    /// darkened like the average of plates, so voxel terrain and tubes match.
-    fn bark_color(&self, p: &V4, c: &Capsule, r: f64, voxel: f64) -> [f32; 3] {
+    /// and the solid's tint). Ridges are left to the shader, which draws them on both;
+    /// plates it draws on tubes only, so voxels get their average.
+    fn bark_color(&self, p: &V4, c: &Capsule, r: f64) -> [f32; 3] {
         if c.kind != CapsuleKind::Tube {
             return self.patch_color(p, &c.grain);
         }
-        let shade = if c.grain.ridges {
-            let (a, th) = c.on_bark(p, c.reach(p).map_or(0.0, |r| r.1));
-            bark::light(a, th, r, voxel)
-        } else {
-            TUBE_BARK_SHADE
-        };
+        let shade = if c.grain.ridges { 1.0 } else { TUBE_BARK_SHADE };
         crate::mesh::bark_color(r, &c.grain).map(|x| x * shade)
     }
     /// Large smooth shapes are checkered, about a tenth of R to a patch, or nothing on

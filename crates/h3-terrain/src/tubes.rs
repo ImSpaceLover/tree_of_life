@@ -1038,7 +1038,7 @@ mod tests {
                 tris += m.tris();
                 let back = chart_map(pc.chunk, t.slot);
                 // every vertex is near the surface of some branch, or of a lump on one
-                let bark = |e: &[f32; 4]| e[2] < 0.1;
+                let bark = |e: &[f32; 5]| e[2] < 0.1;
                 for (p, _) in m.pos.iter().zip(&m.ex).filter(|x| bark(x.1)).step_by(17) {
                     let q = hnorm(&back.apply(&p.map(|x| x as f64)));
                     let caps = t.caps.iter().map(|c| c.sdf(&q));

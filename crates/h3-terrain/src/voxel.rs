@@ -14,9 +14,9 @@
 //!   face-consistent rule for ambiguous faces, so adjacent cubes always agree.
 
 use crate::features;
-use crate::field::{CellField, BLEND};
+use crate::field::{CellField, OnBark, BLEND};
 use crate::lorentz::*;
-use crate::mesh::{MeshData, MAT_VOXEL};
+use crate::mesh::{MeshData, MAT_VOXEL, MAT_VOXEL_RIDGES};
 use crate::shine::{self, Shine};
 use crate::tiling::*;
 use std::collections::HashMap;
@@ -338,6 +338,58 @@ pub fn openness(deep: f64, cave: (f64, f64)) -> f64 {
     1.0 - x * x * (3.0 - 2.0 * x)
 }
 
+/// Tell each vertex of `tris` where on its branch it is, so the shader can draw the bark.
+/// All corners of a triangle must be on one branch, and on one side of the line where its
+/// turns begin again: where they aren't, some get a second vertex.
+fn lay_bark(
+    m: &mut MeshData,
+    tris: &mut [[(i32, u8); 3]],
+    places: &[(Cell, V4, Option<OnBark>)],
+    fields: &HashMap<Cell, CellField>,
+) {
+    let ex = |b: &OnBark, mat: f32| {
+        let along = 1.5 * b.along as f32;
+        [along, b.turn as f32, mat, b.r as f32, b.run as f32]
+    };
+    for (e, (.., on)) in m.ex.iter_mut().zip(places) {
+        if let Some(b) = on {
+            *e = ex(b, e[2]);
+        }
+    }
+    let mut more: HashMap<(i32, u64, i32), i32> = HashMap::new();
+    for t in tris {
+        let on = t.map(|v| places[v.0 as usize].2);
+        let bark = |i: &usize| m.ex[t[*i].0 as usize][2] == MAT_VOXEL_RIDGES;
+        // no bark on it, no matter where it is
+        let Some(first) = (0..3).find(bark).and_then(|i| on[i]) else {
+            continue;
+        };
+        for (v, on) in t.iter_mut().zip(on) {
+            let (cell, p, _) = &places[v.0 as usize];
+            let same = on.filter(|b| b.chain == first.chain);
+            let there = || fields.get(cell)?.on_chain(p, first.chain);
+            let Some(mut b) = same.or_else(there) else {
+                continue;
+            };
+            let turns = (first.turn - b.turn).round();
+            if same.is_some() && turns == 0.0 {
+                continue;
+            }
+            b.turn += turns;
+            let key = (v.0, b.chain, turns as i32);
+            v.0 = *more.entry(key).or_insert_with(|| {
+                let old = v.0 as usize;
+                m.pos.push(m.pos[old]);
+                m.nor.push(m.nor[old]);
+                m.col.push(m.col[old]);
+                m.lit.push(m.lit[old]);
+                m.ex.push(ex(&b, m.ex[old][2]));
+                m.pos.len() as i32 - 1
+            });
+        }
+    }
+}
+
 /// Mesh one node. Vertices are in the node's cell chart.
 pub fn mesh_node(job: &NodeJob) -> MeshData {
     let n = job.n;
@@ -555,7 +607,9 @@ pub fn mesh_node(job: &NodeJob) -> MeshData {
     // that is on. An edge has at most one crossing: to the air, or if both ends are in the
     // ground, from what is clear to what isn't.
     type At = (usize, usize, usize);
-    let add = |m: &mut MeshData, pa: At, pb: At| -> (i32, u8) {
+    // where each vertex is, and where on its branch
+    let mut places: Vec<(Cell, V4, Option<OnBark>)> = vec![];
+    let mut add = |m: &mut MeshData, pa: At, pb: At| -> (i32, u8) {
         let (ia, ib) = (at(pa.0, pa.1, pa.2), at(pb.0, pb.1, pb.2));
         let (fa, fb) = (val[ia], val[ib]);
         let wall = fa < 0.0 && fb < 0.0;
@@ -591,9 +645,17 @@ pub fn mesh_node(job: &NodeJob) -> MeshData {
         let past = clear.is_some() && !is_clear(if fa < 0.0 { ia } else { ib });
         let look = |f: &CellField| f.look_past(&cp, voxel, wall || past);
         let look = fields.get(&c).map(look).unwrap_or_default();
-        let grows = look.patches.is_some() as u8 as f32;
-        let ex = [look.patches.unwrap_or(0.0), grows, MAT_VOXEL];
+        let ex = [
+            0.0,
+            0.0,
+            if look.ridges {
+                MAT_VOXEL_RIDGES
+            } else {
+                MAT_VOXEL
+            },
+        ];
         let vi = m.vert(&p, &nrm, look.color.unwrap_or(job.color), ex);
+        places.push((c, cp, look.on_bark));
         // light goes through what is clear: behind it is as light as at its surface
         let under = if wall { -(fa + (fb - fa) * t) } else { 0.0 };
         let open = openness(look.depth - under, job.cave);
@@ -644,6 +706,7 @@ pub fn mesh_node(job: &NodeJob) -> MeshData {
             }
         }
     }
+    lay_bark(&mut m, &mut tris, &places, &fields);
     for t in &tris {
         m.idx.extend_from_slice(&[t[0].0, t[1].0, t[2].0]);
     }
@@ -683,6 +746,7 @@ pub fn mesh_node(job: &NodeJob) -> MeshData {
                 let c = m.col[vi as usize];
                 let e = m.ex[vi as usize];
                 let w = m.vert(&q, &n, [c[0], c[1], c[2]], [e[0], e[1], e[2]]);
+                m.ex[w as usize] = e;
                 m.col[w as usize][3] = c[3];
                 m.lit.push(m.lit[vi as usize]);
                 w
@@ -1042,6 +1106,65 @@ mod tests {
             y: at(v),
             z: at(w.log2()),
         }
+    }
+
+    /// The bark on a triangle is as large as the triangle: none is drawn all the way round
+    /// the branch, or from one branch to another.
+    #[test]
+    fn bark_is_not_smeared() {
+        let params = crate::params::WorldParams::default();
+        let (mut index, solids) = default_world();
+        let level = crate::terrain::Terrain::finest_level(params.r_meters, 1.0, 0.0);
+        let mut dice = crate::rng::Rng::new(6);
+        let mut caps: Vec<_> = (solids.values())
+            .flat_map(|t| t.caps.iter().map(|c| (t.slot, *c)))
+            .collect();
+        caps.sort_by_key(|(s, c)| (*s, c.chain, c.s0.to_bits()));
+        let (mut all, mut smeared, mut second) = (0, 0, 0);
+        for i in 0..240 {
+            let (slot, c) = caps[(dice.next() * caps.len() as f64) as usize];
+            // often where its turns begin again
+            let a = std::f64::consts::PI * if i % 2 == 0 { 1.0 } else { 2.0 * dice.next() };
+            let out = add(&scale(&c.n0, a.cos()), &scale(&c.m0, a.sin()));
+            let key = chunk_at(slot, &exp_map(&c.a, &out, c.r0), level - (i % 3) as u8);
+            let fields: HashMap<Cell, Arc<CellField>> = owner_cells(key.cell)
+                .into_iter()
+                .map(|c| (c, index.cell_field(&solids, c)))
+                .collect();
+            let m = mesh_node(&NodeJob {
+                key,
+                fields: Arc::new(fields),
+                n: CHUNK_N,
+                skirt: 0.0,
+                color: [1.0; 3],
+                cave: (0.0, 0.0),
+                see_through: false,
+            });
+            let at = |i: i32| hnorm(&m.pos[i as usize].map(|x| x as f64));
+            let ex = |i: i32| m.ex[i as usize].map(|x| x as f64);
+            second += m.ex.iter().filter(|e| e[1].abs() > 0.5).count();
+            for t in m.idx.chunks(3) {
+                if t.iter().all(|i| ex(*i)[2] as f32 != MAT_VOXEL_RIDGES) {
+                    continue;
+                }
+                all += 1;
+                smeared += (0..3).any(|k| {
+                    let (a, b) = (t[k], t[(k + 1) % 3]);
+                    let (x, y) = (ex(a), ex(b));
+                    let r = x[3].min(y[3]);
+                    let run = (x[4] - y[4]) * r;
+                    let around = (x[1] - y[1]) * std::f64::consts::TAU * r;
+                    run.hypot(around) > 1.5 * hdist(&at(a), &at(b)) + 1e-4
+                }) as usize;
+            }
+        }
+        assert!(
+            all > 20_000 && second > 100,
+            "{all} triangles, {second} second vertices"
+        );
+        let share = smeared as f64 / all as f64;
+        assert!(share < 0.002, "{smeared} of {all}");
+        println!("{smeared} of {all}, {second} second vertices");
     }
 
     /// Looks through resin from many sides, through all chunks around it, those left out as

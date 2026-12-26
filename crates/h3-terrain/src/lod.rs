@@ -107,6 +107,7 @@ fn add_tube(
                     [(ch.s[k] / r0 * 1.5) as f32, around as f32, bark_look(grain)],
                 );
                 m.ex[vi as usize][3] = r as f32;
+                m.ex[vi as usize][4] = ch.run[k] as f32;
             }
             rows += 1;
             if k == end {
@@ -182,6 +183,7 @@ fn add_strip(
                     [along, (turn + side) as f32, bark_look(grain)],
                 );
                 m.ex[i as usize][3] = r as f32;
+                m.ex[i as usize][4] = ch.run[k] as f32;
             }
             rows += 1;
             if k == end {

@@ -55,6 +55,8 @@ pub struct Chain {
     pub along: Vec<V4>,
     /// Arc length at each point.
     pub s: Vec<f64>,
+    /// The same, but each stretch measured in the radius that it has there.
+    pub run: Vec<f64>,
     /// Its largest radius.
     pub widest: f64,
     /// Number of sides of the tube.
@@ -169,6 +171,8 @@ pub struct Capsule {
     /// Arc length of the chain at `a`, and the chain's first radius (bark pattern scale).
     pub s0: f64,
     pub rref: f64,
+    /// `Chain::run` at `a` and `b`.
+    pub run: (f64, f64),
     /// Cosh and sinh of `len`, and where the parts of the branch before and after it
     /// begin, for one of a branch that is one smooth shape.
     cosh: f64,
@@ -216,6 +220,7 @@ impl Capsule {
             m0,
             s0,
             rref,
+            run: (s0 / rref, (s0 + len) / rref),
             cosh: 1.0,
             sinh: 0.0,
             far_off: [f64::INFINITY; 2],
@@ -244,6 +249,7 @@ impl Capsule {
             m0,
             s0: 0.0,
             rref: r,
+            run: (0.0, 0.0),
             cosh: 1.0,
             sinh: 0.0,
             far_off: [f64::INFINITY; 2],
@@ -433,6 +439,11 @@ impl Capsule {
             along = self.len * (after / whole).clamp(-1.0, 2.0);
         }
         ((self.s0 + along) / self.rref, m.atan2(n))
+    }
+    /// `Chain::run` at a place that is `along`, as `on_bark` gives it.
+    pub fn run_at(&self, along: f64) -> f64 {
+        let part = (along * self.rref - self.s0) / self.len.max(1e-9);
+        self.run.0 + (self.run.1 - self.run.0) * part
     }
     /// Signed distance to the capsule surface (without bark detail).
     #[inline]
@@ -633,6 +644,18 @@ pub(crate) fn make_chain(pts: Vec<V4>, rs: Vec<f64>, grain: &Grain) -> Option<Ch
             ch.s[k - 1] + hdist(&ch.pts[k - 1], &p)
         };
         ch.s.push(s);
+        ch.run.push(if k == 0 {
+            0.0
+        } else {
+            let [a, b] = [ch.rs[k - 1], ch.rs[k]].map(|r| r.max(1e-4));
+            // the mean of 1 / r where r goes evenly from a to b
+            let per = if (b / a - 1.0).abs() < 1e-3 {
+                2.0 / (a + b)
+            } else {
+                (b / a).ln() / (b - a)
+            };
+            ch.run[k - 1] + (s - ch.s[k - 1]) * per
+        });
         let (e1, e2) = if k == 0 {
             let [_, a, b] = complete_basis(&p, &[t]);
             (a, b)
@@ -680,6 +703,7 @@ pub(crate) fn build_caps(solid: &mut Solid) {
                 rref,
             );
             c.chain = (base << 20) ^ ci as u64;
+            c.run = (ch.run[k], ch.run[k + 1]);
             c.g_rel = solid.g_rel;
             c.grain = solid.grain;
             if c.joined() {

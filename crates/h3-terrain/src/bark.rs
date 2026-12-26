@@ -1,19 +1,14 @@
 //! The pattern of bark, in the coordinates of its own branch: how far along it and which
-//! way around it, so it follows every branch. The tube shader (hyper.gdshader) draws the
-//! same pattern; the voxels have it as relief, and in their colors.
+//! way around it, so it follows every branch. The voxels have it as relief; the shader
+//! (hyper.gdshader) draws the same pattern on voxels and tubes.
 
 use crate::solid::Grain;
 use std::f64::consts::TAU;
 
-/// Around a branch, so many ridges of each size; how deep the cracks between them are,
-/// next to their width; and how much darker a crack is than a ridge. The smallest are as
-/// wide as a creature on a trunk: were they deeper, it couldn't walk there without halts.
-const SIZES: [(f64, f64, f64); 4] = [
-    (10.0, 0.05, 0.25),
-    (34.0, 0.075, 0.4),
-    (118.0, 0.08, 0.45),
-    (410.0, 0.06, 0.45),
-];
+/// Around a branch, so many ridges of each size, and how deep the cracks between them are,
+/// next to their width. The smallest are as wide as a creature on a trunk: were they
+/// deeper, it couldn't walk there without halts. The shader draws still smaller ones.
+const SIZES: [(f64, f64); 4] = [(10.0, 0.05), (34.0, 0.075), (118.0, 0.08), (410.0, 0.06)];
 /// Ridges fade out as they get narrower, from the second width to the first (R).
 const WIDTH: (f64, f64) = (0.0015, 0.004);
 /// How much of the height of a ridge lies outside the round shape of its branch. The rest
@@ -22,9 +17,6 @@ const OUT: f64 = 0.3;
 /// How far from the surface (radii) the relief goes on: the two larger sizes, and the
 /// smaller ones. Twice as far, it is gone. Nobody sees it there, and it takes long.
 const REACH: [f64; 4] = [0.08, 0.08, 0.02, 0.02];
-/// How dark the bark is on average, next to one without cracks.
-const SHADE: f64 = 0.187;
-
 /// How far the relief goes out from the round shape of a branch at most, and how far in,
 /// over its radius.
 pub fn most(grain: &Grain) -> (f64, f64) {
@@ -50,57 +42,13 @@ pub fn relief(grain: &Grain, a: f64, th: f64, r: f64, off: f64) -> f64 {
     let mut on_top = 1.0;
     let seen = |i: usize| (2.0 - off.abs() / REACH[i]).clamp(0.0, 1.0) * wide_enough(i, r);
     ridges(a, th, seen, |i, shown, x| {
-        let (n, deep, _) = SIZES[i];
+        let (n, deep) = SIZES[i];
         // cracks as sharp as they are drawn would stop small creatures on a trunk
         let ridge = 1.0 - (1.0 - x).powi(3);
         h += on_top * shown * deep * TAU / n * (ridge - (1.0 - OUT));
         on_top *= (3.0 * x).min(1.0);
     });
     h
-}
-
-/// How light ridged bark is there, to someone who sees nothing smaller than `finest` (R).
-pub fn light(a: f64, th: f64, r: f64, finest: f64) -> f32 {
-    let mut light = 1.0;
-    let seen = |i: usize| (0.5 * width(i, r) / finest - 1.0).clamp(0.0, 1.0) * wide_enough(i, r);
-    let mut left = [true; 4];
-    ridges(a, th, seen, |i, shown, x| {
-        let crack = (1.0 - x).powi(5);
-        light *= 1.0 - SIZES[i].2 * (SHADE + (crack - SHADE) * shown);
-        left[i] = false;
-    });
-    for (s, _) in SIZES.iter().zip(left).filter(|s| s.1) {
-        light *= 1.0 - s.2 * SHADE;
-    }
-    (0.45 + 0.75 * light) as f32
-}
-
-/// Around a branch, so many patches of moss and lichen of each size, and how much each
-/// counts. They fade out like ridges as they get narrower, but later.
-const PATCHES: [(f64, f64); 5] = [
-    (3.0, 0.45),
-    (11.0, 0.4),
-    (37.0, 0.35),
-    (129.0, 0.35),
-    (451.0, 0.35),
-];
-const PATCH_WIDTH: (f64, f64) = (0.0012, 0.002);
-
-/// What grows on ridged bark, to someone who sees nothing smaller than `finest` (R): moss
-/// where it is high, lichen where it is low, once the light has had its say (see `grown`
-/// in hyper.gdshader, which draws the same on tubes).
-pub fn patches(a: f64, th: f64, r: f64, finest: f64) -> f32 {
-    let mut sum = 0.0;
-    for (i, (n, high)) in PATCHES.into_iter().enumerate() {
-        let wide = TAU * r / n;
-        let shown = (0.25 * wide / finest - 1.0).clamp(0.0, 1.0)
-            * ((wide - PATCH_WIDTH.0) / (PATCH_WIDTH.1 - PATCH_WIDTH.0)).clamp(0.0, 1.0);
-        let (l, half) = (a * n, (0.5 * n).floor());
-        let one = (n * th + 1.9 * (0.35 * l + i as f64).sin()).sin();
-        let two = (0.6 * l + 1.7 * (half * th + 2.0 * i as f64).sin()).sin();
-        sum += high * shown * one * two;
-    }
-    sum as f32
 }
 
 fn width(i: usize, r: f64) -> f64 {
@@ -117,7 +65,7 @@ fn wide_enough(i: usize, r: f64) -> f64 {
 fn ridges(a: f64, th: f64, seen: impl Fn(usize) -> f64, mut add: impl FnMut(usize, f64, f64)) {
     let mut turn = 0.0;
     let sway = 3.0 * th.sin();
-    for (i, (n, _, _)) in SIZES.into_iter().enumerate() {
+    for (i, (n, _)) in SIZES.into_iter().enumerate() {
         let shown = seen(i);
         if shown == 0.0 {
             break; // smaller ones aren't seen either
@@ -197,24 +145,6 @@ mod tests {
         );
     }
 
-    /// Moss and lichen have room, everywhere and on limbs of any width.
-    #[test]
-    fn patches_have_no_seam_and_vary() {
-        for (a, _) in all_over() {
-            let [x, y] = [PI, -PI].map(|th| patches(a, th, 0.22, 1e-4));
-            assert!((x - y).abs() < 1e-6, "{x} and {y} at {a}");
-        }
-        for r in [0.02, 0.08, 0.29] {
-            let all: Vec<f32> = all_over().map(|(a, th)| patches(a, th, r, 1e-4)).collect();
-            let share = |f: fn(f32) -> bool| {
-                all.iter().filter(|x| f(**x)).count() as f64 / all.len() as f64
-            };
-            let (high, low) = (share(|x| x > 0.25), share(|x| x < -0.25));
-            assert!((0.12..0.4).contains(&high), "{high} at {r}");
-            assert!((0.12..0.4).contains(&low), "{low} at {r}");
-        }
-    }
-
     #[test]
     fn the_pattern_has_no_seam() {
         for (a, _) in all_over() {
@@ -234,16 +164,5 @@ mod tests {
             around += (h(a, th + 1e-4) - h(a, th)).abs();
         }
         assert!(around > 3.0 * along, "{around} around, {along} along");
-    }
-
-    /// Whether cracks are drawn or too small for it, bark is as dark on average.
-    #[test]
-    fn far_bark_is_as_dark_as_near_bark() {
-        let mean = |finest: f64| {
-            let all = all_over().map(|(a, th)| light(a, th, 0.22, finest) as f64);
-            all.sum::<f64>() / 1e5
-        };
-        let (near, far) = (mean(1e-5), mean(1.0));
-        assert!((near - far).abs() < 0.02, "{near} near, {far} far");
     }
 }

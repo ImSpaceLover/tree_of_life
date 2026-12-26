@@ -26,8 +26,8 @@ varying float vopen;
 void vertex() {
 	mat4 chart = mat4(c0, c1, c2, c3);
 	vh = hyp_view_m * (chart * CUSTOM0);
-	vn = hyp_view_m * (chart * CUSTOM1);
 	// a tangent vector's last number follows from the others (see shine.rs)
+	vn = hyp_view_m * (chart * vec4(CUSTOM1.xyz, dot(CUSTOM1.xyz, CUSTOM0.xyz) / CUSTOM0.w));
 	vshine = hyp_view_m * (chart * vec4(CUSTOM3.xyz, dot(CUSTOM3.xyz, CUSTOM0.xyz) / CUSTOM0.w));
 	vall = CUSTOM3.w;
 	vopen = COLOR.a;

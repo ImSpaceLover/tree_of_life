@@ -17,6 +17,9 @@ pub const MAT_RIDGES: f32 = 0.05;
 pub const MAT_RESIN: f32 = 0.08;
 /// Voxel terrain.
 pub const MAT_VOXEL: f32 = 0.25;
+/// Voxel terrain that is bark in ridges. Between a vertex of this and one of `MAT_VOXEL`
+/// the bark fades out.
+pub const MAT_VOXEL_RIDGES: f32 = 0.35;
 pub const MAT_LEAF: f32 = 0.5;
 /// The cap of a glowing mushroom.
 pub const MAT_CAP: f32 = 0.8;
@@ -29,8 +32,10 @@ pub struct MeshData {
     /// Unit tangent normal at the vertex.
     pub nor: Vec<[f32; 4]>,
     pub col: Vec<[f32; 4]>,
-    /// (pattern along, pattern around, material, chain radius in R for tube bark)
-    pub ex: Vec<[f32; 4]>,
+    /// For bark: how far along the branch, in radii of its thickest part times 1.5; how far
+    /// around it, in turns; the material; its radius (R); how far along it, in the radius it
+    /// has at each place on the way.
+    pub ex: Vec<[f32; 5]>,
     /// The light on it (see `shine`). Empty: what the mesh shows moves, and is lit as a
     /// whole, or glows.
     pub lit: Vec<[f32; 4]>,
@@ -82,16 +87,18 @@ impl MeshData {
         self.pos.push(f(p));
         self.nor.push(f(n));
         self.col.push([c[0], c[1], c[2], 1.0]);
-        self.ex.push([ex[0], ex[1], ex[2], 0.0]);
+        self.ex.push([ex[0], ex[1], ex[2], 0.0, 0.0]);
         (self.pos.len() - 1) as i32
     }
     /// A new corner in the middle of the edge from `a` to `b`, where a picture of the whole
     /// triangle has it: with it nothing looks different.
     pub(crate) fn halfway(&mut self, a: i32, b: i32) -> i32 {
         let (a, b) = (a as usize, b as usize);
-        for v in [&mut self.pos, &mut self.nor, &mut self.col, &mut self.ex] {
+        for v in [&mut self.pos, &mut self.nor, &mut self.col] {
             v.push(std::array::from_fn(|i| 0.5 * (v[a][i] + v[b][i])));
         }
+        let ex = std::array::from_fn(|i| 0.5 * (self.ex[a][i] + self.ex[b][i]));
+        self.ex.push(ex);
         (self.pos.len() - 1) as i32
     }
     pub(crate) fn grid(&mut self, base: i32, rows: usize, cols: usize) {
@@ -216,7 +223,7 @@ impl MeshData {
         let [_, a1, a2] = complete_basis(&b.c, &[front]);
         // `out` is where the point lies, `face` where the ball faces there
         let mut point = |out: &V4, r: f64, face: &V4| {
-            let [x, y, z] = [0, 1, 2].map(|i| mdot(face, &own[i]) as f32);
+            let [x, y, z] = [0, 1, 2].map(|i| (ball * mdot(face, &own[i])) as f32);
             let ex = if mat == MAT_LEAF {
                 [x, y, mat]
             } else {
@@ -280,18 +287,20 @@ impl MeshData {
                 let (x, y) = (sp * th.cos(), sp * th.sin());
                 let u = lin(&lin(&f1, x, &f2, y), 1.0, &f3, cp);
                 let ex = if mat == MAT_LEAF {
-                    // the direction from the middle, to paint on; the rest of it below
-                    [x as f32, y as f32, mat]
+                    // the direction from the middle, to paint on, as long as the ball's
+                    // radius; the rest of it below
+                    [(r * x) as f32, (r * y) as f32, mat]
                 } else {
                     [(ph * 3.0) as f32, (lo as f64 / n_lon as f64) as f32, mat]
                 };
                 self.vert(&lin(cen, cs, &u, sn), &lin(cen, sn, &u, cs), c, ex);
                 self.ex.last_mut().unwrap()[3] = match mat {
-                    MAT_LEAF => cp as f32,
+                    MAT_LEAF => (r * cp) as f32,
                     // the terrain takes its place like that of a limb
                     m if m < 0.1 => r as f32,
                     _ => 0.0,
                 };
+                self.ex.last_mut().unwrap()[4] = ph as f32;
             }
         }
         // a row at a pole has one triangle per segment, the rest two
@@ -445,8 +454,9 @@ pub fn add_open_stretch(
         if last { 1.0 } else { 1.0 + OVER },
     );
     let r0 = ch.bark_scale(grain);
+    let f = |row: f64| from + (to - from) * row / rows as f64;
     let point = |row: f64, side: f64| {
-        let f = from + (to - from) * row / rows as f64;
+        let f = f(row);
         let mix = |a: &V4, b: &V4| lin(a, 1.0 - f, b, f);
         let p = hnorm(&mix(&ch.pts[k], &ch.pts[k + 1]));
         let e1 = snorm(&tangent_at(&p, &mix(&ch.e1[k], &ch.e1[k + 1])));
@@ -481,6 +491,7 @@ pub fn add_open_stretch(
                 ex,
             );
             m.ex[v as usize][3] = r as f32;
+            m.ex[v as usize][4] = (ch.run[k] + (ch.run[k + 1] - ch.run[k]) * f(row as f64)) as f32;
         }
     }
     if last
@@ -544,6 +555,7 @@ pub fn mesh_piece(
                     ],
                 );
                 m.ex[vi as usize][3] = r as f32;
+                m.ex[vi as usize][4] = ch.run[k] as f32;
             }
         }
         m.grid(base, i1 - i0, sides);
