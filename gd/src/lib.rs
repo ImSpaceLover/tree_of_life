@@ -14,6 +14,8 @@
 mod api;
 mod creatures;
 mod culling;
+mod dabs;
+mod glows;
 mod hud_info;
 mod meshes;
 mod models;
@@ -43,7 +45,7 @@ unsafe impl ExtensionLibrary for TreeOfLife {}
 pub(crate) const KLEIN_SCALE: f32 = 1000.0;
 
 /// The input actions `read_input` knows; `ui/controls.gd` makes and binds them.
-const ACTIONS: [&str; 21] = [
+const ACTIONS: [&str; 24] = [
     "forward",
     "back",
     "left",
@@ -58,8 +60,11 @@ const ACTIONS: [&str; 21] = [
     "dig",
     "fill",
     "brush_size",
+    "cast",
     "headlamp",
     "lamp",
+    "carry_lamp",
+    "sun",
     "set_home",
     "respawn",
     "spectator",
@@ -73,8 +78,11 @@ pub struct HyperWorld {
     pub(crate) base: Base<Node3D>,
     pub(crate) world: World,
     pub(crate) shader: Option<Gd<Shader>>,
-    /// One material per cell drawn, with that cell's chart matrix.
-    pub(crate) cell_mats: HashMap<Cell, Gd<ShaderMaterial>>,
+    /// What draws resin and all else you see through.
+    pub(crate) clear_shader: Option<Gd<Shader>>,
+    /// One material per cell drawn, with that cell's chart matrix, and one for what is
+    /// clear in it.
+    pub(crate) cell_mats: HashMap<(Cell, bool), Gd<ShaderMaterial>>,
     pub(crate) sky: Option<Gd<ShaderMaterial>>,
     pub(crate) camera: Option<Gd<Camera3D>>,
     pub(crate) insts: HashMap<u64, Inst>,
@@ -107,6 +115,7 @@ pub struct HyperWorld {
     pub(crate) models: crate::models::Models,
     pub(crate) culling: crate::culling::Culling,
     pub(crate) creatures: crate::creatures::Creatures,
+    pub(crate) glows: crate::glows::Glows,
 }
 
 #[godot_api]
@@ -116,6 +125,7 @@ impl INode3D for HyperWorld {
             base,
             world: World::new(WorldParams::default()),
             shader: None,
+            clear_shader: None,
             cell_mats: HashMap::new(),
             sky: None,
             camera: None,
@@ -138,12 +148,18 @@ impl INode3D for HyperWorld {
             models: Default::default(),
             culling: Default::default(),
             creatures: Default::default(),
+            glows: Default::default(),
         }
     }
 
     fn ready(&mut self) {
         // its global uniforms (hyp_*) are declared in project.godot [shader_globals]
-        self.shader = Some(load::<Shader>("res://shaders/hyper.gdshader"));
+        let mut shader = load::<Shader>("res://shaders/hyper.gdshader");
+        if let Some(dabs) = dabs::texture() {
+            shader.set_default_texture_parameter("dabs", &dabs);
+        }
+        self.shader = Some(shader);
+        self.clear_shader = Some(load::<Shader>("res://shaders/hyper_clear.gdshader"));
     }
 
     fn unhandled_input(&mut self, event: Gd<InputEvent>) {
@@ -180,10 +196,14 @@ impl INode3D for HyperWorld {
         frame.dig |= inj.dig;
         frame.toggle_headlamp |= inj.toggle_headlamp;
         frame.toggle_lamp |= inj.toggle_lamp;
+        frame.carry_lamp |= inj.carry_lamp;
+        frame.move_sun |= inj.move_sun;
         if inj.toggle_collision_view {
             self.world.debug_collision = !self.world.debug_collision;
         }
         frame.fill |= inj.fill;
+        frame.cast |= inj.cast;
+        frame.set_home |= inj.set_home;
         frame.player.hook |= inj.player.hook;
         frame.player.toggle_fly |= inj.player.toggle_fly;
         frame.player.forward += inj.player.forward;
@@ -191,7 +211,7 @@ impl INode3D for HyperWorld {
         frame.player.pitch += inj.player.pitch;
         frame.player.yaw += inj.player.yaw;
         self.world.update(delta.min(0.05), &frame);
-        self.apply_events();
+        self.apply_events(delta);
         // Engine events (spawns, deaths, terrain changes) go to the HUD as
         // one batched signal per frame; the mesh stream above is separate.
         let evs = self.world.drain_events();
@@ -205,6 +225,7 @@ impl INode3D for HyperWorld {
         self.apply_draws();
         self.models.follow_scale(self.world.params.r_meters);
         self.update_creatures();
+        self.update_glows();
         self.cull();
         self.update_avatar();
         self.update_uniforms();
@@ -254,7 +275,8 @@ impl HyperWorld {
         let now: HashSet<&'static str> = if captured {
             ACTIONS
                 .into_iter()
-                .filter(|a| input.is_action_pressed(*a))
+                // on a slow computer a click can be over before the frame is
+                .filter(|a| input.is_action_pressed(*a) || input.is_action_just_pressed(*a))
                 .collect()
         } else {
             HashSet::new()
@@ -279,6 +301,8 @@ impl HyperWorld {
         f.respawn = self.key_edge("respawn");
         f.toggle_headlamp = self.key_edge("headlamp");
         f.toggle_lamp = self.key_edge("lamp");
+        f.carry_lamp = self.key_edge("carry_lamp");
+        f.move_sun = self.key_edge("sun");
         if self.key_edge("collision_view") {
             self.world.debug_collision = !self.world.debug_collision;
         }
@@ -288,6 +312,7 @@ impl HyperWorld {
         if self.key_edge("pause") {
             self.world.toggle_pause();
         }
+        f.cast = self.key_down("cast");
         f.dig = self.key_down("dig");
         f.fill = self.key_down("fill");
         if self.wheel != 0.0 {
@@ -296,7 +321,7 @@ impl HyperWorld {
                 self.world.player.fly_speed =
                     (self.world.player.fly_speed * (1.15f64).powf(self.wheel)).clamp(3.0, 20000.0);
             } else {
-                self.brush_scale = (self.brush_scale * (1.15f64).powf(self.wheel)).clamp(0.2, 8.0);
+                self.brush_scale = (self.brush_scale * (1.15f64).powf(self.wheel)).clamp(0.3, 8.0);
             }
         }
         f.brush_scale = self.brush_scale;
@@ -332,9 +357,11 @@ impl HyperWorld {
         }
     }
 
-    /// The creatures that have a model, for the script that poses them: `time_scale`
-    /// (0 = frozen), `models` (ids), `speeds` (m/s) and `feet`, eight each, in the model's metres; w is 0 for a foot
-    /// that hangs, 1 for one that stands and 2 for one that steps.
+    /// The creatures that have a model, for the script that poses them. `time_scale` is 0
+    /// while the world is frozen. `models` (ids), `speeds` (m/s) and `flies` (1 in the air)
+    /// have one entry for each. `feet`, one for each leg of its kind, and `parts`, those of
+    /// a long body behind the first, are in the model's metres and follow each other in the
+    /// order of `models`. A foot's w is 0 if it hangs, 1 if it stands and 2 if it steps.
     #[func]
     fn creatures(&self) -> VarDictionary {
         self.creatures_info()
@@ -475,7 +502,7 @@ impl HyperWorld {
 
     /// Save parameters and edits to `path` (e.g. "user://world.tol").
     #[func]
-    fn save_world(&self, path: GString) -> bool {
+    fn save_world(&mut self, path: GString) -> bool {
         crate::api::save_world(self, path)
     }
 

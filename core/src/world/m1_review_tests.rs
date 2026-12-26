@@ -1,5 +1,4 @@
-//! Regression tests for the bugs found in `docs/M1-REVIEW.md`; each test names
-//! its finding.
+//! Regression tests for the bugs (B1 to B16) that a review of M1 found.
 
 use super::*;
 use crate::camera::{DEATH_BACK_M, DEATH_RISE_M};
@@ -246,7 +245,9 @@ fn b7_drawing_uses_the_camera_chart() {
         cell: other,
         m: M4::from_cols([b[0], b[1], b[2], p]),
     };
-    let ls = w.lights_camera(15);
+    let mut ls = w.lights_camera(15);
+    // the beacon at home shines too
+    ls.retain(|l| l.color == lights::LAMP_COLOR);
     assert_eq!(ls.len(), 1, "a lamp 30 m away is within range");
     let d = hdist(&ls[0].pos, &ORIGIN) * r_m;
     assert!(

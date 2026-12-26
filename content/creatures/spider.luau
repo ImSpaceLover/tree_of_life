@@ -1,13 +1,17 @@
 --!strict
 -- The spider wanders. When you come close it comes for you, round the branch if it has
--- to, and stops at arm's length. When you are far away it loses interest.
+-- to, stops at arm's length and bites. When you are far away it loses interest, unless
+-- something has just hurt it.
 --
 -- Saved changes are picked up while the game runs. Everything is in metres in the
 -- spider's own frame: x right, y up, -z ahead.
 
 local NOTICE = 25 -- it notices you within this
 local GIVE_UP = 40 -- and forgets you beyond this
+local ANGRY = 95 -- both, while it is angry
+local TEMPER = 600 -- for this many ticks after it was hurt
 local ARM = 1.8 -- it stops this far from you
+local BITE = 2.6 -- and bites within this
 local STROLL = 0.8 -- m/s
 local CHASE = 2.6
 local TURN = 2.0 -- rad/s at most
@@ -66,8 +70,14 @@ end
 
 function spider.think(self, world)
 	local m = self.memory
+	local health = self:health()
+	if m.health and health < m.health then
+		m.calm = world.tick + TEMPER
+	end
+	m.health = health
+	local angry = m.calm ~= nil and world.tick < m.calm
 	if m.target == nil then
-		for _, seen in world.nearby(NOTICE) do
+		for _, seen in world.nearby(if angry then ANGRY else NOTICE) do
 			if seen.kind == "player" then
 				m.target = seen
 				break
@@ -75,7 +85,10 @@ function spider.think(self, world)
 		end
 	end
 	local at = if m.target then self:pos_of(m.target) else nil
-	if at and at.distance < GIVE_UP then
+	if at and at.distance < (if angry then ANGRY else GIVE_UP) then
+		if at.distance < BITE then
+			self:bite()
+		end
 		chase(self, at)
 	else
 		m.target = nil

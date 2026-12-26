@@ -6,7 +6,7 @@
 
 use crate::frame::{Frame, Position};
 use crate::lorentz::*;
-use crate::player::{tuning, Input, Player};
+use crate::player::{Input, Player};
 
 /// Third-person camera: how far behind you it sits (m), how far above your center
 /// it pivots (m), and how fast (1/s) its "up" catches up with gravity's turns.
@@ -193,11 +193,11 @@ impl Camera {
     /// Spectator flight (F4): the camera is a free point. Mouse look turns the
     /// view the way the body's does — yaw about the level "up" the pitch is
     /// measured from, so turning never rolls the horizon, and the pitch clamped
-    /// like the body's — and the move keys fly it at `FLY_SPEED` along
+    /// like the body's — and the move keys fly it at `speed` (m/s) along
     /// its own axes, recharting as it goes. No collision, no gravity: the body
     /// stands or falls on its own. Takes the REAL frame dt: time tricks must
     /// not move the player's eyes.
-    pub fn spectator(&mut self, r_m: f64, dt: f64, input: &Input) {
+    pub fn spectator(&mut self, r_m: f64, dt: f64, input: &Input, speed: f64) {
         if let CamMode::Spectator { pitch, .. } = &mut self.mode {
             let next = (*pitch + input.pitch).clamp(-1.55, 1.55);
             if input.yaw != 0.0 || next != *pitch {
@@ -215,10 +215,7 @@ impl Camera {
         let l = (wish[0] * wish[0] + wish[1] * wish[1] + wish[2] * wish[2]).sqrt();
         if l > 0.0 {
             let dir = [wish[0] / l, wish[1] / l, wish[2] / l];
-            self.frame.m = self
-                .frame
-                .m
-                .mul(&boost(dir, (tuning::FLY_SPEED / r_m) * dt));
+            self.frame.m = self.frame.m.mul(&boost(dir, (speed / r_m) * dt));
             self.frame.rechart();
             self.frame.hold_in_world();
         }

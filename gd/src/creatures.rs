@@ -3,26 +3,38 @@
 
 use crate::HyperWorld;
 use godot::prelude::*;
-use h3core::world::{Entity, FootState, KIND_SPIDER};
+use h3core::local::LocalFrame;
+use h3core::world::{Entity, FootState, Kind};
 use std::collections::HashMap;
 
 #[derive(Default)]
 pub(crate) struct Creatures {
-    /// The model of each creature.
-    models: HashMap<Entity, i64>,
+    /// The model of each creature. With its kind: a save that is loaded can bring back
+    /// another kind under a handle that is in use.
+    models: HashMap<(Entity, u32), i64>,
     /// What the scripts see; one entry per creature, all in the same order.
     ids: PackedInt64Array,
     speeds: PackedFloat32Array,
     feet: PackedVector4Array,
+    /// The parts of bodies behind the first, in the model's space.
+    parts: Array<Transform3D>,
+    /// 1 for those in the air.
+    flies: PackedByteArray,
     /// Draw foot targets and body axes.
     marks: bool,
 }
 
-fn scene_of(kind: u32) -> Option<&'static str> {
-    match kind {
-        KIND_SPIDER => Some("res://models/proto_spider.glb"),
-        _ => None,
-    }
+fn scene_of(kind: u32) -> Option<String> {
+    Kind::of(kind).map(|k| format!("res://models/proto_{}.glb", k.name))
+}
+
+/// `part` as seen from `body`: both are in metres, a few metres apart.
+fn seen_from(body: &LocalFrame, part: &LocalFrame) -> Transform3D {
+    let v = |a: [f64; 3]| Vector3::new(a[0] as f32, a[1] as f32, a[2] as f32);
+    let at = part.anchor.pos();
+    let axis = |i: usize| v(body.dir_to_m(&at, &part.anchor.m.col(i)));
+    let basis = Basis::from_cols(axis(0), axis(1), axis(2));
+    Transform3D::new(basis.orthonormalized(), v(body.to_m(&at)))
 }
 
 impl HyperWorld {
@@ -37,19 +49,24 @@ impl HyperWorld {
             .filter(|c| c.frame.anchor.pos().dist(&eye) < view)
             .collect();
         let mut had = std::mem::take(&mut self.creatures.models);
-        let (mut ids, mut speeds, mut feet) = (vec![], vec![], vec![]);
+        let (mut ids, mut speeds, mut feet, mut flies) = (vec![], vec![], vec![], vec![]);
+        self.creatures.parts = Array::new();
         for c in shown {
             // `model clear` may have taken it
-            let old = had.remove(&c.entity);
+            let old = had.remove(&(c.entity, c.kind));
             let old = old.filter(|id| self.models.all.contains_key(id));
-            let made = old.or_else(|| self.add_model(scene_of(c.kind)?, c.frame).ok());
+            let made = old.or_else(|| self.add_model(&scene_of(c.kind)?, c.frame).ok());
             let Some(id) = made else { continue };
             if let Some(m) = self.models.all.get_mut(&id) {
                 m.frame = c.frame;
             }
-            self.creatures.models.insert(c.entity, id);
+            self.creatures.models.insert((c.entity, c.kind), id);
             ids.push(id);
             speeds.push(c.speed as f32);
+            flies.push(c.flies as u8);
+            for part in &c.tail {
+                self.creatures.parts.push(seen_from(&c.frame, part));
+            }
             for (p, state) in c.feet {
                 let w = match state {
                     FootState::Hanging => 0.0,
@@ -65,6 +82,7 @@ impl HyperWorld {
         self.creatures.ids = PackedInt64Array::from(ids);
         self.creatures.speeds = PackedFloat32Array::from(speeds);
         self.creatures.feet = PackedVector4Array::from(feet);
+        self.creatures.flies = PackedByteArray::from(flies);
     }
 
     pub(crate) fn creatures_info(&self) -> VarDictionary {
@@ -74,6 +92,8 @@ impl HyperWorld {
         d.set("models", &c.ids);
         d.set("speeds", &c.speeds);
         d.set("feet", &c.feet);
+        d.set("parts", &c.parts);
+        d.set("flies", &c.flies);
         d
     }
 
@@ -87,6 +107,7 @@ impl HyperWorld {
         let groups = [
             Color::from_rgb(1.0, 0.75, 0.2),
             Color::from_rgb(0.3, 0.8, 1.0),
+            Color::from_rgb(0.8, 0.5, 1.0),
         ];
         let (view, cell) = (self.world.view(), self.world.render_cell());
         for c in self.world.creatures() {
@@ -104,12 +125,16 @@ impl HyperWorld {
             ] {
                 add([0.0; 3], axis, color);
             }
-            for (n, (p, state)) in c.feet.iter().enumerate() {
-                let group = self.world.gait().legs[n].group;
+            for part in &c.tail {
+                let at = c.frame.to_m(&part.anchor.pos());
+                add(at, at, Color::from_rgb(1.0, 1.0, 1.0));
+            }
+            let legs = self.world.gait(c.kind).map_or(&[][..], |g| &g.legs);
+            for ((p, state), leg) in c.feet.iter().zip(legs) {
                 let color = match state {
                     FootState::Hanging => Color::from_rgb(1.0, 0.0, 0.0),
-                    FootState::Stepping => groups[group % 2].with_alpha(0.4),
-                    FootState::Planted => groups[group % 2],
+                    FootState::Stepping => groups[leg.group % 3].with_alpha(0.4),
+                    FootState::Planted => groups[leg.group % 3],
                 };
                 add(*p, *p, color);
             }

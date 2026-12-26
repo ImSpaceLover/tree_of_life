@@ -22,10 +22,13 @@ const ACTIONS := [
 	["dig", "Dig (hold)", [MOUSE_BUTTON_LEFT]],
 	["fill", "Build up (hold)", [MOUSE_BUTTON_RIGHT]],
 	["brush_size", "Wheel sets brush size (hold)", [KEY_CTRL]],
+	["cast", "Cast a bolt (hold)", [MOUSE_BUTTON_MIDDLE, KEY_B]],
 	["headlamp", "Headlamp", [KEY_T]],
 	["lamp", "Place or remove a lamp", [KEY_L]],
+	["carry_lamp", "Take a lamp, put it down", [KEY_G]],
+	["sun", "Pale side of the sky to where you look, or back", [KEY_K]],
 	["set_home", "Set home here", [KEY_H]],
-	["respawn", "Back to spawn", [KEY_R]],
+	["respawn", "Back to spawn, or home when dead", [KEY_R]],
 	["spectator", "Spectator camera", [KEY_V]],
 	["pause", "Pause", [KEY_P]],
 	["collision_view", "Collision view", [KEY_F3]],
@@ -40,13 +43,25 @@ const ACTIONS := [
 static func setup() -> void:
 	var cfg := ConfigFile.new()
 	cfg.load(PATH)
+	# files from before `cast` say nothing of what they know
+	var known: Array = cfg.get_value("file", "known", ACTIONS.map(func(a): return a[0]).filter(func(n): return n != "cast"))
 	for a in ACTIONS:
 		if not InputMap.has_action(a[0]):
 			InputMap.add_action(a[0])
 		var codes = cfg.get_value("controls", a[0], a[2])
 		if not (codes is Array) or codes.is_empty() or not codes.all(_usable) or (codes.min() < KEY_SPACE and not can_be_mouse(a[0])):
 			codes = a[2]
+		if a[0] not in known:
+			# a new action keeps off the keys you had already given to others
+			var free: Array = codes.filter(func(c): return not _taken(cfg, c))
+			codes = free if not free.is_empty() else codes
 		_bind(a[0], codes)
+
+
+static func _taken(cfg: ConfigFile, code: int) -> bool:
+	return ACTIONS.any(func(a):
+		var yours = cfg.get_value("controls", a[0], [])
+		return yours is Array and code in yours)
 
 
 static func _usable(code) -> bool:
@@ -113,6 +128,7 @@ static func _save() -> void:
 	for a in ACTIONS:
 		if codes(a[0]) != a[2]:
 			cfg.set_value("controls", a[0], codes(a[0]))
+	cfg.set_value("file", "known", ACTIONS.map(func(a): return a[0]))
 	cfg.save(PATH)
 
 
@@ -146,8 +162,9 @@ static func hint() -> String:
 	return " · ".join([
 		"Click to look", walk + " move", key("up") + " jump/up", codes("down").slice(0, 1).map(name_of)[0] + " down",
 		key("sprint") + " sprint", key("fly") + " fly", key("pause") + " pause", key("spectator") + " spectator",
-		"%s grapple (%s reel fast)" % [key("grapple"), key("reel_fast")], key("dig") + " dig", key("fill") + " fill",
+		"%s grapple (%s reel fast)" % [key("grapple"), key("reel_fast")], key("dig") + " dig", key("fill") + " fill", key("cast") + " bolt",
 		"wheel speed/brush", key("brush_size") + "+wheel brush", key("headlamp") + " headlamp", key("lamp") + " lamp",
+		key("carry_lamp") + " carry lamp", key("sun") + " move sky",
 		key("collision_view") + " collision view", key("set_home") + " home", key("respawn") + " respawn",
 		key("settings") + " settings", key("save") + " save", key("console") + " console", key("load") + " load",
 	])

@@ -2,21 +2,33 @@
 //! the creatures stood. It is the last part of the save (`edits::save`), opaque to the
 //! terrain.
 
+use super::lights::Ideal;
 use super::*;
 use h3_engine::save::{self, read_position, write_position, Reader, SavedState};
 use h3_space::frame::EDGE;
 use h3_space::local::LocalFrame;
 
 /// The version of this part. Bump it per change and keep reading the older ones.
-const VERSION: u32 = 1;
+/// 2: where the sun is. 3: where home is, dead or alive, and which spiders are wild.
+/// 4: creatures of several parts. 5: what you gathered. 6: that comes first, so damage to
+/// the rest doesn't cost it.
+const VERSION: u32 = 6;
+/// No creature has more parts than this.
+const MAX_PARTS: u32 = 64;
 
 /// The parts of a save that aren't terrain, read and checked but not yet in use.
 pub(super) struct Living {
     state: SavedState,
     camera: Entity,
-    /// None if you were dead: you come back at the spawn.
+    /// None if you were dead: you come back at home.
     you: Option<(Entity, Player)>,
-    creatures: Vec<(Entity, Frame)>,
+    /// The parts of their bodies.
+    creatures: Vec<(Entity, Vec<Frame>)>,
+    sun: Option<Ideal>,
+    /// None in an older save made while you were dead.
+    home: Option<(Cell, V4)>,
+    wild: Vec<Entity>,
+    gathered: Tally,
 }
 
 fn write_frame(out: &mut Vec<u8>, f: &Frame) {
@@ -69,6 +81,7 @@ fn sane(x: f64, most: f64) -> Result<f64, save::LoadError> {
 impl World {
     pub(super) fn save_living(&self) -> Vec<u8> {
         let mut out = VERSION.to_le_bytes().to_vec();
+        self.write_gathered(&mut out);
         let state = save::save(&SavedState::of(
             self.engine.clock.tick(),
             &self.engine.store,
@@ -88,19 +101,55 @@ impl World {
                 out.extend_from_slice(&x.to_le_bytes());
             }
         }
-        let creatures: Vec<_> = self.creatures.places().collect();
+        // one that was just killed is still among them, but no longer in the store
+        let alive = |e: Entity| self.engine.store.alive(e);
+        let creatures: Vec<_> = self.creatures.places().filter(|c| alive(c.0)).collect();
         out.extend_from_slice(&(creatures.len() as u32).to_le_bytes());
-        for (e, f) in creatures {
+        for (e, body) in creatures {
             out.extend_from_slice(&e.0.to_le_bytes());
-            write_frame(&mut out, &f);
+            out.extend_from_slice(&(body.len() as u32).to_le_bytes());
+            for f in body {
+                write_frame(&mut out, &f);
+            }
+        }
+        out.push(self.lights.sun.is_some() as u8);
+        if let Some(s) = self.lights.sun {
+            for x in [s.cell.i, s.cell.j, s.cell.k] {
+                out.extend_from_slice(&x.to_le_bytes());
+            }
+            for x in s.at {
+                out.extend_from_slice(&x.to_le_bytes());
+            }
+        }
+        write_position(
+            &mut out,
+            &Position::new(self.player.home.0, self.player.home.1),
+        );
+        let wild = &self.fights.wild;
+        let store = &self.engine.store;
+        let wild: Vec<Entity> = wild.iter().copied().filter(|&e| store.alive(e)).collect();
+        out.extend_from_slice(&(wild.len() as u32).to_le_bytes());
+        for e in wild {
+            out.extend_from_slice(&e.0.to_le_bytes());
         }
         out
     }
 
+    fn write_gathered(&self, out: &mut Vec<u8>) {
+        // by name: the numbers may change
+        out.extend_from_slice(&(materials::ALL.len() as u32).to_le_bytes());
+        for (m, cm3) in materials::ALL.iter().zip(&self.gathered) {
+            out.push(m.id.len() as u8);
+            out.extend_from_slice(m.id.as_bytes());
+            out.extend_from_slice(&cm3.to_le_bytes());
+        }
+    }
+
     /// Put what `read_living` found into the world. The terrain is in place already.
-    pub(super) fn take_living(&mut self, l: Living, same_ground: bool) {
+    pub(super) fn take_living(&mut self, l: Living) {
         self.engine = Engine {
             clock: Clock::at(l.state.tick),
+            now: l.state.tick,
             store: l.state.restore(),
             camera: l.camera,
             ..Default::default()
@@ -112,20 +161,28 @@ impl World {
             self.engine.spatial.insert(e, at);
         }
         self.engine.store.set_active(self.engine.camera, true);
+        self.lights.sun = l.sun;
+        self.gathered = l.gathered;
+        self.fights = fights::Fights::at(l.state.tick);
+        self.fights.wild = l.wild.into_iter().collect();
         let r_m = self.params.r_meters;
-        self.creatures.set_down(
-            l.creatures
-                .into_iter()
-                .map(|(e, f)| (e, LocalFrame::new(f, r_m))),
-        );
-        let Some((body, player)) = l.you else {
-            return self.respawn();
-        };
-        self.engine.body = body;
-        if !same_ground {
-            // where you stood may be inside a branch by now
-            return self.respawn();
+        self.creatures
+            .set_down(l.creatures.into_iter().map(|(e, body)| {
+                let parts = body.into_iter().map(|f| LocalFrame::new(f, r_m));
+                (e, parts.collect())
+            }));
+        if let Some((body, _)) = l.you {
+            self.engine.body = body;
         }
+        let Some((_, player)) = l.you else {
+            self.start_over();
+            if let Some(home) = l.home {
+                self.player.home = home;
+                self.come_back();
+            }
+            return;
+        };
+        let body = self.engine.body;
         self.engine.store.set_active(body, true);
         self.player = player;
         self.life = Life::Alive;
@@ -137,12 +194,40 @@ impl World {
     }
 }
 
+/// Where you must have been, for a save that doesn't say: at the start, at home, where you
+/// are, and wherever you dug or left something.
+pub(super) fn places_of(l: &edits::Loaded, living: Option<&Living>) -> Places {
+    let mut been = Places::default();
+    been.guessed = true;
+    let mut visit = |at: Position| been.visit(at, l.gen_version);
+    visit(crate::tree::anchor(l.seed, spawn_slot()));
+    if let Some(living) = living {
+        let homes = living.home.iter();
+        let homes = homes.chain(living.you.iter().map(|y| &y.1.home));
+        homes.for_each(|(cell, p)| visit(Position::new(*cell, *p)));
+        living.state.entities.iter().for_each(|e| visit(e.pos));
+    }
+    visit_works(&mut been, l.gen_version, &l.edits, &l.lamps);
+    been
+}
+
+/// Wherever you dug, filled in or put a lamp, you have been.
+pub(super) fn visit_works(been: &mut Places, version: i64, edits: &EditLayer, lamps: &[Lamp]) {
+    for x in lamps {
+        been.visit(Position::new(x.cell, x.pos), version);
+    }
+    for o in &edits.ops {
+        been.visit(Position::new(o.cell, o.center), version);
+    }
+}
+
 /// Why this part can't be used.
 #[derive(Debug)]
 pub(super) enum Unread {
     /// Written by a newer version of the game.
     Newer(u32),
-    Damaged,
+    /// What you gathered may still be readable.
+    Damaged(Tally),
 }
 
 /// Read and check. None for a save from before there was such a part.
@@ -150,23 +235,52 @@ pub(super) fn read_living(bytes: &[u8]) -> Result<Option<Living>, Unread> {
     if bytes.is_empty() {
         return Ok(None);
     }
-    read(bytes).map(Some).map_err(|e| match e {
+    let mut gathered = Tally::default();
+    read(bytes, &mut gathered).map(Some).map_err(|e| match e {
         save::LoadError::UnknownVersion(v) if v > VERSION => Unread::Newer(v),
-        _ => Unread::Damaged,
+        _ => Unread::Damaged(gathered),
     })
 }
 
-fn read(bytes: &[u8]) -> Result<Living, save::LoadError> {
+fn read_gathered(r: &mut Reader<'_>) -> Result<Tally, save::LoadError> {
+    let mut gathered = Tally::default();
+    for _ in 0..r.u32()? {
+        let n = r.take(1)?[0] as usize;
+        let id = materials::by_id(&String::from_utf8_lossy(r.take(n)?));
+        let cm3 = r.u64()?;
+        // one there no longer is can't be carried
+        if let Some(id) = id {
+            gathered[id] = cm3;
+        }
+    }
+    Ok(gathered)
+}
+
+/// `gathered` is what you gathered as soon as that is read, whatever comes after it.
+fn read(bytes: &[u8], gathered: &mut Tally) -> Result<Living, save::LoadError> {
     let mut r = Reader::new(bytes);
     let version = r.u32()?;
     if version == 0 || version > VERSION {
         return Err(save::LoadError::UnknownVersion(version));
     }
+    if version >= 6 {
+        *gathered = read_gathered(&mut r)?;
+    }
     let n = r.u32()? as usize;
     let state = save::load(r.take(n)?)?;
-    let is = |e: Entity, kind: u32| {
+    let kind_of = |e: Entity| {
         let mut all = state.entities.iter();
-        all.any(|s| Entity::new(s.slot, s.gen) == e && s.kind == kind)
+        let s = all.find(|s| Entity::new(s.slot, s.gen) == e)?;
+        Some(s.kind)
+    };
+    let is = |e: Entity, kind: u32| kind_of(e) == Some(kind);
+    let is_creature = |e: Entity| kind_of(e).and_then(Kind::of).is_some();
+    let place = |r: &mut Reader<'_>| {
+        let at = read_position(r)?;
+        let on = (mdot(&at.p, &at.p) + 1.0).abs() < 1e-3 * at.p[3] * at.p[3];
+        let ok = on && known(&at);
+        ok.then_some((at.cell, at.p))
+            .ok_or(save::LoadError::Corrupt)
     };
     let there = |ok: bool| ok.then_some(()).ok_or(save::LoadError::Corrupt);
     there(state.entities.iter().all(|e| known(&e.pos)))?;
@@ -178,17 +292,18 @@ fn read(bytes: &[u8]) -> Result<Living, save::LoadError> {
         let body = Entity(r.u64()?);
         there(is(body, KIND_BODY))?;
         let f = read_frame(&mut r)?;
-        let home = read_position(&mut r)?;
-        there((mdot(&home.p, &home.p) + 1.0).abs() < 1e-3 * home.p[3] * home.p[3])?;
-        there(known(&home))?;
+        let home = place(&mut r)?;
         let mut p = Player::new(f.cell, f.m);
-        p.home = (home.cell, home.p);
+        p.home = home;
         if r.take(1)?[0] != 0 {
             p.mode = Mode::Fly;
         }
         p.pitch = sane(r.f64()?, 1.6)?;
         p.fuel = sane(r.f64()?, 1.0)?;
         p.fly_speed = sane(r.f64()?, 1e7)?;
+        if p.fly_speed == crate::player::tuning::OLD_FLY_SPEED {
+            p.fly_speed = crate::player::tuning::FLY_SPEED;
+        }
         for x in p.vel.iter_mut().chain(&mut p.fly_vel) {
             *x = sane(r.f64()?, 1e4)?;
         }
@@ -198,24 +313,64 @@ fn read(bytes: &[u8]) -> Result<Living, save::LoadError> {
     let mut creatures = vec![];
     for _ in 0..n {
         let e = Entity(r.u64()?);
-        there(is(e, KIND_SPIDER))?;
-        creatures.push((e, read_frame(&mut r)?));
+        there(is_creature(e))?;
+        let parts = if version >= 4 { r.u32()? } else { 1 };
+        there((1..=MAX_PARTS).contains(&parts))?;
+        let body: Result<_, _> = (0..parts).map(|_| read_frame(&mut r)).collect();
+        creatures.push((e, body?));
+    }
+    let sun = if version >= 2 && r.take(1)?[0] != 0 {
+        let cell = Cell::new(r.i64()?, r.i64()?, r.i64()?);
+        // it was put there from a place in the world
+        there(known(&Position::new(cell, to_h(0.5, 0.5, 1.5))))?;
+        Some(Ideal {
+            cell,
+            at: [sane(r.f64()?, 1e9)?, sane(r.f64()?, 1e9)?],
+        })
+    } else {
+        None
+    };
+    let mut home = you.as_ref().map(|(_, p)| p.home);
+    let mut wild = vec![];
+    if version >= 3 {
+        home = Some(place(&mut r)?);
+        for _ in 0..r.u32()? {
+            let e = Entity(r.u64()?);
+            there(is_creature(e))?;
+            wild.push(e);
+        }
+    }
+    if version == 5 {
+        *gathered = read_gathered(&mut r)?;
     }
     Ok(Living {
         state,
         camera,
         you,
         creatures,
+        sun,
+        home,
+        wild,
+        gathered: *gathered,
     })
 }
 
 #[cfg(test)]
 mod tests {
-    use super::super::creatures::tests::{run, small_branch, spider};
+    use super::super::creatures::tests::{creature, run, small_branch, spider};
     use super::*;
     use h3_sim::walker::Order;
 
+    /// How a save comes back that doesn't know where you had been.
+    const BEFORE_PLACES: Loaded = Loaded::NewTrees;
+
     const FORMAT3: &[u8] = include_bytes!("../../tests/data/world-format3.sav");
+    const FORMAT4: &[u8] = include_bytes!("../../tests/data/world-format4.sav");
+    const LIVING1: &[u8] = include_bytes!("../../tests/data/world-living1.sav");
+    const LIVING2: &[u8] = include_bytes!("../../tests/data/world-living2.sav");
+    const LIVING3: &[u8] = include_bytes!("../../tests/data/world-living3.sav");
+    const LIVING5: &[u8] = include_bytes!("../../tests/data/world-living5.sav");
+    const LIVING6: &[u8] = include_bytes!("../../tests/data/world-living6.sav");
 
     fn quick() -> WorldParams {
         WorldParams {
@@ -232,10 +387,7 @@ mod tests {
     fn a_save_brings_back_you_and_the_creatures() {
         let mut w = small_branch(3.0);
         let e = spider(&mut w);
-        w.order_creatures(Some(Order {
-            ahead: 1.5,
-            turn: 0.4,
-        }));
+        w.order_creatures(Some(Order::walk(1.5, 0.4)));
         w.player.pitch = -0.4;
         run(&mut w, 200);
         w.enqueue(Command::Damage {
@@ -266,6 +418,19 @@ mod tests {
         assert!(!v.is_dead());
     }
 
+    /// The flight speed you chose is kept; one that was never touched follows the default.
+    #[test]
+    fn the_flight_speed_is_kept_if_it_was_chosen() {
+        use crate::player::tuning::{FLY_SPEED, OLD_FLY_SPEED};
+        for (saved, loaded) in [(90.0, 90.0), (OLD_FLY_SPEED, FLY_SPEED)] {
+            let mut w = small_branch(3.0);
+            w.player.fly_speed = saved;
+            let bytes = w.save();
+            assert_eq!(w.load(&bytes), Ok(Loaded::Whole));
+            assert_eq!(w.player.fly_speed, loaded);
+        }
+    }
+
     #[test]
     fn a_creature_just_past_the_edge_does_not_spoil_the_save() {
         let mut w = small_branch(3.0);
@@ -286,7 +451,9 @@ mod tests {
 
     #[test]
     fn a_save_made_while_dead_brings_you_back_alive() {
-        let mut w = World::new(quick());
+        let mut w = small_branch(3.0);
+        w.player.set_home();
+        let home = w.player.home;
         w.enqueue(Command::Damage {
             e: w.engine.body,
             amount: 1e9,
@@ -294,18 +461,168 @@ mod tests {
         w.update(TICK_S, &FrameInput::default());
         assert!(w.is_dead());
         let bytes = w.save();
+        let mut w = small_branch(3.0);
         w.load(&bytes).unwrap();
         assert!(!w.is_dead());
         assert!(w.body_health().is_some());
+        assert!(w.engine.store.alive(w.engine.camera));
+        assert_eq!(w.player.home, home);
+        assert!(w.player.home_distance() * w.params.r_meters < 0.1);
     }
 
     #[test]
     fn a_format_3_save_still_loads() {
         let mut w = World::new(quick());
-        assert_eq!(w.load(FORMAT3), Ok(Loaded::Whole));
+        assert_eq!(w.load(FORMAT3), Ok(BEFORE_PLACES));
         assert_eq!((w.edits().len(), w.lamps().count()), (20, 1));
         assert!(!w.is_dead());
         assert!(w.player.home_distance() < 1e-6, "at the spawn");
+    }
+
+    /// Killed, but the tick that takes it away is still to come: time may stand still.
+    #[test]
+    fn a_save_in_the_moment_of_a_kill_is_whole() {
+        for kind in [KIND_SPIDER, KIND_CENTIPEDE] {
+            let mut w = small_branch(3.0);
+            let e = creature(&mut w, kind);
+            w.hurt(e, 1e9);
+            let bytes = w.save();
+            let mut v = small_branch(3.0);
+            assert_eq!(v.load(&bytes), Ok(Loaded::Whole));
+            run(&mut v, 2);
+            assert_eq!(v.creatures().count(), 0);
+        }
+    }
+
+    /// From before the wood had materials: digs, fills, a box, a lamp, a moved sun, and
+    /// a beetle that hunts you.
+    #[test]
+    fn a_format_4_save_still_loads() {
+        let mut w = World::new(quick());
+        w.wild = true;
+        assert_eq!(w.load(FORMAT4), Ok(BEFORE_PLACES));
+        let fills = w.edits().ops.iter().filter(|o| o.mode == EditMode::Fill);
+        assert_eq!((w.edits().len(), fills.count()), (10, 3));
+        assert_eq!(w.lamps().count(), 1);
+        assert_eq!(w.body_health(), Some(70.0));
+        assert!(w.sun_moved());
+        run(&mut w, 2);
+        assert_eq!(w.creatures().next().unwrap().kind, KIND_BEETLE);
+        w.sync_streamer();
+        assert_eq!(*w.gathered(), Tally::default(), "nobody was paid back then");
+    }
+
+    /// From before the sun could be moved.
+    #[test]
+    fn a_save_with_an_older_living_part_still_loads() {
+        let mut w = World::new(quick());
+        w.player.pitch = 0.3;
+        w.update(TICK_S, &FrameInput::default());
+        w.move_sun();
+        assert_eq!(w.load(LIVING1), Ok(BEFORE_PLACES));
+        assert_eq!(w.lamps().count(), 1);
+        assert_eq!(w.body_health(), Some(70.0));
+        assert!(w.player.home_distance() * w.params.r_meters < 1.0);
+        assert!(!w.sun_moved(), "that save has the sun in its place");
+        run(&mut w, 2);
+        assert_eq!(w.creatures().count(), 1);
+    }
+
+    /// From before home and wild spiders had a place of their own in it.
+    #[test]
+    fn a_save_from_before_the_beacon_still_loads() {
+        let mut w = World::new(quick());
+        assert_eq!(w.load(LIVING2), Ok(BEFORE_PLACES));
+        assert_eq!(w.body_health(), Some(70.0));
+        assert!(w.sun_moved());
+        assert!(w.player.home_distance() * w.params.r_meters < 1.0);
+        assert!(w.fights.wild.is_empty());
+        run(&mut w, 2);
+        assert_eq!(w.creatures().count(), 1);
+    }
+
+    /// From before creatures had several parts.
+    #[test]
+    fn a_save_from_before_long_bodies_still_loads() {
+        let mut w = World::new(quick());
+        assert_eq!(w.load(LIVING3), Ok(BEFORE_PLACES));
+        assert_eq!(w.body_health(), Some(70.0));
+        assert!(w.sun_moved());
+        assert_eq!(w.fights.wild.len(), 1);
+        w.wild = true; // or a wild one is taken away
+        run(&mut w, 2);
+        let all: Vec<_> = w.creatures().collect();
+        assert_eq!((all.len(), all[0].kind), (1, KIND_SPIDER));
+        assert_eq!(w.engine.store.health(all[0].entity), Some(60.0));
+    }
+
+    /// From when what you gathered came last.
+    #[test]
+    fn a_save_from_when_the_count_came_last_still_loads() {
+        let mut w = World::new(quick());
+        assert_eq!(w.load(LIVING5), Ok(BEFORE_PLACES));
+        assert_eq!((w.edits().len(), w.body_health()), (8, Some(70.0)));
+        let mut have = Tally::default();
+        have[materials::BARK] = 40_149_750;
+        assert_eq!(*w.gathered(), have);
+    }
+
+    /// Bent round a branch, or in the air, they are as they were.
+    #[test]
+    fn a_save_keeps_bent_and_flying_bodies() {
+        let mut w = small_branch(3.0);
+        let e = creature(&mut w, KIND_CENTIPEDE);
+        w.order_creatures(Some(Order::walk(2.0, 1.2)));
+        run(&mut w, 200);
+        let mut v = small_branch(3.0);
+        assert_eq!(v.load(&w.save()), Ok(Loaded::Whole));
+        run(&mut v, 2);
+        let parts = |w: &World| {
+            let body = w.creatures.walkers[&e].body();
+            body.map(|f| f.anchor.pos()).collect::<Vec<_>>()
+        };
+        let (a, b) = (parts(&w), parts(&v));
+        assert_eq!((a.len(), b.len()), (12, 12));
+        for (a, b) in a.iter().zip(&b) {
+            assert!(a.dist(b) * w.params.r_meters < 0.1);
+        }
+
+        let mut w = small_branch(3.0);
+        let e = creature(&mut w, KIND_BEETLE);
+        let climb = Some(3.0);
+        w.order_creatures(Some(Order {
+            ahead: 0.0,
+            turn: 0.0,
+            climb,
+        }));
+        run(&mut w, 120);
+        assert_eq!(v.load(&w.save()), Ok(Loaded::Whole));
+        v.order_creatures(Some(Order {
+            ahead: 0.0,
+            turn: 0.0,
+            climb: Some(0.0),
+        }));
+        run(&mut v, 60);
+        let (a, b) = (&w.creatures.walkers[&e], &v.creatures.walkers[&e]);
+        assert!(b.flies());
+        let apart = a.frame.anchor.pos().dist(&b.frame.anchor.pos()) * w.params.r_meters;
+        assert!(apart < 0.5, "it is {apart} m from where it flew");
+    }
+
+    #[test]
+    fn the_sun_stays_where_you_put_it() {
+        let mut w = small_branch(3.0);
+        w.player.pitch = 0.3;
+        run(&mut w, 1);
+        w.move_sun();
+        let sun = w.lights.sun;
+        assert!(sun.is_some());
+        let bytes = w.save();
+        w.sun_back();
+        assert_eq!(w.load(&bytes), Ok(Loaded::Whole));
+        assert_eq!(w.lights.sun, sun);
+        w.enter_world(TestWorld::Cylinder, Some(5.0));
+        assert!(!w.sun_moved(), "a new world has its own");
     }
 
     /// Whatever is cut off or damaged is refused, never a panic, and the world stays
@@ -318,6 +635,7 @@ mod tests {
             pos: w.player.pos(),
         });
         spider(&mut w);
+        w.gathered[materials::WOOD] = 5;
         let good = w.save();
         let before = w.fingerprint();
         for n in 0..good.len() {
@@ -325,8 +643,10 @@ mod tests {
         }
         assert_eq!(w.fingerprint(), before, "a cut save changes nothing");
         let living = w.save_living().len();
+        let mut count = vec![];
+        w.write_gathered(&mut count);
         let mut damaged = vec![];
-        for i in good.len() - living..good.len() {
+        for i in good.len() - living + 4 + count.len()..good.len() {
             let mut bad = good.clone();
             bad[i] ^= 0xff;
             if edits::load(&bad).is_ok_and(|l| read_living(&l.tail).is_err()) {
@@ -337,10 +657,143 @@ mod tests {
         // your work survives damage to who was where
         for bad in [&damaged[4], &damaged[damaged.len() / 2]] {
             w.clear_lamps();
+            w.gathered = Tally::default();
             assert_eq!(w.load(bad), Ok(Loaded::TerrainOnly));
+            assert_eq!(w.gathered()[materials::WOOD], 5);
             assert_eq!(w.lamps().count(), 1);
             assert!(!w.is_dead() && w.body_pos().in_world());
         }
         assert_eq!(w.load(&good), Ok(Loaded::Whole));
+    }
+
+    /// Whatever grows in new worlds, those from before it keep the trees around you.
+    #[test]
+    fn old_saves_keep_their_trees() {
+        for bytes in [
+            FORMAT3, FORMAT4, LIVING1, LIVING2, LIVING3, LIVING5, LIVING6,
+        ] {
+            let mut w = World::new(quick());
+            w.load(bytes).unwrap();
+            let (p, here) = (w.built(), w.body_pos());
+            let near = crate::visibility::rooted_within(&p, here.cell, &here.p, 6.0);
+            assert!(!near.is_empty());
+            for c in near {
+                assert_eq!(crate::tree::version_of(&p, c.slot), 1);
+            }
+        }
+    }
+
+    /// The last one from before saves knew where you had been. You stood, dug and were at
+    /// home 9 R from the start, so the trees there stay as they were, and around the start.
+    #[test]
+    fn a_save_without_places_gets_them_from_what_it_holds() {
+        let mut w = World::new(quick());
+        assert_eq!(w.load(LIVING6), Ok(BEFORE_PLACES));
+        assert_eq!((w.lamps().count(), w.body_health()), (1, Some(70.0)));
+        assert!(w.edits().len() > 3);
+        let here = w.body_pos();
+        assert!(here.from_start() > 5.0, "{} R", here.from_start());
+        assert!(!w.is_dead() && w.player.home_distance() < 0.05);
+        let start = crate::tree::anchor(w.params.seed, spawn_slot());
+        let all = w.been.all();
+        assert!(all.iter().all(|p| p.version == 1));
+        for (what, at) in [("start", start), ("you", here)] {
+            assert!(all.iter().any(|p| p.at.dist(&at) <= 1.0), "{what}");
+        }
+        for o in &w.edits().ops {
+            let at = Position::new(o.cell, o.center);
+            assert!(all.iter().any(|p| p.at.dist(&at) <= 1.0));
+        }
+        assert!(all.len() < 6, "{}", all.len());
+        // some may be missing, and later saves of this world still say so
+        let bytes = w.save();
+        assert_eq!(w.load(&bytes), Ok(Loaded::Whole));
+        assert!(w.been.guessed);
+        w.enter_world(TestWorld::Default, None);
+        assert!(!w.been.guessed);
+    }
+
+    /// Where you go is in the save, a place for each R, and comes back with it.
+    #[test]
+    fn a_save_knows_where_you_have_been() {
+        let mut w = World::new(quick());
+        run(&mut w, 1);
+        assert_eq!(w.been.all().len(), 1);
+        let start = w.body_pos();
+        let mut f = w.body_at();
+        for i in 1..=12 {
+            f.m = f.m.mul(&boost([1.0, 0.0, 0.0], 0.4));
+            f.rechart();
+            w.teleport_to(f.pos());
+            run(&mut w, 1);
+            let far = start.dist(&w.body_pos());
+            let n = w.been.all().len() as f64;
+            assert!(
+                n <= far + 1.1 && n >= far / 1.5,
+                "{n} places after step {i}"
+            );
+        }
+        let been = w.been.clone();
+        let bytes = w.save();
+        let mut v = World::new(quick());
+        assert_eq!(v.load(&bytes), Ok(Loaded::Whole));
+        assert_eq!(v.been.all(), been.all());
+        // back the way you came: nothing new
+        v.teleport_to(start);
+        run(&mut v, 1);
+        assert_eq!(v.been.all(), been.all());
+        // other trees are another world: all you know of it is where you come back to...
+        v.params.seed += 1;
+        v.regenerate();
+        let home = Position::new(v.player.home.0, v.player.home.1);
+        assert_eq!(v.been.all().len(), 1);
+        assert!(v.been.all()[0].at.dist(&home) < 1e-9);
+        // ...until you put the settings back
+        v.params.seed -= 1;
+        v.regenerate();
+        assert_eq!(v.been.all(), been.all());
+        // and so is a new start
+        v.enter_world(TestWorld::Cylinder, Some(5.0));
+        run(&mut v, 1);
+        assert!(v.been.all().is_empty(), "no trees, no places");
+    }
+
+    /// Other settings keep your digging and your lamps, so those places are known.
+    #[test]
+    fn digging_and_lamps_have_places_in_a_rebuilt_world() {
+        let mut w = World::new(quick());
+        assert_eq!(w.load(LIVING6), Ok(BEFORE_PLACES));
+        w.params.rules.foliage = 0.5;
+        w.regenerate();
+        assert!(!w.been.guessed);
+        let works: Vec<Position> = w
+            .edits()
+            .ops
+            .iter()
+            .map(|o| Position::new(o.cell, o.center))
+            .chain(
+                w.lamps_to_save()
+                    .iter()
+                    .map(|x| Position::new(x.cell, x.pos)),
+            )
+            .collect();
+        assert!(works.len() > 4);
+        for at in works {
+            assert!(w.been.all().iter().any(|p| p.at.dist(&at) <= 1.0));
+        }
+        assert!(w.been.all().iter().all(|p| p.version == GEN_VERSION));
+    }
+
+    /// One from a newer game changes nothing here.
+    #[test]
+    fn a_save_with_unknown_trees_is_refused() {
+        let mut w = World::new(quick());
+        run(&mut w, 1);
+        let mut newer = w.save();
+        newer[8..16].copy_from_slice(&(GEN_VERSION + 1).to_le_bytes());
+        let before = (w.fingerprint(), w.been.clone());
+        let refused = Err(edits::LoadError::UnknownRules(GEN_VERSION + 1));
+        assert_eq!(w.load(&newer), refused);
+        assert_eq!((w.fingerprint(), w.been.clone()), before);
     }
 }

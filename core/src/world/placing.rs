@@ -69,16 +69,15 @@ impl World {
         Some(self.query().sample(&f.to_h(p))? * f.r_meters)
     }
 
-    /// How open to the sky a point is, 1 outside to 0 deep in a dug cave: the rule
+    /// How open to the sky a point is, 1 outside to 0 deep in a hollow or dug cave: the rule
     /// the terrain's own vertices are lit by.
     pub fn openness(&self, at: &Position) -> f64 {
         let (c, m) = locate(at.cell, &at.p);
         let Some(f) = self.snap.fields.get(&c) else {
             return 1.0;
         };
-        let depth = -f.eval_base(&m.apply(&at.p)) * self.params.r_meters;
-        let x = ((depth - 2.0) / 12.0).clamp(0.0, 1.0);
-        1.0 - x * x * (3.0 - 2.0 * x)
+        let depth = f.spot(&m.apply(&at.p)).depth;
+        crate::voxel::openness(depth, crate::voxel::cave(self.params.r_meters))
     }
 }
 

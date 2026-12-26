@@ -16,21 +16,21 @@
 ## Decisions (user answers)
 - **A persistent world per save.**
 - **Old saves always load:**
-  - generator versions per region, kept forever;
+  - generator versions per place you have been to, kept forever;
   - chained save migrations, each tested on a stored old save.
 - **Co-op likely:** keep the deterministic tick and commands from M1;
   networking after the first slice.
-- **Hardware floor: Steam Deck and laptops.**
-  - Targets: 30–60 fps at 800p, 4-core Zen 2, ~1.6 TFLOPS.
-  - A Deck preset with ~2 R view distance and aggressive LOD.
-  - CI runs a Deck-like probe budget; Linux and Proton tested.
+- **Preferred specs:** 30–60 fps at 1280×800 on a 4-core Zen 2 CPU and a GPU
+  of ~1.6 TFLOPS.
+  - A low preset with a 4 R view (PC: 5 R) and coarser far trees.
+  - CI checks its triangle budget.
 - **Death:** the satchel drops as a stash with a beacon; respawn at base;
   wands kept.
 - **Logic: Rust core + Luau (mlua).**
   - Sandboxed, with a step budget per tick and the World API only.
   - Script state is saved.
-- **Swarms:** 100 creatures on PC, ~40 on the Deck. Gameplay never depends
-  on the exact count.
+- **Swarms:** 100 creatures on PC, ~40 on the preferred specs. Gameplay
+  never depends on the exact count.
 - **Solo, part-time.**
   - Minimal tools first; milestone slices of ~2 weeks.
   - Deferred until after the slice: liquids, giants, multiplayer, mod
@@ -48,18 +48,27 @@
   and snaps to the body on respawn (`docs/M1-FIXES.md` F3).
 - **GitNexus stays:** `CLAUDE.md`, `AGENTS.md` and the
   `.claude/skills/gitnexus-*` skills are part of the workflow.
-- **Detailed plans,** all finished: `docs/M0-M1-TASKS.md`,
-  `docs/M1-FIXES.md`, `docs/M2-PLAN.md` (models + culling) and
-  `docs/M3-PLAN.md` (one spider).
-- **Reviews:** `docs/M1-REVIEW.md`, `docs/PROJECT-REVIEW.md` and
-  `docs/PLAN-REVIEW.md`.
-- **Generation is frozen until M6:** the golden fingerprints may not change
+- **Detailed plans.** Finished: `docs/M0-M1-TASKS.md`, `docs/M1-FIXES.md`,
+  `docs/M2-PLAN.md` (models + culling), `docs/M3-PLAN.md` (one spider),
+  `docs/M4-PLAN.md` (a fight) and `docs/CREATURES-PLAN.md`. Now:
+  `docs/M5-PLAN.md` (terrain and materials).
+- **Generation is frozen until M5:** the golden fingerprints may not change
   before old generator versions can be kept.
 
 **Risks:**
-- 100 creatures with IK on the Deck (decided by M4's probe; fallback: fewer
-  far IK legs).
+- 40 creatures with IK on the preferred specs (decided by M10's probe;
+  fallback: fewer far IK legs).
 - Every generator version kept forever (guarded by golden hashes).
+
+**Known weak points,** not in any milestone yet:
+- The console's `teleport` doesn't wait for the ground. Hold the body still
+  while the ground answers NotLoaded.
+- `cells_near` stops at 4,000 cells without a word, and exists twice
+  (`field.rs`, `interest.rs`); it belongs in `h3-space`.
+- `versions` and `key_versions` in `terrain.rs` never shrink while you play,
+  and `invalidate_region` searches every chunk.
+- A sleeping creature wakes only within 0.3 R (the interest region), so the
+  2 R rule decides only when it sleeps again.
 
 ## Ground rules
 1. One home per concept.
@@ -79,7 +88,7 @@
    local flat frame; scripts never see Lorentz matrices.
 8. No bit-identical floats across machines. The server corrects; integers
    only where lockstep is needed (liquids).
-9. Versioned: `GEN_VERSION` per region, save format, mod hash, wand-program
+9. Versioned: `GEN_VERSION` per place, save format, mod hash, wand-program
    hash.
 10. Runtime invariant checks behind the `dev` feature: Lorentz norms,
     charts invert, liquid volume, no lost entities, symmetric slot graphs.
@@ -214,9 +223,11 @@ The seed is `player::FieldQuery` (`at`, `gravity`, `max_step`) on
 
 ### Gravity and potential
 - **Now (`gravity.rs`):**
-  - per-branch axis gravity by Gauss's law in H³;
+  - the branch with the closest surface pulls, toward its axis; others
+    share only while they are nearly as close (15% of the distance);
+  - as hard as all pull together, by Gauss's law in H³, and never less than
+    the strongest alone;
   - zero on the axis, peak at the surface, fades outside; `CUTOFF` 2.5;
-  - pulls are summed;
   - surface g 9.8 m/s² at a main limb (radius = girth 0.22); thinner
     chains pull less (`tanh r / tanh girth`), times a per-solid `g_rel`
     and the global `GravityModifier`.
@@ -224,12 +235,13 @@ The seed is `player::FieldQuery` (`at`, `gravity`, `max_step`) on
   anomalies, zero-g pockets, spell anchors.
 - **Responses:**
   - follow (player, items);
-  - stick to the surface normal (spiders);
+  - stick to the surface normal (spiders, done);
   - ignore (flyers);
   - platform (riding).
 - **Potential:** inside `Φ ∝ ln cosh d`; outside `Φ ∝ ½ sinh 2r · ln tanh
   d`; matched at the surface; summed. Used by liquids and the
-  equipotential debug view.
+  equipotential debug view. The pull of the closest branch has no exact
+  potential: liquids need one that follows it closely enough.
 
 ### Terrain
 - **Pipeline per tree slot:** skeleton → biome → structures → decoration →
@@ -239,9 +251,10 @@ The seed is `player::FieldQuery` (`at`, `gravity`, `max_step`) on
   2. structure carve/fill (indexed per cell);
   3. edits baked into sparse 8³ bricks at the finest grid (4 m band, 2 m
      safe step, lazy rebakes).
-- **Materials:** a second channel, for colour, hardness, yields and
-  liquids.
-- **Generic `Shape` trait:** SDF in a chart, bounding ball, material,
+- **Materials,** for colour, hardness, yields and liquids. That of generated
+  wood is computed; only what you filled in is stored (`docs/M5-PLAN.md`).
+- **Generic `Shape` trait** (with M8's structures, its first second user;
+  tubes, balls and planes are a `CapsuleKind` today): SDF in a chart, bounding ball, material,
   optional gravity source, **far mesh**.
   - Primitives:
     - capsule chain;
@@ -266,8 +279,8 @@ The seed is `player::FieldQuery` (`at`, `gravity`, `max_step`) on
   - seeded noise picks a region type (a registry entry listing its stages
     and border blend);
   - "forest" is the first;
-  - the save records each loaded region's generator version; unseen
-    regions use the newest.
+  - the save records the places you have been to, each with its generator
+    version (done, M5b); everywhere else the newest one holds.
 - **Golden hashes** of field and skeleton per version; accidental changes
   fail CI; deliberate changes add a version.
 - **Sphere-cave region:**
@@ -386,8 +399,17 @@ The seed is `player::FieldQuery` (`at`, `gravity`, `max_step`) on
 ### Rendering and performance
 **Measured after M2:** 15 ms per 32³ chunk; first full view in 8 s (13 s
 before); 1.1 M triangles drawn on average and 4.4 M in the worst view, out of
-7.7 M loaded; 0.2 ms core time on the main thread. With the Deck preset the
-worst view is 1.15 M; its frame times still have to be measured on a Deck.
+7.7 M loaded; 0.2 ms core time on the main thread. With the low preset the
+worst view is 0.87 M; its frame times have not been measured on a slower
+machine.
+
+**Measured with level of detail for trees** (`lod.rs`, `tubes.rs`): the view
+is 5.5 R instead of 4 R; 2.8 M triangles loaded, 0.6 M drawn on average and
+2.5 M in the worst view; first full view in 8.4 s. The low preset sees 4 R
+instead of 2 R and draws 1.0 M in its worst view (budget 1.5 M).
+
+**With the giant trees of generator 2** (M5): the view is 5 R; the low preset
+draws 1.36 M in its worst view; first full view in 6.9 s.
 
 **Models** (found in M2): Godot skins and solves inverse kinematics before our
 vertex shader, so creatures are ordinary Godot scenes in metres.
@@ -399,9 +421,10 @@ vertex shader, so creatures are ordinary Godot scenes in metres.
    - Bounds-based skipping of empty or full chunks (done in M2).
    - Per-cell parameter caches.
    - Capsule BVH; SIMD.
-   - GPU meshing (Deck).
-2. **Too many triangles far away.** Culling is done (M2); LOD by screen size
-   and impostors are not.
+   - GPU meshing.
+2. **Too many triangles far away.** Culling (M2) and trees by screen size are
+   done. Not yet: coarser terrain than one cell, for spheres, planes and other
+   shapes that have no tubes (they end at 4 R).
 3. **Edit storms.** Merge per tick; a meshing budget; mana caps.
 4. **Liquids.**
 5. **Entities.** Grid cache; batched queries; far tick rates.
@@ -422,7 +445,7 @@ copying from it:
   renet or quinn with Steam relays.
 - **Free:**
   - terrain (seed, settings, versions, mod hash), once generation uses a
-    pure-Rust maths library (M6): one differing bit can add a branch;
+    pure-Rust maths library (M5): one differing bit can add a branch;
   - the ordered edit list (~100 KB per 1,500 scoops, lazy bakes);
   - legs computed locally.
 - **Synced:**
@@ -507,27 +530,33 @@ All of it behind the `dev` feature.
     foot sliding.
 - **M3b (done): the spider decides.**
   - `h3-script` with Luau; the spider's wander/chase behaviour in Luau.
-- **A rough slice, a few days:** the spider can hurt you, one hard-coded
-  bolt, a beacon home. What feels missing decides the order of M4–M8.
-- **M4: swarms.**
-  - Stats, damage, effects, controller.
-  - AI LOD, instancing, group agents, nav graph.
-  - Presets 100/40.
-  - Probe: 100 spiders on the Deck budget.
-- **M5: H² inventory.**
+- **M4a (done): a rough slice** (details: `docs/M4-PLAN.md`). The spider can
+  hurt you, one hard-coded bolt, a beacon home. After it the order was
+  changed: more creatures, terrain, inventory and wands before swarms.
+- **M4b (done): a centipede and a beetle that flies** (details:
+  `docs/CREATURES-PLAN.md`). Creatures become data.
+- **M5: terrain and materials** (details: `docs/M5-PLAN.md`).
+  - M5a: materials and what digging gives you, on the terrain there is.
+  - M5b: generator versions side by side, regions with trees of their own,
+    and generation on a pure-Rust maths library with the first new version.
+    Trees are fewer and larger, and their glowing fruits are the main light.
+    Painted leaves and see-through resin, which every world gets.
+- **M6: H² inventory** (details: `docs/M6-PLAN.md`).
   - Geometry and tests, Control, rules, `MoveItem`, pickups, death stash.
   - The world save (`TOL1`) gets the inventory and script state, with a
     migration from the format before it, tested on a stored file.
-- **M6:** registry, `Shape`, region layer, generator versions per region,
-  materials and yields. Generation moves to a pure-Rust maths library with
-  the first new version.
 - **M7: wands.**
   - Rules, compiler, preview.
   - Spells (Luau + data): dig and fill bolts, splitter, light, trigger.
   - Edit-storm budget.
 - **M8:** structures.
-- **M9:** first playable slice, with input actions, gamepad, a HUD that
-  reads at 800p, and the first sounds (steps, digging, wind).
+- **M9:** first playable slice, with a HUD that reads at 1280×800 and the
+  first sounds (steps, digging, wind).
+- **M10: swarms.**
+  - Effects, controller.
+  - AI LOD, instancing, group agents, nav graph.
+  - Presets 100/40.
+  - Probe: 40 spiders on the budget of the low preset, 100 on a PC.
 - **After the slice:**
   - liquids;
   - giants;

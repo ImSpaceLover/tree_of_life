@@ -12,12 +12,17 @@
 //! * An edit only updates points within `band` of its solid. Leaving out an edit
 //!   farther away changes a value only where |f| > band, and never its sign, so
 //!   the surface, normals and collision see exact values.
+//! * What was dug out is counted in whole cm³ ([`Tally`]): a point stands for the
+//!   volume around it, and how full that is follows from the distance stored there.
+//!   Only a point that is emptier than it ever was gives anything, so filling and
+//!   digging the same place again gives nothing.
 //! * Copy-on-write: bricks are shared (`Arc`) between versions, so snapshots and
 //!   meshing jobs keep a consistent copy while new edits go in.
 
 use crate::edits::{apply_edit, solid_sdf, EditOp};
 use crate::field::CellField;
 use crate::lorentz::*;
+use crate::materials::Tally;
 use crate::tiling::*;
 use crate::voxel::CHUNK_N;
 use std::collections::{HashMap, HashSet};
@@ -42,6 +47,9 @@ pub struct CellEdits {
     /// Grid intervals per cell axis (points run 0..=n).
     pub n: u32,
     bricks: HashMap<[u32; 3], Brick>,
+    /// How full each point was at its emptiest, where something was filled in; NaN
+    /// where nothing was, and it is as full as it ever was at its emptiest.
+    least: HashMap<[u32; 3], Brick>,
     /// Chunks (level, x, y, z) at any level whose samples touch a brick.
     nodes: HashSet<(u8, u32, u32, u32)>,
 }
@@ -52,21 +60,46 @@ impl CellEdits {
             level,
             n: (1u32 << level) * CHUNK_N as u32,
             bricks: HashMap::new(),
+            least: HashMap::new(),
             nodes: HashSet::new(),
         }
     }
     /// The stored value at grid point (i, j, k), if an edit set it.
     #[inline]
     pub fn get(&self, i: u32, j: u32, k: u32) -> Option<f64> {
-        let b = self
-            .bricks
-            .get(&[i / B as u32, j / B as u32, k / B as u32])?;
-        let v = b[slot(i, j, k)];
-        if v.is_nan() {
-            None
-        } else {
-            Some(v as f64)
+        read(&self.bricks, i, j, k)
+    }
+    /// The volume (R³) that a grid point of layer `k` stands for.
+    fn volume(&self, k: u32) -> f64 {
+        let n = self.n as f64;
+        let z = 2f64.powf(k as f64 / n);
+        std::f64::consts::LN_2 / (n * n * n * z * z)
+    }
+    /// Whether most of what is at `p` was filled in. `base` gives unedited values.
+    pub fn packed(&self, p: &V4, base: impl Fn(&V4) -> f64) -> bool {
+        if self.least.is_empty() {
+            return false;
         }
+        let Some((i, w)) = self.around(p) else {
+            return false;
+        };
+        let corners = corners(i, w);
+        if !corners
+            .iter()
+            .any(|&([i, j, k], _)| read(&self.least, i, j, k).is_some())
+        {
+            return false;
+        }
+        let (mut now, mut grown) = (0.0, 0.0);
+        for ([i, j, k], wt) in corners {
+            let f = self
+                .get(i, j, k)
+                .unwrap_or_else(|| base(&self.point(i, j, k)));
+            let full = fullness(f, self.volume(k).cbrt());
+            now += wt * full;
+            grown += wt * read(&self.least, i, j, k).unwrap_or(full);
+        }
+        grown < 0.5 * now
     }
     /// Whether the chunk (level, x, y, z) of this cell reads any edited value.
     pub fn touches_node(&self, level: u8, x: u32, y: u32, z: u32) -> bool {
@@ -84,6 +117,25 @@ impl CellEdits {
     /// The field at `p` (in the cell's chart) blended from the 8 grid points around
     /// it, or None where none of them was edited. `base` gives unedited values.
     pub fn blend(&self, p: &V4, base: impl Fn(&V4) -> f64) -> Option<f64> {
+        let (i, w) = self.around(p)?;
+        let corners = corners(i, w);
+        let vals = corners.map(|([i, j, k], _)| self.get(i, j, k));
+        if vals.iter().all(|v| v.is_none()) {
+            return None;
+        }
+        let mut f = 0.0;
+        for (([i, j, k], wt), v) in corners.into_iter().zip(vals) {
+            if wt == 0.0 {
+                continue;
+            }
+            f += wt * v.unwrap_or_else(|| base(&self.point(i, j, k)));
+        }
+        Some(f)
+    }
+
+    /// The grid point below `p` on every axis, and how far `p` is from there to the
+    /// next. None outside the cell.
+    fn around(&self, p: &V4) -> Option<([u32; 3], [f64; 3])> {
         let ph = to_half(p);
         let n = self.n as f64;
         let g = [ph[0] * n, ph[1] * n, ph[2].log2() * n];
@@ -92,40 +144,20 @@ impl CellEdits {
         }
         let i = g.map(|x| (x.floor() as u32).min(self.n - 1));
         let w = [g[0] - i[0] as f64, g[1] - i[1] as f64, g[2] - i[2] as f64];
-        let mut vals = [None; 8];
-        let mut any = false;
-        for (c, v) in vals.iter_mut().enumerate() {
-            *v = self.get(
-                i[0] + (c & 1) as u32,
-                i[1] + ((c >> 1) & 1) as u32,
-                i[2] + ((c >> 2) & 1) as u32,
-            );
-            any |= v.is_some();
-        }
-        if !any {
-            return None;
-        }
-        let mut f = 0.0;
-        for (c, v) in vals.iter().enumerate() {
-            let (a, b, d) = (c & 1, (c >> 1) & 1, (c >> 2) & 1);
-            let wt = (if a == 1 { w[0] } else { 1.0 - w[0] })
-                * (if b == 1 { w[1] } else { 1.0 - w[1] })
-                * (if d == 1 { w[2] } else { 1.0 - w[2] });
-            if wt == 0.0 {
-                continue;
-            }
-            let x = v.unwrap_or_else(|| {
-                base(&self.point(i[0] + a as u32, i[1] + b as u32, i[2] + d as u32))
-            });
-            f += wt * x;
-        }
-        Some(f)
+        Some((i, w))
     }
 
     /// Apply `op` to the stored values of `cell` within `band` (R) of its solid.
     /// `base` is the cell's generated field (unedited values come from it).
-    /// Returns how many grid points it updated.
-    pub fn bake_op(&mut self, base: &CellField, cell: Cell, op: &EditOp, band: f64) -> usize {
+    /// What was dug out is added to `dug`. Returns how many grid points it updated.
+    pub fn bake_op(
+        &mut self,
+        base: &CellField,
+        cell: Cell,
+        op: &EditOp,
+        band: f64,
+        mut dug: Option<&mut Tally>,
+    ) -> usize {
         let (center, shape) = if op.cell == cell {
             (op.center, op.shape)
         } else {
@@ -150,6 +182,9 @@ impl CellEdits {
         let vs: Vec<f64> = (j0..=j1).map(|j| j as f64 / n).collect();
         for k in k0..=k1 {
             let z = 2f64.powf(k as f64 / n);
+            let volume = self.volume(k as u32);
+            let width = volume.cbrt();
+            let cm3 = volume * (100.0 * base.makeup.r_meters).powi(3);
             for (jj, &v) in vs.iter().enumerate() {
                 for (ii, &u) in us.iter().enumerate() {
                     // cheap Euclidean test before the exact distance
@@ -164,10 +199,31 @@ impl CellEdits {
                     }
                     let (i, j) = ((i0 + ii as i64) as u32, (j0 + jj as i64) as u32);
                     let k = k as u32;
-                    let prev = self.get(i, j, k).unwrap_or_else(|| base.eval_base(&p));
+                    // rounded as it would be kept, or an edit that changes nothing here
+                    // would still seem to dig out a crumb
+                    let prev = self
+                        .get(i, j, k)
+                        .unwrap_or_else(|| base.eval_base(&p) as f32 as f64);
                     let x = apply_edit(prev, d, op.mode) as f32;
                     self.set(i, j, k, x);
                     count += 1;
+                    let (was, is) = (fullness(prev, width), fullness(x as f64, width));
+                    if is == was {
+                        continue;
+                    }
+                    let least = read(&self.least, i, j, k);
+                    let left = least.unwrap_or(was).min(is);
+                    if least.is_some() || is > was {
+                        write(&mut self.least, i, j, k, left as f32);
+                    }
+                    if let Some(dug) = dug.as_mut().filter(|_| left < least.unwrap_or(was)) {
+                        // points on the cell's walls are in the next cell too
+                        let wall = |x: u32| (x == 0 || x == self.n) as i32;
+                        let cm3 = cm3 * 0.5f64.powi(wall(i) + wall(j) + wall(k));
+                        let whole = |full: f64| (cm3 * full as f32 as f64).round() as u64;
+                        let got = whole(least.unwrap_or(was)) - whole(left);
+                        dug[base.grown(&p)] += got;
+                    }
                 }
             }
         }
@@ -175,15 +231,9 @@ impl CellEdits {
     }
 
     fn set(&mut self, i: u32, j: u32, k: u32, x: f32) {
-        let key = [i / B as u32, j / B as u32, k / B as u32];
-        if let Some(b) = self.bricks.get_mut(&key) {
-            Arc::make_mut(b)[slot(i, j, k)] = x;
-            return;
+        if write(&mut self.bricks, i, j, k, x) {
+            self.add_nodes(brick(i, j, k));
         }
-        let mut b = [f32::NAN; B3];
-        b[slot(i, j, k)] = x;
-        self.bricks.insert(key, Arc::new(b));
-        self.add_nodes(key);
     }
 
     /// Register the chunks at every level whose samples (their closed boxes) touch
@@ -212,6 +262,47 @@ impl CellEdits {
             }
         }
     }
+}
+
+#[inline]
+fn brick(i: u32, j: u32, k: u32) -> [u32; 3] {
+    [i / B as u32, j / B as u32, k / B as u32]
+}
+
+/// The value stored at a grid point, if there is one.
+#[inline]
+fn read(bricks: &HashMap<[u32; 3], Brick>, i: u32, j: u32, k: u32) -> Option<f64> {
+    let b = bricks.get(&brick(i, j, k))?;
+    let v = b[slot(i, j, k)];
+    (!v.is_nan()).then_some(v as f64)
+}
+
+/// Store a value at a grid point. Returns whether that took a new brick.
+fn write(bricks: &mut HashMap<[u32; 3], Brick>, i: u32, j: u32, k: u32, x: f32) -> bool {
+    let mut new = false;
+    let b = bricks.entry(brick(i, j, k)).or_insert_with(|| {
+        new = true;
+        Arc::new([f32::NAN; B3])
+    });
+    Arc::make_mut(b)[slot(i, j, k)] = x;
+    new
+}
+
+/// The eight grid points around a place, and how much each counts there.
+fn corners(i: [u32; 3], w: [f64; 3]) -> [([u32; 3], f64); 8] {
+    std::array::from_fn(|c| {
+        let up = [c & 1, (c >> 1) & 1, (c >> 2) & 1];
+        let at = [0, 1, 2].map(|a| i[a] + up[a] as u32);
+        let share = |a: usize| if up[a] == 1 { w[a] } else { 1.0 - w[a] };
+        (at, share(0) * share(1) * share(2))
+    })
+}
+
+/// How much of the space around a grid point is ground (0 to 1), when the surface is
+/// `f` away and the space is `width` across.
+#[inline]
+fn fullness(f: f64, width: f64) -> f64 {
+    (0.5 - f / width).clamp(0.0, 1.0)
 }
 
 #[inline]
@@ -264,32 +355,31 @@ impl Baker {
     pub fn is_empty(&self) -> bool {
         self.ops.is_empty()
     }
-    /// Record `op` and return the cells whose values it reaches. With `base`, those
-    /// cells are baked now (`base(cell)` gives a cell's generated field); without,
-    /// they are baked when next read.
+    /// Record `op` and return the cells whose values it reaches. With `now`, those
+    /// cells are baked at once (it gives a cell's generated field, and takes what was
+    /// dug out); without, they are baked when next read.
     pub fn push(
         &mut self,
         op: EditOp,
-        mut base: Option<&mut dyn FnMut(Cell) -> CellField>,
+        mut now: Option<(&mut dyn FnMut(Cell) -> CellField, &mut Tally)>,
     ) -> Vec<Cell> {
         let id = self.ops.len() as u32;
         self.ops.push(op);
         let cells = crate::field::cells_near(op.cell, &op.center, op.radius + self.band + 0.002);
         for &c in &cells {
-            self.by_cell.entry(c).or_default().push(id);
-            match base.as_mut() {
-                Some(b) if !self.stale.contains(&c) => {
-                    let f = b(c);
-                    let e = self
-                        .cells
-                        .entry(c)
-                        .or_insert_with(|| Arc::new(CellEdits::new(self.level)));
-                    self.points += Arc::make_mut(e).bake_op(&f, c, &op, self.band);
-                }
-                _ => {
-                    self.stale.insert(c);
-                }
+            if let Some((base, dug)) = now.as_mut() {
+                let f = base(c);
+                // first bring it up to date: only the new edit gives anything
+                self.get(c, &f);
+                let e = self
+                    .cells
+                    .entry(c)
+                    .or_insert_with(|| Arc::new(CellEdits::new(self.level)));
+                self.points += Arc::make_mut(e).bake_op(&f, c, &op, self.band, Some(dug));
+            } else {
+                self.stale.insert(c);
             }
+            self.by_cell.entry(c).or_default().push(id);
         }
         cells
     }
@@ -313,7 +403,7 @@ impl Baker {
         if self.stale.remove(&c) {
             let mut e = CellEdits::new(self.level);
             for &id in self.by_cell.get(&c).map(|v| v.as_slice()).unwrap_or(&[]) {
-                self.points += e.bake_op(base, c, &self.ops[id as usize], self.band);
+                self.points += e.bake_op(base, c, &self.ops[id as usize], self.band, None);
             }
             self.cells.insert(c, Arc::new(e));
         }
@@ -344,7 +434,7 @@ mod tests {
         let t = Arc::new(generate(&params, spawn_slot()));
         let mut solids = HashMap::new();
         solids.insert(t.slot, t.clone());
-        let mut index = FieldIndex::new(crate::stream::FIELD_MARGIN);
+        let mut index = FieldIndex::new();
         index.add_solid(&t);
         let cap = *t
             .caps
@@ -393,7 +483,8 @@ mod tests {
         let base = CellField {
             cell,
             caps: f.caps.clone(),
-            edits: None,
+            features: f.features.clone(),
+            ..Default::default()
         };
         let ph = to_half(&q);
         let n = e.n as f64;
@@ -481,6 +572,7 @@ mod tests {
                 skirt: 2.0,
                 color: [1.0; 3],
                 cave: (2.0 / r_m, 14.0 / r_m),
+                see_through: false,
             };
             let t0 = Instant::now();
             let m = mesh_node(&job);

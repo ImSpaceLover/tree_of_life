@@ -9,3 +9,5 @@ description = "Hyperbolic space maths: Lorentz transforms, binary tiling, seeded
 dev = []
 
 [dependencies]
+# another version may differ in the last digit, and generated worlds must not
+libm = "=0.2.16"

@@ -5,6 +5,7 @@ use godot::classes::file_access::ModeFlags;
 use godot::classes::{Camera3D, DirAccess, FileAccess, Os, ProjectSettings, ShaderMaterial};
 use godot::global::Error;
 use godot::prelude::*;
+use h3core::edits::LoadError;
 use h3core::player::Input as PlayerInput;
 use h3core::world::{FrameInput, Loaded};
 
@@ -43,12 +44,16 @@ pub(crate) fn get_setting(hw: &HyperWorld, name: GString) -> f64 {
         "foliage" => p.rules.foliage,
         "density" => p.rules.density,
         "view" => p.view,
+        "detail" => p.detail,
         "surface_g" => p.surface_g,
         "voxel_range" => p.voxel_range,
         "voxel_m" => p.voxel_m,
+        "see_through" => p.see_through as i32 as f64,
         "seed" => p.seed as f64,
         "third_person" => hw.world.third_person as i32 as f64,
         "dig_cursor" => hw.dig_cursor as i32 as f64,
+        "pace" => hw.world.pace,
+        "wild" => hw.world.wild as i32 as f64,
         "test_radius_m" => p.test_radius * p.r_meters,
         _ => 0.0,
     }
@@ -81,6 +86,10 @@ pub(crate) fn set_setting(hw: &mut HyperWorld, name: GString, value: f64) -> boo
             p.view = value;
             false
         }
+        "detail" => {
+            p.detail = value;
+            false
+        }
         "surface_g" => {
             p.surface_g = value;
             false
@@ -93,12 +102,24 @@ pub(crate) fn set_setting(hw: &mut HyperWorld, name: GString, value: f64) -> boo
             p.voxel_m = value;
             true
         }
+        "see_through" => {
+            p.see_through = value > 0.5;
+            false
+        }
         "seed" => {
             p.seed = value as u32;
             true
         }
         "third_person" => {
             hw.world.third_person = value > 0.5;
+            false
+        }
+        "pace" => {
+            hw.world.pace = value.clamp(0.25, 4.0);
+            false
+        }
+        "wild" => {
+            hw.world.wild = value > 0.5;
             false
         }
         "dig_cursor" => {
@@ -125,9 +146,13 @@ pub(crate) fn inject_input(hw: &mut HyperWorld, input: VarDictionary) {
     let i = FrameInput {
         dig: b("dig"),
         fill: b("fill"),
+        cast: b("cast"),
+        set_home: b("set_home"),
         brush_scale: f("brush"),
         toggle_headlamp: b("headlamp"),
         toggle_lamp: b("lamp"),
+        carry_lamp: b("carry_lamp"),
+        move_sun: b("sun"),
         toggle_collision_view: b("collision_view"),
         player: PlayerInput {
             hook: b("hook"),
@@ -173,7 +198,7 @@ pub(crate) fn clear_edits(hw: &mut HyperWorld) {
 
 /// Write next to the old save and swap at the end, so a crash or a full disk
 /// half way never costs the save that was there.
-pub(crate) fn save_world(hw: &HyperWorld, path: GString) -> bool {
+pub(crate) fn save_world(hw: &mut HyperWorld, path: GString) -> bool {
     // a test world must not take the place of the real one
     if hw.world.params.test != h3core::testworld::TestWorld::Default {
         return false;
@@ -223,8 +248,9 @@ pub(crate) fn load_world(hw: &mut HyperWorld, path: GString) -> GString {
     }
     match loaded {
         Ok(Loaded::Whole) => "".into(),
-        Ok(Loaded::TerrainOnly) => "Loaded your terrain, but where you and the creatures were is damaged: you are at the spawn.".into(),
-        Ok(Loaded::OlderRules) => "Loaded, but the save was made with older generation rules, so the terrain under your edits may differ.".into(),
+        Ok(Loaded::TerrainOnly) => "Loaded your terrain and what you gathered, but where you and the creatures were is damaged: you are at the spawn.".into(),
+        Ok(Loaded::NewTrees) => "Loaded. The game has new trees now. They stay as they were around your home, you, and all you dug or left somewhere; other places may have changed.".into(),
+        Err(LoadError::UnsupportedFormat(_) | LoadError::UnknownRules(_)) => "This save was made by a newer version of the game.".into(),
         Err(e) => GString::from(format!("Could not read the save: {e:?}").as_str()),
     }
 }

@@ -42,22 +42,37 @@ jobs:
       - name: Creature test (a spider walks, its feet stay put)
         run: tools/smoke.sh tests/creature_test.gd
 
+      - name: Kinds test (a centipede bends, a beetle flies and lands)
+        run: tools/smoke.sh tests/kinds_test.gd
+
       - name: Settings test (test worlds and back, digging cursor, key binds)
         run: tools/smoke.sh tests/settings_test.gd
 
       - name: Culling test
         run: tools/smoke.sh tests/cull_test.gd
 
+      - name: View distance test (far trees, level of detail)
+        run: tools/smoke.sh tests/view_test.gd
+
+      - name: Light test (lamps and the sun)
+        run: tools/smoke.sh tests/light_test.gd
+
+      - name: Material test (bark, wood, heartwood, what digging gives)
+        run: tools/smoke.sh tests/material_test.gd
+
       - name: Presets and bench
         run: tools/smoke.sh tests/bench_test.gd
+
+      - name: Fight test in Godot (bites, bolts, dying, the beacon)
+        run: tools/smoke.sh tests/fight_test.gd
 
       - name: Gait (no foot slides, no leg is overstretched)
         run: cargo run --release -p h3-cli -- probe gait
 
-      - name: Steam Deck triangle budget
-        run: cargo run --release -p h3-cli -- probe deck
+      - name: Triangle budget of the low preset
+        run: cargo run --release -p h3-cli -- probe budget
 
-      - name: "Probe numbers (Deck-like: 3 workers)"
+      - name: "Probe numbers (3 workers)"
         run: cargo run --release -p h3-cli -- probe all --workers 3 | tee probes.txt
 
       - uses: actions/upload-artifact@v4

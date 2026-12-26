@@ -1,0 +1,8 @@
+[package]
+name = "h3-game"
+version = "0.1.0"
+edition = "2021"
+description = "Items and what holds them, without terrain and without Godot"
+
+[dependencies]
+h3-space = { path = "../h3-space" }

@@ -17,6 +17,9 @@ instance uniform vec4 m2 = vec4(0.0, 0.0, 1.0, 0.0);
 instance uniform vec4 m3 = vec4(0.0, 0.0, 0.0, 1.0);
 // How open to the sky the model stands: 1 outside, 0 deep in a dug cave.
 instance uniform float open_sky = 1.0;
+// The light of the fruits on it: direction times strength in camera space, and the sum of
+// the strengths.
+instance uniform vec4 fruit_light = vec4(0.0);
 uniform vec4 albedo : source_color = vec4(1.0);
 uniform sampler2D albedo_tex : source_color, hint_default_white;
 uniform bool glow = false;
@@ -54,7 +57,13 @@ void fragment() {
 	float d = hyp_dist(h);
 	vec4 n = vn + md(vn, h) * h;
 	n *= inversesqrt(max(md(n, n), 1e-30));
-	vec3 base = albedo.rgb * COLOR.rgb * texture(albedo_tex, UV).rgb;
-	vec3 col = hyp_lit(h, d, n, base, glow ? 1.0 : 0.25, open_sky);
-	ALBEDO = hyp_haze(col, h, d, glow, open_sky);
+	// at an outline the color can be a little below 0 (see hyper.gdshader)
+	vec3 base = albedo.rgb * max(COLOR.rgb, 0.0) * texture(albedo_tex, UV).rgb;
+#if CURRENT_RENDERER == RENDERER_COMPATIBILITY
+	// Forward+ has done this to every source_color
+	base = pow(base, vec3(2.2));
+#endif
+	vec4 shine = vec4(fruit_light.xyz, dot(fruit_light.xyz, h.xyz) / h.w);
+	vec3 col = hyp_lit(h, d, n, base, glow ? 1.0 : 0.25, open_sky, hyp_shine(n, shine, fruit_light.w));
+	ALBEDO = hyp_out(hyp_haze(col, h, d, glow, open_sky));
 }

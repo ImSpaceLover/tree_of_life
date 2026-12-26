@@ -7,27 +7,21 @@ use h3_sim::walker::{FootState, Gait, Order, Walker};
 use h3_space::local::LocalFrame;
 use std::collections::BTreeMap;
 
-/// The entity kind of a spider.
-pub const KIND_SPIDER: u32 = 2;
-
-/// The fastest a creature can be told to go (m/s) and turn (rad/s).
+/// The fastest a creature can be told to go (m/s) and turn (rad/s), on foot and in the
+/// air, and to climb there (m/s).
 pub const MAX_AHEAD: f64 = 6.0;
+pub const MAX_FLY: f64 = 12.0;
 pub const MAX_TURN: f64 = 3.0;
-
-/// The kind called `name`: a number, or the name of a creature.
-pub fn kind_named(name: &str) -> Option<u32> {
-    match name {
-        "spider" => Some(KIND_SPIDER),
-        _ => name.parse().ok(),
-    }
-}
+pub const MAX_CLIMB: f64 = 6.0;
 
 pub(super) struct Creatures {
     /// How each one stands. One whose ground isn't loaded yet has no entry.
     pub(super) walkers: BTreeMap<Entity, Walker>,
-    gait: Gait,
-    /// Where loaded ones stood: they stand there again once the ground is known.
-    waiting: BTreeMap<Entity, LocalFrame>,
+    /// How each kind walks, in the order of `KINDS`.
+    gaits: Vec<Gait>,
+    /// Where the parts of loaded ones stood: they stand there again once the ground is
+    /// known.
+    waiting: BTreeMap<Entity, Vec<LocalFrame>>,
     /// What all of them are told to do, instead of what they want.
     order: Option<Order>,
 }
@@ -37,27 +31,35 @@ impl Default for Creatures {
         Creatures {
             walkers: BTreeMap::new(),
             waiting: BTreeMap::new(),
-            gait: Gait::spider(),
+            gaits: Kind::gaits(),
             order: None,
         }
     }
 }
 
 impl Creatures {
-    /// Where each one stands, or will once its ground is known.
-    pub(super) fn places(&self) -> impl Iterator<Item = (Entity, Frame)> + '_ {
-        let standing = self.walkers.iter().map(|(&e, w)| (e, w.frame.anchor));
-        standing.chain(self.waiting.iter().map(|(&e, f)| (e, f.anchor)))
+    /// How this kind walks.
+    pub(super) fn gait(&self, kind: &Kind) -> &Gait {
+        &self.gaits[kind.index()]
+    }
+
+    /// Where the parts of each one are, or will be once its ground is known.
+    pub(super) fn places(&self) -> impl Iterator<Item = (Entity, Vec<Frame>)> + '_ {
+        let standing = self.walkers.iter();
+        let standing = standing.map(|(&e, w)| (e, w.body().map(|f| f.anchor).collect()));
+        let waiting = self.waiting.iter();
+        standing.chain(waiting.map(|(&e, b)| (e, b.iter().map(|f| f.anchor).collect())))
     }
 
     /// Put loaded creatures where they stood.
-    pub(super) fn set_down(&mut self, at: impl Iterator<Item = (Entity, LocalFrame)>) {
+    pub(super) fn set_down(&mut self, at: impl Iterator<Item = (Entity, Vec<LocalFrame>)>) {
         self.walkers.clear();
         self.waiting = at.collect();
     }
 }
 
 /// A creature as it is on screen.
+#[derive(Debug)]
 pub struct Shown {
     pub entity: Entity,
     pub kind: u32,
@@ -67,6 +69,10 @@ pub struct Shown {
     pub speed: f64,
     /// The feet in the frame's metres, and what they are doing.
     pub feet: Vec<([f64; 3], FootState)>,
+    /// The parts of a long body behind the first.
+    pub tail: Vec<LocalFrame>,
+    /// Whether it is in the air by its own will.
+    pub flies: bool,
 }
 
 impl World {
@@ -75,9 +81,9 @@ impl World {
         self.creatures.order = order;
     }
 
-    /// How they walk.
-    pub fn gait(&self) -> &Gait {
-        &self.creatures.gait
+    /// How a kind of creature walks.
+    pub fn gait(&self, kind: u32) -> Option<&Gait> {
+        Kind::of(kind).map(|k| self.creatures.gait(k))
     }
 
     /// Every creature that stands somewhere, as of now: between its last tick and this.
@@ -93,6 +99,8 @@ impl World {
                 frame,
                 speed: w.speed(),
                 feet: feet.into_iter().zip(states).collect(),
+                tail: w.shown_tail(k).collect(),
+                flies: w.flies(),
             })
         })
     }
@@ -117,32 +125,43 @@ impl World {
         }
         let mut active = vec![];
         store.each_active(|e, at| {
-            if store.kind(e) == Some(KIND_SPIDER) {
-                active.push((e, at));
+            if let Some(kind) = store.kind(e).and_then(Kind::of) {
+                active.push((e, at, kind));
             }
         });
         let r_m = self.params.r_meters;
         let mut moved = vec![];
         let mut errors = vec![];
+        let mut bites = vec![];
         if !active.is_empty() {
             let ground = Ground(self.field());
-            for (e, at) in active {
+            for (e, at, kind) in active {
+                let gait = &all.gaits[kind.index()];
                 match all.walkers.get_mut(&e) {
                     Some(w) => {
                         w.set_scale(r_m);
                         let order = all.order.unwrap_or_else(|| {
                             let sense = || self.senses(e, w);
                             let now = self.engine.now;
-                            let (order, error) = minds.order(e, KIND_SPIDER, now, sense);
+                            let (order, bite, error) = minds.order(e, kind, now, sense);
                             errors.extend(error);
+                            if bite {
+                                bites.push(e);
+                            }
                             order
                         });
-                        w.tick(&all.gait, &ground, order, TICK_S);
+                        let order = match gait.wings {
+                            Some(_) => order,
+                            None => {
+                                Order::walk(order.ahead.clamp(-MAX_AHEAD, MAX_AHEAD), order.turn)
+                            }
+                        };
+                        w.tick(gait, &ground, order, TICK_S);
                     }
                     None => {
                         let w = match all.waiting.get(&e) {
-                            Some(f) => Walker::stand(&all.gait, &ground, *f),
-                            None => settle(&all.gait, &ground, at, r_m),
+                            Some(body) => Walker::stand_as(gait, &ground, body),
+                            None => settle(gait, &ground, at, r_m),
                         };
                         let Some(w) = w else { continue };
                         all.waiting.remove(&e);
@@ -161,6 +180,18 @@ impl World {
         }
         self.creatures = all;
         self.minds = minds;
+        for e in bites {
+            self.bite(e);
+        }
+    }
+
+    /// Take a creature out of the world without a word: it did not die.
+    pub(super) fn remove_creature(&mut self, e: Entity) {
+        self.minds.forget(e);
+        self.creatures.walkers.remove(&e);
+        self.creatures.waiting.remove(&e);
+        self.engine.store.despawn(e);
+        self.engine.spatial.remove(e);
     }
 
     /// Remove every creature: a new world has none.
@@ -168,16 +199,13 @@ impl World {
         let mut all = vec![];
         let store = &self.engine.store;
         store.each(&mut |e| {
-            if store.kind(e) == Some(KIND_SPIDER) {
+            if store.kind(e).and_then(Kind::of).is_some() {
                 all.push(e);
             }
         });
         for e in all {
-            self.minds.forget(e);
-            self.engine.store.despawn(e);
-            self.engine.spatial.remove(e);
+            self.remove_creature(e);
         }
-        self.creatures.set_down(std::iter::empty());
     }
 }
 
@@ -194,31 +222,44 @@ fn settle(gait: &Gait, q: &Ground<'_>, at: Position, r_m: f64) -> Option<Walker>
 pub mod probes {
     use super::*;
 
-    /// A spider walks along, across and slantwise round branches of 1, 3 and 220 m and
-    /// the default world's trunk, a minute each. `gait.failed` counts what must never
-    /// happen: a planted foot that slides, a leg pulled longer than it is, a spider that
-    /// stops or waits for ground.
+    /// Every kind of creature walks along, across and slantwise round branches of 1, 3 and
+    /// 220 m and the default world's trunk, half a minute each. `gait.failed` counts what
+    /// must never happen: a planted foot that slides, a leg pulled longer than it is, a
+    /// creature that halts.
     pub fn gait() -> Vec<(String, f64)> {
-        const TICKS: usize = 3600;
-        const SPEED: f64 = 2.0;
+        const TICKS: usize = 1800;
+        // a tenth of a second: nobody sees that a foot was late
+        const LONGEST_HALT: usize = 6;
         let mut out = vec![];
         let mut failed = 0;
         let grounds = [Some(1.0), Some(3.0), Some(220.0), None];
-        let walks = std::thread::scope(|s| {
-            let runs = grounds.map(|g| s.spawn(move || walks(g, TICKS, SPEED)));
-            runs.map(|r| r.join().expect("a walk"))
-        });
-        for (ground, w) in grounds.iter().zip(walks) {
+        let kinds = [
+            (KIND_SPIDER, 2.0),
+            (KIND_CENTIPEDE, 3.0),
+            (KIND_BEETLE, 1.4),
+        ];
+        let mut all = vec![];
+        for (kind, speed) in kinds {
+            let name = Kind::of(kind).expect("a creature").name;
+            let walks = std::thread::scope(|s| {
+                let runs = grounds.map(|g| s.spawn(move || walks(kind, g, TICKS, speed)));
+                runs.map(|r| r.join().expect("a walk"))
+            });
+            all.extend(grounds.into_iter().zip(walks).map(|(g, w)| (name, g, w)));
+        }
+        for (kind, ground, w) in all {
             let name = ground.map_or("trunk".into(), |r| format!("{r}m"));
+            let name = format!("{kind}.{name}");
             failed += (w.slide_m > 1e-3) as u32
                 + (w.stretch > 1.0) as u32
                 + (w.least_went < 0.3) as u32
-                + (w.waited > 0) as u32;
+                + (w.halt > LONGEST_HALT) as u32;
             for (k, v) in [
                 ("slide_mm", w.slide_m * 1000.0),
                 ("stretch", w.stretch),
                 ("least_pace", w.least_went),
                 ("waited_ticks", w.waited as f64),
+                ("longest_halt_ticks", w.halt as f64),
                 ("us_per_tick", w.micros),
             ] {
                 out.push((format!("{name}.{k}"), v));
@@ -237,13 +278,14 @@ pub mod probes {
         stretch: f64,
         /// The least share of the ordered way that a walk covered.
         least_went: f64,
-        /// Ticks spent waiting for ground.
+        /// Ticks spent waiting for the feet or for ground, and the most of them in a row.
         waited: usize,
+        halt: usize,
         /// Per tick, on average.
         micros: f64,
     }
 
-    fn walks(radius_m: Option<f64>, ticks: usize, speed: f64) -> Walks {
+    fn walks(kind: u32, radius_m: Option<f64>, ticks: usize, speed: f64) -> Walks {
         let mut w = World::new(WorldParams {
             view: 1.0,
             voxel_range: 0.2,
@@ -269,21 +311,19 @@ pub mod probes {
             }
             let mut start = w.stand_ahead(0.0, 0.0).expect("ground at the spawn");
             start.turn(heading);
-            let e = w.engine.store.spawn(KIND_SPIDER, start.anchor.pos());
+            let e = w.engine.store.spawn(kind, start.anchor.pos());
             w.engine.spatial.insert(e, start.anchor.pos());
             // that is decided on a tick, and here only creatures get any
             w.engine.store.set_active(e, true);
-            w.creatures.set_down(std::iter::once((e, start)));
-            w.order_creatures(Some(Order {
-                ahead: speed,
-                turn: 0.0,
-            }));
+            w.creatures.set_down(std::iter::once((e, vec![start])));
+            w.order_creatures(Some(Order::walk(speed, 0.0)));
             let mut planted: Vec<Option<Position>> = vec![];
             let mut went = 0.0;
+            let mut halt = 0;
             for tick in 0..ticks {
                 if tick % 60 == 0 {
                     // the ground is loaded round you: stay with it
-                    let at = w.engine.store.pos(e).expect("the spider");
+                    let at = w.engine.store.pos(e).expect("the creature");
                     w.teleport_to(at);
                     w.wait_for_ground(Duration::from_secs(30));
                     w.update(0.0, &FrameInput::default());
@@ -291,25 +331,27 @@ pub mod probes {
                 let t0 = Instant::now();
                 w.tick_creatures();
                 took += t0.elapsed();
-                let gait = &w.creatures.gait;
-                let Some(spider) = w.creatures.walkers.get(&e) else {
-                    res.waited += 1;
-                    continue;
-                };
-                res.waited += (tick > 0 && spider.speed() == 0.0) as usize;
-                went += spider.speed() * TICK_S;
+                let gait = w.gait(kind).expect("a creature");
+                let walker = w.creatures.walkers.get(&e);
+                let waits = tick > 0 && walker.is_none_or(|w| w.speed() == 0.0);
+                halt = if waits { halt + 1 } else { 0 };
+                res.waited += waits as usize;
+                res.halt = res.halt.max(halt);
+                let Some(walker) = walker else { continue };
+                went += walker.speed() * TICK_S;
                 planted.resize(gait.legs.len(), None);
                 for ((at, state), (leg, put)) in
-                    spider.feet().zip(gait.legs.iter().zip(&mut planted))
+                    walker.feet().zip(gait.legs.iter().zip(&mut planted))
                 {
                     if state != FootState::Planted {
                         *put = None;
                         continue;
                     }
                     let put = put.get_or_insert(at);
-                    let r_m = spider.frame.r_meters;
+                    let r_m = walker.frame.r_meters;
                     res.slide_m = res.slide_m.max(put.dist(&at) * r_m);
-                    let p = spider.frame.to_m(&at);
+                    let part = walker.body().nth(leg.segment).expect("its part");
+                    let p = part.to_m(&at);
                     let long = (0..3).map(|i| (p[i] - leg.hip[i]).powi(2)).sum::<f64>();
                     res.stretch = res.stretch.max(long.sqrt() / leg.length);
                 }
@@ -325,6 +367,7 @@ pub mod probes {
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
+    use h3_engine::query::{dir_of, Probe};
 
     pub fn small_branch(radius_m: f64) -> World {
         let mut w = World::new(WorldParams {
@@ -348,15 +391,35 @@ pub(super) mod tests {
 
     /// A spider ahead of you, told to stand still.
     pub fn spider(w: &mut World) -> Entity {
+        creature(w, KIND_SPIDER)
+    }
+
+    /// Any creature ahead of you, told to stand still.
+    pub fn creature(w: &mut World, kind: u32) -> Entity {
         w.order_creatures(Some(Order::default()));
         let at = w.stand_ahead(3.0, 0.0).expect("ground ahead").anchor.pos();
-        w.enqueue(Command::Spawn {
-            kind: KIND_SPIDER,
-            at,
-        });
+        w.enqueue(Command::Spawn { kind, at });
         run(w, 2);
         let last = w.creatures().last();
-        last.expect("a spider that stands").entity
+        last.expect("a creature that stands").entity
+    }
+
+    /// Put the only creature somewhere else: `ahead` metres on, `round` radians round a
+    /// branch of `radius` metres that you stand on top of.
+    pub fn put(w: &mut World, e: Entity, radius: f64, ahead: f64, round: f64) {
+        let mut f = w.stand_ahead(0.0, 0.0).unwrap();
+        for _ in 0..40 {
+            f.step([0.0, 0.0, -ahead / 40.0]);
+            f = w.stand(&f).unwrap();
+        }
+        f.turn(std::f64::consts::FRAC_PI_2);
+        for _ in 0..40 {
+            f.step([0.0, 0.0, -radius * round / 40.0]);
+            f = w.stand(&f).unwrap();
+        }
+        w.creatures.set_down(std::iter::once((e, vec![f])));
+        w.engine.store.set_pos(e, f.anchor.pos());
+        w.engine.spatial.move_to(e, f.anchor.pos());
     }
 
     pub fn run(w: &mut World, ticks: usize) {
@@ -379,10 +442,7 @@ pub(super) mod tests {
             from.dist(&place(&w)) * w.params.r_meters < 0.02,
             "it stands"
         );
-        w.order_creatures(Some(Order {
-            ahead: 1.5,
-            turn: 0.0,
-        }));
+        w.order_creatures(Some(Order::walk(1.5, 0.0)));
         run(&mut w, 240);
         let went = from.dist(&place(&w)) * w.params.r_meters;
         assert!(went > 3.0, "it went {went} m");
@@ -400,15 +460,158 @@ pub(super) mod tests {
         assert!(w.creatures.walkers.is_empty());
     }
 
+    /// Dig (or fill) `times` at the same place, `ahead` metres in front of `from`.
+    fn scoops(w: &mut World, from: &LocalFrame, ahead: f64, dig: bool, times: usize) {
+        let r_m = w.params.r_meters;
+        let (over, on) = (
+            from.to_h([0.0, 10.0, -ahead]),
+            from.to_h([0.0, 0.0, -ahead]),
+        );
+        let down = dir_of(&over.p, &toward(&over.p, &on.in_chart(over.cell)));
+        for _ in 0..times {
+            let Probe::Hit { point, .. } = w.query().probe(over, down, 60.0 / r_m) else {
+                panic!("nothing to dig");
+            };
+            w.push_edit(&point, 3.0 / r_m, dig);
+            run(w, 2);
+        }
+    }
+
+    /// Pits and hills, ahead of it and made right under it: a spider walks on through all
+    /// of them at its usual pace, feet on the ground.
+    #[test]
+    fn a_spider_walks_over_dug_and_filled_ground() {
+        let cases = [
+            (6.0, true, 6),
+            (6.0, true, 30),
+            (6.0, false, 6),
+            (6.0, false, 20),
+            (3.0, true, 20),
+            (3.0, false, 20),
+        ];
+        let walk = |(ahead, dig, times): (f64, bool, usize)| {
+            let what = format!("{times} scoops at {ahead} m, dig: {dig}");
+            let mut w = World::new(WorldParams {
+                view: 1.0,
+                voxel_range: 0.25,
+                voxel_m: 1.0,
+                ..WorldParams::default()
+            });
+            w.enter_world(TestWorld::Cylinder, Some(40.0));
+            w.wait_for_ground(Duration::from_secs(30));
+            for _ in 0..1200 {
+                run(&mut w, 1);
+                if w.player.grounded {
+                    break;
+                }
+            }
+            let start = w.stand_ahead(0.0, 0.0).expect("ground");
+            spider(&mut w);
+            scoops(&mut w, &start, ahead, dig, times);
+            run(&mut w, 60);
+            w.order_creatures(Some(Order::walk(2.0, 0.0)));
+            let (mut went, mut standing) = (0.0, 0);
+            const TICKS: usize = 480;
+            for _ in 0..TICKS {
+                run(&mut w, 1);
+                let s = w.creatures().next().expect("the spider");
+                went += s.speed * TICK_S;
+                let held = |f: &&([f64; 3], FootState)| f.1 == FootState::Planted;
+                standing += s.feet.iter().filter(held).count();
+                let off = w.query().sample(&s.frame.anchor.pos()).expect("ground");
+                assert!(
+                    (off * w.params.r_meters).abs() < 0.5,
+                    "{what}: off the ground"
+                );
+            }
+            let most = 2.0 * TICKS as f64 * TICK_S;
+            assert!(went > 0.75 * most, "{what}: it went {went} of {most} m");
+            let feet = standing as f64 / TICKS as f64;
+            assert!(feet > 3.0, "{what}: {feet} feet on the ground on average");
+        };
+        std::thread::scope(|s| {
+            for c in cases {
+                s.spawn(move || walk(c));
+            }
+        });
+    }
+
+    /// Ground dug and filled all over, as after an hour of play: spiders walking about on
+    /// it never stop for good.
+    #[test]
+    fn spiders_never_freeze_on_ground_dug_all_over() {
+        let walk = |seed: u64| {
+            let mut x = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+            let mut dice = move || {
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                (x >> 11) as f64 / (1u64 << 53) as f64
+            };
+            let mut w = World::new(WorldParams {
+                view: 1.0,
+                voxel_range: 0.25,
+                voxel_m: 1.0,
+                ..WorldParams::default()
+            });
+            w.enter_world(TestWorld::Cylinder, Some([3.0, 40.0][seed as usize % 2]));
+            w.wait_for_ground(Duration::from_secs(30));
+            for _ in 0..1200 {
+                run(&mut w, 1);
+                if w.player.grounded {
+                    break;
+                }
+            }
+            let r_m = w.params.r_meters;
+            let start = w.stand_ahead(0.0, 0.0).expect("ground");
+            for i in 0..80 {
+                let mut f = start;
+                f.turn(dice() * std::f64::consts::TAU);
+                f.step([0.0, 0.0, -14.0 * dice().sqrt()]);
+                // onto the surface, as it is by now
+                let off = w.query().sample(&f.anchor.pos()).expect("ground") * r_m;
+                f.step([0.0, 1.5 * dice() - 0.75 - off, 0.0]);
+                w.push_edit(&f.anchor.pos(), (1.5 + 2.5 * dice()) / r_m, i % 3 != 2);
+                run(&mut w, 1);
+            }
+            run(&mut w, 60);
+            for _ in 0..6 {
+                if let Some(f) = w.stand_ahead(16.0 * dice() - 8.0, 16.0 * dice() - 8.0) {
+                    let (kind, at) = (KIND_SPIDER, f.anchor.pos());
+                    w.enqueue(Command::Spawn { kind, at });
+                }
+            }
+            w.order_creatures(Some(Order::walk(2.6, 0.4)));
+            run(&mut w, 60);
+            let mut all: BTreeMap<Entity, (Position, usize)> = BTreeMap::new();
+            for tick in 0..60 * 40 {
+                run(&mut w, 1);
+                for s in w.creatures() {
+                    let at = s.frame.anchor.pos();
+                    let (from, still) = all.entry(s.entity).or_insert((at, 0));
+                    *still += 1;
+                    if at.dist(from) * r_m > 0.05 {
+                        (*from, *still) = (at, 0);
+                    }
+                    assert!(*still < 300, "world {seed}: froze in tick {tick}: {s:?}");
+                }
+            }
+            assert!(all.len() > 2, "world {seed}: only {} spiders", all.len());
+        };
+        std::thread::scope(|s| {
+            // worlds in which a leg at its full length used to hold the body for good
+            for seed in [5, 10, 14, 28] {
+                s.spawn(move || walk(seed));
+            }
+        });
+    }
+
     /// Out of range it stops where it is, on screen too; back in range it walks on.
     #[test]
     fn a_far_spider_sleeps_and_walks_on_later() {
         let mut w = small_branch(3.0);
         let e = spider(&mut w);
-        w.order_creatures(Some(Order {
-            ahead: 1.5,
-            turn: 0.0,
-        }));
+        w.order_creatures(Some(Order::walk(1.5, 0.0)));
         run(&mut w, 60);
         let home = w.body_pos();
         // 3 R away along the chart's w axis
@@ -438,10 +641,7 @@ pub(super) mod tests {
             let mut w = small_branch(3.0);
             // the drop to the ground is over; from here on every tick is the same
             spider(&mut w);
-            w.order_creatures(Some(Order {
-                ahead: 2.0,
-                turn: 0.3,
-            }));
+            w.order_creatures(Some(Order::walk(2.0, 0.3)));
             let last = w.engine_tick() + 180;
             while w.engine_tick() < last {
                 let left = (last - w.engine_tick()) as f64 - w.engine.clock.phase();

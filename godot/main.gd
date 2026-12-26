@@ -26,6 +26,12 @@ func _ready() -> void:
 	env.background_mode = Environment.BG_SKY
 	env.sky = sky
 	env.tonemap_mode = Environment.TONE_MAPPER_LINEAR
+	# a soft glow around what is brighter than white: fruits and lamps
+	env.glow_enabled = true
+	env.glow_blend_mode = Environment.GLOW_BLEND_MODE_ADDITIVE
+	env.glow_hdr_threshold = 1.0
+	env.glow_intensity = 0.9
+	env.glow_bloom = 0.0
 	var we := WorldEnvironment.new()
 	we.environment = env
 	add_child(we)
@@ -44,10 +50,11 @@ func _ready() -> void:
 	world = ClassDB.instantiate("HyperWorld")
 	add_child(world)
 	world.attach(cam, sky_mat)
+	var msg := ""
 	if FileAccess.file_exists(AUTOSAVE):
-		var msg: String = world.load_world(AUTOSAVE)
-		if msg.begins_with("Could not read"):
-			# quitting writes a new autosave; keep the one that did not load
+		msg = world.load_world(AUTOSAVE)
+		if msg != "" and not msg.begins_with("Loaded."):
+			# quitting writes a new autosave; keep the one that did not load whole
 			DirAccess.copy_absolute(AUTOSAVE, AUTOSAVE + ".unread")
 		if msg != "":
 			push_warning(msg)
@@ -61,6 +68,8 @@ func _ready() -> void:
 	hud.world = world
 	hud.camera = cam
 	add_child(hud)
+	if msg != "":
+		hud.say(msg, 12.0)
 	get_tree().set_auto_accept_quit(false)
 
 

@@ -17,7 +17,7 @@ pub(crate) fn hud(hw: &mut HyperWorld) -> VarDictionary {
         _ => "drifting",
     };
     let speed = pl.speed_m_s(r);
-    d.set("fly_speed", pl.fly_speed);
+    d.set("fly_speed", pl.fly_speed * hw.world.pace);
     d.set("mode", mode);
     d.set("world", hw.world.params.test.name());
     d.set("speed_m_s", speed);
@@ -28,10 +28,22 @@ pub(crate) fn hud(hw: &mut HyperWorld) -> VarDictionary {
     d.set("headlamp", hw.world.headlamp);
     d.set("collision_view", hw.world.debug_collision);
     d.set("lamps", hw.world.lamps().count() as i64);
+    d.set("holds_lamp", hw.world.holds_lamp());
+    d.set("sun_moved", hw.world.sun_moved());
     d.set("uploads_pending", hw.uploads.len() as i64);
     d.set("cell", format!("{},{},{}", pl.cell.i, pl.cell.j, pl.cell.k));
     d.set("grappled", pl.grapple.is_some());
     d.set("brush_m", hw.world.brush_m * hw.brush_scale);
+    let label = |id: usize| h3core::materials::ALL[id].label;
+    let aimed = hw.world.aimed_material().map_or("", label);
+    d.set("aimed", aimed);
+    let mut gathered = VarDictionary::new();
+    for (id, &cm3) in hw.world.gathered().iter().enumerate() {
+        if cm3 > 0 {
+            gathered.set(label(id), cm3 as f64 / 1e6);
+        }
+    }
+    d.set("gathered", &gathered);
     d.set("solids", st.solids as i64);
     d.set("triangles", st.triangles as i64);
     d.set("meshes", hw.culling.meshes as i64);
@@ -66,6 +78,7 @@ pub(crate) fn hud(hw: &mut HyperWorld) -> VarDictionary {
     // counting down to the automatic respawn
     d.set("life", if hw.world.is_dead() { "dead" } else { "alive" });
     d.set("respawn_in", hw.world.respawn_in());
+    d.set("health", hw.world.body_health().unwrap_or(0.0));
     let (active, total) = hw.world.entity_counts();
     d.set("entities_active", active as i64);
     d.set("entities_total", total as i64);

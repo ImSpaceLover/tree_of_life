@@ -57,8 +57,8 @@ pub mod tuning {
     /// Step (m) of the finite differences that give the surface normal in collisions:
     /// small, so creases left by digs push you the right way.
     pub const COLLIDE_H_M: f64 = 0.1;
-    pub const WALK: f64 = 7.0;
-    pub const SPRINT: f64 = 2.5;
+    pub const WALK: f64 = 4.0;
+    pub const SPRINT: f64 = 2.0;
     pub const JUMP: f64 = 6.5;
     pub const JET: f64 = 9.0;
     /// Below this gravity (m/s²) you are drifting: "up" stops following it.
@@ -72,8 +72,10 @@ pub mod tuning {
     pub const FLY_RAMP: f64 = 1.5;
     /// ... but accelerates at least this fast (m/s²).
     pub const FLY_ACCEL_MIN: f64 = 15.0;
-    /// Starting free-flight speed (m/s).
-    pub const FLY_SPEED: f64 = 60.0;
+    /// Starting free-flight speed (m/s), and what it was in saves of before; one that was
+    /// never changed there becomes the new one.
+    pub const FLY_SPEED: f64 = 25.0;
+    pub const OLD_FLY_SPEED: f64 = 60.0;
     pub const HOOK_RANGE: f64 = 220.0;
     /// The grapple lets go this close to its anchor, so gravity lands you.
     pub const HOOK_RELEASE: f64 = 2.5;
@@ -90,6 +92,9 @@ pub struct Player {
     pub fuel: f64,
     /// Free-flight speed setting in m/s.
     pub fly_speed: f64,
+    /// Walking, sprinting and flying go this many times as fast as they are set to: the
+    /// player's own choice, not part of the world.
+    pub pace: f64,
     /// Free-flight velocity in the body frame (R/s): it eases toward the set speed.
     pub fly_vel: [f64; 3],
     pub grapple: Option<Grapple>,
@@ -133,6 +138,7 @@ impl Player {
             mode: Mode::Walk,
             fuel: 1.0,
             fly_speed: tuning::FLY_SPEED,
+            pace: 1.0,
             fly_vel: [0.0; 3],
             grapple: None,
             home,
@@ -303,11 +309,11 @@ impl Player {
         if self.mode == Mode::Fly {
             // ease toward the wished velocity instead of jumping to it
             let target = if len3(wish) > 0.0 {
-                scale3(norm3(wish), m(self.fly_speed))
+                scale3(norm3(wish), m(self.fly_speed * self.pace))
             } else {
                 [0.0; 3]
             };
-            let accel = m((self.fly_speed / FLY_RAMP).max(FLY_ACCEL_MIN));
+            let accel = m((self.fly_speed * self.pace / FLY_RAMP).max(FLY_ACCEL_MIN));
             let dv = add3(target, self.fly_vel, -1.0);
             let l = len3(dv);
             self.fly_vel = add3(
@@ -387,7 +393,7 @@ impl Player {
                 ground,
                 -dot3([1.0, 0.0, 0.0], ground),
             ));
-            let speed = m(WALK) * if input.sprint { SPRINT } else { 1.0 };
+            let speed = m(WALK * self.pace) * if input.sprint { SPRINT } else { 1.0 };
             let mut want = add3(add3([0.0; 3], f3, input.forward), r3, input.right);
             if len3(want) > 0.0 {
                 want = norm3(want);
@@ -610,6 +616,27 @@ mod tests {
             last < 0.5 * tuning::FLY_SPEED,
             "and slows down gently when you let go: {last}"
         );
+    }
+
+    /// Walking and sprinting go at their set speeds, times your own choice of pace.
+    #[test]
+    fn walking_keeps_to_the_set_pace() {
+        let speed = |pace: f64, sprint: bool| {
+            let (mut pl, mut ball) = start(tuning::BODY_RADIUS, 9.8);
+            pl.pace = pace;
+            let mut walk = Input::default();
+            for i in 0..240 {
+                walk.forward = (i > 60) as i32 as f64;
+                walk.sprint = sprint;
+                pl.step(1.0 / 60.0, &walk, &mut ball, 1000.0);
+            }
+            assert!(pl.grounded);
+            pl.speed_m_s(1000.0)
+        };
+        let near = |a: f64, b: f64| assert!((a - b).abs() < 0.1 * b, "{a} m/s, not {b}");
+        near(speed(1.0, false), tuning::WALK);
+        near(speed(1.0, true), tuning::WALK * tuning::SPRINT);
+        near(speed(2.0, false), 2.0 * tuning::WALK);
     }
 
     #[test]

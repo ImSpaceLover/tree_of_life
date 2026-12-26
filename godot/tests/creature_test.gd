@@ -37,10 +37,10 @@ func _run() -> void:
 		await process_frame
 	_check(w.creatures()["models"].size() == 1, "the spider has no model")
 	var id: int = w.creatures()["models"][0]
-	var spider: Spider = main.get_node("Creatures").spiders[id]
+	var spider: CreatureRig = main.get_node("Creatures").rigs[id]
 	await _shot("creature_stands")
 	print(w.console("gait on"))
-	_check(w.gait_marks().size() == 3 + Spider.LEGS, "the gait view misses something")
+	_check(w.gait_marks().size() == 3 + spider.legs, "the gait view misses something")
 	await process_frame
 	await _shot("creature_gait")
 
@@ -58,7 +58,7 @@ func _run() -> void:
 			_check(false, "the spider was lost")
 			return
 		fastest = maxf(fastest, c["speeds"][0])
-		for n in Spider.LEGS:
+		for n in spider.legs:
 			var f: Vector4 = c["feet"][n]
 			if f.w == 1.0:
 				stood += 1
@@ -88,6 +88,6 @@ func _run() -> void:
 	for i in 3:
 		await process_frame
 	_check(w.creatures()["models"].is_empty(), "a creature of the old world is left")
-	_check(main.get_node("Creatures").spiders.is_empty(), "the script still poses it")
+	_check(main.get_node("Creatures").rigs.is_empty(), "the script still poses it")
 	print("SMOKE OK")
 	quit()

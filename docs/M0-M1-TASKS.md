@@ -3,7 +3,7 @@
 The step-by-step tasks of M0 and M1, moved here unchanged from
 `docs/PLAN.md` once both were done. They are history: test counts, line
 numbers and branch names were true when they were written. What M1 became
-is in `docs/M1-FIXES.md` and `docs/M1-REVIEW.md`.
+is in `docs/M1-FIXES.md`.
 
 ## M0 tasks (zero-ambiguity)
 **Constraints:**
@@ -352,7 +352,7 @@ fn main() {
 }
 ```
 - **Worker pool:** the streamer reads `H3_WORKERS`, defaulting to today's
-  value. The Deck-like profile is `--workers 3`.
+  value. The profile of a slower machine is `--workers 3`.
 - **Verify:** `cargo run --release -p h3-cli -- probe all` prints the same
   numbers the ignored tests printed (±10% noise).
 - **Checkpoint:** commit "h3-cli runs the probes".
@@ -381,7 +381,7 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --release --workspace
       - run: cargo build --release -p tree_of_life_gd
-      - name: Probe numbers (Deck-like: 3 workers)
+      - name: Probe numbers (3 workers)
         run: cargo run --release -p h3-cli -- probe all --workers 3 | tee probes.txt
       - uses: actions/upload-artifact@v4
         with:

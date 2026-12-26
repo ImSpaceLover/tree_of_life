@@ -187,8 +187,13 @@ impl HyperWorld {
     /// Add a scene as a model standing at `frame`.
     pub(crate) fn add_model(&mut self, path: &str, frame: LocalFrame) -> Result<i64, &'static str> {
         let root = load_root(path).ok_or("no such model")?;
+        Ok(self.add_root(root, frame))
+    }
+
+    /// Show a scene made in code at `frame`.
+    pub(crate) fn add_root(&mut self, root: Gd<Node3D>, frame: LocalFrame) -> i64 {
         self.base_mut().add_child(&root);
-        Ok(self.models.add(root, frame))
+        self.models.add(root, frame)
     }
 
     pub(crate) fn remove_model(&mut self, id: i64) -> bool {
@@ -245,12 +250,15 @@ impl HyperWorld {
             }
             let to_cam = view.mul(&m.frame.matrix_in(cell)).to_f32();
             let open = self.world.openness(&m.frame.anchor.pos()) as f32;
+            let shine = self.world.shine_on(&m.frame.anchor.pos());
+            let shine = crate::meshes::shine_v4(&shine);
             for g in &mut m.meshes {
                 for (c, name) in ["m0", "m1", "m2", "m3"].iter().enumerate() {
                     let v = crate::meshes::v4(&to_cam, c);
                     g.set_instance_shader_parameter(*name, &v.to_variant());
                 }
                 g.set_instance_shader_parameter("open_sky", &open.to_variant());
+                g.set_instance_shader_parameter("fruit_light", &shine.to_variant());
             }
         }
     }

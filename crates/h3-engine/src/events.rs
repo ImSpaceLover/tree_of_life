@@ -11,6 +11,13 @@ pub enum Event {
     TerrainChanged {
         at: Position,
     },
+    /// Somebody dug out this much of a material.
+    Gathered {
+        by: Entity,
+        at: Position,
+        material: &'static str,
+        cm3: u64,
+    },
     Spawned {
         e: Entity,
     },
@@ -76,6 +83,9 @@ impl fmt::Display for Event {
                     at.cell.i, at.cell.j, at.cell.k
                 )
             }
+            Event::Gathered {
+                by, material, cm3, ..
+            } => write!(f, "gathered {} {material} {cm3}", by.0),
             Event::Spawned { e } => write!(f, "spawned {}", e.0),
             Event::Died { e } => write!(f, "died {}", e.0),
             Event::Activated { e } => write!(f, "activated {}", e.0),

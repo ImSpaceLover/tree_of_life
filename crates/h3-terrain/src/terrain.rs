@@ -35,12 +35,15 @@ const CHUNK_CACHE: usize = 1500;
 const SPLIT: f64 = 1.8;
 /// Jobs queued per worker; the rest wait in the scheduler, sorted by distance.
 const QUEUE_PER_WORKER: usize = 3;
-/// An edit's new chunks wait at most this long for each other before showing.
-const BATCH_WAIT_S: f64 = 1.0;
-/// Extra reach (R) around an edit's bounding radius when finding the chunks it
-/// changes: one cube of the finest chunks plus rounding.
-const EDIT_MARGIN: f64 = 0.003;
-
+/// More versions of a chunk than one world ever has (see `Terrain::base`).
+const WORLD: u64 = 1 << 32;
+/// An edit's new chunks wait for each other before showing, but no longer than this for
+/// the next one of them to arrive. Only for a mesh that got lost: on a slow, busy
+/// computer more than a second between two of them is normal.
+const BATCH_WAIT_S: f64 = 5.0;
+/// One round counts for no more than this. When the game stands still for seconds, no
+/// mesh could have been taken in, however long ago it was finished.
+const ROUND_S: f64 = 0.1;
 /// The chunks one or more recent edits changed: their new meshes are installed
 /// together, so a dug hole never shows half old and half new.
 struct Batch {
@@ -48,13 +51,18 @@ struct Batch {
     need: HashMap<NodeKey, u64>,
     /// (cell, center, radius) of each edit in the batch.
     regions: Vec<(Cell, V4, f64)>,
-    since: Instant,
+    /// It is its turn, and its meshes are being made. Until then it takes more edits.
+    started: bool,
+    /// Seconds since the last of its meshes arrived, or its turn came.
+    waited: f64,
 }
 
 pub struct Built {
     pub id: u64,
     pub version: u64,
     pub tris: usize,
+    /// It lacks an edit its neighbours show, made while it was out of sight.
+    stale: bool,
     last_used: u64,
 }
 
@@ -71,6 +79,8 @@ struct QueueState {
     /// Workers meshing now, and how many may at once (0: all of them).
     active: usize,
     limit: usize,
+    /// What every job takes on top (see `Terrain::slow_meshing`).
+    slow: Duration,
     shutdown: bool,
 }
 
@@ -86,6 +96,26 @@ pub struct Ctx<'a> {
     pub next_id: &'a mut u64,
     pub events: &'a mut Vec<MeshEvent>,
     pub tick: u64,
+    /// Whether you see through what is clear.
+    pub see_through: bool,
+}
+
+/// Ground that is to be there outside the voxel range as well, in one cell.
+#[derive(Clone, Copy, Debug)]
+pub struct Forced {
+    pub cell: Cell,
+    /// Within this distance of the viewer...
+    pub range: f64,
+    /// ...if it is in this ball (the cell's chart).
+    pub ball: Option<(V4, f64)>,
+}
+
+impl Forced {
+    /// Whether a chunk of its cell, at distance `d` from the viewer, belongs to it.
+    fn wants(&self, n: &NodeKey, d: f64) -> bool {
+        let near = |b: (V4, f64)| hdist(&n.center(), &b.0) < n.radius() + b.1;
+        d < self.range && self.ball.is_none_or(near)
+    }
 }
 
 pub struct Terrain {
@@ -105,18 +135,26 @@ pub struct Terrain {
     pub targets: Vec<NodeKey>,
     pub target_d: Vec<f64>,
     versions: HashMap<Cell, u64>,
+    /// Added to every version: `WORLD` more for each world so far (see `clear`), and one
+    /// more for each time all chunks of this one changed.
+    base: u64,
     /// Per-chunk version bumps from local edits (added to the cell's version).
     key_versions: HashMap<NodeKey, u64>,
     /// At most two: the one waiting for its meshes, and the next one, which takes
     /// the edits made meanwhile (holding the dig button makes many), so a steady
     /// stream of edits still shows a step at a time instead of waiting forever.
     batches: VecDeque<Batch>,
+    /// For the cells of the last selection: which chunks may have any surface, with the
+    /// field that was found in. A dig changes that of its own cell and leaves the rest.
+    surface: HashMap<Cell, (Arc<CellField>, HashMap<NodeKey, bool>)>,
     /// Uploaded meshes of batched chunks, waiting for the rest of their batch.
     held: HashMap<NodeKey, Built>,
     shown_dirty: bool,
     pub select_dirty: bool,
     selected_from: Option<(Cell, V4)>,
     selected_at: Instant,
+    /// Whether the chunks have to be chosen again, for where the player is now.
+    late: bool,
     /// Every wanted chunk closer than this (R) to `covered_from` is on screen.
     pub covered: f64,
     pub covered_from: Option<(Cell, V4)>,
@@ -126,6 +164,11 @@ pub struct Terrain {
     /// because no surface can be there.
     pub considered: usize,
     pub skipped: usize,
+    /// Batches that were shown before all their meshes were there.
+    #[cfg(test)]
+    pub(crate) torn: usize,
+    /// When the last round was.
+    round_at: Instant,
 }
 
 impl Drop for Terrain {
@@ -138,18 +181,9 @@ impl Drop for Terrain {
     }
 }
 
-/// Temporary diagnostic (H3_SLOW_MESH_MS): artificial cost per meshing job, to
-/// reproduce a loaded machine without one. Read per job so probes can set it.
-fn slow_mesh_ms() -> Option<f64> {
-    std::env::var("H3_SLOW_MESH_MS")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .filter(|ms| *ms > 0.0)
-}
-
 fn worker(queue: Arc<Queue>, done: Sender<(NodeKey, u64, MeshData)>) {
     loop {
-        let job = {
+        let (job, slow) = {
             let mut st = queue.state.lock().unwrap();
             loop {
                 if st.shutdown {
@@ -158,16 +192,14 @@ fn worker(queue: Arc<Queue>, done: Sender<(NodeKey, u64, MeshData)>) {
                 if st.limit == 0 || st.active < st.limit {
                     if let Some(j) = st.jobs.pop() {
                         st.active += 1;
-                        break j;
+                        break (j, st.slow);
                     }
                 }
                 st = queue.cv.wait(st).unwrap();
             }
         };
         let m = voxel::mesh_node(&job.job);
-        if let Some(ms) = slow_mesh_ms() {
-            std::thread::sleep(Duration::from_secs_f64(ms / 1000.0));
-        }
+        std::thread::sleep(slow);
         queue.state.lock().unwrap().active -= 1;
         queue.cv.notify_one();
         if done.send((job.key, job.version, m)).is_err() {
@@ -223,18 +255,24 @@ impl Terrain {
             targets: vec![],
             target_d: vec![],
             versions: HashMap::new(),
+            base: 0,
             key_versions: HashMap::new(),
             batches: VecDeque::new(),
+            surface: HashMap::new(),
             held: HashMap::new(),
             shown_dirty: true,
             select_dirty: true,
             selected_from: None,
             selected_at: Instant::now(),
+            late: true,
             covered: 0.0,
             covered_from: None,
             range: 0.0,
             considered: 0,
             skipped: 0,
+            #[cfg(test)]
+            torn: 0,
+            round_at: Instant::now(),
         }
     }
 
@@ -249,6 +287,12 @@ impl Terrain {
             st.limit = limit;
             self.queue.cv.notify_all();
         }
+    }
+
+    /// Make every chunk take `ms` milliseconds longer: a busy computer without one, for
+    /// tests and probes.
+    pub fn slow_meshing(&self, ms: u64) {
+        self.queue.state.lock().unwrap().slow = Duration::from_millis(ms);
     }
 
     #[cfg(test)]
@@ -276,8 +320,11 @@ impl Terrain {
         self.target_d.clear();
         self.versions.clear();
         self.key_versions.clear();
+        // a worker may still be busy with a mesh of the world that is gone
+        self.base = (self.base / WORLD + 1) * WORLD;
         self.held.clear();
         self.batches.clear();
+        self.surface.clear();
         while self.done.try_recv().is_ok() {}
         self.covered = 0.0;
         self.covered_from = None;
@@ -305,11 +352,33 @@ impl Terrain {
         }
     }
 
-    fn version(&self, key: &NodeKey) -> u64 {
-        self.versions.get(&key.cell).unwrap_or(&0) + self.key_versions.get(key).unwrap_or(&0)
+    /// The light within `radius` of `center` (chart of `cell`) changed: the chunks there
+    /// are rebuilt when there is time, each on its own.
+    pub fn relight(&mut self, cell: Cell, center: &V4, radius: f64) {
+        for (k, b) in &mut self.built {
+            let c = to_half(&hnorm(&chart_map(cell, k.cell).apply(center)));
+            if k.dist(c) < radius {
+                *self.key_versions.entry(*k).or_default() += 1;
+                b.stale = true;
+            }
+        }
+        self.select_dirty = true;
     }
 
-    /// An edit changed the field within `radius` of `center` (chart of `cell`): rebuild
+    /// Every chunk is rebuilt, nearest first; the old ones stay on screen meanwhile.
+    pub fn invalidate_all(&mut self) {
+        self.base += 1;
+        self.surface.clear();
+        self.built.values_mut().for_each(|b| b.stale = true);
+    }
+
+    fn version(&self, key: &NodeKey) -> u64 {
+        self.base
+            + self.versions.get(&key.cell).unwrap_or(&0)
+            + self.key_versions.get(key).unwrap_or(&0)
+    }
+
+    /// An edit changed values within `radius` of `center` (chart of `cell`): rebuild
     /// only the chunks that reach it, first, and show them all at once.
     pub fn invalidate_region(&mut self, cell: Cell, center: &V4, radius: f64) {
         let mut keys: HashSet<NodeKey> = HashSet::new();
@@ -318,33 +387,38 @@ impl Terrain {
         keys.extend(self.incoming.keys().cloned());
         keys.extend(self.pending.keys().cloned());
         keys.extend(self.held.keys().cloned());
-        let mut centers: HashMap<Cell, V4> = HashMap::new();
+        let mut centers: HashMap<Cell, [f64; 3]> = HashMap::new();
         let wanted: HashSet<NodeKey> = self
             .targets
             .iter()
             .chain(self.shown.iter())
             .cloned()
             .collect();
-        if self.batches.len() < 2 {
+        // A mesh made now has this edit in it, whichever batch it is made for. So the
+        // edit may only wait for a batch after one whose meshes are all on their way.
+        if self.batches.back().is_none_or(|b| b.started) {
             self.batches.push_back(Batch {
                 need: HashMap::new(),
                 regions: vec![],
-                since: Instant::now(),
+                started: false,
+                waited: 0.0,
             });
         }
         let mut bumped = vec![];
         for k in keys {
             let c = *centers.entry(k.cell).or_insert_with(|| {
                 if k.cell == cell {
-                    *center
+                    to_half(center)
                 } else {
-                    hnorm(&chart_map(cell, k.cell).apply(center))
+                    to_half(&hnorm(&chart_map(cell, k.cell).apply(center)))
                 }
             });
-            if hdist(&c, &k.center()) < k.radius() + radius + EDIT_MARGIN {
+            if k.dist(c) < radius {
                 *self.key_versions.entry(k).or_default() += 1;
                 if wanted.contains(&k) {
                     bumped.push(k);
+                } else if let Some(b) = self.built.get_mut(&k) {
+                    b.stale = true;
                 }
             }
         }
@@ -370,7 +444,7 @@ impl Terrain {
             } else {
                 hnorm(&chart_map(*cell, key.cell).apply(center))
             };
-            hdist(&c, &key.center()) < key.radius() + radius + EDIT_MARGIN
+            key.dist(to_half(&c)) < *radius
         })
     }
 
@@ -384,10 +458,31 @@ impl Terrain {
                     .flatten()
                     .any(|x| x.version >= *v)
             });
-            if !(ready || b.since.elapsed().as_secs_f64() > BATCH_WAIT_S) {
+            if !(ready || b.waited > BATCH_WAIT_S) {
                 return;
             }
+            #[cfg(test)]
+            if !ready {
+                self.torn += 1;
+                for (k, v) in &b.need {
+                    let version = |x: Option<&Built>| x.map(|x| x.version);
+                    eprintln!(
+                        "given up after {:.1} s on {k:?}: wants {v}, built {:?}, held {:?}, incoming \
+                         {:?}, pending {:?}, a target: {}",
+                        b.waited,
+                        version(self.built.get(k)),
+                        version(self.held.get(k)),
+                        version(self.incoming.get(k)),
+                        self.pending.get(k),
+                        self.targets.contains(k),
+                    );
+                }
+            }
             let b = self.batches.pop_front().unwrap();
+            // the next one's meshes are only made from now on
+            if let Some(next) = self.batches.front_mut() {
+                next.waited = 0.0;
+            }
             for k in b.need.keys() {
                 if let Some(x) = self.held.remove(k) {
                     self.install(*k, x, events, tick);
@@ -418,6 +513,12 @@ impl Terrain {
 
     fn hold_or_install(&mut self, key: NodeKey, b: Built, events: &mut Vec<MeshEvent>, tick: u64) {
         if self.batched(&key) {
+            // a slow computer takes long over a batch: that is no reason to give it up
+            if let Some(first) = self.batches.front_mut() {
+                if first.need.get(&key).is_some_and(|v| b.version >= *v) {
+                    first.waited = 0.0;
+                }
+            }
             if let Some(old) = self.held.insert(key, b) {
                 events.push(MeshEvent::Remove { id: old.id });
             }
@@ -428,6 +529,7 @@ impl Terrain {
 
     fn install(&mut self, key: NodeKey, mut b: Built, events: &mut Vec<MeshEvent>, tick: u64) {
         b.last_used = tick;
+        b.stale = b.version < self.version(&key) && !self.batched(&key);
         if let Some(old) = self.built.insert(key, b) {
             events.push(MeshEvent::Remove { id: old.id });
         }
@@ -444,8 +546,7 @@ impl Terrain {
     }
 
     /// One round: take finished meshes, choose the wanted chunks, queue the nearest
-    /// missing ones, and update what is shown. `forced` are cells (with their own
-    /// range) that get chunks beyond the voxel range: edited chains.
+    /// missing ones, and update what is shown. `forced` is ground beyond the voxel range.
     #[allow(clippy::too_many_arguments)]
     /// Returns whether what is on screen changed.
     pub fn update(
@@ -455,10 +556,19 @@ impl Terrain {
         p: &V4,
         range: f64,
         lmax: u8,
-        forced: &[(Cell, f64)],
+        forced: impl FnOnce() -> Vec<Forced>,
         r_meters: f64,
     ) -> bool {
+        let took = self.round_at.elapsed().as_secs_f64().min(ROUND_S);
+        self.round_at = Instant::now();
+        if let Some(b) = self.batches.front_mut() {
+            b.waited += took;
+        }
         while let Ok((key, version, m)) = self.done.try_recv() {
+            if version / WORLD < self.base / WORLD {
+                // it shows a world that is gone (see `clear`)
+                continue;
+            }
             if self.pending.get(&key) == Some(&version) {
                 self.pending.remove(&key);
             }
@@ -477,6 +587,7 @@ impl Terrain {
                 id,
                 version,
                 tris: m.tris(),
+                stale: false,
                 last_used: ctx.tick,
             };
             if m.is_empty() {
@@ -501,22 +612,23 @@ impl Terrain {
             Some((c, q)) => Position::new(c, q).dist(&Position::new(cell, *p)) > 0.005,
             None => true,
         };
+        self.late = self.select_dirty || moved;
         if self.select_dirty || (moved && self.selected_at.elapsed().as_secs_f64() > 0.12) {
             self.select_dirty = false;
+            self.late = false;
             self.selected_from = Some((cell, *p));
             self.selected_at = Instant::now();
             self.range = range;
-            self.select(ctx, cell, p, range, lmax, forced);
+            self.select(ctx, cell, p, range, lmax, &forced());
             self.shown_dirty = true;
-            // chunks an edit gave surface to (dug into solid wood) join its batch
+            // chunks an edit gave surface to (dug into solid wood) join its batch, and
+            // those that were out of sight when it was made
             let new: Vec<(NodeKey, u64)> = if self.batches.is_empty() {
                 vec![]
             } else {
                 self.targets
                     .iter()
-                    .filter(|k| {
-                        !self.built.contains_key(k) && !self.batched(k) && self.in_batch_region(k)
-                    })
+                    .filter(|k| !self.fit(k) && !self.batched(k) && self.in_batch_region(k))
                     .map(|k| (*k, self.version(k)))
                     .collect()
             };
@@ -543,35 +655,36 @@ impl Terrain {
         p: &V4,
         range: f64,
         lmax: u8,
-        forced: &[(Cell, f64)],
+        forced: &[Forced],
     ) {
         let ph0 = to_half(p);
-        let mut cells: Vec<(Cell, f64)> = crate::field::cells_near(cell, p, range)
-            .into_iter()
-            .map(|c| (c, range))
-            .collect();
-        let mut seen: HashSet<Cell> = cells.iter().map(|c| c.0).collect();
-        for &(c, r) in forced {
-            if !seen.contains(&c) && cell_dist(ph0, cell, c) < r {
-                seen.insert(c);
-                cells.push((c, r));
+        let near = crate::field::cells_near(cell, p, range).into_iter();
+        let mut cells: HashMap<Cell, Vec<&Forced>> = near.map(|c| (c, vec![])).collect();
+        for f in forced {
+            if cell_dist(ph0, cell, f.cell) < f.range {
+                cells.entry(f.cell).or_default().push(f);
             }
         }
         let was_split: HashSet<NodeKey> = self.shown.iter().filter_map(|k| k.parent()).collect();
         let mut out = vec![];
+        let mut surface = HashMap::new();
         (self.considered, self.skipped) = (0, 0);
-        for (c, range) in cells {
+        for (c, forced) in cells {
             let f = ctx.index.cell_field(ctx.solids, c);
             if f.caps.is_empty() && f.edits.is_none() {
                 continue;
             }
-            let mut fields = HashMap::new();
-            fields.insert(c, f);
+            let old = self.surface.remove(&c).filter(|s| Arc::ptr_eq(&s.0, &f));
+            let mut known = old.map_or_else(HashMap::new, |s| s.1);
+            let fields = HashMap::from([(c, f.clone())]);
             let ph = to_half(&chart_map(cell, c).apply(p));
             let mut stack = vec![NodeKey::root(c)];
             while let Some(n) = stack.pop() {
                 self.considered += 1;
-                if !voxel::node_may_have_surface(&fields, &n) {
+                let has = known.entry(n);
+                if !*has
+                    .or_insert_with(|| voxel::node_may_have_surface(&fields, &n, ctx.see_through))
+                {
                     self.skipped += 1;
                     continue;
                 }
@@ -584,11 +697,13 @@ impl Terrain {
                 };
                 if n.level < lmax && d < k * size {
                     stack.extend(n.children());
-                } else if d < range {
+                } else if d < range || forced.iter().any(|f| f.wants(&n, d)) {
                     out.push((n, d));
                 }
             }
+            surface.insert(c, (f, known));
         }
+        self.surface = surface;
         out.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap());
         self.target_d = out.iter().map(|x| x.1).collect();
         self.targets = out.into_iter().map(|x| x.0).collect();
@@ -599,9 +714,15 @@ impl Terrain {
     fn schedule(&mut self, ctx: &mut Ctx, cell: Cell, p: &V4, r_meters: f64) {
         let cap = self.workers.len() * QUEUE_PER_WORKER;
         let mut st = self.queue.state.lock().unwrap();
-        // take back what no worker has started, and re-sort everything
+        // Take back what no worker has started, and re-sort everything. Not what the
+        // batch that shows next waits for: made again, a chunk would hold scoops of the
+        // next batch that its neighbour lacks, and the hole would end in a wall.
+        let mut kept: Vec<Job> = vec![];
         for j in st.jobs.drain(..) {
-            if self.pending.get(&j.key) == Some(&j.version) {
+            let need = self.batches.front().and_then(|b| b.need.get(&j.key));
+            if need.is_some_and(|need| j.version >= *need) {
+                kept.push(j);
+            } else if self.pending.get(&j.key) == Some(&j.version) {
                 self.pending.remove(&j.key);
             }
         }
@@ -617,6 +738,9 @@ impl Terrain {
                     .any(|x| x.version >= *v);
                 met || self.targets.contains(k) || self.shown.contains(k)
             });
+        }
+        if let Some(b) = self.batches.front_mut() {
+            b.started = true;
         }
         let mut jobs = Vec::with_capacity(cap);
         // an edit's chunks first, nearest first among them; then everything else
@@ -637,22 +761,28 @@ impl Terrain {
         first.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap());
         let mut queued: HashSet<NodeKey> = HashSet::new();
         for key in first.iter().map(|(k, _)| k).chain(self.targets.iter()) {
-            if jobs.len() >= cap {
+            // all of the batch at once, so that its chunks show the same scoops
+            if jobs.len() >= cap && queued.len() >= first.len() {
                 break;
             }
             if !queued.insert(*key) {
                 continue;
             }
             let v = self.version(key);
-            let fresh = [
+            // The batch that shows next is content with the version it asks for. While
+            // you dig there is always a newer one; made at once, it would push out the
+            // mesh that is on its way, again and again if uploads are slow.
+            let first = self.batches.front().and_then(|b| b.need.get(key));
+            let enough = first.map_or(v, |need| v.min(*need));
+            let ready = [
                 self.built.get(key),
                 self.incoming.get(key),
                 self.held.get(key),
             ]
             .iter()
             .flatten()
-            .any(|b| b.version == v);
-            if fresh || self.pending.get(key) == Some(&v) {
+            .any(|b| b.version >= enough);
+            if ready || self.pending.get(key).is_some_and(|p| *p >= enough) {
                 continue;
             }
             let mut map = HashMap::new();
@@ -666,7 +796,8 @@ impl Terrain {
                 n: CHUNK_N,
                 skirt: 2.0,
                 color: crate::mesh::BARK,
-                cave: (2.0 / r_meters, 14.0 / r_meters),
+                cave: voxel::cave(r_meters),
+                see_through: ctx.see_through,
             };
             self.pending.insert(*key, v);
             jobs.push(Job {
@@ -676,12 +807,18 @@ impl Terrain {
             });
         }
         jobs.reverse(); // farthest first: workers pop the nearest
+        jobs.append(&mut kept);
         let any = !jobs.is_empty();
         st.jobs = jobs;
         drop(st);
         if any {
             self.queue.cv.notify_all();
         }
+    }
+
+    /// Whether there is a mesh of `key` that goes with those around it.
+    fn fit(&self, key: &NodeKey) -> bool {
+        self.built.get(key).is_some_and(|b| !b.stale)
     }
 
     /// Show each wanted chunk that is on screen-ready; where one is not, keep what
@@ -694,7 +831,7 @@ impl Terrain {
         }
         let mut shown: HashSet<NodeKey> = HashSet::new();
         for t in &self.targets {
-            if self.built.contains_key(t) {
+            if self.fit(t) || prev.contains(t) && self.built.contains_key(t) {
                 shown.insert(*t);
                 continue;
             }
@@ -715,8 +852,12 @@ impl Terrain {
                         .filter(|d| t.contains(d) && self.built.contains_key(d))
                     {
                         shown.insert(*d);
+                        found = true;
                     }
                 }
+            }
+            if !found && self.built.contains_key(t) {
+                shown.insert(*t);
             }
         }
         let target_set: HashSet<NodeKey> = self.targets.iter().cloned().collect();
@@ -746,7 +887,8 @@ impl Terrain {
             .iter()
             .position(|t| !self.built.contains_key(t));
         self.covered = match first_missing {
-            Some(i) => self.target_d[i],
+            // (a patch around a far hole says nothing about what is before it)
+            Some(i) => self.target_d[i].min(self.range),
             // everything wanted is there: the terrain is complete out to the range
             None => self.range,
         };
@@ -773,13 +915,50 @@ impl Terrain {
         self.shown.iter().filter(blank).count()
     }
 
-    /// Whether every wanted chunk is built at its current version.
+    /// Whether every chunk wanted here is built at its current version.
     pub fn settled(&self) -> bool {
-        self.targets.iter().all(|k| {
-            self.built
-                .get(k)
-                .is_some_and(|b| b.version == self.version(k))
-        })
+        let fit = |k: &NodeKey| {
+            let b = self.built.get(k);
+            b.is_some_and(|b| b.version == self.version(k))
+        };
+        !self.late && self.targets.iter().all(fit)
+    }
+
+    /// Cells with ground that is wanted and not on screen, if that is known: chunks may
+    /// have to be chosen first.
+    pub fn missing(&self) -> Option<HashSet<Cell>> {
+        let known = !self.late && !self.select_dirty && !self.shown_dirty;
+        let missing = self.targets.iter().filter(|t| !self.shown.contains(t));
+        known.then(|| missing.map(|t| t.cell).collect())
+    }
+
+    /// The meshes that show the ground of a cell, or None if some of it is missing.
+    #[cfg(test)]
+    pub(crate) fn shows(&self, cell: Cell) -> Option<Vec<u64>> {
+        let mut out = vec![];
+        for t in self.targets.iter().filter(|t| t.cell == cell) {
+            let same = |k: &&NodeKey| k.contains(t) || t.contains(k);
+            let there: Vec<_> = self.shown.iter().filter(same).collect();
+            if there.is_empty() {
+                return None;
+            }
+            let meshes = there.iter().filter_map(|k| self.built.get(k));
+            out.extend(meshes.filter(|b| b.tris > 0).map(|b| b.id));
+        }
+        Some(out)
+    }
+
+    /// Look at every chunk again.
+    #[cfg(test)]
+    pub(crate) fn forget_surfaces(&mut self) {
+        self.surface.clear();
+        self.select_dirty = true;
+    }
+
+    /// Where the player was when the chunks were chosen.
+    #[cfg(test)]
+    pub fn selected_from(&self) -> Option<Position> {
+        self.selected_from.map(|(c, p)| Position::new(c, p))
     }
 
     /// Chunks wanted and not on screen yet (queued, meshing or uploading).
@@ -787,20 +966,44 @@ impl Terrain {
         self.pending.len() + self.incoming.len() + self.held.len()
     }
 
+    /// The version `key` should have now, and the one on screen.
+    #[cfg(test)]
+    pub(crate) fn versions(&self, key: &NodeKey) -> (u64, Option<u64>) {
+        let shown = self.shown.contains(key).then(|| self.built[key].version);
+        (self.version(key), shown)
+    }
+
+    /// How many edits the mesh on screen for `key` is behind.
+    #[cfg(test)]
+    pub(crate) fn behind(&self, key: &NodeKey) -> u64 {
+        let never = self.base / WORLD * WORLD;
+        self.version(key) - self.built.get(key).map_or(never, |b| b.version)
+    }
+
+    /// Whether the mesh on screen for `key` claims to be newer than the ground is.
+    #[cfg(test)]
+    pub(crate) fn ahead(&self, key: &NodeKey) -> bool {
+        self.built
+            .get(key)
+            .is_some_and(|b| b.version > self.version(key))
+    }
+
     /// Whether an edit's chunks are still being rebuilt.
     pub fn editing(&self) -> bool {
         !self.batches.is_empty()
+    }
+
+    /// As if nothing had been done for so many seconds.
+    #[cfg(test)]
+    pub(crate) fn stand_still(&mut self, seconds: f64) {
+        self.round_at -= std::time::Duration::from_secs_f64(seconds);
     }
 
     /// How many edit batches wait, the oldest one's age (s), and its chunk
     /// count. For probes and tests.
     pub(crate) fn batch_wait(&self) -> (usize, f64, usize) {
         match self.batches.front() {
-            Some(b) => (
-                self.batches.len(),
-                b.since.elapsed().as_secs_f64(),
-                b.need.len(),
-            ),
+            Some(b) => (self.batches.len(), b.waited, b.need.len()),
             None => (0, 0.0, 0),
         }
     }

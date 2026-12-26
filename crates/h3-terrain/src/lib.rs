@@ -3,16 +3,26 @@
 pub use h3_space::{frame, lorentz, rng, tiling};
 
 pub mod bake;
+pub mod bark;
+pub mod cuts;
 pub mod edits;
+pub mod features;
 pub mod field;
 pub mod gravity;
+pub mod helpers;
 pub mod islands;
+pub mod lod;
+pub mod materials;
 pub mod mesh;
+pub mod mushrooms;
 pub mod params;
+pub mod places;
+pub mod shine;
 pub mod solid;
 pub mod stream;
 pub mod terrain;
 pub mod testworld;
 pub mod tree;
+pub mod tubes;
 pub mod visibility;
 pub mod voxel;

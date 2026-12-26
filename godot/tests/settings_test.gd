@@ -59,6 +59,23 @@ func _run() -> void:
 		w.console(line)
 	_check(await _land(), "landing on the trees")
 
+	# the glow is only for those who can afford it
+	var env := root.find_world_3d().environment
+	var was: String = hud._preset
+	for p in ["low", "pc"]:
+		hud._console_line("preset " + p)
+		_check(env.glow_enabled == (p == "pc"), "glow on preset " + p)
+		_check(w.get_setting("see_through") == (1.0 if p == "pc" else 0.0), "resin on preset " + p)
+		_check(hud._comfort_ui["see_through"].button_pressed == (p == "pc"), "resin in the panel on " + p)
+	hud._comfort_ui["see_through"].button_pressed = false
+	await _frames(3)
+	_check(w.get_setting("see_through") == 0.0, "resin can be turned off")
+	hud._comfort_ui["see_through"].button_pressed = true
+	hud._preset = was
+	hud._save_comfort()
+	for line in ["param view 1.5", "param voxel_range 0.2", "param voxel_m 4"]:
+		w.console(line)
+
 	# test worlds, and your trees as you left them
 	w.inject_input({"pitch": -0.9})
 	await _frames(3)
@@ -101,6 +118,26 @@ func _run() -> void:
 	_check(w.hud()["world"] == "default" and w.hud()["edits"] == edits, "Load in a test world lost the newest digs")
 
 	# the digging cursor
+	hud._comfort_ui["pace"][0].value = 1.5
+	_check(is_equal_approx(w.get_setting("pace"), 1.5), "the movement speed is passed on")
+	w.console("fly")
+	await _frames(3)
+	_check(absf(w.hud()["fly_speed"] - 37.5) < 0.1, "flying at 1.5x: %f" % w.hud()["fly_speed"])
+	w.console("walk")
+	hud._comfort_ui["pace"][0].value = 1.0
+	# a save from when you were hurt does not hurt
+	w.console("damage 40")
+	await _frames(5)
+	_check(hud._hurt.color.a > 0.0, "being hurt shows")
+	hud._save()
+	w.console("respawn")
+	await create_timer(0.8).timeout
+	_check(w.hud()["health"] == 100.0 and hud._hurt.color.a == 0.0, "whole again")
+	hud._load()
+	for i in 5:
+		await process_frame
+		_check(hud._hurt.color.a == 0.0, "loading flashed")
+	_check(w.hud()["health"] < 100.0, "the save knows you were hurt")
 	var box: CheckBox = hud._comfort_ui["dig_cursor"]
 	_check(w.get_setting("dig_cursor") == 1.0, "the cursor starts on")
 	box.button_pressed = false
@@ -173,8 +210,30 @@ func _run() -> void:
 	Controls.setup()
 	_check(Controls.key("forward") == "I", "bindings are kept")
 	Controls.reset()
+	# bindings from before there were bolts: these keep off the keys you had given away
+	for taken in [[MOUSE_BUTTON_MIDDLE], [KEY_B]]:
+		var old := ConfigFile.new()
+		old.set_value("controls", "grapple", taken)
+		old.save(Controls.PATH)
+		Controls.setup()
+		_check(Controls.codes("grapple") == taken and Controls.codes("cast").size() == 1, "cast is on %s" % Controls.key("cast"))
+		_check(Controls.also_on("cast", taken[0]) == ["Grapple"], "one key, two actions")
+	# but a key you share knowingly stays shared
+	Controls.reset()
+	Controls.rebind("grapple", KEY_B)
+	Controls.setup()
+	_check(Controls.codes("cast") == [MOUSE_BUTTON_MIDDLE, KEY_B], "cast lost a key: " + Controls.key("cast"))
+	Controls.reset()
 	Controls.setup()
 	_check(Controls.codes("forward") == [KEY_W] and Controls.codes("dig") == [MOUSE_BUTTON_LEFT], "reset")
+	# the console keeps its last lines only, or a long game would take a second to lay out
+	for i in 400:
+		hud._print_line("line %d\nof two" % i)
+	hud._on_world_events(PackedStringArray(["gathered 0 wood 5", "spawned 7"]))
+	_check(hud._console_feed.get_paragraph_count() <= hud.FEED_LINES, "%d lines" % hud._console_feed.get_paragraph_count())
+	var feed: String = hud._console_feed.get_parsed_text()
+	_check("line 399" in feed and not "line 9\n" in feed, "the last lines stay")
+	_check("spawned 7" in feed and not "gathered" in feed, "the readout counts what you gather")
 	if "--shots" in OS.get_cmdline_user_args():
 		hud._show_keys()
 		hud.toggle_panel()

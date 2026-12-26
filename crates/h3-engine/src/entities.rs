@@ -161,6 +161,16 @@ impl Store {
         }
     }
 
+    /// Gives back up to `amount` health, never past [`SPAWN_HEALTH`].
+    pub fn heal(&mut self, e: Entity, amount: f64) {
+        if !self.alive(e) || amount.is_nan() || amount <= 0.0 {
+            return;
+        }
+        if let Some(h) = &mut self.health[e.slot() as usize] {
+            *h = h.max((*h + amount).min(SPAWN_HEALTH));
+        }
+    }
+
     pub fn health(&self, e: Entity) -> Option<f64> {
         if self.alive(e) {
             self.health[e.slot() as usize]

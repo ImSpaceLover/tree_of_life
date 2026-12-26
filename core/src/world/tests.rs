@@ -1,8 +1,42 @@
 use super::*;
 use crate::camera::{CAM_DISTANCE_M, CAM_MIN_M, CAM_PIVOT_M};
-use crate::stream::FIELD_MARGIN;
+use crate::tree::generate;
 use h3_engine::query::TerrainQuery;
 use std::collections::HashMap;
+
+/// Whatever the seed, you start above plain bark: not inside a burl, over a hole or
+/// between other branches.
+#[test]
+fn you_start_in_the_open() {
+    for seed in 0..4 {
+        let params = WorldParams {
+            seed,
+            view: 0.5,
+            voxel_range: 0.05,
+            ..WorldParams::default()
+        };
+        let r_m = params.r_meters;
+        let w = World::new(params.clone());
+        let (slot, stand) = w.start();
+        let (at, up) = (stand.col(3), stand.col(1));
+        let t = generate(&params, slot);
+        let mut index = crate::field::FieldIndex::new();
+        index.set_world(&params);
+        index.add_solid(&t);
+        let solids = HashMap::from([(t.slot, std::sync::Arc::new(t))]);
+        let mut ground = |h: f64| {
+            let (cell, m) = locate(slot, &exp_map(&at, &up, h / r_m));
+            let field = index.cell_field(&solids, cell);
+            field.eval(&m.apply(&exp_map(&at, &up, h / r_m))) * r_m
+        };
+        let below = ground(0.0);
+        assert!((15.0..45.0).contains(&below), "seed {seed}: {below} m");
+        for h in [10.0, 20.0, 40.0] {
+            let room = ground(h);
+            assert!(room > 15.0, "seed {seed}: {room} m of room {h} m up");
+        }
+    }
+}
 
 /// What physics feels lies on the surface that is drawn: at every vertex of a
 /// finest chunk (cut by a dug box, with its sharp edges) the collision field is ~0.
@@ -34,7 +68,7 @@ fn collision_matches_the_drawn_surface_after_a_dig() {
         let b = crate::lorentz::complete_basis(&q, &[n, side]);
         b[2]
     };
-    let mut index = FieldIndex::new(FIELD_MARGIN);
+    let mut index = FieldIndex::new();
     index.add_solid(&t);
     let solids: HashMap<Cell, Arc<crate::solid::Solid>> =
         [(t.slot, Arc::new(t.clone()))].into_iter().collect();
@@ -71,6 +105,7 @@ fn collision_matches_the_drawn_surface_after_a_dig() {
         skirt: 0.0,
         color: [1.0; 3],
         cave: (0.0, 0.0),
+        see_through: false,
     });
     assert!(mesh.tris() > 50, "the chunk should hold the dug surface");
     let cache = RefCell::new(GridCache::default());
@@ -240,6 +275,208 @@ fn brush_outline_marks_the_next_scoop() {
     assert!((inside - SCULPT_BITE_M).abs() < 0.1, "bite {inside} m");
 }
 
+/// The hand digs on the tick: as often whatever the frame rate, and a press that begins
+/// and ends between two ticks still counts.
+#[test]
+fn digging_does_not_depend_on_the_frame_rate() {
+    use super::creatures::tests::small_branch;
+    let mut w = small_branch(40.0);
+    w.player.pitch = -1.4;
+    let dig = FrameInput {
+        brush_scale: 1.0,
+        dig: true,
+        ..Default::default()
+    };
+    let scoops = [20.0, 60.0, 144.0].map(|fps| {
+        let before = w.edits().len();
+        let ticks = w.engine_tick() + 60;
+        while w.engine_tick() < ticks {
+            w.update(1.0 / fps, &dig);
+            w.sync_streamer();
+        }
+        // let go for as long as a scoop takes
+        for _ in 0..10 {
+            w.update(TICK_S, &FrameInput::default());
+        }
+        w.edits().len() - before
+    });
+    assert_eq!(scoops, [12, 12, 12], "scoops in a second");
+    let before = w.edits().len();
+    w.update(TICK_S / 10.0, &dig);
+    for _ in 0..10 {
+        w.update(TICK_S, &FrameInput::default());
+    }
+    assert_eq!(w.edits().len(), before + 1, "a short press");
+}
+
+/// A branch 45 m thick, hovering over it and looking down, with time to load.
+fn over_a_branch() -> World {
+    let mut w = super::creatures::tests::small_branch(45.0);
+    let mut fly = FrameInput::default();
+    fly.player.toggle_fly = true;
+    run(&mut w, 1, fly);
+    w.player.pitch = -1.5;
+    w
+}
+
+/// Hold dig until it reaches the heartwood; the ticks between scoops, by what they
+/// were taken from.
+fn dig_to_the_heart(brush: f64) -> (World, [Vec<u64>; materials::ALL.len()]) {
+    let mut w = over_a_branch();
+    let dig = FrameInput {
+        brush_scale: brush,
+        dig: true,
+        ..Default::default()
+    };
+    let mut took: [Vec<u64>; materials::ALL.len()] = Default::default();
+    let mut last: Option<(u64, materials::Id)> = None;
+    for _ in 0..3000 {
+        let before = w.unpaid + w.edits().len();
+        let aimed = w.aimed_material();
+        w.update(TICK_S, &dig);
+        if w.unpaid + w.edits().len() > before {
+            let now = w.engine_tick();
+            if let Some((t, m)) = last {
+                took[m].push(now - t);
+            }
+            last = aimed.map(|m| (now, m));
+            if took[materials::HEARTWOOD].len() > 5 {
+                break;
+            }
+        }
+        w.sync_streamer();
+    }
+    (w, took)
+}
+
+/// Heartwood takes 2.4 times as long as wood, with the narrowest brush and the widest,
+/// and no scoop of any of them is for nothing.
+#[test]
+fn hard_wood_takes_longer() {
+    for brush in [0.3, 1.0, 8.0] {
+        let (w, took) = dig_to_the_heart(brush);
+        for (id, t) in took.iter().enumerate() {
+            let want = materials::ALL[id].ticks;
+            assert!(t.iter().all(|&t| t == want), "brush {brush}: {took:?}");
+        }
+        for id in [materials::BARK, materials::WOOD, materials::HEARTWOOD] {
+            assert!(took[id].len() > 3, "brush {brush}: {took:?}");
+            assert!(
+                w.gathered()[id] > 100_000,
+                "brush {brush}: {:?}",
+                w.gathered()
+            );
+        }
+        assert_eq!(w.gathered()[materials::PACKED], 0);
+    }
+}
+
+/// What you dug out is in the save, even when you save at once; loading gives nothing
+/// more; and with the holes it goes too.
+#[test]
+fn what_you_gathered_is_saved() {
+    let mut w = over_a_branch();
+    let dig = FrameInput {
+        brush_scale: 1.0,
+        dig: true,
+        ..Default::default()
+    };
+    run(&mut w, 30, dig);
+    let bytes = w.save();
+    let have = *w.gathered();
+    assert!(have[materials::BARK] > 5_000_000, "{have:?}");
+    let told: u64 = w
+        .drain_events()
+        .iter()
+        .map(|e| match e {
+            Event::Gathered { by, cm3, .. } if *by == w.engine.body => *cm3,
+            _ => 0,
+        })
+        .sum();
+    assert_eq!(
+        told,
+        have.iter().sum::<u64>(),
+        "every event, and only those"
+    );
+    // dying costs nothing until there is a satchel to drop
+    w.engine.queue.push(Command::Damage {
+        e: w.engine.body,
+        amount: 1e6,
+    });
+    run(&mut w, 5, FrameInput::default());
+    assert!(w.is_dead());
+    w.come_back();
+    assert_eq!(*w.gathered(), have);
+
+    let mut v = World::new(params());
+    assert_eq!(v.load(&bytes), Ok(Loaded::Whole));
+    assert_eq!(*v.gathered(), have);
+    v.sync_streamer();
+    run(&mut v, 30, FrameInput::default());
+    v.sync_streamer();
+    assert_eq!(*v.gathered(), have, "loading gives nothing");
+    assert_eq!(v.save(), v.save());
+    v.clear_edits();
+    assert_eq!(*v.gathered(), Tally::default());
+    v.sync_streamer();
+    assert_eq!(*v.gathered(), Tally::default());
+}
+
+/// New rules or voxels right after digging, before the streamer got to it: the holes
+/// stay, so what was in them is still yours.
+#[test]
+fn regenerating_costs_no_wood() {
+    let dig = FrameInput {
+        brush_scale: 4.0,
+        dig: true,
+        ..Default::default()
+    };
+    let have = [false, true].map(|again| {
+        let mut w = over_a_branch();
+        for _ in 0..30 {
+            w.update(TICK_S, &dig);
+        }
+        assert!(w.unpaid > 0);
+        if again {
+            w.params.voxel_m = 2.0;
+            w.regenerate();
+        }
+        for _ in 0..8 {
+            w.sync_streamer();
+        }
+        assert_eq!(w.unpaid, 0);
+        (w.edits().len(), *w.gathered())
+    });
+    assert!(have[0].1.iter().sum::<u64>() > 5_000_000, "{have:?}");
+    assert_eq!(have[0], have[1]);
+}
+
+/// A streamer that can't keep up slows the digging down: what is still to do, and with
+/// it the wait for a save, doesn't grow without end.
+#[test]
+fn digging_waits_for_a_slow_streamer() {
+    let mut w = over_a_branch();
+    let dig = FrameInput {
+        brush_scale: 8.0,
+        dig: true,
+        ..Default::default()
+    };
+    // ten seconds in the blink of an eye
+    for _ in 0..600 {
+        w.update(TICK_S, &dig);
+        assert!(w.unpaid <= MOST_UNPAID, "{} behind", w.unpaid);
+    }
+    let edits = w.edits().len();
+    assert!(edits >= MOST_UNPAID);
+    for _ in 0..8 {
+        w.sync_streamer();
+    }
+    for _ in 0..10 {
+        w.update(TICK_S, &dig);
+    }
+    assert!(w.edits().len() > edits, "and then goes on");
+}
+
 #[test]
 fn holding_dig_keeps_digging_deeper() {
     let mut w = World::new(params());
@@ -261,7 +498,10 @@ fn holding_dig_keeps_digging_deeper() {
     // the surface below keeps giving way while the button is held
     let mut depths = vec![];
     for _ in 0..8 {
-        run(&mut w, 5, d);
+        for _ in 0..5 {
+            run(&mut w, 1, d);
+            w.sync_streamer(); // or digging waits for it
+        }
         let mut fq = w.field();
         depths.push(
             w.player
@@ -426,7 +666,7 @@ fn queued_commands_apply_at_tick_boundaries_in_order() {
         value: 12.0,
     });
     w.enqueue(Command::Dig { at, radius: 0.01 });
-    w.enqueue(Command::Spawn { kind: 3, at });
+    w.enqueue(Command::Spawn { kind: 9, at });
     // one slow frame: two ticks due, the queue flushes on the first
     w.update(2.0 / 60.0, &f);
     // the dig went through the same edit path as the dig button
@@ -439,11 +679,11 @@ fn queued_commands_apply_at_tick_boundaries_in_order() {
     // the spawn made an entity of its kind, and reported it
     let mut spawned = None;
     w.engine.store.each(&mut |e| {
-        if w.engine.store.kind(e) == Some(3) {
+        if w.engine.store.kind(e) == Some(9) {
             spawned = Some(e);
         }
     });
-    let e = spawned.expect("no entity of kind 3");
+    let e = spawned.expect("no entity of kind 9");
     assert!(
         ev.contains(&Event::Spawned { e }),
         "spawn not reported: {ev:?}"
@@ -717,13 +957,15 @@ fn settled() -> World {
     // Freeze at the spawn and stream the field to a complete, static
     // state before the body moves.
     w.time_scale = 0.0;
-    let mut frames = 0;
-    while !(w.stats.candidates > 0 && w.stats.solids >= w.stats.candidates) && frames < 4000 {
+    // other tests share the computer: this only ends what would never end
+    let t0 = Instant::now();
+    while !(w.stats.candidates > 0 && w.stats.solids >= w.stats.candidates)
+        && t0.elapsed() < Duration::from_secs(90)
+    {
         w.update(1.0 / 60.0, &f);
         w.sync_streamer();
         upload_all(&mut w);
         std::thread::sleep(Duration::from_millis(1));
-        frames += 1;
     }
     assert!(
         w.stats.candidates > 0 && w.stats.solids >= w.stats.candidates,
@@ -953,8 +1195,8 @@ fn crossing_a_cell_boundary_reports_area_changes() {
     run_until(&mut w, f, 60, |w| w.player.grounded);
     // burn the first tick's interest burst
     w.drain_events();
-    // teleport one cell over, the way a respawn would move the entities
-    let c = Cell::new(w.player.cell.i + 1, w.player.cell.j, w.player.cell.k);
+    // teleport two cells over, the way a respawn would move the entities
+    let c = Cell::new(w.player.cell.i + 2, w.player.cell.j, w.player.cell.k);
     w.player.cell = c;
     w.player.frame.set_col(3, &to_h(0.5, 0.5, 1.5));
     let at = Position::new(w.player.cell, w.player.pos());
@@ -1280,7 +1522,7 @@ fn walking_is_the_same_at_every_frame_rate() {
         runs.map(|r| r.join().unwrap()).into()
     });
     let went = runs[0].player.home_distance() * runs[0].params.r_meters;
-    assert!(went > 20.0, "it only got {went} m");
+    assert!(went > 12.0, "it only got {went} m");
     for w in &runs[1..] {
         assert_eq!(w.player.cell, runs[0].player.cell);
         assert_eq!(w.player.frame.to_f32(), runs[0].player.frame.to_f32());
@@ -1304,7 +1546,8 @@ fn a_fast_screen_shows_the_body_moving_every_frame() {
             let (from, eye) = (w.shown, w.camera.frame.pos());
             w.update(1.0 / 144.0, &f);
             let step = from.log(&w.shown.pos()).map(|x| x * r_m * 144.0);
-            assert!((-9.0..-4.0).contains(&step[2]), "{step:?} m/s");
+            // slower where the bark goes up
+            assert!((-9.0..-3.0).contains(&step[2]), "{step:?} m/s");
             let seen = eye.dist(&w.camera.frame.pos()) * r_m * 144.0;
             assert!((3.0..12.0).contains(&seen), "the eye went {seen} m/s");
         }
@@ -1449,7 +1692,8 @@ fn loading_far_from_any_branch_is_quick() {
     for n in 0..40 {
         let u = 3.0 * (n as f64 * 1.7).sin();
         let v = 3.0 * (n as f64 * 2.3).cos();
-        let at = Position::from_half(Cell::new(0, 0, 0), [u, v, 1.0 + 0.3 * n as f64]).unwrap();
+        let up = Cell::new(0, 0, 3 * (n / 4));
+        let at = Position::from_half(up, [u, v, 1.5]).unwrap();
         w.teleport_to(at);
         w.sync_streamer();
         if !w.snap.complete || !w.snap.gravity.is_empty() {
@@ -1504,4 +1748,98 @@ fn a_lamp_at_home_is_far_from_far_away() {
         w.teleport_to(Position::from_half(home.cell, half).unwrap());
         assert!(w.lights_camera(15).is_empty(), "it shines at {half:?}");
     }
+}
+
+/// What moves is lit by the fruits around it: from where they are, whichever way you look
+/// and whichever cell its place is given in.
+#[test]
+fn a_creature_beside_a_fruit_is_lit_from_there() {
+    use crate::solid::{spawn_slot, BallKind};
+    let mut w = settled();
+    let t = generate(&w.params, spawn_slot());
+    let near = |b: &&crate::solid::Ball| hdist(&b.c, &t.caps[0].a);
+    let fruits: Vec<_> = t
+        .balls
+        .iter()
+        .filter(|b| b.kind == BallKind::Fruit)
+        .collect();
+    // one that doesn't hang in a bunch
+    let alone = |b: &&&crate::solid::Ball| {
+        let close = |o: &&&crate::solid::Ball| hdist(&o.c, &b.c) < 0.15;
+        fruits.iter().filter(close).count() == 1
+    };
+    let lone = fruits.iter().filter(alone);
+    let fruit = lone.min_by(|a, b| near(a).total_cmp(&near(b))).unwrap();
+    let away = snorm(&tangent_at(&fruit.c, &[0.3, -0.5, 0.8, 0.0]));
+    let mut last = f32::INFINITY;
+    for off in [1.5 * fruit.r, 3.0 * fruit.r, 0.5] {
+        let p = exp_map(&fruit.c, &away, off);
+        let (cell, m) = locate(t.slot, &p);
+        let at = Position::new(cell, m.apply(&p));
+        let lit = w.shine_on(&at);
+        assert!(lit[3] > 0.0 && lit[3] < last, "{lit:?} at {off}");
+        last = lit[3];
+        // the same place, written down in the next cell
+        let next = cell.offset(1, 0);
+        let same = w.shine_on(&Position::new(next, chart_map(cell, next).apply(&at.p)));
+        for (a, b) in lit.iter().zip(&same) {
+            assert!((a - b).abs() < 1e-4 * lit[3], "{lit:?} {same:?}");
+        }
+        if off > 2.0 * fruit.r {
+            continue;
+        }
+        // look straight at the fruit from there: its light comes from ahead
+        let to = m.apply(&toward(&p, &fruit.c));
+        let b = complete_basis(&at.p, &[scale(&snorm(&to), -1.0)]);
+        let kept = w.camera.frame;
+        w.camera.frame = Frame {
+            cell,
+            m: M4::from_cols([b[1], b[2], b[0], at.p]),
+        };
+        let lit = w.shine_on(&at);
+        let long = lit[0].hypot(lit[1]).hypot(lit[2]);
+        assert!(lit[2] < -0.95 * long && long > 0.5 * lit[3], "{lit:?}");
+        w.camera.frame = kept;
+    }
+}
+
+/// Deep in a hollow limb the only light is that of mushrooms, for creatures too. When their
+/// ground is gone it is dark.
+#[test]
+fn a_creature_in_a_hollow_is_lit_by_mushrooms() {
+    use crate::solid::spawn_slot;
+    let mut w = settled();
+    let t = generate(&w.params, spawn_slot());
+    let alone = |a: &&crate::mushrooms::Cluster| {
+        let close = |b: &&crate::mushrooms::Cluster| hdist(&a.at, &b.at) < 0.045;
+        t.shine.glow.iter().filter(close).count() == 1
+    };
+    let place = |v: &V4| {
+        let (cell, m) = locate(t.slot, v);
+        Position::new(cell, m.apply(v))
+    };
+    // go to them in turn, until one is deep in the wood
+    let some = t.shine.glow.iter().filter(alone).take(12);
+    let found = some.copied().find(|c| {
+        let at = place(&exp_map(&c.at, &c.up, 0.002));
+        w.teleport_to(at);
+        run_until(&mut w, FrameInput::default(), 60, |w| {
+            let known = |v: &V4| w.snap.fields.contains_key(&place(v).cell);
+            w.snap.complete && known(&c.at) && known(&exp_map(&c.at, &c.up, 0.002))
+        });
+        w.openness(&at) == 0.0
+    });
+    let c = found.expect("one deep in the wood");
+    let at = place(&exp_map(&c.at, &c.up, 0.002));
+    let lit = w.shine_on(&at);
+    assert!(lit[3] > 0.5, "{lit:?}");
+    let ground = place(&c.at);
+    // as if someone had filled the place up: nothing else is said of the light
+    let op = EditOp::ball(ground.cell, ground.p, 0.004, EditMode::Fill);
+    let snap = Arc::get_mut(&mut w.snap).expect("nobody else holds it");
+    let caps = snap.fields[&ground.cell].caps.clone();
+    let filled = crate::field::CellField::baked(ground.cell, caps, &[op], 7, 0.002);
+    snap.fields.insert(ground.cell, Arc::new(filled));
+    let dark = w.shine_on(&at);
+    assert!(dark[3] < 0.01 * lit[3], "{dark:?}");
 }

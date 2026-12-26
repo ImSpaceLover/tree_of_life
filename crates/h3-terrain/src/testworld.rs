@@ -19,9 +19,10 @@
 
 use crate::lorentz::*;
 use crate::params::*;
-use crate::rng::{hash_n, Rng};
-use crate::solid::{build_caps, build_pieces, make_chain, spawn_slot, Capsule, Solid};
+use crate::shine::{Shine, MOON};
+use crate::solid::{build_caps, build_pieces, make_chain, spawn_slot, Capsule, Grain, Solid};
 use crate::tiling::*;
+use std::sync::Arc;
 
 /// Which synthetic world a slot's solid is built as.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -111,14 +112,10 @@ fn tilted_axis(p: &V4) -> V4 {
     ))
 }
 
-/// The tint a test solid gets: the same RNG stream `generate` gives the
+/// The bark a test solid gets: the same RNG stream `generate` gives the
 /// spawn slot's tree, so test solids look like tree trunks.
-fn solid_tint(params: &WorldParams, slot: Cell) -> f64 {
-    Rng::new(hash_n(
-        params.seed,
-        &[slot.i, slot.j, slot.k, 65, GEN_VERSION],
-    ))
-    .range(0.9, 1.1)
+fn solid_grain(params: &WorldParams, slot: Cell) -> Grain {
+    Grain::plates(crate::tree::v1::dice(params.seed, slot).1)
 }
 
 /// A one-capsule solid: a straight, constant-radius chain of length
@@ -131,13 +128,19 @@ fn cylinder(params: &WorldParams, slot: Cell, root: &V4) -> Solid {
         exp_map(root, &axis, -CYL_HALF),
         exp_map(root, &axis, CYL_HALF),
     ];
+    let grain = solid_grain(params, slot);
     let mut solid = Solid {
         slot,
-        chains: vec![make_chain(pts, vec![r; 2]).expect("two distinct points")],
+        chains: vec![make_chain(pts, vec![r; 2], &grain).expect("two distinct points")],
         balls: vec![],
+        shine: Arc::new(Shine::of(&[], MOON)),
+        features: vec![],
+        halls: vec![],
         caps: vec![],
         pieces: vec![],
-        tint: solid_tint(params, slot),
+        piece_of: vec![],
+        by_cell: Default::default(),
+        grain,
         root: *root,
         g_rel: CYL_R.tanh() / r.tanh(),
     };
@@ -150,14 +153,19 @@ fn cylinder(params: &WorldParams, slot: Cell, root: &V4) -> Solid {
 fn whole(params: &WorldParams, slot: Cell, root: &V4, mut shape: Capsule) -> Solid {
     shape.chain = 1;
     shape.g_rel = 1.0;
-    shape.tint = solid_tint(params, spawn_slot());
+    shape.grain = solid_grain(params, spawn_slot());
     Solid {
         slot,
         chains: vec![],
         balls: vec![],
+        shine: Arc::new(Shine::of(&[], MOON)),
+        features: vec![],
+        halls: vec![],
         caps: vec![shape],
         pieces: vec![],
-        tint: shape.tint,
+        piece_of: vec![],
+        by_cell: Default::default(),
+        grain: shape.grain,
         root: *root,
         g_rel: 1.0,
     }
@@ -215,7 +223,6 @@ pub fn synthetic(params: &WorldParams, slot: Cell, root: V4) -> Solid {
 mod tests {
     use super::*;
     use crate::field::FieldIndex;
-    use crate::stream::FIELD_MARGIN;
     use std::collections::HashMap;
     use std::sync::Arc;
 
@@ -271,7 +278,7 @@ mod tests {
             assert!((c.r0 - CYL_R).abs() < 1e-12 && (c.r1 - CYL_R).abs() < 1e-12);
             assert!(hdist(&s.root, &c.a) < SOLID_REACH && hdist(&s.root, &c.b) < SOLID_REACH);
             // the field: on the surface ≈ 0 (bark aside), on the axis ≈ −r
-            let mut idx = FieldIndex::new(FIELD_MARGIN);
+            let mut idx = FieldIndex::new();
             idx.add_solid(&s);
             let mid = hnorm(&add(&c.a, &c.b));
             let on_surface = exp_map(&mid, &c.n0, c.r0);
@@ -299,7 +306,7 @@ mod tests {
                 let (cell, m) = locate(Cell::default(), &at);
                 let slot = block_of(cell, SLOT);
                 let solid = Arc::new(crate::tree::generate(&p, slot));
-                let mut idx = FieldIndex::new(FIELD_MARGIN);
+                let mut idx = FieldIndex::new();
                 idx.add_solid(&solid);
                 let got = idx.eval(&HashMap::from([(slot, solid)]), cell, &m.apply(&at));
                 let want = height(&at).min(crate::field::FAR);
@@ -370,7 +377,7 @@ mod tests {
         let a = crate::tree::generate(&p, spawn_slot());
         let b = crate::tree::generate(&WorldParams::default(), spawn_slot());
         assert_eq!(a.caps.len(), b.caps.len());
-        assert_eq!(a.tint, b.tint);
+        assert_eq!(a.grain, b.grain);
         assert_eq!(a.chains[0].pts[5], b.chains[0].pts[5]);
     }
 }

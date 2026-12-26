@@ -2,8 +2,7 @@
 
 A step-by-step plan for an implementing agent, in two parts: **M3a**, a
 spider that walks, and **M3b**, a spider that decides where to. Do the
-tasks in order, one commit each. Reasons for the split are in
-`docs/PLAN-REVIEW.md` (W2).
+tasks in order, one commit each.
 
 ## Why M3
 - It is the first thing in the world that isn't you. Everything M4 needs a
@@ -17,7 +16,7 @@ tasks in order, one commit each. Reasons for the split are in
   interest run on it. The body doesn't: `World::update` steps it once per
   frame in substeps of at most 1/120 s, so two frame rates give two paths.
 - **Active entities** keep the ground around them loaded, up to 2 R from
-  you; dormant ones don't tick (`docs/M1-REVIEW.md`, B3 and B4).
+  you; dormant ones don't tick.
 - **Queries** answer Hit, Miss or NotLoaded (`h3-engine/query.rs`), and
   `World::query()` gives the drawn surface, edits included.
 - **`LocalFrame`** (`h3-space/local.rs`): metres, y up, −z ahead.
@@ -89,7 +88,6 @@ pub struct Gait {              // data: one per kind of creature, metres, second
     pub lift: f64,
     pub accel: f64, pub turn_accel: f64,
     pub settle: f64,           // how fast (1/s) the body follows its feet
-    pub up_from_feet: f64,     // 0: up is against gravity; 1: up from the feet
 }
 pub struct Walker { pub frame: LocalFrame, /* feet, speeds */ }
 ```
@@ -210,8 +208,13 @@ up; the fingerprint repeats.
   of them would not fit a frame. It is nearly all ground probes. It was
   250 µs until hits stopped being bisected 48 times. M4 needs far spiders
   to walk with fewer probes. A thought costs 3.6 µs, ten times a second.
+- **"Up" is square to the ground** (corrected after M3). Steps were planned
+  with up against gravity, and the body stood by the plane of its feet. The
+  two agree on a grown branch and nowhere else, so on dug or filled ground
+  every foot always looked out of place and the spider stood still for good.
+  Both now take the slope of the field 0.7 m around the body.
 - **The mind forgets on a save.** `self.memory` isn't stored, so a loaded
-  spider notices you again. Script state is saved with M5's format.
+  spider notices you again. Script state is saved with M6's format.
 - **Straight below you there is no "towards".** Walking at the target's
   projection stops above it. The script goes on while that brings it
   closer, and tries a quarter turn when it doesn't.

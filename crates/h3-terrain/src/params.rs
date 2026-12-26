@@ -1,29 +1,34 @@
 //! World-wide constants and the tunable parameters of a world.
 
+use crate::places::Older;
 use crate::testworld::TestWorld;
 
-/// Bumped whenever generation rules change, so saved worlds can tell which rules
-/// built the ground under their edits. Mixed into every generation seed.
-pub const GEN_VERSION: i64 = 1;
+/// The newest generator version: what new places grow by. Older ones are kept for good
+/// (see [`crate::tree`]), and saves tell where they still hold (see [`crate::places`]).
+pub const GEN_VERSION: i64 = crate::tree::v2::VERSION;
+/// How far (R) you see on a fast computer. Trees that reach farther from their roots are
+/// looked for farther out, so the view is as much shorter.
+const VIEW: f64 = 5.0;
 
 /// One generated solid lives per order-`SLOT` block ("slot", about 7R across).
 pub const SLOT: i64 = 7;
 /// Order of the blocks that tube pieces are split by (units of culling and float precision).
 pub const CHUNK: i64 = 4;
 /// How far outside its slot a solid may grow.
-pub const SLOT_MARGIN: f64 = 1.2;
+pub const SLOT_MARGIN: f64 = 2.5;
 /// Solids stay within this distance of their root, so a root alone tells where a solid can be.
-pub const SOLID_REACH: f64 = 4.0;
+pub const SOLID_REACH: f64 = 5.0;
 /// Lowest `w` inside a slot, in the slot's top-cell chart.
 pub fn slot_bottom() -> f64 {
     (2.0f64).powi((1 - SLOT) as i32)
 }
 pub const SLOT_N: i64 = 1 << SLOT;
 
-/// Tunable rules of generator A (turtle growth). All lengths are in units of R.
-#[derive(Clone, Debug, PartialEq)]
-pub struct RulesA {
-    /// Main limb radius.
+/// The numbers of a world that you can change and that its saves keep. Each generator
+/// version reads them in its own way; all its other numbers are its own.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Rules {
+    /// Main limb radius (R).
     pub girth: f64,
     /// 0..1: more forks, closer together.
     pub branching: f64,
@@ -31,58 +36,22 @@ pub struct RulesA {
     pub foliage: f64,
     /// Chance that a slot grows a tree.
     pub density: f64,
-    /// Step length of the turtle.
-    pub step: f64,
-    /// Turning rate range (radians per R).
-    pub curvature: (f64, f64),
-    /// Pull toward the light (the ideal point the sky glows from), per R.
-    pub tropism: f64,
-    /// Fork spacing in R at branching 0 / 1 (randomized ±60%).
-    pub fork_spacing: (f64, f64),
-    /// Side-branch angle range (radians).
-    pub fork_angle: (f64, f64),
-    /// Fraction of the cross-section that goes to the side branch.
-    pub side_fraction: (f64, f64),
-    /// Pipe-model exponent: r^e = Σ rᵢ^e.
-    pub pipe_exponent: f64,
-    /// Length of each of the two main limbs (R).
-    pub limb_length: (f64, f64),
-    /// Radius multiplier over one limb length, excluding forks.
-    pub taper: f64,
-    /// Smallest radius before a branch ends.
-    pub min_radius: f64,
-    pub max_depth: u32,
-    pub max_nodes: usize,
-    /// Distance from the reach/slot boundary where limbs start to turn back and taper out.
-    pub boundary_soft: f64,
-    /// Leaf clump size at branch tips.
-    pub tip_clump: (f64, f64),
 }
 
-impl Default for RulesA {
+impl Default for Rules {
     fn default() -> Self {
-        RulesA {
+        Rules {
             girth: 0.22,
             branching: 0.9,
             foliage: 0.85,
             density: 0.6,
-            step: 0.2,
-            curvature: (0.2, 0.55),
-            tropism: 0.1,
-            fork_spacing: (2.2, 0.8),
-            fork_angle: (0.5, 0.95),
-            side_fraction: (0.2, 0.5),
-            pipe_exponent: 2.5,
-            limb_length: (6.0, 10.0),
-            taper: 0.5,
-            min_radius: 0.012,
-            max_depth: 5,
-            max_nodes: 9000,
-            boundary_soft: 1.2,
-            tip_clump: (0.12, 0.22),
         }
     }
 }
+
+/// The farthest (R) that a world of one whole shape is shown, since it is terrain all the
+/// way.
+pub const TERRAIN_SIGHT: f64 = 4.0;
 
 /// Everything that defines a world besides the edits.
 #[derive(Clone, Debug, PartialEq)]
@@ -90,9 +59,15 @@ pub struct WorldParams {
     /// Curvature radius in meters (the world is built in units of R).
     pub r_meters: f64,
     pub seed: u32,
-    pub rules: RulesA,
+    pub rules: Rules,
+    /// Where trees of older generator versions stand.
+    pub older: Older,
     /// View distance (R).
     pub view: f64,
+    /// The smallest angle (radians) worth drawing: branches and leaves with a smaller
+    /// radius on screen are left out, and what is drawn is off by no more than this
+    /// (see `crate::lod`). A pixel is about 0.0012 on a screen 1920 wide.
+    pub detail: f64,
     /// Surface gravity of a main limb (radius `girth`), in m/s²; thinner chains
     /// pull less (see `gravity::surface_scale`). Each chain pulls toward its own
     /// axis, strongest at its surface, zero on the axis. Read live at query time;
@@ -111,24 +86,27 @@ pub struct WorldParams {
     pub test_radius: f64,
     /// At most this many threads mesh terrain at once; 0 is all of them.
     pub mesh_workers: usize,
+    /// Whether you see through what is clear, like resin. Where not, it is drawn like all
+    /// other ground.
+    pub see_through: bool,
 }
 
 /// How much a machine can take. Changes what is drawn, never what is generated.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Preset {
     Pc,
-    /// The Steam Deck, the slowest machine the game is made for.
-    Deck,
+    /// A slower machine: 4 cores and a GPU of about 1.6 TFLOPS.
+    Low,
 }
 
-/// Triangles (millions) the Deck preset may draw in the worst view.
-pub const DECK_MILLION_TRIS: f64 = 1.5;
+/// Triangles (millions) the low preset may draw in the worst view.
+pub const LOW_MILLION_TRIS: f64 = 1.5;
 
 impl Preset {
     pub fn parse(name: &str) -> Option<Preset> {
         match name {
             "pc" => Some(Preset::Pc),
-            "deck" => Some(Preset::Deck),
+            "low" => Some(Preset::Low),
             _ => None,
         }
     }
@@ -144,11 +122,25 @@ impl WorldParams {
     /// Set what depends on the machine, and nothing else.
     pub fn use_preset(&mut self, preset: Preset) {
         let range = usual_voxel_range(self.r_meters);
-        (self.view, self.voxel_range, self.voxel_m, self.mesh_workers) = match preset {
-            Preset::Pc => (4.0, range, 1.0, 0),
-            // 8 threads share their power with the GPU: leave it some
-            Preset::Deck => (2.0, 0.5 * range, 2.0, 3),
+        (self.view, self.detail) = match preset {
+            Preset::Pc => (VIEW, 0.001),
+            Preset::Low => (4.0, 0.002),
         };
+        self.see_through = preset == Preset::Pc;
+        (self.voxel_range, self.voxel_m, self.mesh_workers) = match preset {
+            Preset::Pc => (range, 1.0, 0),
+            // 8 threads share their power with the GPU: leave it some
+            Preset::Low => (0.5 * range, 2.0, 3),
+        };
+    }
+    /// How far (R) anything is really shown: a sphere or a plane is terrain all the way,
+    /// with nothing lighter to be seen by, so it ends sooner.
+    pub fn sight(&self) -> f64 {
+        if self.test.is_whole() {
+            self.view.min(TERRAIN_SIGHT)
+        } else {
+            self.view
+        }
     }
     /// Change the curvature radius (metres) and keep the voxel range what it was in
     /// metres, as far as that is sensible.
@@ -157,12 +149,13 @@ impl WorldParams {
         self.r_meters = r_meters;
     }
     /// These settings, but with what the generated world was built from (`seed`,
-    /// `rules`, `test`) taken from `built`: new generation settings only make sense
+    /// `rules`, `older`, `test`) taken from `built`: new generation settings only make sense
     /// together with a full rebuild.
     pub fn with_generation_of(&self, built: &WorldParams) -> WorldParams {
         WorldParams {
             seed: built.seed,
-            rules: built.rules.clone(),
+            rules: built.rules,
+            older: built.older.clone(),
             test: built.test,
             test_radius: built.test_radius,
             ..self.clone()
@@ -175,14 +168,17 @@ impl Default for WorldParams {
         WorldParams {
             r_meters: 2000.0,
             seed: 7,
-            rules: RulesA::default(),
-            view: 4.0,
+            rules: Rules::default(),
+            older: Older::default(),
+            view: VIEW,
+            detail: 0.001,
             surface_g: 9.8,
             voxel_range: 0.5,
             voxel_m: 1.0,
             test: TestWorld::default(),
             test_radius: crate::testworld::CYL_R,
             mesh_workers: 0,
+            see_through: true,
         }
     }
 }
@@ -202,7 +198,7 @@ mod tests {
         let mut p = start.clone();
         p.use_preset(Preset::Pc);
         let start = p.clone();
-        p.use_preset(Preset::Deck);
+        p.use_preset(Preset::Low);
         assert_ne!(p, start);
         assert_eq!(p.with_generation_of(&start), p);
         assert_eq!((p.r_meters, p.surface_g), (500.0, 5.0));

@@ -8,6 +8,8 @@ const SAVE_PATH := "user://world.tol"
 # written on quit and before a test world takes the place of the trees
 const AUTOSAVE := "user://autosave.tol"
 const COMFORT_PATH := "user://comfort.cfg"
+# lines the console keeps
+const FEED_LINES := 300
 
 var world: Node
 var camera: Camera3D
@@ -25,8 +27,10 @@ var _vignette: ColorRect
 # the death overlay (F3): a dark fade and the respawn countdown while dead
 var _death: ColorRect
 var _death_label: Label
+# red for a moment when something hurts you
+var _hurt: ColorRect
 # comfort settings, kept in COMFORT_PATH between runs
-var _comfort := {"fov": 100.0, "vignette": 0.6, "horizon": true, "dig_cursor": true, "third_person": false}
+var _comfort := {"fov": 100.0, "pace": 1.0, "vignette": 0.6, "horizon": true, "dig_cursor": true, "third_person": false, "wild": true, "see_through": true}
 var _comfort_ui := {}
 # what the machine can take, as a console `preset`; empty until you choose one
 var _preset := ""
@@ -55,7 +59,7 @@ const SETTINGS := [
 	["branching", "Branching", 0.0, 1.0, 0.05, false, ""],
 	["foliage", "Foliage", 0.0, 1.0, 0.05, false, ""],
 	["density", "Trees per region", 0.1, 1.0, 0.05, false, ""],
-	["view", "View distance (R)", 1.5, 5.5, 0.1, false, ""],
+	["view", "View distance (R)", 1.5, 6.0, 0.1, false, ""],
 	["surface_g", "Surface gravity (main limbs)", 0.5, 30.0, 0.1, false, "m/s²"],
 	["voxel_range", "Voxel terrain range (R)", 0.1, 1.6, 0.05, false, ""],
 	["voxel_m", "Finest voxel size", 0.5, 8.0, 0.25, false, "m"],
@@ -65,16 +69,19 @@ const SETTINGS := [
 # name, label, min, max, step, log scale, unit (the same layout as SETTINGS)
 const COMFORT_SLIDERS := [
 	["fov", "Field of view (horizontal)", 60.0, 120.0, 1.0, false, "°"],
+	["pace", "Movement speed", 0.5, 3.0, 0.1, false, "×"],
 	["vignette", "Darken edges when moving", 0.0, 1.0, 0.05, false, ""],
 ]
 const COMFORT_TOGGLES := [
 	["third_person", "Third-person camera"],
 	["horizon", "Horizon ring around the crosshair"],
 	["dig_cursor", "Digging cursor on the terrain"],
+	["wild", "Wild creatures among the trees"],
+	["see_through", "See through resin"],
 ]
 
 # name in the console, label
-const PRESETS := [["pc", "PC"], ["deck", "Steam Deck"]]
+const PRESETS := [["pc", "PC"], ["low", "Slower PC"]]
 
 # name in the console, label, smallest and biggest radius (m; 0 = it has none)
 const WORLDS := [
@@ -117,6 +124,12 @@ func _ready() -> void:
 	_vignette.material = vm
 	add_child(_vignette)
 
+	_hurt = ColorRect.new()
+	_hurt.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_hurt.color = Color(0.8, 0.05, 0.0, 0.0)
+	_hurt.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_hurt)
+
 	# the death overlay goes right after the vignette: readable over the world,
 	# under the panels and console added below
 	_death = ColorRect.new()
@@ -151,6 +164,7 @@ func _ready() -> void:
 	_hint.set_anchors_and_offsets_preset(Control.PRESET_BOTTOM_WIDE)
 	_hint.offset_top = -30
 	_hint.offset_bottom = -10
+	_hint.grow_vertical = Control.GROW_DIRECTION_BEGIN  # a second line goes above the first
 	_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	add_child(_hint)
@@ -162,11 +176,9 @@ func _ready() -> void:
 	add_child(_toast)
 
 	_load_comfort()
-	# Steam sets this on a Deck; elsewhere the defaults are the PC preset already
-	if _preset == "" and OS.get_environment("SteamDeck") == "1":
-		world.console("preset deck")
-	elif _preset != "":
+	if _preset != "":
 		world.console("preset " + _preset)
+		_use_glow()
 	_build_panel()
 	_build_controls()
 	_build_console()
@@ -182,6 +194,10 @@ func _load_comfort() -> void:
 	for k in _comfort.keys():
 		_comfort[k] = cfg.get_value("comfort", k, _comfort[k])
 	_preset = cfg.get_value("graphics", "preset", "")
+	# the second preset has had another name
+	if _preset != "" and _preset != "pc":
+		_preset = "low"
+	_comfort["see_through"] = cfg.get_value("comfort", "see_through", _preset != "low")
 
 
 func _save_comfort() -> void:
@@ -196,7 +212,10 @@ func _apply_comfort() -> void:
 	camera.keep_aspect = Camera3D.KEEP_WIDTH
 	camera.fov = _comfort["fov"]
 	world.set_setting("third_person", 1.0 if _comfort["third_person"] else 0.0)
+	world.set_setting("pace", _comfort["pace"])
 	world.set_setting("dig_cursor", 1.0 if _comfort["dig_cursor"] else 0.0)
+	world.set_setting("wild", 1.0 if _comfort["wild"] else 0.0)
+	world.set_setting("see_through", 1.0 if _comfort["see_through"] else 0.0)
 
 
 func _add_slider(v: VBoxContainer, s: Array, value: float, on_change: Callable) -> Array:
@@ -239,7 +258,7 @@ func _build_panel() -> void:
 	_preset_ui.focus_mode = Control.FOCUS_NONE
 	for p in PRESETS:
 		_preset_ui.add_item("Made for: " + p[1])
-	_preset_ui.selected = 1 if world.get_setting("view") <= 2.0 else 0
+	_preset_ui.selected = 1 if world.get_setting("detail") > 0.0015 else 0
 	_preset_ui.item_selected.connect(func(i: int): _console_line("preset " + PRESETS[i][0]))
 	v.add_child(_preset_ui)
 	_world_ui = OptionButton.new()
@@ -278,7 +297,8 @@ func _build_panel() -> void:
 		["Back to spawn", func(): world.respawn()],
 		["Save", _save],
 		["Load", _load],
-		["Remove all edits", func(): world.clear_edits(); _say("Edits removed.")],
+		["Put the pale side of the sky back", func(): world.console("sun back")],
+		["Remove all edits", func(): world.clear_edits(); say("Edits removed, and what you gathered.")],
 		["Controls", func(): _controls.visible = not _controls.visible],
 	]
 	for b in buttons:
@@ -363,23 +383,23 @@ func _finish_binding(event: InputEvent) -> void:
 	if event is InputEventKey and event.physical_keycode == KEY_ESCAPE:
 		_binding = ""
 	elif code != 0 and code < KEY_SPACE and not Controls.can_be_mouse(action):
-		_say("This one needs a key: a mouse button would keep you from using the settings.")
+		say("This one needs a key: a mouse button would keep you from using the settings.")
 		return
 	elif code != 0:
 		_binding = ""
 		Controls.rebind(action, code)
 		var others := Controls.also_on(action, code)
 		if not others.is_empty():
-			_say("%s is also: %s" % [Controls.name_of(code), ", ".join(others)])
+			say("%s is also: %s" % [Controls.name_of(code), ", ".join(others)])
 	else:
-		_say("That can't be bound. Press another key, or Esc to leave it.")
+		say("That can't be bound. Press another key, or Esc to leave it.")
 		return
 	_show_keys()
 
 
 func _go_to_world(name_and_radius: String) -> void:
 	var answer: String = await _console_line("world " + name_and_radius)
-	_say(answer.substr(0, 1).to_upper() + answer.substr(1).trim_suffix(".") + ".")
+	say(answer.substr(0, 1).to_upper() + answer.substr(1).trim_suffix(".") + ".")
 
 
 ## Bring the world picker in step with the world you are in.
@@ -422,20 +442,20 @@ func _on_setting(value: float, s: Array, val_l: Label, initial := false) -> void
 		return
 	if world.set_setting(s[0], value):
 		_pending_regen = true
-		_say("Press Apply to rebuild the world with the new settings.")
+		say("Press Apply to rebuild the world with the new settings.")
 
 
 func _apply() -> void:
 	world.regenerate()
 	_pending_regen = false
-	_say("World rebuilt.")
+	say("World rebuilt.")
 
 
 func _save() -> void:
 	if _world_shown != "default":
-		_say("Test worlds are not saved.")
+		say("Test worlds are not saved.")
 		return
-	_say("Saved." if world.save_world(SAVE_PATH) else "Could not write the save file.")
+	say("Saved." if world.save_world(SAVE_PATH) else "Could not write the save file.")
 
 
 func _load() -> void:
@@ -444,7 +464,8 @@ func _load() -> void:
 		_go_to_world("default")
 		return
 	var msg: String = world.load_world(SAVE_PATH)
-	_say(msg if msg != "" else "Loaded.")
+	_hud = {}  # what differs from before the load has not just happened
+	say(msg if msg != "" else "Loaded.")
 	_show_settings()
 
 
@@ -456,9 +477,9 @@ func _show_settings() -> void:
 		_on_setting(pair[0].value, s, pair[1], true)
 
 
-func _say(text: String) -> void:
+func say(text: String, seconds := 4.0) -> void:
 	_toast.text = text
-	_toast_t = 4.0
+	_toast_t = seconds
 
 
 # _input, not _unhandled_input: a focused slider would otherwise swallow Tab for
@@ -547,7 +568,14 @@ func toggle_console() -> void:
 
 func _on_console_submitted(text: String) -> void:
 	_console_input.text = ""
-	_console_feed.add_text(await _console_line(text) + "\n")
+	_print_line(await _console_line(text))
+
+
+## The feed keeps its last lines: all of a long game would take a second to lay out.
+func _print_line(text: String) -> void:
+	_console_feed.add_text(text + "\n")
+	while _console_feed.get_paragraph_count() > FEED_LINES:
+		_console_feed.remove_paragraph(0)
 
 
 ## Run a console line: the world's own commands, and what only the HUD can do.
@@ -574,7 +602,10 @@ func _console_line(text: String) -> String:
 			answer += "; your trees are saved, pick Trees to go back"
 	if words.size() == 2 and words[0] == "preset" and not answer.begins_with("error"):
 		_preset = words[1]
-		_preset_ui.selected = 1 if _preset == "deck" else 0
+		_preset_ui.selected = 1 if _preset == "low" else 0
+		_use_glow()
+		# a preset decides this too, but you can change it after
+		_comfort_ui["see_through"].button_pressed = world.get_setting("see_through") > 0.5
 		_save_comfort()
 		_show_settings()
 	return answer
@@ -584,7 +615,7 @@ func _bench(quick: bool) -> String:
 	if _bench_running:
 		return "error: bench is running"
 	_bench_running = true
-	_console_feed.add_text("bench: about a minute, hands off...\n")
+	_print_line("bench: about a minute, hands off...")
 	var result: String = await Bench.run(self, quick)
 	_bench_running = false
 	print(result)
@@ -593,14 +624,19 @@ func _bench(quick: bool) -> String:
 
 func _on_world_events(batch: PackedStringArray) -> void:
 	for line in batch:
-		_console_feed.add_text(line + "\n")
+		# the readout counts these up already
+		if not line.begins_with("gathered "):
+			_print_line(line)
 		if line.begins_with("script_failed "):
-			_say(line.trim_prefix("script_failed "))
+			say(line.trim_prefix("script_failed "))
 
 
 func _process(delta: float) -> void:
+	var before := _hud
 	_hud = world.hud()
 	var h := _hud
+	if not before.is_empty() and before["world"] == h["world"]:
+		_tell(before, h)
 	if h["world"] != _world_shown:
 		_show_world(h["world"])
 	# scripts can switch the camera too; keep the checkbox and the saved setting in step
@@ -614,20 +650,46 @@ func _process(delta: float) -> void:
 	var dead: bool = h["life"] == "dead"
 	_death.visible = dead
 	if dead:
-		_death_label.text = "Respawning in %d s — press %s" % [int(ceil(float(h["respawn_in"]))), Controls.key("respawn")]
+		_death_label.text = "You died.\nBack at your beacon in %d s — %s to go now" % [int(ceil(float(h["respawn_in"]))), Controls.key("respawn")]
+	_hurt.color.a = maxf(_hurt.color.a - 0.8 * delta, 0.0)
 	var surf: float = h["surface_m"]
 	var speed_txt := "%8.1f m/s" % h["speed_m_s"]
 	if h["mode"] == "free flight":
 		speed_txt += " (set %.0f)" % h["fly_speed"]
-	_readout.text = "%s · gravity %.1f m/s²\nspeed     %s\nsurface   %s\nhome      %s\nfuel      %3d%%\nbrush     %6.1f m\ncell      %s\nsolids %d · voxel nodes %d/%d (%d empty) · jobs %d\n%.2f of %.2fM tris · %d edits · core %.1f ms" % [
+	_readout.text = "%s · gravity %.1f m/s²\nspeed     %s\nsurface   %s\nhome      %s\nfuel      %3d%%\nbrush     %6.1f m%s\ngathered  %s\ncell      %s\nsolids %d · voxel nodes %d/%d (%d empty) · jobs %d\n%.2f of %.2fM tris · %d edits · core %.1f ms" % [
 		h["mode"], h["gravity"], speed_txt, _dist(surf) if surf >= 0.0 else "—", _dist(h["home_m"]),
-		int(h["fuel"] * 100.0), h["brush_m"], h["cell"], h["solids"], h["voxel_nodes"], h["voxel_targets"], h["nodes_empty"],
+		int(h["fuel"] * 100.0), h["brush_m"], " on " + h["aimed"].to_lower() if h["aimed"] else "", _gathered(h["gathered"]), h["cell"], h["solids"], h["voxel_nodes"], h["voxel_targets"], h["nodes_empty"],
 		h["jobs"], h["tris_drawn"] / 1.0e6, h["triangles"] / 1.0e6, h["edits"], h["core_ms"]]
 	if _toast_t > 0.0:
 		_toast_t -= delta
 		if _toast_t <= 0.0:
 			_toast.text = ""
 	_overlay.queue_redraw()
+
+
+## The glow around fruits and lamps is worked out over the whole picture: not on slow PCs.
+func _use_glow() -> void:
+	get_viewport().find_world_3d().environment.glow_enabled = _preset != "low"
+
+
+## Say what a key has just done where the picture alone may not.
+func _tell(before: Dictionary, now: Dictionary) -> void:
+	if now["health"] < before["health"]:
+		_hurt.color.a = 0.35
+	if now["sun_moved"] and not before["sun_moved"]:
+		say("The pale side of the sky is where you look. %s while you look at it puts it back." % Controls.key("sun"))
+	elif before["sun_moved"] and not now["sun_moved"]:
+		say("The sky is as it was.")
+	if now["holds_lamp"] and not before["holds_lamp"]:
+		say("%s puts the lamp down." % Controls.key("carry_lamp"))
+
+
+## What you dug out, in m³.
+func _gathered(have: Dictionary) -> String:
+	var parts := PackedStringArray()
+	for what in have:
+		parts.append("%s %.0f m³" % [what.to_lower(), have[what]])
+	return ", ".join(parts) if parts else "nothing"
 
 
 func _dist(m: float) -> String:
@@ -656,6 +718,7 @@ func draw_overlay(c: Control) -> void:
 		var a: Vector3 = _hud["anchor_pos"]
 		if not camera.is_position_behind(a):
 			c.draw_line(Vector2(size.x * 0.62, size.y), camera.unproject_position(a), Color(0.25, 0.18, 0.1), 2.0)
+	_draw_health(c, size)
 	# home beacon
 	var hp: Vector3 = _hud["home_pos"]
 	var sp: Vector2
@@ -674,6 +737,18 @@ func draw_overlay(c: Control) -> void:
 	var pts := PackedVector2Array([sp + Vector2(0, -7), sp + Vector2(6, 0), sp + Vector2(0, 7), sp + Vector2(-6, 0), sp + Vector2(0, -7)])
 	c.draw_polyline(pts, green, 1.5)
 	c.draw_string(ThemeDB.fallback_font, sp + Vector2(-40, 22), "HOME " + _dist(_hud["home_dist_m"]), HORIZONTAL_ALIGNMENT_CENTER, 80, 11, green)
+
+
+## How much of you is left: a bar above the hints. The dead have none.
+func _draw_health(c: Control, size: Vector2) -> void:
+	var share: float = _hud["health"] / 100.0
+	if share <= 0.0:
+		return
+	var bar := Rect2(size.x * 0.5 - 110.0, _hint.position.y - 18.0, 220.0, 8.0)
+	c.draw_rect(bar.grow(2.0), Color(0, 0, 0, 0.5))
+	var full := Color(0.55, 0.9, 0.6, 0.9)
+	bar.size.x *= clampf(share, 0.0, 1.0)
+	c.draw_rect(bar, Color(0.95, 0.3, 0.2, 0.9).lerp(full, clampf(share * 1.5 - 0.3, 0.0, 1.0)))
 
 
 ## `gait on`: every creature's body axes and feet, colored by the group they step in.

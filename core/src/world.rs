@@ -5,6 +5,9 @@
 
 pub mod creatures;
 mod field;
+pub mod fights;
+pub mod kinds;
+pub mod lights;
 mod minds;
 mod placing;
 mod saving;
@@ -13,17 +16,20 @@ use crate::camera::{CamMode, Camera, CAM_PAD_M};
 use crate::edits::{self, EditLayer, EditMode, EditOp, Lamp};
 use crate::frame::{Frame, Position};
 use crate::gravity::GravityModifier;
+use crate::helpers::Helpers;
 use crate::lorentz::*;
+use crate::materials::{self, Tally};
 use crate::mesh::MeshData;
 use crate::params::*;
+use crate::places::{Older, Places};
 use crate::player::{FieldQuery, Input, Mode, Player};
 use crate::solid::spawn_slot;
-use crate::stream::{Cmd, Out, Snapshot, StreamStats, Streamer};
+use crate::stream::{Cmd, Out, Snapshot, StreamStats, Streamer, Yield};
 pub use crate::stream::{Draw, MeshEvent, MeshKind};
 use crate::testworld::TestWorld;
 use crate::tiling::*;
-use crate::tree::generate;
-pub use creatures::{kind_named, Shown, KIND_SPIDER};
+use crate::tree::first_limb;
+pub use creatures::Shown;
 pub use field::OwnedField;
 use field::{refresh_grid, GridCache, Ground, SnapField};
 use h3_engine::commands::{Command, CommandQueue};
@@ -31,10 +37,14 @@ pub use h3_engine::entities::Entity;
 use h3_engine::entities::Store;
 use h3_engine::events::{Event, EventBus, RejectReason};
 use h3_engine::interest::Interest;
+use h3_engine::query::TerrainQuery;
 use h3_engine::replay::Replay;
 use h3_engine::spatial::SpatialHash;
 use h3_engine::tick::{Clock, MAX_TICKS, TICK_S};
 pub use h3_sim::walker::FootState;
+use h3_space::local::LocalFrame;
+pub use kinds::{kind_named, Kind, KINDS, KIND_BEETLE, KIND_CENTIPEDE, KIND_SPIDER};
+pub use lights::{Glow, Light, LAMP_COLOR, LAMP_RANGE_M};
 use std::cell::RefCell;
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::Arc;
@@ -48,19 +58,20 @@ pub struct FrameInput {
     /// Multiplies the brush radius (e.g. from the mouse wheel).
     pub brush_scale: f64,
     pub set_home: bool,
+    /// Go back to the spawn; while you are dead, home at once.
     pub respawn: bool,
+    /// Cast bolts, as long as it is held.
+    pub cast: bool,
     pub toggle_headlamp: bool,
     /// Place a lamp at the brush target, or remove the one already there.
     pub toggle_lamp: bool,
+    /// Take the lamp you look at, or put down the one you hold.
+    pub carry_lamp: bool,
+    /// Put the sun where you look, or back in its place when you look at it.
+    pub move_sun: bool,
     /// Scripts only (the key is read by the front end): toggle the collision view.
     pub toggle_collision_view: bool,
 }
-
-/// Lamps glow warm and reach this far (meters).
-pub const LAMP_RANGE_M: f64 = 45.0;
-pub const LAMP_COLOR: [f32; 3] = [1.0, 0.72, 0.42];
-/// Mesh ids at and above this belong to lamps (made on the main thread).
-const LAMP_ID_BASE: u64 = 1 << 62;
 
 /// Mesh ids at and above this belong to the collision debug view.
 const DEBUG_ID_BASE: u64 = 1 << 61;
@@ -71,8 +82,12 @@ const DEBUG_STEP_M: f64 = 0.4;
 const DEBUG_MOVE_M: f64 = 3.0;
 
 /// Digging and filling work like Astroneer's terrain tool: while the button is
-/// held it takes (or adds) a shallow round scoop at the reticle this often (s)...
-const SCULPT_TICK_S: f64 = 0.08;
+/// held it takes (or adds) a shallow round scoop at the reticle every so many ticks,
+/// more of them where the ground is hard ([`materials::Material::ticks`])...
+const FILL_TICKS: u64 = 5;
+/// ...no more than this many ahead of the streamer: about a second of digging, so a hole
+/// is never far behind the hand, and saving, which waits for it, never waits long.
+const MOST_UNPAID: usize = 12;
 /// ...each one cutting this deep (m) at the center of the brush, so the surface
 /// gives way gradually and smoothly where you aim (~4 m/s).
 const SCULPT_BITE_M: f64 = 0.35;
@@ -84,15 +99,6 @@ const AVATAR_HIDE_M: f64 = 1.2;
 
 /// How long (s) the comfort vignette takes to fade.
 const COMFORT_FADE_S: f64 = 0.7;
-
-/// A light for the shader, in camera coordinates.
-#[derive(Clone, Copy, Debug)]
-pub struct Light {
-    pub pos: V4,
-    pub color: [f32; 3],
-    /// Range in R.
-    pub range: f64,
-}
 
 #[derive(Clone, Debug, Default)]
 pub struct Stats {
@@ -118,6 +124,7 @@ pub struct Stats {
 #[derive(Default)]
 struct DebugView {
     making: Option<Receiver<(Cell, MeshData)>>,
+    helpers: Helpers,
     shown: Option<(u64, Cell)>,
     from: Option<(Cell, V4)>,
     key: (usize, usize),
@@ -141,6 +148,8 @@ pub enum Life {
         at: Position,
     },
 }
+/// The most ticks the body waits for the ground after a jump.
+const HOLD_TICKS: u32 = 600;
 /// Physics steps of the body in one tick.
 const BODY_STEPS: usize = 2;
 /// How long (s) the body stays dead before it respawns on its own.
@@ -174,23 +183,25 @@ fn standing(p: &V4, up: &V4, ahead: &V4, height: f64) -> M4 {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Loaded {
     Whole,
-    /// Made with other generation rules: the edits are there, the trees under them may
-    /// differ, and you are at the spawn.
-    OlderRules,
+    /// Whole, but from before the newest trees and from before saves knew where you had
+    /// been: some places you only passed through may have other trees now.
+    NewTrees,
     /// Who was where is damaged; the terrain, edits and lamps are not.
     TerrainOnly,
 }
 
 /// The parameters a `SetParam` command may change, with the values that make a
 /// world: outside them it hangs, falls apart or fills with NaN.
-pub const PARAM_RANGES: [(&str, f64, f64); 8] = [
+pub const PARAM_RANGES: [(&str, f64, f64); 10] = [
     ("r_meters", 20.0, 10_000.0),
     ("surface_g", 0.0, 100.0),
     ("grav_scale", -10.0, 10.0),
     ("girth", 0.02, 0.6),
-    ("view", 0.5, 5.5),
+    ("view", 0.5, 6.0),
+    ("detail", 0.0003, 0.02),
     ("voxel_range", 0.1, 2.0),
     ("voxel_m", 0.25, 32.0),
+    ("see_through", 0.0, 1.0),
     ("time_scale", 0.0, MAX_TIME_SCALE),
 ];
 /// The fastest the world runs.
@@ -221,6 +232,8 @@ struct Engine {
 pub struct World {
     pub params: WorldParams,
     pub player: Player,
+    /// How many times as fast as usual you walk and fly (see `Player::pace`).
+    pub pace: f64,
     /// Brush radius in meters.
     pub brush_m: f64,
     /// Global scale on terrain gravity; spells and the console set it.
@@ -228,21 +241,43 @@ pub struct World {
     /// Scales `dt` at the top of `update` (the console's `time` command);
     /// 1.0 is normal speed, small values slow or freeze the world.
     pub time_scale: f64,
+    /// Whether spiders come by themselves, among the trees.
+    pub wild: bool,
+    fights: fights::Fights,
+    beacon: Option<fights::Beacon>,
+    /// Ticks the body still waits, at most, for the ground around it to load.
+    hold: u32,
+    /// Stand it upright when it has.
+    righting: bool,
     engine: Engine,
     creatures: creatures::Creatures,
     minds: minds::Minds,
     edits: EditLayer,
+    /// Where you have been in this world.
+    been: Places,
+    /// The same for those you made with other settings since you loaded or started: with
+    /// the old settings back, the old trees are back too.
+    been_elsewhere: Vec<((u32, Rules), Places)>,
     snap: Arc<Snapshot>,
     tx: Sender<Cmd>,
     rx: Receiver<Out>,
     /// How many times the streamer was told to start over (`Out::epoch`).
     epoch: u64,
+    /// How many times it got a new list of edits (`Out::edit_gen`).
+    edit_gen: u64,
     thread: Option<std::thread::JoinHandle<()>>,
     sent_params: WorldParams,
-    edit_cooldown: f64,
+    /// What your hand does until the next tick (dig or fill, and the brush in metres),
+    /// and the tick of the last scoop.
+    digging: Option<(bool, f64)>,
+    /// When the last scoop was taken, and how many ticks it takes.
+    last_scoop: Option<(u64, u64)>,
+    /// What you carry of what you dug out (cm³).
+    gathered: Tally,
+    /// Edits whose yield the streamer has yet to send back.
+    unpaid: usize,
     pub headlamp: bool,
-    lamps: Vec<(Lamp, u64)>,
-    next_lamp_id: u64,
+    lights: lights::Lights,
     stream_draws: Vec<Draw>,
     stream_stats: StreamStats,
     grid: RefCell<GridCache>,
@@ -338,22 +373,33 @@ impl World {
             sent_params: params.clone(),
             params,
             player: Player::new(spawn_slot(), M4::IDENTITY),
+            pace: 1.0,
             brush_m: 3.0,
             grav_mod: GravityModifier::default(),
             time_scale: 1.0,
+            wild: false,
+            fights: fights::Fights::at(0),
+            beacon: None,
+            hold: 0,
+            righting: false,
             engine: Engine::default(),
             creatures: creatures::Creatures::default(),
             minds: minds::Minds::default(),
             edits: EditLayer::default(),
+            been: Places::default(),
+            been_elsewhere: vec![],
             snap: Arc::new(Snapshot::default()),
             tx,
             rx,
             epoch: 0,
+            edit_gen: 0,
             thread: Some(thread),
-            edit_cooldown: 0.0,
+            digging: None,
+            last_scoop: None,
+            gathered: Tally::default(),
+            unpaid: 0,
             headlamp: false,
-            lamps: vec![],
-            next_lamp_id: LAMP_ID_BASE,
+            lights: lights::Lights::default(),
             stream_draws: vec![],
             stream_stats: StreamStats::default(),
             grid: RefCell::new(GridCache::default()),
@@ -384,7 +430,7 @@ impl World {
         w.engine.camera = w.engine.store.spawn_with(KIND_CAMERA, at, None);
         w.engine.spatial.insert(w.engine.camera, at);
         w.engine.store.set_active(w.engine.camera, true);
-        w.respawn();
+        w.start_over();
         w.wait_for_ground(Duration::from_secs(30));
         w
     }
@@ -440,12 +486,21 @@ impl World {
     fn absorb(&mut self, out: Out) {
         self.events.extend(out.events);
         let current = out.epoch == self.epoch;
-        if current && !out.auto_edits.is_empty() {
+        // edits outlive a change of the rules, and so does what came of them
+        let same_edits = out.edit_gen == self.edit_gen;
+        if same_edits && !out.auto_edits.is_empty() {
             // pieces a dig cut loose fall away: they join the edit list (and saves)
-            for op in &out.auto_edits {
+            for (_, op) in &out.auto_edits {
                 self.edits.push(*op);
             }
+            self.unpaid += out.auto_edits.len();
             let _ = self.tx.send(Cmd::AutoEdits(out.auto_edits));
+        }
+        if same_edits {
+            self.unpaid = self.unpaid.saturating_sub(out.yields.len());
+            for y in &out.yields {
+                self.gather(y);
+            }
         }
         if let Some(d) = out.draws {
             self.stream_draws = d;
@@ -465,6 +520,28 @@ impl World {
         self.stats.phase_ms[1] = s.loop_ms;
         self.stats.phase_ms[2] = s.lmax as f64;
         self.stream_stats = s;
+    }
+
+    /// Take what somebody dug out.
+    fn gather(&mut self, y: &Yield) {
+        let by = Entity(y.by);
+        // the body that dug may have died since: you still get it
+        let yours = by == self.engine.body || !self.engine.store.alive(by);
+        for (id, cm3) in y.what.iter().enumerate().filter(|(_, &cm3)| cm3 > 0) {
+            if yours {
+                self.gathered[id] = self.gathered[id].saturating_add(*cm3);
+            }
+            self.engine.bus.push(Event::Gathered {
+                by,
+                at: y.at,
+                material: materials::ALL[id].id,
+                cm3: *cm3,
+            });
+        }
+    }
+    /// What you have dug out so far and carry (cm³ of each material).
+    pub fn gathered(&self) -> &Tally {
+        &self.gathered
     }
 
     fn send_pos(&self) {
@@ -506,7 +583,8 @@ impl World {
     fn camera_leads(&self) -> bool {
         self.is_dead() || self.is_spectating()
     }
-    pub(crate) fn body_pos(&self) -> Position {
+    /// Where your body is.
+    pub fn body_pos(&self) -> Position {
         Position::new(self.player.cell, self.player.pos())
     }
     /// The settings the generated world was built from, with the live ones on top.
@@ -524,19 +602,15 @@ impl World {
     /// Where you start: 25 m above the ground, looking along it.
     fn start(&self) -> (Cell, M4) {
         let slot = spawn_slot();
-        let t = generate(&self.built(), slot);
+        let params = self.built();
         let height = 25.0 / self.params.r_meters;
-        if t.whole().is_some() {
+        if params.test.is_whole() {
             // a sphere or a plane passes through the start, level there
             let up = toward(&ORIGIN, &LIGHT);
             let ahead = snorm(&tangent_at(&ORIGIN, &[0.0, 1.0, 0.0, 0.0]));
             return (Cell::default(), standing(&ORIGIN, &up, &ahead, height));
         }
-        let ch = t
-            .chains
-            .iter()
-            .max_by(|a, b| a.rs[0].partial_cmp(&b.rs[0]).unwrap())
-            .unwrap();
+        let ch = first_limb(&params, slot).expect("a tree at the start");
         // the thickest point of the main chain (near the root), away from its ends
         let n = ch.pts.len();
         let k = (n / 8..n - n / 8)
@@ -561,18 +635,39 @@ impl World {
     /// bring the body back (F3): the old body entity, dead from a fall or
     /// replaced by this call, is freed and a fresh handle takes its place, the
     /// camera snaps to the body, and the streamer follows. Called by the
-    /// respawn key, the console's `respawn`, the death timer, `World::new` and
-    /// `World::load`.
+    /// respawn key and the console's `respawn`. Home stays where it is.
     pub fn respawn(&mut self) {
         let (slot, f) = self.start();
+        self.embody(slot, f);
+    }
+
+    /// Respawn in a world where you have no home yet: it is here.
+    fn start_over(&mut self) {
+        self.respawn();
+        self.player.set_home();
+    }
+
+    /// Come back from the dead, at home.
+    fn come_back(&mut self) {
+        // upright as far as anyone knows, until the ground there is loaded
+        let mut f = self.body_at();
+        f.move_to(&Position::new(self.player.home.0, self.player.home.1));
+        self.embody(f.cell, f.m);
+        self.player.pitch = 0.0;
+        self.righting = true;
+    }
+
+    /// Put a new body at the place `f` in `slot`'s chart.
+    fn embody(&mut self, slot: Cell, f: M4) {
         let mode = self.player.mode;
         let fly = self.player.fly_speed;
+        let home = self.player.home;
         self.player = Player::new(slot, f);
+        self.player.home = home;
         self.player.mode = mode;
         self.player.fly_speed = fly;
         self.player.pitch = -0.1;
         self.player.rechart();
-        self.player.set_home();
         // Spectator survives respawn (F4): only the player leaves it, so the
         // camera keeps flying from where it is; anyone else gets the snap.
         if !matches!(self.camera.mode, CamMode::Spectator { .. }) {
@@ -598,11 +693,13 @@ impl World {
         self.engine.body = e;
         self.engine.bus.push(Event::Spawned { e });
         self.life = Life::Alive;
+        // not the clock's tick: that is already at the end of the frame
+        self.fights.arrived(self.engine.now);
         self.send_pos();
     }
 
     /// Put the player at `at` (the console's `teleport`): the body's position,
-    /// velocities, grapple, home, camera and its entity all follow, the way
+    /// velocities, grapple, camera and its entity all follow, the way
     /// `respawn` moves them. The body's axes are carried into `at`'s chart.
     pub fn teleport_to(&mut self, at: Position) {
         let mut f = Frame {
@@ -615,7 +712,6 @@ impl World {
         self.player.vel = [0.0; 3];
         self.player.fly_vel = [0.0; 3];
         self.player.grapple = None;
-        self.player.set_home();
         // Spectator survives teleport (F4): only the player leaves it.
         if !matches!(self.camera.mode, CamMode::Spectator { .. }) {
             self.camera
@@ -688,7 +784,8 @@ impl World {
     /// [`DORMANT_RADIUS`] from the body, so streaming stays sane.
     fn update_spectator(&mut self, real_dt: f64, input: &FrameInput) {
         let r_m = self.params.r_meters;
-        self.camera.spectator(r_m, real_dt, &input.player);
+        let speed = crate::player::tuning::FLY_SPEED * self.pace;
+        self.camera.spectator(r_m, real_dt, &input.player, speed);
         // clamp to DORMANT_RADIUS from the body: pull back along the geodesic
         let cam = Position::new(self.camera.frame.cell, self.camera.frame.m.col(3));
         let body = Position::new(self.player.cell, self.player.pos());
@@ -710,10 +807,39 @@ impl World {
         }
     }
 
-    /// Rebuild everything generated (after a rules or seed change). Edits stay.
+    /// Rebuild everything generated (after a rules or seed change). Edits stay. Where
+    /// other trees grow, home is at their start: the old place may be in empty space.
     pub fn regenerate(&mut self) {
+        let other = self.built() != self.params;
+        if other {
+            // where nobody has been, everything is of the newest version
+            let world = |p: &WorldParams| (p.seed, p.rules);
+            let known = &mut self.been_elsewhere;
+            known.push((world(&self.sent_params), std::mem::take(&mut self.been)));
+            if let Some(i) = known.iter().position(|k| k.0 == world(&self.params)) {
+                self.been = known.swap_remove(i).1;
+            }
+            self.params.older = self.been.older(GEN_VERSION);
+        }
         let _ = self.tx.send(Cmd::SetParams(self.params.clone()));
         self.sent_params = self.params.clone();
+        if other {
+            let (slot, f) = self.start();
+            let mut there = Player::new(slot, f);
+            there.rechart();
+            there.set_home();
+            self.player.home = there.home;
+            // you will come back there, and your digging and lamps are still where they were
+            if self.params.test == TestWorld::Default {
+                let home = Position::new(there.home.0, there.home.1);
+                self.been.visit(home, GEN_VERSION);
+                let lamps = self.lamps_to_save();
+                saving::visit_works(&mut self.been, GEN_VERSION, &self.edits, &lamps);
+            }
+            // what walked on them has nothing under its feet
+            self.drop_creatures();
+            self.fights.wild.clear();
+        }
         let _ = self.tx.send(Cmd::Regenerate);
         self.forget_ground();
     }
@@ -725,21 +851,45 @@ impl World {
         self.params.test_radius = test.radius(radius_m, self.params.r_meters);
         self.clear_edits();
         self.clear_lamps();
+        self.sun_back();
         self.drop_creatures();
+        self.fights = fights::Fights::at(self.engine.clock.tick());
+        self.been = Places::default();
+        self.params.older = Older::default();
         self.regenerate();
-        self.respawn();
+        self.been_elsewhere.clear();
+        self.start_over();
         self.wait_for_ground(Duration::from_secs(30));
     }
 
     pub fn edits(&self) -> &EditLayer {
         &self.edits
     }
-    pub fn save(&self) -> Vec<u8> {
-        let lamps: Vec<Lamp> = self.lamps.iter().map(|l| l.0).collect();
-        edits::save(&self.built(), &self.edits, &lamps, &self.save_living())
+    pub fn save(&mut self) -> Vec<u8> {
+        // a save holds every edit, so it must hold what came of them too; a piece that
+        // fell off meanwhile is one more edit
+        for _ in 0..8 {
+            if self.unpaid == 0 {
+                break;
+            }
+            self.sync_streamer();
+        }
+        self.remember_place();
+        let lamps = self.lamps_to_save();
+        edits::save(
+            &self.built(),
+            &self.edits,
+            &lamps,
+            &self.been,
+            &self.save_living(),
+        )
     }
-    pub fn lamps(&self) -> impl Iterator<Item = &Lamp> {
-        self.lamps.iter().map(|l| &l.0)
+    /// Where you are keeps its trees in every later version of the game.
+    fn remember_place(&mut self) {
+        // test worlds have no trees
+        if self.sent_params.test == TestWorld::Default && !self.is_dead() {
+            self.been.visit(self.body_pos(), GEN_VERSION);
+        }
     }
     /// Keep the collision wireframe around you up to date: re-meshed on a thread
     /// whenever you moved a few meters or the field changed.
@@ -794,7 +944,7 @@ impl World {
             self.player.frame.col(2),
         ];
         let (tx, rx) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
+        self.debug.helpers.run(move || {
             let m = crate::debugview::collision_mesh(
                 &mut field,
                 cell,
@@ -809,124 +959,75 @@ impl World {
         self.debug.making = Some(rx);
     }
 
-    fn add_lamp(&mut self, lamp: Lamp) {
-        let id = self.next_lamp_id;
-        self.next_lamp_id += 1;
-        let mut m = MeshData::default();
-        m.ball(
-            &lamp.pos,
-            0.3 / self.params.r_meters,
-            LAMP_COLOR,
-            crate::mesh::MAT_GLOW,
-            false,
-            0.0,
-            12,
-        );
-        self.events.push(MeshEvent::Add {
-            id,
-            kind: MeshKind::Tube,
-            data: m,
-            priority: 0.0,
-        });
-        self.lamps.push((lamp, id));
-    }
-    fn clear_lamps(&mut self) {
-        for (_, id) in self.lamps.drain(..) {
-            self.events.push(MeshEvent::Remove { id });
-        }
-    }
-    /// Place a lamp just off the surface under the cursor, or remove one near it.
-    fn toggle_lamp(&mut self) {
-        let r_m = self.params.r_meters;
-        let Some(q) = self.aim() else { return };
-        let cell = self.player.cell;
-        let here = Position::new(cell, q);
-        let near = self
-            .lamps
-            .iter()
-            .position(|(l, _)| Position::new(l.cell, l.pos).dist(&here) < 3.0 / r_m);
-        if let Some(i) = near {
-            let (_, id) = self.lamps.remove(i);
-            self.events.push(MeshEvent::Remove { id });
-        } else {
-            let pos = exp_map(&q, &toward(&q, &self.player.pos()), 0.6 / r_m);
-            self.add_lamp(Lamp { cell, pos });
-        }
-    }
-    /// The nearest lamps (up to `max`) as lights in camera coordinates.
-    pub fn lights_camera(&self, max: usize) -> Vec<Light> {
-        let view = self.view();
-        let eye = self.camera.frame.pos();
-        let range = LAMP_RANGE_M / self.params.r_meters;
-        let mut ls: Vec<(f64, V4)> = self
-            .lamps
-            .iter()
-            .map(|(l, _)| Position::new(l.cell, l.pos))
-            .map(|l| (l.dist(&eye), l))
-            .filter(|(d, _)| *d < range + 0.1)
-            .map(|(d, l)| (d, l.in_chart(eye.cell)))
-            .collect();
-        ls.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
-        ls.into_iter()
-            .take(max)
-            .map(|(_, q)| Light {
-                pos: view.apply(&q),
-                color: LAMP_COLOR,
-                range,
-            })
-            .collect()
-    }
     /// Load a save: its seed, scale and rules replace the current ones, and you, the
-    /// creatures and everything else alive are where they were. Returns whether the
-    /// save was made with the current generation rules; if not, you are back at the
-    /// spawn. A save that can't be read changes nothing.
+    /// creatures and everything else alive are where they were. Trees near where you had
+    /// been grow by the rules of that time, so nothing you know has changed. A save that
+    /// can't be read changes nothing.
     ///
     /// If only the part about who was where is damaged, the terrain with all your
-    /// digging loads and you are at the spawn.
+    /// digging loads, you have what you gathered, and you are at the spawn.
     pub fn load(&mut self, data: &[u8]) -> Result<Loaded, edits::LoadError> {
         let l = edits::load(data)?;
+        let mut gathered = Tally::default();
         let (living, damaged) = match saving::read_living(&l.tail) {
             Ok(living) => (living, false),
             Err(saving::Unread::Newer(v)) => return Err(edits::LoadError::UnsupportedFormat(v)),
-            Err(saving::Unread::Damaged) => (None, true),
+            Err(saving::Unread::Damaged(have)) => {
+                gathered = have;
+                (None, true)
+            }
         };
-        let same_ground = l.gen_version == GEN_VERSION;
+        self.been = match &l.places {
+            Some(places) => places.clone(),
+            None => saving::places_of(&l, living.as_ref()),
+        };
+        self.been_elsewhere.clear();
         self.params.seed = l.seed;
         self.params.set_scale(l.r_meters);
-        let mut rules = self.params.rules.clone();
-        rules.girth = l.rules.girth;
-        rules.branching = l.rules.branching;
-        rules.foliage = l.rules.foliage;
-        rules.density = l.rules.density;
-        self.params.rules = rules;
+        self.params.rules = l.rules;
+        self.params.older = self.been.older(GEN_VERSION);
         self.edits = l.edits;
+        self.gathered = gathered;
         self.clear_lamps();
+        self.sun_back();
         for lamp in l.lamps {
             self.add_lamp(lamp);
         }
         let _ = self.tx.send(Cmd::SetParams(self.params.clone()));
         self.sent_params = self.params.clone();
-        let _ = self.tx.send(Cmd::SetEdits(self.edits.ops.clone()));
-        self.forget_ground();
+        self.send_edits();
         self.drop_creatures();
         match living {
-            Some(living) => self.take_living(living, same_ground),
-            None => self.respawn(),
+            Some(living) => self.take_living(living),
+            None => {
+                self.fights = fights::Fights::at(self.engine.clock.tick());
+                self.start_over();
+            }
         }
         self.wait_for_ground(Duration::from_secs(30));
-        Ok(match (damaged, same_ground) {
-            (true, _) => Loaded::TerrainOnly,
-            (false, false) => Loaded::OlderRules,
-            (false, true) => Loaded::Whole,
+        Ok(if damaged {
+            Loaded::TerrainOnly
+        } else if self.been.guessed && l.gen_version < GEN_VERSION {
+            Loaded::NewTrees
+        } else {
+            Loaded::Whole
         })
     }
+    /// Undo all digging and filling. The wood is back, so you no longer have it.
     pub fn clear_edits(&mut self) {
         self.edits.clear();
-        let _ = self.tx.send(Cmd::SetEdits(vec![]));
+        self.gathered = Tally::default();
+        self.send_edits();
+    }
+    /// The list of edits is another one, not only longer.
+    fn send_edits(&mut self) {
+        let _ = self.tx.send(Cmd::SetEdits(self.edits.ops.clone()));
+        self.edit_gen += 1;
+        self.unpaid = 0;
         self.forget_ground();
     }
     /// The streamer was told to start over: the snapshot is out of date, and so is
-    /// everything it had already sent.
+    /// any it had already sent.
     fn forget_ground(&mut self) {
         self.epoch += 1;
         self.snap = Arc::new(Snapshot::default());
@@ -1164,18 +1265,18 @@ impl World {
                         e,
                         reason: RejectReason::Dormant,
                     });
-                } else if self.engine.store.damage(e, amount) {
-                    self.engine.spatial.remove(e);
-                    self.engine.bus.push(Event::Died { e });
-                    if e == self.engine.body {
-                        self.body_died();
-                    }
+                } else {
+                    self.hurt(e, amount);
                 }
             }
             Command::SetParam { name, value } => self.set_param(&name, value),
-            // no inventory or programs in M1: the events are the whole effect
+            // no inventory yet: the event is the whole effect
             Command::MoveItem { item, .. } => self.engine.bus.push(Event::ItemMoved { item }),
-            Command::Cast { caster, .. } => self.engine.bus.push(Event::CastFired { caster }),
+            Command::Cast { caster, program } => {
+                if program != fights::BOLT || self.cast_bolt(caster) {
+                    self.engine.bus.push(Event::CastFired { caster });
+                }
+            }
         }
     }
 
@@ -1185,6 +1286,7 @@ impl World {
     /// already reported [`Event::Died`]; this unbuckets the body too, so
     /// nothing finds it again.
     fn body_died(&mut self) {
+        self.drop_lamp();
         let at = Position::new(self.player.cell, self.player.pos());
         self.life = Life::Dead {
             tick: self.engine.now,
@@ -1205,7 +1307,8 @@ impl World {
         let q = at.in_chart(self.player.cell);
         let op = self.sculpt(&q, radius, dig);
         self.edits.push(op);
-        let _ = self.tx.send(Cmd::Edit(op));
+        self.unpaid += 1;
+        let _ = self.tx.send(Cmd::Edit(self.engine.body.0, op));
         self.engine.bus.push(Event::TerrainChanged { at: *at });
     }
 
@@ -1230,8 +1333,10 @@ impl World {
                 self.regenerate();
             }
             "view" => self.params.view = value,
+            "detail" => self.params.detail = value,
             "voxel_range" => self.params.voxel_range = value,
             "voxel_m" => self.params.voxel_m = value,
+            "see_through" => self.params.see_through = value > 0.5,
             "r_meters" => self.params.r_meters = value,
             "time_scale" => self.time_scale = value,
             _ => {}
@@ -1263,7 +1368,9 @@ impl World {
             .clock
             .advance_up_to(dt, (MAX_TICKS as f64 * speed).ceil() as u64);
         let r_m = self.params.r_meters;
-        if input.respawn {
+        if input.respawn && self.is_dead() {
+            self.come_back();
+        } else if input.respawn {
             self.respawn();
         }
         // Spectator (F4): the camera flies on its own, and the body gets no
@@ -1283,7 +1390,13 @@ impl World {
         // that stands still it is lost
         if frozen || spectating || self.is_dead() {
             self.pressed = Input::default();
+            self.fights.casting = false;
+            self.digging = None;
         } else {
+            self.fights.casting |= input.cast;
+            if input.dig || input.fill {
+                self.digging = Some((input.dig, self.brush_m * input.brush_scale.max(0.1)));
+            }
             self.pressed.jump |= pin.jump;
             self.pressed.hook |= pin.hook;
             self.pressed.toggle_fly |= pin.toggle_fly;
@@ -1291,6 +1404,10 @@ impl World {
         let first = self.engine.clock.tick() - due + 1;
         for tick in first..first + due {
             self.tick(tick, &mut pin);
+        }
+        if due > 0 {
+            self.fights.casting = false;
+            self.digging = None;
         }
         // While dead the body is frozen: no step, no sculpt, no grapple. The
         // camera spectates the death point instead (below), and the streamer
@@ -1313,19 +1430,11 @@ impl World {
         if input.toggle_lamp && acts {
             self.toggle_lamp();
         }
-        // edits, in either mode; they apply to physics at once and stream to the terrain
-        self.edit_cooldown -= dt;
-        if acts && (input.dig || input.fill) && self.edit_cooldown <= 0.0 {
-            self.edit_cooldown = SCULPT_TICK_S;
-            let brush = self.brush_m * input.brush_scale.max(0.1);
-            if let Some(q) = self.aim() {
-                let b = brush / r_m;
-                let op = self.sculpt(&q, b, input.dig);
-                self.edits.push(op);
-                let _ = self.tx.send(Cmd::Edit(op));
-                let at = Position::new(self.player.cell, q);
-                self.engine.bus.push(Event::TerrainChanged { at });
-            }
+        if input.carry_lamp && acts {
+            self.carry_lamp();
+        }
+        if input.move_sun {
+            self.move_sun();
         }
         if spectating {
             // the spectator flies on the real dt, alive or dead (F4); the
@@ -1345,14 +1454,12 @@ impl World {
         self.engine.store.set_pos(self.engine.camera, cat);
         self.engine.spatial.move_to(self.engine.camera, cat);
         self.send_pos();
+        self.remember_place();
         self.draws.clear();
         self.draws.extend_from_slice(&self.stream_draws);
-        for (l, id) in &self.lamps {
-            self.draws.push(Draw {
-                id: *id,
-                cell: l.cell,
-            });
-        }
+        self.draws.extend(self.lights.draws());
+        self.tend_beacon();
+        self.draws.extend(self.beacon_draw());
         self.update_debug_view();
         if let Some((id, cell)) = self.debug.shown {
             self.draws.push(Draw { id, cell });
@@ -1381,17 +1488,26 @@ impl World {
         // queued intents apply at the tick boundary, in fixed order, so a replay of
         // N ticks applies them whatever the frame rate
         self.engine.now = tick;
+        if self.fights.casting {
+            // too soon after the last one it does nothing
+            self.engine.queue.push(Command::Cast {
+                caster: self.engine.body,
+                program: fights::BOLT,
+            });
+        }
         self.apply_commands();
+        self.dig_by_hand();
         self.tick_creatures();
+        self.tick_fights();
         // the death timer (F3): after RESPAWN_DELAY_S of engine ticks the body
-        // comes back on its own
+        // comes back on its own, at home
         if let Life::Dead { tick: died, .. } = self.life {
             if tick >= died + (RESPAWN_DELAY_S / TICK_S).ceil() as u64 {
-                self.respawn();
+                self.come_back();
             }
         }
         self.last = self.body_at();
-        if self.is_dead() {
+        if self.is_dead() || self.waits_for_ground() {
             return;
         }
         let pressed = std::mem::take(&mut self.pressed);
@@ -1406,6 +1522,66 @@ impl World {
         let at = self.body_pos();
         self.engine.store.set_pos(self.engine.body, at);
         self.engine.spatial.move_to(self.engine.body, at);
+    }
+
+    /// One scoop where you look, if a button is held and the last one is long enough ago.
+    /// It applies to physics at once and streams to the terrain.
+    fn dig_by_hand(&mut self) {
+        let now = self.engine.now;
+        // a load can take the clock back
+        let ready = self
+            .last_scoop
+            .is_none_or(|(t, takes)| now.abs_diff(t) >= takes);
+        // a computer that can't keep up digs more slowly
+        let ready = ready && self.unpaid < MOST_UNPAID;
+        let Some((dig, brush)) = self.digging.filter(|_| ready && !self.is_dead()) else {
+            return;
+        };
+        if let Some(q) = self.aimed_at(&self.player) {
+            let at = Position::new(self.player.cell, q);
+            let hard = |m: materials::Id| materials::ALL[m].ticks;
+            let takes = self
+                .material_at(&at)
+                .filter(|_| dig)
+                .map_or(FILL_TICKS, hard);
+            self.last_scoop = Some((now, takes));
+            self.push_edit(&at, brush / self.params.r_meters, dig);
+        }
+    }
+
+    /// Whether the body, having jumped, still waits for the ground around it: it would
+    /// fall through what isn't there yet.
+    fn waits_for_ground(&mut self) -> bool {
+        if self.hold == 0 {
+            return false;
+        }
+        if !self.ground_known(&self.body_pos()) {
+            self.hold -= 1;
+            return true;
+        }
+        self.hold = 0;
+        if std::mem::take(&mut self.righting) {
+            self.stand_up();
+        }
+        false
+    }
+
+    /// Turn the body upright at once.
+    fn stand_up(&mut self) {
+        let g = Ground(self.field()).gravity(&self.body_pos());
+        if mdot(&g, &g) < 1e-24 {
+            return;
+        }
+        let f = self.player.frame;
+        let (up, ahead) = (scale(&g, -1.0), scale(&f.col(2), -1.0));
+        let r_m = self.params.r_meters;
+        let f = LocalFrame::upright(self.body_pos(), &up, &ahead, r_m).anchor;
+        (self.player.cell, self.player.frame) = (f.cell, f.m);
+        self.last = f;
+        self.shown = f;
+        if !self.is_spectating() {
+            self.camera.snap(&self.player, r_m, self.third_person);
+        }
     }
 
     /// Move the body by `dt`, against the snapshot of the field.
@@ -1426,6 +1602,7 @@ impl World {
             grid: Some((h, &self.grid)),
             safe: self.safe_step(),
         };
+        self.player.pace = self.pace;
         self.player.step(dt, input, &mut f, self.params.r_meters);
         self.player.rechart();
         self.player.hold_in_world();
@@ -1460,6 +1637,8 @@ impl World {
         self.last = self.body_at();
         self.shown = self.last;
         self.motion = None;
+        self.hold = HOLD_TICKS;
+        self.righting = false;
     }
 
     /// The body as it is on screen.
@@ -1472,12 +1651,30 @@ impl World {
 
     /// The point of the terrain you look at (in the body's chart).
     fn aim(&self) -> Option<V4> {
+        let q = self.aimed_at(&self.seen())?;
+        Some(chart_map(self.shown.cell, self.player.cell).apply(&q))
+    }
+
+    /// The point of the terrain that `body` looks at, in its own chart.
+    fn aimed_at(&self, body: &Player) -> Option<V4> {
         let r_m = self.params.r_meters;
         let mut f = self.field();
-        let (q, _) = self
-            .seen()
-            .trace(&mut f, 40.0 / r_m, 0.05 / r_m, 0.1 / r_m)?;
-        Some(chart_map(self.shown.cell, self.player.cell).apply(&q))
+        let hit = body.trace(&mut f, 40.0 / r_m, 0.05 / r_m, 0.1 / r_m)?;
+        Some(hit.0)
+    }
+
+    /// What the terrain you look at is made of, while it is in reach of the brush.
+    pub fn aimed_material(&self) -> Option<materials::Id> {
+        if self.camera_leads() {
+            return None;
+        }
+        self.material_at(&Position::new(self.player.cell, self.aim()?))
+    }
+    /// What the terrain is made of at `at`, or would be if there were any. None where
+    /// it isn't loaded.
+    fn material_at(&self, at: &Position) -> Option<materials::Id> {
+        let (cell, m) = locate(at.cell, &at.p);
+        Some(self.snap.fields.get(&cell)?.material(&m.apply(&at.p)))
     }
 
     /// Where the camera is.
@@ -1713,7 +1910,7 @@ impl World {
     /// only drawn (and the mesh it replaces only removed) once it is uploaded, so
     /// terrain never blinks out while uploads lag behind meshing.
     pub fn mark_uploaded(&self, ids: Vec<u64>) {
-        let ids: Vec<u64> = ids.into_iter().filter(|&id| id < LAMP_ID_BASE).collect();
+        let ids: Vec<u64> = ids.into_iter().filter(|&id| !lights::is_lamp(id)).collect();
         if !ids.is_empty() {
             let _ = self.tx.send(Cmd::Uploaded(ids));
         }
@@ -1756,12 +1953,6 @@ impl World {
         let h = 0.3 / self.params.r_meters;
         let mut f = self.field();
         self.player.surface_normal(&mut f, h)
-    }
-    /// Direction of the sky's light point in camera coordinates (unit 3-vector).
-    pub fn sky_dir(&self) -> [f64; 3] {
-        let s = self.view().apply(&LIGHT);
-        let l = (s[0] * s[0] + s[1] * s[1] + s[2] * s[2]).sqrt();
-        [s[0] / l, s[1] / l, s[2] / l]
     }
     /// Home beacon in camera coordinates (Klein direction and distance in R).
     pub fn home_in_camera(&self) -> (V4, f64) {

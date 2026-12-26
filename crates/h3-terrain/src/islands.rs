@@ -12,6 +12,7 @@
 //! It is removed with dig balls that cover it without reaching any other solid.
 
 use crate::edits::{apply_edit, EditMode, EditOp};
+use crate::features;
 use crate::field::{CellField, FieldIndex};
 use crate::lorentz::*;
 use crate::solid::Solid;
@@ -268,7 +269,10 @@ impl IslandJob {
                     Arc::new(CellField {
                         cell: c,
                         caps,
+                        features: features::near(&f.features, &ctr, near),
                         edits: f.edits.clone(),
+                        makeup: f.makeup,
+                        shine: vec![],
                     }),
                 )
             })
@@ -329,8 +333,7 @@ fn islands_in(
             fields.get(&cell).cloned().unwrap_or_else(|| {
                 Arc::new(CellField {
                     cell,
-                    caps: vec![],
-                    edits: None,
+                    ..Default::default()
                 })
             })
         });
@@ -402,7 +405,7 @@ mod tests {
         let t = Arc::new(generate(&params, spawn_slot()));
         let mut solids = HashMap::new();
         solids.insert(t.slot, t.clone());
-        let mut index = FieldIndex::new(crate::stream::FIELD_MARGIN);
+        let mut index = FieldIndex::new();
         index.add_solid(&t);
         (params, solids, index)
     }
@@ -456,7 +459,9 @@ mod tests {
             .max_by(|a, b| a.r0.partial_cmp(&b.r0).unwrap())
             .unwrap();
         let mid = hnorm(&add(&cap.a, &cap.b));
-        let c = exp_map(&mid, &cap.n0, cap.r0.min(cap.r1) - 6.0 / r_m);
+        // under the deepest crack in the bark
+        let under = cap.r0.min(cap.r1) * (1.0 - crate::bark::most(&cap.grain).1);
+        let c = exp_map(&mid, &cap.n0, under - 6.0 / r_m);
         assert!(
             index.eval(&solids, t.slot, &c) < -4.0 / r_m,
             "deep inside the chain"
@@ -519,7 +524,10 @@ mod tests {
             .max_by(|a, b| a.r0.partial_cmp(&b.r0).unwrap())
             .unwrap();
         let mid = hnorm(&add(&cap.a, &cap.b));
-        let c = exp_map(&mid, &cap.n0, cap.r0.min(cap.r1) - 6.0 / r_m);
+        // with 6 m of wood around it, also where the bark has a deep crack
+        let down = |m: i32| exp_map(&mid, &cap.n0, cap.r0.min(cap.r1) - m as f64 / r_m);
+        let deep = |c: &V4| index.eval(&solids, t.slot, c) * r_m < -6.0;
+        let c = (0..100).map(down).find(deep).unwrap();
         let op = carve_shell(&mut index, &solids, t.slot, &c, r_m);
         // the same 8 m³ cube, judged against a 4 m³ limit, is too big to remove
         assert!(islands_up_to(&mut index, &solids, &op, r_m, 4.0).is_empty());

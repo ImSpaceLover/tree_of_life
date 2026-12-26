@@ -6,8 +6,9 @@
 //! ```text
 //! teleport <u> <v> <w>   move the player in its cell's chart
 //! spawn <kind> [u v w]   queue a spawn at the player's feet, or in the chart; the
-//!                        kind is a number or `spider`, which appears ahead of you
+//!                        kind is a number, or a creature, which appears ahead of you
 //! order <ahead> <turn>   send every creature on (m/s, rad/s to the left)
+//! order <ahead> <turn> <climb>  the same in the air (m/s up), for those with wings
 //! order off              let them decide for themselves again
 //! damage <amount>        queue damage on the player entity
 //! kill                   kill the body: the camera spectates its death point
@@ -17,8 +18,10 @@
 //! spectator              let the camera fly on its own, or bring it back
 //! time <scale>           time scale, 0..8 (clamped); 0 freezes the world
 //! entities               every entity, with its active/dormant flag
+//! gathered               what you dug out, and what you aim at
 //! events                 how many engine events are pending
-//! preset <pc | deck>     view distance and detail for a machine
+//! preset <pc | low>      view distance and detail for a machine
+//! sun <here | back>      put the sun where the camera looks, or back in its place
 //! ```
 //!
 //! Everything that changes the tick (spawn, damage, param) is queued and
@@ -27,21 +30,23 @@
 
 use crate::frame::Position;
 use crate::lorentz::to_half;
+use crate::materials::ALL;
 use crate::params::Preset;
 use crate::player::Mode;
 use crate::testworld::TestWorld;
 use crate::world::{
-    creatures::{MAX_AHEAD, MAX_TURN},
-    kind_named, World, ACTIVE_RADIUS, KIND_SPIDER, MAX_TIME_SCALE, PARAM_RANGES, RESPAWN_DELAY_S,
+    creatures::{MAX_AHEAD, MAX_CLIMB, MAX_FLY, MAX_TURN},
+    kind_named, Kind, World, ACTIVE_RADIUS, MAX_TIME_SCALE, PARAM_RANGES, RESPAWN_DELAY_S,
 };
 use h3_engine::commands::Command;
 use h3_sim::walker::Order;
 
-const USAGE: &str = "usage: teleport <u> <v> <w> | spawn <kind | spider> [u v w] \
-     | order <ahead> <turn> | order off | damage <amount> \
+const USAGE: &str =
+    "usage: teleport <u> <v> <w> | spawn <kind | spider | centipede | beetle> [u v w] \
+     | order <ahead> <turn> [climb] | order off | damage <amount> \
      | kill | param <name> <value> | fly | walk | respawn | spectator | time <scale> \
-     | entities | events | world <default|cylinder|sphere|hyperplane> [radius] \
-     | preset <pc|deck>";
+     | entities | gathered | events | world <default|cylinder|sphere|hyperplane> [radius] \
+     | preset <pc|low> | sun <here|back>";
 
 /// Run one console line against `world`; the answer is exactly one line.
 pub fn run(world: &mut World, line: &str) -> String {
@@ -100,7 +105,26 @@ pub fn run(world: &mut World, line: &str) -> String {
             }
             entities(world)
         }
+        "gathered" => {
+            if !args.is_empty() {
+                return usage("gathered takes no arguments");
+            }
+            gathered(world)
+        }
         "world" => enter_world(world, &args),
+        "sun" => match args.as_slice() {
+            ["here"] => {
+                // looking at it already is no reason to put it back
+                world.sun_back();
+                world.move_sun();
+                "the sun is where you look".to_string()
+            }
+            ["back"] => {
+                world.sun_back();
+                "the sun is back in its place".to_string()
+            }
+            _ => usage("sun takes `here` or `back`"),
+        },
         "preset" => match args.as_slice() {
             [name] => match Preset::parse(name) {
                 Some(p) => {
@@ -111,7 +135,7 @@ pub fn run(world: &mut World, line: &str) -> String {
                         p.view, p.voxel_range, p.voxel_m
                     )
                 }
-                None => format!("error: unknown preset `{name}` — pc or deck"),
+                None => format!("error: unknown preset `{name}` — pc or low"),
             },
             _ => usage("preset takes a name"),
         },
@@ -127,6 +151,16 @@ pub fn run(world: &mut World, line: &str) -> String {
 
 fn usage(what: &str) -> String {
     format!("error: {what} — {USAGE}")
+}
+
+/// What you dug out (m³ by material), and what the terrain you look at is made of.
+fn gathered(world: &World) -> String {
+    let have = ALL.iter().zip(world.gathered());
+    let have: Vec<String> = have
+        .map(|(m, &cm3)| format!("{} {:.1}", m.id, cm3 as f64 / 1e6))
+        .collect();
+    let aim = world.aimed_material().map_or("nothing", |m| ALL[m].id);
+    format!("{} m³, aiming at {aim}", have.join(", "))
 }
 
 /// `world <name> [radius in metres]`: a test world, or back to the trees.
@@ -196,8 +230,9 @@ fn spawn(world: &mut World, args: &[&str]) -> String {
     }
     let Some(kind) = kind_named(args[0]) else {
         return format!(
-            "error: bad kind `{}` — expected spider or a number",
-            args[0]
+            "error: bad kind `{}` — expected {} or a number",
+            args[0],
+            Kind::names()
         );
     };
     let at = if args.len() == 4 {
@@ -212,9 +247,9 @@ fn spawn(world: &mut World, args: &[&str]) -> String {
             Some(at) => at,
             None => return PAST_THE_EDGE.to_string(),
         }
-    } else if kind == KIND_SPIDER {
-        // not where you stand
-        match world.stand_ahead(4.0, 0.0) {
+    } else if let Some(gait) = world.gait(kind) {
+        // not where you stand, whichever way its tail lies
+        match world.stand_ahead(4.0 + gait.length(), 0.0) {
             Some(f) => f.anchor.pos(),
             None => return "error: no ground ahead of you".to_string(),
         }
@@ -232,7 +267,7 @@ fn spawn(world: &mut World, args: &[&str]) -> String {
     }
 }
 
-/// `order <ahead> <turn>`: what all creatures do until `order off`.
+/// `order <ahead> <turn> [climb]`: what all creatures do until `order off`.
 fn order(world: &mut World, args: &[&str]) -> String {
     if args == ["off"] {
         world.order_creatures(None);
@@ -241,11 +276,19 @@ fn order(world: &mut World, args: &[&str]) -> String {
     let v: Vec<f64> = args.iter().filter_map(|a| a.parse().ok()).collect();
     match (args.len(), v.as_slice()) {
         (2, &[ahead, turn]) if ahead.abs() <= MAX_AHEAD && turn.abs() <= MAX_TURN => {
-            world.order_creatures(Some(Order { ahead, turn }));
+            world.order_creatures(Some(Order::walk(ahead, turn)));
             format!("creatures: {ahead} m/s ahead, turning {turn} rad/s")
         }
+        (3, &[ahead, turn, climb])
+            if ahead.abs() <= MAX_FLY && turn.abs() <= MAX_TURN && climb.abs() <= MAX_CLIMB =>
+        {
+            let climb = Some(climb);
+            world.order_creatures(Some(Order { ahead, turn, climb }));
+            format!("creatures with wings: {ahead} m/s ahead, turning {turn} rad/s, in the air")
+        }
         _ => format!(
-            "error: order takes `off`, or a speed up to {MAX_AHEAD} m/s and a turn up to {MAX_TURN} rad/s"
+            "error: order takes `off`, or a speed up to {MAX_AHEAD} m/s and a turn up to {MAX_TURN} rad/s, \
+             or up to {MAX_FLY} m/s, a turn and a climb up to {MAX_CLIMB} m/s"
         ),
     }
 }
@@ -510,6 +553,8 @@ mod tests {
         let mut w = World::new(params());
         run_until(&mut w, FrameInput::default(), 60, |w| w.player.grounded);
         let good = [
+            // while there is ground ahead: `respawn` puts you in the air above it
+            ("spawn 3", "spawn queued: kind 3"),
             ("fly", "flying"),
             ("walk", "walking"),
             ("respawn", "respawned"),
@@ -519,7 +564,6 @@ mod tests {
             ("time 1", "time scale 1"),
             ("spectator", "spectator on"),
             ("spectator", "spectator off"),
-            ("spawn 3", "spawn queued: kind 3"),
             ("spawn 3 0.5 0.5 1.5", "spawn queued: kind 3"),
             ("damage 10", "damage queued: 10 on the player"),
             ("param girth 0.2", "param girth = 0.2 queued"),
@@ -564,18 +608,35 @@ mod tests {
     /// `world cylinder 3` builds a branch of that radius under your feet, and
     /// `world default` brings the trees back.
     #[test]
+    fn sun_goes_there_and_back() {
+        let mut w = World::new(params());
+        for bad in ["sun", "sun set", "sun here now"] {
+            assert!(run(&mut w, bad).starts_with("error:"), "{bad}");
+        }
+        for _ in 0..2 {
+            assert_eq!(run(&mut w, "sun here"), "the sun is where you look");
+            assert!(w.sun_moved() && w.sky_dir()[2] < -0.999);
+        }
+        assert_eq!(run(&mut w, "sun back"), "the sun is back in its place");
+        assert!(!w.sun_moved());
+    }
+
+    #[test]
     fn preset_sets_view_and_detail() {
         let mut w = World::new(params());
-        for bad in ["preset", "preset toaster", "preset pc deck"] {
+        for bad in ["preset", "preset toaster", "preset pc low"] {
             assert!(run(&mut w, bad).starts_with("error:"), "{bad}");
         }
         assert_eq!(
-            run(&mut w, "preset deck"),
-            "preset deck: view 2 R, voxels to 0.25 R, finest 2 m"
+            run(&mut w, "preset low"),
+            "preset low: view 4 R, voxels to 0.25 R, finest 2 m"
         );
         assert_eq!(w.params.mesh_workers, 3);
         run(&mut w, "preset pc");
-        assert_eq!((w.params.view, w.params.mesh_workers), (4.0, 0));
+        assert_eq!(
+            (w.params.view, w.params.mesh_workers),
+            (WorldParams::default().view, 0)
+        );
     }
 
     #[test]

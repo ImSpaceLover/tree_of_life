@@ -50,6 +50,10 @@ pub fn snorm(v: &V4) -> V4 {
 pub fn hdist(a: &V4, b: &V4) -> f64 {
     (-mdot(a, b)).max(1.0).acosh()
 }
+/// Whether `p` can be a point of H³: finite and on the hyperboloid.
+pub fn valid_point(p: &V4) -> bool {
+    p.iter().all(|x| x.is_finite()) && p[3] > 0.0 && (mdot(p, p) + 1.0).abs() < 1e-3 * p[3] * p[3]
+}
 /// Project `v` onto the tangent space at the hyperboloid point `p`.
 #[inline]
 pub fn tangent_at(p: &V4, v: &V4) -> V4 {
@@ -105,19 +109,20 @@ pub fn to_half(p: &V4) -> [f64; 3] {
 /// Complete a Minkowski-orthonormal basis of the tangent space at `p`, starting
 /// from the given orthonormal tangent vectors. Returns exactly three vectors.
 pub fn complete_basis(p: &V4, given: &[V4]) -> [V4; 3] {
-    let mut out: Vec<V4> = given.to_vec();
+    let mut out = [[0.0; 4]; 3];
+    out[..given.len()].copy_from_slice(given);
     let cands: [V4; 4] = [
         [1.0, 0.0, 0.0, 0.0],
         [0.0, 1.0, 0.0, 0.0],
         [0.0, 0.0, 1.0, 0.0],
         [0.0, 0.0, 0.0, 1.0],
     ];
-    while out.len() < 3 {
+    for n in given.len()..3 {
         let mut best = [0.0; 4];
         let mut bn = 0.0;
         for c in cands.iter() {
             let mut v = tangent_at(p, c);
-            for e in out.iter() {
+            for e in &out[..n] {
                 v = orth_to(&v, e);
             }
             let n2 = mdot(&v, &v);
@@ -126,9 +131,9 @@ pub fn complete_basis(p: &V4, given: &[V4]) -> [V4; 3] {
                 best = v;
             }
         }
-        out.push(scale(&best, 1.0 / bn.sqrt()));
+        out[n] = scale(&best, 1.0 / bn.sqrt());
     }
-    [out[0], out[1], out[2]]
+    out
 }
 
 /// 4×4 matrix, column-major.
