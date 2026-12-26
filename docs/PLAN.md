@@ -541,7 +541,7 @@ All of it behind the `dev` feature.
     and generation on a pure-Rust maths library with the first new version.
     Trees are fewer and larger, and their glowing fruits are the main light.
     Painted leaves and see-through resin, which every world gets.
-- **M6: H² inventory.**
+- **M6: H² inventory** (details: `docs/M6-PLAN.md`).
   - Geometry and tests, Control, rules, `MoveItem`, pickups, death stash.
   - The world save (`TOL1`) gets the inventory and script state, with a
     migration from the format before it, tested on a stored file.

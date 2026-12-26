@@ -41,7 +41,7 @@ a single branch of the worlds people already have.
 - No `Shape` trait. Tubes, balls and planes are a `CapsuleKind`; the trait
   comes with the structures that need it (M8).
 - No slippery, burning or rotting ground, no liquids.
-- Leaves stay drawn only. So do fruits, until you can take one (M6).
+- Leaves and fruits stay drawn only.
 - Creatures and scripts don't sense materials.
 
 ---
