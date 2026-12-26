@@ -139,6 +139,10 @@ impl Feature {
             Shape::Ring(_) => self.at,
         }
     }
+    /// How thick it is where it is thickest.
+    pub fn thick(&self) -> f64 {
+        self.r[0].max(self.r[1])
+    }
     pub fn sdf(&self, p: &V4) -> f64 {
         match self.shape {
             Shape::Rod(len) => {

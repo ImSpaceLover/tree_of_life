@@ -245,6 +245,8 @@ pub fn grow(seed: u32, rules: &Rules, slot: Cell) -> Growth {
         balls: vec![],
         features: vec![],
         taken: vec![],
+        glow: vec![],
+        halls: vec![],
     };
     if !first.grows(rules) {
         return tree;

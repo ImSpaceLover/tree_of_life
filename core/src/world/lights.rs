@@ -158,6 +158,12 @@ impl World {
     /// number (it is tangent to where the thing is), and the sum of the strengths.
     pub fn shine_on(&self, at: &Position) -> [f32; 4] {
         let (mut v, mut all, mut moon) = ([0.0; 4], 0.0, false);
+        let open = self.openness(at);
+        let stands = |c: &Position, up: &V4| {
+            let (cell, m) = locate(c.cell, &c.p);
+            let field = self.snap.fields.get(&cell);
+            field.is_none_or(|f| f.stands(&m.apply(&c.p), &m.apply(up)))
+        };
         for (slot, s) in &self.snap.shine {
             let p = at.in_chart(*slot);
             if !s.reaches(&p) {
@@ -166,6 +172,16 @@ impl World {
             // each tree has its own light from infinity, but it is one light
             let (from, sum) = if moon { s.fruits_at(&p) } else { s.at(&p) };
             moon |= s.has_moon();
+            let (mut from, mut sum) = (scale(&from, open), open * sum);
+            if open < 1.0 {
+                // what glows in caves, as in `Shine::in_the_open`
+                let near = s.glow_near(&p, 0.0).copied();
+                let near = near.filter(|c| stands(&Position::new(*slot, c.at), &c.up));
+                let glow = crate::shine::Shine::default().and_glow(near.collect());
+                let (u, more) = glow.glow_at(&p);
+                from = lin(&from, 1.0, &u, 1.0 - open);
+                sum += (1.0 - open) * more;
+            }
             let map = chart_map(*slot, self.render_cell());
             v = add(&v, &map.apply(&from));
             all += sum;

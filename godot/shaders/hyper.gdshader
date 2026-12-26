@@ -87,6 +87,36 @@ float bark_ridges(float a, float t, float r, float d) {
 	return 0.45 + 0.75 * light;
 }
 
+// What grows on ridged bark, the same as patches() in bark.rs: high where there is moss, low
+// where there is lichen.
+const float PATCHES[5] = float[5](3.0, 11.0, 37.0, 129.0, 451.0);
+const float HIGH[5] = float[5](0.45, 0.4, 0.35, 0.35, 0.35);
+
+float bark_patches(float a, float t, float r, float d) {
+	float sum = 0.0;
+	for (int i = 0; i < 5; i++) {
+		float n = PATCHES[i];
+		float wide = 6.2831853 * r / n;
+		float shown = clamp((wide - 0.0012) / 0.0008, 0.0, 1.0) * clamp(wide / max(d, 1e-6) * 100.0 - 0.6, 0.0, 1.0);
+		float l = a * n;
+		float one = sin(n * t + 1.9 * sin(0.35 * l + float(i)));
+		float two = sin(0.6 * l + 1.7 * sin(floor(0.5 * n) * t + 2.0 * float(i)));
+		sum += HIGH[i] * shown * one * two;
+	}
+	return sum;
+}
+
+// Bark of the color `base` with moss where little light falls on it, and lichen where a
+// fruit shines on it. `to_light` is 1 where it faces the light and -1 on the far side.
+vec3 grown(vec3 base, float light, float patches, float to_light, float all) {
+	float dark = 0.5 - 0.5 * to_light;
+	float moss = smoothstep(0.0, 0.12, patches + 0.9 * dark - 0.75);
+	float lichen = smoothstep(0.0, 0.08, 0.7 * (1.0 - dark) - patches - 0.93) * smoothstep(0.03, 0.2, all);
+	// cracks in the bark stay dark under both
+	base = mix(base, vec3(0.06, 0.17, 0.025) * light, 0.85 * moss);
+	return mix(base, vec3(0.30, 0.36, 0.22) * light, 0.75 * lichen);
+}
+
 // A clump of leaves, painted: the light on it falls in four tones, cool in the shade and
 // warm by a fruit, and the dabs move the edges between them. No light has a gradient.
 vec3 painted(vec4 h, float d, vec4 n, vec3 base, vec3 at, float open, float e) {
@@ -146,6 +176,7 @@ void fragment() {
 	}
 	vec4 n = vn + md(vn, h) * h;
 	n *= inversesqrt(max(md(n, n), 1e-30));
+	vec4 smooth_n = n;
 	if (mat > 0.1 && mat < 0.4) {
 		// voxel terrain is shaded flat, a facet per triangle: the face normal is the
 		// tangent direction Minkowski-orthogonal to the point and its screen-space
@@ -171,13 +202,26 @@ void fragment() {
 	vec3 base = pow(max(vcol.rgb, 0.0), vec3(2.2));
 	// How open to the sky this point is: 1 outside, 0 deep in a dug cave.
 	float open = clamp(vcol.a, 0.0, 1.0);
+	// voxels bring their patches along
+	float patches = vex.x;
+	bool tube = mat < 0.1;
+	float grows = mat > 0.1 && mat < 0.4 ? clamp(vex.y, 0.0, 1.0) : 0.0;
 	if (mat > 0.02 && mat <= 0.07) {
 		base *= pow(bark_ridges(vex.x / 1.5, vex.y * 6.2831853, vex.w, d), 2.2);
+		patches = bark_patches(vex.x / 1.5, vex.y * 6.2831853, vex.w, d);
+		grows = 1.0;
 	} else if (mat <= 0.02) { // plates and cracks in the branch's own coordinates
 		float a = vex.x;
 		float t = vex.y * 6.2831853;
 		float plates = sin(a * 2.1 + 2.4 * sin(t * 7.0 + a * 0.6)) * sin(t * 13.0 + 1.7 * sin(a * 1.3));
 		base *= 0.8 + 0.2 * smoothstep(-0.6, 0.6, plates);
+	}
+	if (grows > 0.0) {
+		float all = max(vall, 0.0);
+		float to_light = clamp(md(smooth_n, vshine) / (all + 0.05), -1.0, 1.0);
+		// how dark the cracks are, next to bark without any
+		float light = 1.6 * dot(base, vec3(0.3, 0.5, 0.2)) / max(dot(vcol.rgb * vcol.rgb, vec3(0.3, 0.5, 0.2)), 1e-3);
+		base = mix(base, grown(base, tube ? min(light, 1.5) : 1.0, patches, to_light, all), grows * open);
 	}
 	float e = hyp_shine(n, vshine, vall);
 	vec3 col = mat > 0.4 && mat < 0.75 ? painted(h, d, n, base, vec3(vex.x, vex.y, vex.w), open, e)

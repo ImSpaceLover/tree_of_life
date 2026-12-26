@@ -8,6 +8,7 @@
 use super::{Kind, STEP};
 use crate::features::{Feature, Stuff};
 use crate::lorentz::*;
+use crate::mushrooms::Room;
 use crate::rng::Rng;
 use crate::solid::{Ball, BallKind};
 use crate::tree::Limb;
@@ -29,6 +30,8 @@ const HOLLOW: (f64, f64) = (0.04, 0.12);
 /// limb. Down is toward the axis: the core that is left is the floor.
 const ASIDE: f64 = 0.52;
 const WIDE: f64 = 0.27;
+/// The hollow is within this much of the limb, and leaves end there: in the wood.
+const CORE: f64 = 0.9;
 /// How far (R) above the bark a place is kept free where you start.
 const START: f64 = 0.03;
 /// How often a find looks for a free place.
@@ -85,7 +88,11 @@ pub struct Found {
     /// What to draw of them from afar.
     pub balls: Vec<Ball>,
     pub taken: Vec<(V4, f64)>,
-    /// Their radii again.
+    /// Where no light reaches, and mushrooms may grow.
+    pub rooms: Vec<Room>,
+    /// See [`Solid::halls`](crate::solid::Solid::halls).
+    pub halls: Vec<Feature>,
+    /// The radii of `taken` again.
     sizes: Vec<Len>,
 }
 
@@ -142,6 +149,12 @@ impl Found {
         let sizes = self.sizes[n..].iter();
         self.taken[n..].iter().zip(sizes).map(|(x, s)| (x.0, *s))
     }
+    /// No leaves in the limb from here to there along it.
+    fn clear(&mut self, at: &Spot, from: f64, to: f64) {
+        let ends = [from, to].map(|x| at.moved(x, 0.0).axis);
+        let rod = Feature::rod(Stuff::Hole, ends[0], ends[1], [CORE * at.r; 2], 0.0);
+        self.halls.push(rod);
+    }
     /// A swelling with a rim, as wide as `size` in all. Open, it is a hole so `deep`.
     fn knot(&mut self, at: &Spot, size: f64, deep: Option<f64>, dice: &mut Rng) {
         let (wide, thick) = (0.72 * size, 0.28 * size);
@@ -162,6 +175,9 @@ impl Found {
         // it is rotten at the bottom, and wider
         let end = Feature::ball(Stuff::Hole, to, dice.range(0.9, 1.3) * r, 0.5 * r);
         self.features.extend([hole, end]);
+        self.rooms.push(Room(vec![(to, 0.9 * r, out)]));
+        let side = 0.4 * deep + 1.5 * r;
+        self.clear(at, -side, side);
     }
 
     /// A heap of round lumps, `size` in radius.
@@ -270,6 +286,13 @@ impl Found {
             0.6 * narrow,
         );
         self.features.push(lip);
+        let middle = |k: usize| {
+            let f = k as f64 / PARTS as f64;
+            let (p, out) = at.moved(f * long, wind * f).up(ASIDE * r);
+            (p, wide[k], out)
+        };
+        self.clear(at, -0.3 * r, long + 0.3 * r);
+        self.rooms.push(Room((0..=PARTS).map(middle).collect()));
         for (p, w) in path.iter().zip(&wide) {
             self.take(*p, 1.2 * w);
         }

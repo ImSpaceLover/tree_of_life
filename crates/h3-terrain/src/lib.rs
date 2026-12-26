@@ -14,6 +14,7 @@ pub mod islands;
 pub mod lod;
 pub mod materials;
 pub mod mesh;
+pub mod mushrooms;
 pub mod params;
 pub mod places;
 pub mod shine;

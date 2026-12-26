@@ -15,7 +15,11 @@ pub const MAT_BARK: f32 = 0.0;
 pub const MAT_RIDGES: f32 = 0.05;
 /// Resin that ran: plain, and left to the terrain where that is fine enough, like bark.
 pub const MAT_RESIN: f32 = 0.08;
+/// Voxel terrain.
+pub const MAT_VOXEL: f32 = 0.25;
 pub const MAT_LEAF: f32 = 0.5;
+/// The cap of a glowing mushroom.
+pub const MAT_CAP: f32 = 0.8;
 pub const MAT_GLOW: f32 = 1.0;
 
 #[derive(Clone, Debug, Default)]
@@ -60,6 +64,15 @@ impl MeshData {
         self.nor.push(f(n));
         self.col.push([c[0], c[1], c[2], 1.0]);
         self.ex.push([ex[0], ex[1], ex[2], 0.0]);
+        (self.pos.len() - 1) as i32
+    }
+    /// A new corner in the middle of the edge from `a` to `b`, where a picture of the whole
+    /// triangle has it: with it nothing looks different.
+    pub(crate) fn halfway(&mut self, a: i32, b: i32) -> i32 {
+        let (a, b) = (a as usize, b as usize);
+        for v in [&mut self.pos, &mut self.nor, &mut self.col, &mut self.ex] {
+            v.push(std::array::from_fn(|i| 0.5 * (v[a][i] + v[b][i])));
+        }
         (self.pos.len() - 1) as i32
     }
     pub(crate) fn grid(&mut self, base: i32, rows: usize, cols: usize) {

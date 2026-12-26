@@ -75,6 +75,34 @@ pub fn light(a: f64, th: f64, r: f64, finest: f64) -> f32 {
     (0.45 + 0.75 * light) as f32
 }
 
+/// Around a branch, so many patches of moss and lichen of each size, and how much each
+/// counts. They fade out like ridges as they get narrower, but later.
+const PATCHES: [(f64, f64); 5] = [
+    (3.0, 0.45),
+    (11.0, 0.4),
+    (37.0, 0.35),
+    (129.0, 0.35),
+    (451.0, 0.35),
+];
+const PATCH_WIDTH: (f64, f64) = (0.0012, 0.002);
+
+/// What grows on ridged bark, to someone who sees nothing smaller than `finest` (R): moss
+/// where it is high, lichen where it is low, once the light has had its say (see `grown`
+/// in hyper.gdshader, which draws the same on tubes).
+pub fn patches(a: f64, th: f64, r: f64, finest: f64) -> f32 {
+    let mut sum = 0.0;
+    for (i, (n, high)) in PATCHES.into_iter().enumerate() {
+        let wide = TAU * r / n;
+        let shown = (0.25 * wide / finest - 1.0).clamp(0.0, 1.0)
+            * ((wide - PATCH_WIDTH.0) / (PATCH_WIDTH.1 - PATCH_WIDTH.0)).clamp(0.0, 1.0);
+        let (l, half) = (a * n, (0.5 * n).floor());
+        let one = (n * th + 1.9 * (0.35 * l + i as f64).sin()).sin();
+        let two = (0.6 * l + 1.7 * (half * th + 2.0 * i as f64).sin()).sin();
+        sum += high * shown * one * two;
+    }
+    sum as f32
+}
+
 fn width(i: usize, r: f64) -> f64 {
     TAU * r / SIZES[i].0
 }
@@ -167,6 +195,24 @@ mod tests {
             "the steepest: {} degrees",
             share(0.9999)
         );
+    }
+
+    /// Moss and lichen have room, everywhere and on limbs of any width.
+    #[test]
+    fn patches_have_no_seam_and_vary() {
+        for (a, _) in all_over() {
+            let [x, y] = [PI, -PI].map(|th| patches(a, th, 0.22, 1e-4));
+            assert!((x - y).abs() < 1e-6, "{x} and {y} at {a}");
+        }
+        for r in [0.02, 0.08, 0.29] {
+            let all: Vec<f32> = all_over().map(|(a, th)| patches(a, th, r, 1e-4)).collect();
+            let share = |f: fn(f32) -> bool| {
+                all.iter().filter(|x| f(**x)).count() as f64 / all.len() as f64
+            };
+            let (high, low) = (share(|x| x > 0.25), share(|x| x < -0.25));
+            assert!((0.12..0.4).contains(&high), "{high} at {r}");
+            assert!((0.12..0.4).contains(&low), "{low} at {r}");
+        }
     }
 
     #[test]

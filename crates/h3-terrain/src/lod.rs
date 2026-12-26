@@ -7,6 +7,7 @@
 //! triangles, and there is seven times as much to see.
 
 use crate::cuts::Gap;
+use crate::features::Feature;
 use crate::lorentz::*;
 use crate::mesh::{self, *};
 use crate::params::WorldParams;
@@ -307,10 +308,53 @@ pub fn piece_seen(
             continue;
         }
         if v.missing(d, ball_look(b, &t.grain).0) < v.margin {
+            let first = m.pos.len();
             add_ball(&mut m, &piece.map, b, &t.grain, d, v);
+            if b.kind == BallKind::Leaf && level == FULL {
+                clear_halls(&mut m, first, &piece.map, b, &t.halls);
+            }
         }
     }
     m
+}
+
+/// Thick limbs lie in the leaves, and some are hollow. Leave out what of the clump `b`,
+/// whose corners begin at `first`, is inside. The triangles around are cut smaller, along
+/// the same planes, so nothing else changes.
+fn clear_halls(m: &mut MeshData, first: usize, map: &M4, b: &Ball, halls: &[Feature]) {
+    /// How large a triangle at the edge may be, next to the limb: it reaches that far in.
+    const FINE: f64 = 0.2;
+    /// What is this near to the edge goes too: it is still in the wood.
+    const EDGE: f64 = 0.08;
+    let near: Vec<(Feature, f64)> = (halls.iter())
+        .filter(|h| h.sdf(&b.c) < 1.3 * b.r)
+        .map(|h| (h.transformed(map), h.thick()))
+        .collect();
+    if near.is_empty() {
+        return;
+    }
+    let from = m.idx.iter().position(|i| *i as usize >= first);
+    let Some(from) = from else { return };
+    let mut todo = m.idx.split_off(from);
+    while let Some(c) = todo.pop() {
+        let (b, a) = (todo.pop().unwrap(), todo.pop().unwrap());
+        let at = |i: i32| hnorm(&m.pos[i as usize].map(|x| x as f64));
+        let p = [at(a), at(b), at(c)];
+        let mid = hnorm(&add(&add(&p[0], &p[1]), &p[2]));
+        let wide = p.iter().map(|p| hdist(p, &mid)).fold(0.0, f64::max);
+        let (mut inside, mut cut) = (false, false);
+        for (h, r) in &near {
+            let out = h.sdf(&mid);
+            inside |= p.iter().all(|p| h.sdf(p) < EDGE * r);
+            cut |= out.abs() < wide && wide > FINE * r;
+        }
+        if cut && !inside {
+            let [ab, bc, ca] = [(a, b), (b, c), (c, a)].map(|(a, b)| m.halfway(a, b));
+            todo.extend([a, ab, ca, ab, b, bc, ca, bc, c, ab, bc, ca]);
+        } else if !inside {
+            m.idx.extend([a, b, c]);
+        }
+    }
 }
 
 /// Add a clump or fruit at distance `d`: all of it, or from farther off the side that
@@ -501,6 +545,50 @@ mod tests {
     use super::*;
     use crate::solid::spawn_slot;
     use crate::tree::generate;
+
+    /// No leaf is in a hollow limb, and none is missing anywhere else.
+    #[test]
+    fn hollows_are_free_of_leaves() {
+        let mut t = generate(&crate::params::WorldParams::default(), spawn_slot());
+        let halls = std::mem::take(&mut t.halls);
+        let v = Viewer {
+            at: t.root,
+            detail: 0.002,
+            sight: 7.0,
+            margin: 0.0,
+        };
+        // the leaves there are around hollows: how large in all, and where each is
+        let leaves = |t: &Solid| {
+            let (mut sum, mut mids) = (0.0, vec![]);
+            for piece in &t.pieces {
+                let m = piece_seen(t, piece, &[], FULL, 1.0, &v);
+                let halls: Vec<Feature> = halls.iter().map(|h| h.transformed(&piece.map)).collect();
+                for i in m.idx.chunks(3) {
+                    if m.ex[i[0] as usize][2] != mesh::MAT_LEAF {
+                        continue;
+                    }
+                    let at = |i: i32| hnorm(&m.pos[i as usize].map(|x| x as f64));
+                    let p = [at(i[0]), at(i[1]), at(i[2])];
+                    let mid = hnorm(&add(&add(&p[0], &p[1]), &p[2]));
+                    let deep = halls.iter().map(|h| h.sdf(&mid) / h.thick());
+                    let deep = deep.fold(f64::MAX, f64::min);
+                    let [a, b, c] = [(0, 1), (1, 2), (2, 0)].map(|(i, j)| hdist(&p[i], &p[j]));
+                    let s = 0.5 * (a + b + c);
+                    sum += (s * (s - a) * (s - b) * (s - c)).max(0.0).sqrt();
+                    mids.push(deep);
+                }
+            }
+            (sum, mids)
+        };
+        let (before, all) = leaves(&t);
+        t.halls = halls.clone();
+        let (after, now) = leaves(&t);
+        assert!(all.iter().any(|d| *d < -0.5), "none was in there anyway");
+        assert!(now.iter().all(|d| *d > -0.2));
+        // the hollows are a tiny part of the crown
+        assert!(after < before && after > 0.98 * before, "{before} {after}");
+        assert!(now.len() < 2 * all.len(), "{} {}", all.len(), now.len());
+    }
 
     /// A picture `N` points wide, 35 degrees across: the material (bark, leaf, fruit) of
     /// what is nearest at each.

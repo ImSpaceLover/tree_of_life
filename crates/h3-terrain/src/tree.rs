@@ -13,6 +13,7 @@
 use crate::features::Feature;
 use crate::frame::Position;
 use crate::lorentz::*;
+use crate::mushrooms::Cluster;
 use crate::params::*;
 use crate::shine::Shine;
 use crate::solid::{build_caps, build_pieces, make_chain, Ball, BallKind, Chain, Grain, Solid};
@@ -113,6 +114,9 @@ pub struct Growth {
     pub features: Vec<Feature>,
     /// Balls around them, where nothing else may grow.
     pub taken: Vec<(V4, f64)>,
+    pub glow: Vec<Cluster>,
+    /// See [`Solid::halls`].
+    pub halls: Vec<Feature>,
 }
 
 /// Grow the tree of a slot (nothing if the slot has none). Deterministic. Test worlds
@@ -260,9 +264,10 @@ pub fn build(slot: Cell, g: Growth) -> Solid {
     let mut tree = Solid {
         slot,
         chains: g.limbs.into_iter().filter_map(chain).collect(),
-        shine: Arc::new(Shine::of(&g.balls, g.moon)),
+        shine: Arc::new(Shine::of(&g.balls, g.moon).and_glow(g.glow)),
         balls: g.balls,
         features: g.features,
+        halls: g.halls,
         caps: vec![],
         pieces: vec![],
         piece_of: vec![],

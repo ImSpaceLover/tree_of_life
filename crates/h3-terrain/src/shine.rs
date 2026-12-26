@@ -11,10 +11,15 @@
 
 use crate::lorentz::*;
 use crate::mesh::MeshData;
+use crate::mushrooms::Cluster;
 use crate::solid::{Ball, BallKind};
 
 /// How far (R) a fruit's light goes.
 pub const SIGHT: f64 = 1.5;
+/// How far (R) the light of a mushroom goes.
+pub const GLOW_SIGHT: f64 = 0.04;
+/// How bright one is next to a fruit.
+const GLOW: f64 = 2.0;
 /// How bright the light from infinity is where there are too few fruits.
 pub const MOON: f64 = 0.3;
 /// The even light on trees so far away that nobody knows their fruits: about what those
@@ -33,6 +38,8 @@ pub struct Shine {
     even: f64,
     /// A ball around the fruits.
     around: Option<(V4, f64)>,
+    /// Mushrooms. They shine only where the sky doesn't.
+    pub glow: Vec<Cluster>,
 }
 
 /// Where a fruit is, and 1 / (3 r)², which says how fast its light fades.
@@ -67,7 +74,12 @@ impl Shine {
             moon,
             even: 0.0,
             around,
+            glow: vec![],
         }
+    }
+
+    pub fn and_glow(self, glow: Vec<Cluster>) -> Shine {
+        Shine { glow, ..self }
     }
 
     /// For a tree whose fruits nobody knows.
@@ -98,6 +110,7 @@ impl Shine {
         Shine {
             fruits: self.fruits.iter().map(there).collect(),
             around: self.around.map(|(c, r)| (map.apply(&c), r)),
+            glow: self.glow.iter().map(|c| c.transformed(map)).collect(),
             ..*self
         }
     }
@@ -108,6 +121,7 @@ impl Shine {
         let near = |f: &&Lamp| -mdot(&f.at, mid) < reach;
         Shine {
             fruits: self.fruits.iter().filter(near).cloned().collect(),
+            glow: self.glow_near(mid, wide).copied().collect(),
             ..*self
         }
     }
@@ -123,28 +137,38 @@ impl Shine {
 
     /// The light of the fruits alone.
     pub fn fruits_at(&self, p: &V4) -> Light {
-        let farthest = SIGHT.cosh();
-        let (mut v, mut all) = ([0.0; 4], self.even);
-        // how much of `p` itself is in the sum, to be taken out in the end
-        let mut own = 0.0;
-        for f in &self.fruits {
-            let ch = -mdot(p, &f.at);
-            if ch >= farthest {
-                continue;
-            }
-            // spheres in H³ grow by sinh²
-            let sh2 = (ch * ch - 1.0).max(0.0);
-            let u = (ch - 1.0).max(0.0) / (farthest - 1.0);
-            let fade = 1.0 - u * u;
-            let e = fade * fade / ((1.0 + f.fade * sh2) * ch.max(1.0).sqrt());
-            let k = e / sh2.max(1e-12).sqrt();
-            for (v, f) in v.iter_mut().zip(&f.at) {
-                *v += k * f;
-            }
-            own += k * ch;
-            all += e;
+        shining(p, SIGHT, self.even, self.fruits.iter().copied())
+    }
+
+    /// Mushrooms whose light comes within `wide` of `mid`.
+    pub fn glow_near(&self, mid: &V4, wide: f64) -> impl Iterator<Item = &Cluster> {
+        let reach = (GLOW_SIGHT + wide).cosh();
+        let mid = *mid;
+        self.glow.iter().filter(move |c| -mdot(&c.at, &mid) < reach)
+    }
+
+    /// The light of the mushrooms.
+    pub fn glow_at(&self, p: &V4) -> Light {
+        let lamp = |c: &Cluster| Lamp {
+            // a little above the ground, or that would get none
+            at: exp_map(&c.at, &c.up, 2.0 * c.r),
+            fade: 1.0 / (49.0 * c.r * c.r),
+        };
+        let (v, all) = shining(p, GLOW_SIGHT, 0.0, self.glow.iter().map(lamp));
+        (scale(&v, GLOW), all * GLOW)
+    }
+
+    /// The light at `p`, which is so `open` to the sky: 1 outside, 0 deep in the wood. The
+    /// deeper, the less comes from outside, and the more from what glows in there: so no
+    /// mushroom shines through the bark.
+    pub fn in_the_open(&self, p: &V4, open: f64) -> Light {
+        let (v, all) = self.at(p);
+        if open >= 1.0 || self.glow.is_empty() {
+            return (scale(&v, open), all * open);
         }
-        (lin(&v, 1.0, p, -own), all)
+        let (u, more) = self.glow_at(p);
+        let shut = 1.0 - open;
+        (lin(&v, open, &u, shut), all * open + more * shut)
     }
 
     /// Light the vertices of `m` from `first` on. `map` takes the slot's chart to the
@@ -160,6 +184,32 @@ impl Shine {
             m.lit.extend(at.iter().map(|p| packed(&near.at(p))));
         }
     }
+}
+
+/// The light of `lamps` that shine no farther than `sight`, and `even` light besides.
+fn shining(p: &V4, sight: f64, even: f64, lamps: impl Iterator<Item = Lamp>) -> Light {
+    let farthest = sight.cosh();
+    let (mut v, mut all) = ([0.0; 4], even);
+    // how much of `p` itself is in the sum, to be taken out in the end
+    let mut own = 0.0;
+    for f in lamps {
+        let ch = -mdot(p, &f.at);
+        if ch >= farthest {
+            continue;
+        }
+        // spheres in H³ grow by sinh²
+        let sh2 = (ch * ch - 1.0).max(0.0);
+        let u = (ch - 1.0).max(0.0) / (farthest - 1.0);
+        let fade = 1.0 - u * u;
+        let e = fade * fade / ((1.0 + f.fade * sh2) * ch.max(1.0).sqrt());
+        let k = e / sh2.max(1e-12).sqrt();
+        for (v, f) in v.iter_mut().zip(&f.at) {
+            *v += k * f;
+        }
+        own += k * ch;
+        all += e;
+    }
+    (lin(&v, 1.0, p, -own), all)
 }
 
 /// As a vertex keeps it. The direction's last number is left out: it is tangent to the

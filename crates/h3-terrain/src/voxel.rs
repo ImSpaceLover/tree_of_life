@@ -16,7 +16,7 @@
 use crate::features;
 use crate::field::{CellField, BLEND};
 use crate::lorentz::*;
-use crate::mesh::MeshData;
+use crate::mesh::{MeshData, MAT_VOXEL};
 use crate::shine::{self, Shine};
 use crate::tiling::*;
 use std::collections::HashMap;
@@ -27,7 +27,6 @@ pub const N: usize = 16;
 /// Cubes per terrain chunk edge in the game: big chunks keep the number of meshes
 /// (and draw calls) low.
 pub const CHUNK_N: usize = 32;
-pub const MAT_VOXEL: f32 = 0.25;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct NodeKey {
@@ -309,6 +308,22 @@ pub fn node_may_have_surface(fields: &HashMap<Cell, Arc<CellField>>, key: &NodeK
     lo <= 0.0 && hi >= 0.0
 }
 
+/// Where it begins to get dark in the wood and where it is, as deep as that (R).
+pub fn cave(r_meters: f64) -> (f64, f64) {
+    (2.0 / r_meters, 14.0 / r_meters)
+}
+
+/// How open to the sky a place is that lies so `deep` in the generated terrain (R): 1
+/// outside, 0 in deep caves. For `cave` see there;
+/// (0, 0) is nowhere.
+pub fn openness(deep: f64, cave: (f64, f64)) -> f64 {
+    if cave.1 <= 0.0 {
+        return 1.0;
+    }
+    let x = ((deep - cave.0) / (cave.1 - cave.0)).clamp(0.0, 1.0);
+    1.0 - x * x * (3.0 - 2.0 * x)
+}
+
 /// Mesh one node. Vertices are in the node's cell chart.
 pub fn mesh_node(job: &NodeJob) -> MeshData {
     let n = job.n;
@@ -353,7 +368,13 @@ pub fn mesh_node(job: &NodeJob) -> MeshData {
         shine.entry(*slot).or_insert_with(|| {
             let mid = chart_map(key.cell, *slot).apply(&center);
             let near = s.near(&mid, key.radius());
-            near.moved(&chart_map(*slot, key.cell))
+            let mut here = near.moved(&chart_map(*slot, key.cell));
+            here.glow.retain(|c| {
+                let (cell, m) = locate(key.cell, &c.at);
+                let field = job.fields.get(&cell);
+                field.is_none_or(|f| f.stands(&m.apply(&c.at), &m.apply(&c.up)))
+            });
+            here
         });
     }
     // Baked edits of the node's own cell, if its samples are points of their grid:
@@ -483,20 +504,18 @@ pub fn mesh_node(job: &NodeJob) -> MeshData {
                             on(pa.0, pb.0, 1, 2, &mut mask);
                             on(pa.1, pb.1, 4, 8, &mut mask);
                             on(pa.2, pb.2, 16, 32, &mut mask);
-                            let ex = [(u * 40.0) as f32, (v * 40.0) as f32, MAT_VOXEL];
                             let (c, cu, cv, ct) = canonical(key.cell, u, v, tt);
                             let owner = fields.get(&c);
                             let cp = point(cu, cv, ct);
-                            let (color, depth, tree) =
-                                owner.map_or((None, 0.0, None), |f| f.look(&cp, voxel));
-                            let vi = m.vert(&p, &nrm, color.unwrap_or(job.color), ex);
-                            let light = tree.and_then(|t| shine.get(&t)).map(|s| s.at(&p));
+                            let look = owner.map(|f| f.look(&cp, voxel)).unwrap_or_default();
+                            let grows = look.patches.is_some() as u8 as f32;
+                            let ex = [look.patches.unwrap_or(0.0), grows, MAT_VOXEL];
+                            let vi = m.vert(&p, &nrm, look.color.unwrap_or(job.color), ex);
+                            let open = openness(look.depth, job.cave);
+                            m.col[vi as usize][3] = open as f32;
+                            let shine = look.tree.and_then(|t| shine.get(&t));
+                            let light = shine.map(|s| s.in_the_open(&p, open));
                             m.lit.push(light.map_or([0.0; 4], |l| shine::packed(&l)));
-                            if job.cave.1 > 0.0 {
-                                let x = ((depth - job.cave.0) / (job.cave.1 - job.cave.0))
-                                    .clamp(0.0, 1.0);
-                                m.col[vi as usize][3] = (1.0 - x * x * (3.0 - 2.0 * x)) as f32;
-                            }
                             (vi, mask)
                         });
                         vs.push(entry);
@@ -510,6 +529,28 @@ pub fn mesh_node(job: &NodeJob) -> MeshData {
     }
     for t in &tris {
         m.idx.extend_from_slice(&[t[0].0, t[1].0, t[2].0]);
+    }
+    // the mushrooms that stand in this chunk, where its voxels are no larger than they are
+    let inside = |p: &V4| {
+        let [u, v, w] = to_half(p);
+        [(u, u0), (v, v0), (w.log2(), t0)]
+            .iter()
+            .all(|(x, x0)| (*x0..x0 + s).contains(x))
+    };
+    for (s, c) in shine
+        .values()
+        .flat_map(|s| s.glow.iter().map(move |c| (s, c)))
+    {
+        if c.r < 0.7 * voxel || locate(key.cell, &c.at).0 != key.cell || !inside(&c.at) {
+            continue;
+        }
+        let first = m.pos.len();
+        c.draw(&mut m);
+        for i in first..m.pos.len() {
+            let p = hnorm(&m.pos[i].map(|x| x as f64));
+            m.lit.push(shine::packed(&s.in_the_open(&p, 0.0)));
+            m.col[i][3] = 0.0;
+        }
     }
     // skirts: extrude boundary edges inward along -normal
     if job.skirt > 0.0 {

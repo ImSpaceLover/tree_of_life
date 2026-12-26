@@ -500,6 +500,8 @@ pub struct Solid {
     pub shine: Arc<Shine>,
     /// Lumps, holes and resin, in the slot chart.
     pub features: Vec<Feature>,
+    /// The pieces of limb with holes in them, as rods: no leaves are drawn in there.
+    pub halls: Vec<Feature>,
     /// Capsules in the slot chart (the input to the distance field).
     pub caps: Vec<Capsule>,
     pub pieces: Vec<Piece>,

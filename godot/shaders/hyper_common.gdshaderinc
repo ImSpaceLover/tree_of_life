@@ -112,6 +112,8 @@ vec3 hyp_lamps(vec4 h, float d, vec4 n, float head) {
 const vec3 NIGHT = vec3(0.075, 0.10, 0.17);
 // The light of a fruit.
 const vec3 FRUIT = vec3(1.0, 0.83, 0.58);
+// The light of mushrooms: the only one there is deep in the wood.
+const vec3 GLOW = vec3(0.42, 0.85, 1.0);
 
 // How bright fruits make a surface with normal `n`. `shine` is the sum of the directions to
 // them times their strength, and `all` that of the strengths: a quarter of the light comes
@@ -127,12 +129,16 @@ float hyp_shine(vec4 n, vec4 shine, float all) {
 // outside, 0 deep in a dug cave. `e` is from hyp_shine.
 vec3 hyp_lit(vec4 h, float d, vec4 n, vec3 base, float kind, float open, float e) {
 	float head = hyp_facing(h, n);
-	if (kind > 0.75) { // fruits and lamps
+	if (kind > 0.9) { // fruits and lamps
 		// hot in the middle; more than 1 is what glows around it (see main.gd)
 		return mix(1.1 * base * base, 1.7 * mix(base, vec3(1.0), 0.3), pow(max(head, 0.0), 1.5));
 	}
-	vec3 fruit = 2.3 * e / (1.0 + 0.9 * e) * FRUIT;
-	return base * (open * (NIGHT * (0.8 + 0.2 * head) + fruit) + hyp_lamps(h, d, n, head));
+	if (kind > 0.4) { // caps of mushrooms: pale rims, not as hot as a fruit
+		return base * (0.75 + 0.75 * max(head, 0.0));
+	}
+	// how open the place is counts already in `e` (see shine.rs)
+	vec3 light = 2.3 * e / (1.0 + 0.9 * e) * mix(GLOW, FRUIT, open);
+	return base * (open * NIGHT * (0.8 + 0.2 * head) + light + hyp_lamps(h, d, n, head));
 }
 
 // Fade `col` into the sky's color with distance.

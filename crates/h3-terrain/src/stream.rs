@@ -16,7 +16,7 @@ use crate::lorentz::*;
 use crate::materials::Tally;
 use crate::mesh::MeshData;
 use crate::params::*;
-use crate::shine::Shine;
+use crate::shine::{Shine, GLOW_SIGHT};
 use crate::solid::{spawn_slot, Capsule, Solid};
 use crate::terrain::{Ctx, Forced, Terrain};
 use crate::tiling::*;
@@ -477,8 +477,16 @@ impl Streamer {
 
     fn apply_edit(&mut self, by: Digger, op: EditOp) {
         self.edits.push(op);
+        let glow = self.glow_near(&op);
+        let stood: Vec<bool> = glow.iter().map(|g| self.stands(g)).collect();
         // bake it in: re-meshing reads values, never the edit list
         let what = self.index.push_edit(&self.solids, op);
+        // the light of a mushroom goes out all around it
+        for (g, stood) in glow.iter().zip(stood) {
+            if stood && !self.stands(g) {
+                self.terrain.relight(g.0, &g.1, GLOW_SIGHT);
+            }
+        }
         let at = Position::new(op.cell, op.center);
         self.yields.push(Yield { by, at, what });
         // baked values change this far around it, and what lies between two of them
@@ -492,6 +500,28 @@ impl Streamer {
             self.mark_edited(s, std::slice::from_ref(&op));
         }
         self.suspects.add(&op);
+    }
+
+    /// The mushrooms an edit may take the ground from or bury: where each stands, and which
+    /// way is up there.
+    fn glow_near(&self, op: &EditOp) -> Vec<(Cell, V4, V4)> {
+        let mut all = vec![];
+        for (slot, t) in &self.solids {
+            if t.shine.glow.is_empty() {
+                continue;
+            }
+            let c = chart_map(op.cell, *slot).apply(&op.center);
+            let near = (op.radius + 0.003).cosh();
+            for g in t.shine.glow.iter().filter(|g| -mdot(&g.at, &c) < near) {
+                let (cell, m) = locate(*slot, &g.at);
+                all.push((cell, m.apply(&g.at), m.apply(&g.up)));
+            }
+        }
+        all
+    }
+
+    fn stands(&mut self, (cell, at, up): &(Cell, V4, V4)) -> bool {
+        self.index.cell_field(&self.solids, *cell).stands(at, up)
     }
 
     /// Note what `ops` do to the limbs of the tree in `slot`.
@@ -1833,6 +1863,89 @@ mod tests {
         );
         assert_eq!(torn, 0, "holes that were shown before they were whole");
         assert_eq!(dug(&s), 0, "nine seconds after the last scoop");
+    }
+
+    /// Dig the ground from under mushrooms and they are gone, with their light, also from
+    /// chunks the scoop doesn't reach. Filling the hole again brings none back.
+    #[test]
+    fn mushrooms_go_with_their_ground() {
+        let params = WorldParams {
+            voxel_range: 0.1,
+            view: 1.0,
+            ..WorldParams::default()
+        };
+        let r_m = params.r_meters;
+        let mut s = Streamer::new(params);
+        let t = generate(&s.params, spawn_slot());
+        let g = *(t.shine.glow.iter())
+            .max_by(|a, b| a.r.total_cmp(&b.r))
+            .unwrap();
+        let (cell, m) = locate(t.slot, &g.at);
+        let (at, up) = (m.apply(&g.at), m.apply(&g.up));
+        s.handle(Cmd::Pos {
+            cell,
+            p: exp_map(&at, &up, 2.0 * g.r),
+            speed_m_s: 0.0,
+            others: vec![],
+        });
+        let mut front = FakeFront::new(100);
+        settle(&mut s, &mut front);
+        let there = (cell, at, up);
+        assert!(s.stands(&there));
+        // the shown chunk it is in, and one its light reaches and the scoop doesn't
+        let ph = to_half(&at);
+        let lit = |k: &&NodeKey| {
+            let d = k.dist(to_half(&chart_map(cell, k.cell).apply(&at)));
+            d > 12.0 / r_m && d < 0.5 * GLOW_SIGHT
+        };
+        let far = *s.terrain.shown.iter().find(lit).expect("a chunk nearby");
+        assert!(s
+            .terrain
+            .shown
+            .iter()
+            .any(|k| k.cell == cell && k.dist(ph) < 1e-9));
+        let before = s.terrain.versions(&far).0;
+        let op = |mode| EditOp::ball(cell, at, 3.0 / r_m, mode);
+        s.handle(Cmd::Edit(0, op(EditMode::Dig)));
+        assert!(!s.stands(&there));
+        assert!(s.terrain.versions(&far).0 > before);
+        settle(&mut s, &mut front);
+        let (now, made) = s.terrain.versions(&far);
+        assert_eq!(made, Some(now), "made again without it");
+        s.handle(Cmd::Edit(0, op(EditMode::Fill)));
+        assert!(!s.stands(&there));
+        // nobody makes those chunks again for a mushroom that is long gone
+        assert_eq!(s.terrain.versions(&far).0, now);
+    }
+
+    /// The game stands still for a while, with a scoop on its way. That is no reason to
+    /// show the hole before it is whole: nobody had a chance to finish it.
+    #[test]
+    fn a_hitch_does_not_tear_a_hole() {
+        let params = WorldParams {
+            voxel_range: 0.1,
+            ..WorldParams::default()
+        };
+        let r_m = params.r_meters;
+        let (mut s, _, cell, p) = settled_on_a_limb(params);
+        s.handle(Cmd::Edit(
+            0,
+            EditOp::ball(cell, p, 3.0 / r_m, EditMode::Dig),
+        ));
+        let mut front = FakeFront::new(8);
+        let mut acks = front.frame(s.step().events);
+        assert!(s.terrain.batch_wait().0 > 0, "nothing to wait for");
+        s.terrain.stand_still(60.0);
+        for _ in 0..600 {
+            s.handle(Cmd::Uploaded(std::mem::take(&mut acks)));
+            acks = front.frame(s.step().events);
+            if s.terrain.batch_wait().0 == 0 {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(s.terrain.batch_wait().0, 0);
+        assert_eq!(s.terrain.torn, 0);
     }
 }
 /// Headless probes. Each returns named numbers for `h3-cli probe`; set

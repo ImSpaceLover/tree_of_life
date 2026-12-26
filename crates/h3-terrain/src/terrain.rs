@@ -41,6 +41,9 @@ const WORLD: u64 = 1 << 32;
 /// the next one of them to arrive. Only for a mesh that got lost: on a slow, busy
 /// computer more than a second between two of them is normal.
 const BATCH_WAIT_S: f64 = 5.0;
+/// One round counts for no more than this. When the game stands still for seconds, no
+/// mesh could have been taken in, however long ago it was finished.
+const ROUND_S: f64 = 0.1;
 /// The chunks one or more recent edits changed: their new meshes are installed
 /// together, so a dug hole never shows half old and half new.
 struct Batch {
@@ -50,8 +53,8 @@ struct Batch {
     regions: Vec<(Cell, V4, f64)>,
     /// It is its turn, and its meshes are being made. Until then it takes more edits.
     started: bool,
-    /// When the last of its meshes arrived, or its turn came.
-    since: Instant,
+    /// Seconds since the last of its meshes arrived, or its turn came.
+    waited: f64,
 }
 
 pub struct Built {
@@ -162,6 +165,8 @@ pub struct Terrain {
     /// Batches that were shown before all their meshes were there.
     #[cfg(test)]
     pub(crate) torn: usize,
+    /// When the last round was.
+    round_at: Instant,
 }
 
 impl Drop for Terrain {
@@ -265,6 +270,7 @@ impl Terrain {
             skipped: 0,
             #[cfg(test)]
             torn: 0,
+            round_at: Instant::now(),
         }
     }
 
@@ -344,6 +350,19 @@ impl Terrain {
         }
     }
 
+    /// The light within `radius` of `center` (chart of `cell`) changed: the chunks there
+    /// are rebuilt when there is time, each on its own.
+    pub fn relight(&mut self, cell: Cell, center: &V4, radius: f64) {
+        for (k, b) in &mut self.built {
+            let c = to_half(&hnorm(&chart_map(cell, k.cell).apply(center)));
+            if k.dist(c) < radius {
+                *self.key_versions.entry(*k).or_default() += 1;
+                b.stale = true;
+            }
+        }
+        self.select_dirty = true;
+    }
+
     /// Every chunk is rebuilt, nearest first; the old ones stay on screen meanwhile.
     pub fn invalidate_all(&mut self) {
         self.base += 1;
@@ -379,7 +398,7 @@ impl Terrain {
                 need: HashMap::new(),
                 regions: vec![],
                 started: false,
-                since: Instant::now(),
+                waited: 0.0,
             });
         }
         let mut bumped = vec![];
@@ -436,17 +455,30 @@ impl Terrain {
                     .flatten()
                     .any(|x| x.version >= *v)
             });
-            if !(ready || b.since.elapsed().as_secs_f64() > BATCH_WAIT_S) {
+            if !(ready || b.waited > BATCH_WAIT_S) {
                 return;
             }
             #[cfg(test)]
             if !ready {
                 self.torn += 1;
+                for (k, v) in &b.need {
+                    let version = |x: Option<&Built>| x.map(|x| x.version);
+                    eprintln!(
+                        "given up after {:.1} s on {k:?}: wants {v}, built {:?}, held {:?}, incoming \
+                         {:?}, pending {:?}, a target: {}",
+                        b.waited,
+                        version(self.built.get(k)),
+                        version(self.held.get(k)),
+                        version(self.incoming.get(k)),
+                        self.pending.get(k),
+                        self.targets.contains(k),
+                    );
+                }
             }
             let b = self.batches.pop_front().unwrap();
             // the next one's meshes are only made from now on
             if let Some(next) = self.batches.front_mut() {
-                next.since = Instant::now();
+                next.waited = 0.0;
             }
             for k in b.need.keys() {
                 if let Some(x) = self.held.remove(k) {
@@ -481,7 +513,7 @@ impl Terrain {
             // a slow computer takes long over a batch: that is no reason to give it up
             if let Some(first) = self.batches.front_mut() {
                 if first.need.get(&key).is_some_and(|v| b.version >= *v) {
-                    first.since = Instant::now();
+                    first.waited = 0.0;
                 }
             }
             if let Some(old) = self.held.insert(key, b) {
@@ -524,6 +556,11 @@ impl Terrain {
         forced: impl FnOnce() -> Vec<Forced>,
         r_meters: f64,
     ) -> bool {
+        let took = self.round_at.elapsed().as_secs_f64().min(ROUND_S);
+        self.round_at = Instant::now();
+        if let Some(b) = self.batches.front_mut() {
+            b.waited += took;
+        }
         while let Ok((key, version, m)) = self.done.try_recv() {
             if version / WORLD < self.base / WORLD {
                 // it shows a world that is gone (see `clear`)
@@ -754,7 +791,7 @@ impl Terrain {
                 n: CHUNK_N,
                 skirt: 2.0,
                 color: crate::mesh::BARK,
-                cave: (2.0 / r_meters, 14.0 / r_meters),
+                cave: voxel::cave(r_meters),
             };
             self.pending.insert(*key, v);
             jobs.push(Job {
@@ -950,15 +987,17 @@ impl Terrain {
         !self.batches.is_empty()
     }
 
+    /// As if nothing had been done for so many seconds.
+    #[cfg(test)]
+    pub(crate) fn stand_still(&mut self, seconds: f64) {
+        self.round_at -= std::time::Duration::from_secs_f64(seconds);
+    }
+
     /// How many edit batches wait, the oldest one's age (s), and its chunk
     /// count. For probes and tests.
     pub(crate) fn batch_wait(&self) -> (usize, f64, usize) {
         match self.batches.front() {
-            Some(b) => (
-                self.batches.len(),
-                b.since.elapsed().as_secs_f64(),
-                b.need.len(),
-            ),
+            Some(b) => (self.batches.len(), b.waited, b.need.len()),
             None => (0, 0.0, 0),
         }
     }

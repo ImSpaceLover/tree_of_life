@@ -46,6 +46,22 @@ pub struct CellField {
     pub shine: Vec<(Cell, Arc<Shine>)>,
 }
 
+/// So much ground under a mushroom has to be left, and so much room above it (R).
+const STEM: f64 = 0.0008;
+
+/// See [`CellField::look`].
+#[derive(Default)]
+pub struct Looks {
+    /// None where there is no branch.
+    pub color: Option<[f32; 3]>,
+    /// How deep it lies in the generated terrain (R).
+    pub depth: f64,
+    /// Whose slot's tree it is on.
+    pub tree: Option<Cell>,
+    /// What moss and lichen make of it (see `bark::patches`), where there can be any.
+    pub patches: Option<f32>,
+}
+
 /// What is known of a point of the generated terrain.
 pub struct Spot<'a> {
     /// How deep it lies (R) in what grew, holes and resin aside; negative outside.
@@ -199,10 +215,9 @@ impl CellField {
         let edits = self.edits.as_ref();
         edits.is_some_and(|e| e.packed(p, |q| self.eval_base(q)))
     }
-    /// The color of the surface at `p`, a point of this cell, on voxels of the size
-    /// `voxel` (R), how deep it lies in the generated terrain (R), and which slot's tree
-    /// it is on. There is no color where there is no branch.
-    pub fn look(&self, p: &V4, voxel: f64) -> (Option<[f32; 3]>, f64, Option<Cell>) {
+    /// What the surface looks like at `p`, a point of this cell, on voxels of the size
+    /// `voxel` (R).
+    pub fn look(&self, p: &V4, voxel: f64) -> Looks {
         let s = self.spot(p);
         // a coarse surface lies off the true one: bark nobody dug must stay bark
         let fine = voxel * self.makeup.r_meters <= FINE_VOXEL_M;
@@ -225,7 +240,27 @@ impl CellField {
             _ => Some(materials::ALL[what].color),
         };
         let tree = s.near.map_or(0, |(c, _)| c.shine as usize);
-        (color, s.depth, self.shine.get(tree).map(|t| t.0))
+        let ridges = s
+            .near
+            .filter(|n| n.0.grain.ridges && what == materials::BARK);
+        let patches = ridges.map(|(c, r)| {
+            let (a, th) = c.on_bark(p, c.reach(p).map_or(0.0, |r| r.1));
+            bark::patches(a, th, r, voxel)
+        });
+        Looks {
+            color,
+            depth: s.depth,
+            tree: self.shine.get(tree).map(|t| t.0),
+            patches,
+        }
+    }
+    /// Whether a mushroom that grew at `at`, with `up` away from the ground, is still
+    /// there: nobody dug the ground from under it, buried it or filled in ground there.
+    pub fn stands(&self, at: &V4, up: &V4) -> bool {
+        self.edits.is_none()
+            || self.eval(&exp_map(at, up, -STEM)) < 0.0
+                && self.eval(&exp_map(at, up, STEM)) > 0.0
+                && !self.packed(at)
     }
     /// Bark color at `p`, on a branch of radius `r`: that of its tube mesh (its radius
     /// and the solid's tint) with the cracks that show on voxels of the size `voxel`, or

@@ -1801,3 +1801,44 @@ fn a_creature_beside_a_fruit_is_lit_from_there() {
         w.camera.frame = kept;
     }
 }
+
+/// Deep in a hollow limb the only light is that of mushrooms, for creatures too. When their
+/// ground is gone it is dark.
+#[test]
+fn a_creature_in_a_hollow_is_lit_by_mushrooms() {
+    use crate::solid::spawn_slot;
+    let mut w = settled();
+    let t = generate(&w.params, spawn_slot());
+    let alone = |a: &&crate::mushrooms::Cluster| {
+        let close = |b: &&crate::mushrooms::Cluster| hdist(&a.at, &b.at) < 0.045;
+        t.shine.glow.iter().filter(close).count() == 1
+    };
+    let place = |v: &V4| {
+        let (cell, m) = locate(t.slot, v);
+        Position::new(cell, m.apply(v))
+    };
+    // go to them in turn, until one is deep in the wood
+    let some = t.shine.glow.iter().filter(alone).take(12);
+    let found = some.copied().find(|c| {
+        let at = place(&exp_map(&c.at, &c.up, 0.002));
+        w.teleport_to(at);
+        run_until(&mut w, FrameInput::default(), 60, |w| {
+            let known = |v: &V4| w.snap.fields.contains_key(&place(v).cell);
+            w.snap.complete && known(&c.at) && known(&exp_map(&c.at, &c.up, 0.002))
+        });
+        w.openness(&at) == 0.0
+    });
+    let c = found.expect("one deep in the wood");
+    let at = place(&exp_map(&c.at, &c.up, 0.002));
+    let lit = w.shine_on(&at);
+    assert!(lit[3] > 0.5, "{lit:?}");
+    let ground = place(&c.at);
+    // as if someone had filled the place up: nothing else is said of the light
+    let op = EditOp::ball(ground.cell, ground.p, 0.004, EditMode::Fill);
+    let snap = Arc::get_mut(&mut w.snap).expect("nobody else holds it");
+    let caps = snap.fields[&ground.cell].caps.clone();
+    let filled = crate::field::CellField::baked(ground.cell, caps, &[op], 7, 0.002);
+    snap.fields.insert(ground.cell, Arc::new(filled));
+    let dark = w.shine_on(&at);
+    assert!(dark[3] < 0.01 * lit[3], "{dark:?}");
+}

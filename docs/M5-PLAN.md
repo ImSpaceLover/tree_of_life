@@ -271,8 +271,8 @@ holes in the trees too.
   of the limb wide, with one sloping way in where a branch broke off.
   - Down is toward the axis, so the core is the floor. That is why it runs
     beside the core and not through the middle: there you would float.
-  - It is pitch dark, and a headlamp reaches 80 m. Mushrooms (T11) will light
-    some of them.
+  - It is dark, and a headlamp reaches 80 m. Mushrooms (T11) light most of
+    them.
 - **Knots and knotholes:** a swelling with a ring where a branch was, some of
   them open and up to three quarters of the radius deep.
 - **Burls:** heaps of round lumps, up to 90 m in radius, of a wood of their
@@ -292,12 +292,42 @@ holes in the trees too.
   the trees of version 1. The worst view of the low preset grows from 1.34 to
   1.36 million triangles, of 1.5.
 
-## T11: what grows on it
-- **Moss and lichen:** moss on the side away from the light and in hollows,
-  lichen on the sunny side. Colour only, so it costs no triangles.
-- **Glowing mushrooms** in deep cracks, knotholes and hollow limbs: small
-  things of their own, placed by the seed. A save remembers only those you
-  took or broke. They fall when the ground under them is dug.
+## T11: what grows on it (done)
+Only version 2 trees have any of it. None of it is ground: nothing collides
+with it, and the shape of a tree and its fixed test values stay the same.
+
+- **Moss and lichen:** moss where little light falls on the bark, lichen where
+  a fruit shines on it. Colour only, so it costs no triangles.
+  - Patches of five sizes, from a third of the way round a trunk down to a few
+    metres. Each fades out before it is too small to see (`patches` in
+    `bark.rs`). The shader draws the same on far limbs, so nothing changes as
+    you come closer.
+  - Which of the two grows is up to the light a place has anyway. Nothing has
+    to be stored for it.
+  - What you dig, fill in or build has none.
+- **Glowing mushrooms** in hollow limbs and knotholes (`mushrooms.rs`), placed
+  by the seed with dice of their own.
+  - 7 of 10 hollow limbs have five to nine clusters of them, on the floor and
+    part of the way up the walls; 4 of 10 knotholes have one.
+  - Not in the cracks of the bark, as was planned: those are open to the sky.
+- **Their light** is worked out per vertex like that of fruits, reaches 80 m
+  and is pale blue.
+  - It counts only as far as a place is shut off from the sky. So it never
+    shines through bark, and tubes and far trees need not know of it.
+  - What moves in there is lit by it too.
+- **A save remembers nothing new.** A mushroom stands as long as there is
+  ground under it and air above. Dig or bury that and it is gone, and the
+  walls it lit are made again. It doesn't fall: things you can pick up come
+  with M6, and taking mushrooms with them.
+- **No leaves inside limbs with holes.** Thick limbs run through clumps of
+  leaves, which filled hollows and knotholes as well. Leaf triangles there are
+  cut along the limb, and those inside left out. The worst view of the low
+  preset, holes included, now has 1.41 million triangles of 1.5.
+- **Found on the way:**
+  - A creature in a hollow limb was as bright as outside. The walls and what
+    moves now share one rule for how dark it is.
+  - A pause of 5 s while a hole was being made showed it half done. Now only
+    time counts in which there was a chance to finish it.
 
 ## T12: leaves (done)
 - A clump of leaves was a lumpy ball of one colour. This is only drawing, so it
@@ -354,8 +384,8 @@ materials change how the ground is meshed, not only how it is drawn.
 **Done when.** A test looks from many points through dug and undug pockets, and
 every ray that goes into the ground ends on an opaque triangle, also across the
 walls of chunks and cells; the ground's own shape is the same as before, bit
-for bit; pictures of a pocket by a fruit and by lamp show the wood behind it; the
-budgets of the low preset hold.
+for bit; pictures of a pocket by a fruit and by lamp show the wood behind it;
+the budgets of the low preset hold.
 
 ## T14: fruits are the light (done)
 The great light at infinity is gone. It lit everything from one side, however

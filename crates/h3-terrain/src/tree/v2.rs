@@ -8,7 +8,9 @@
 
 use super::v1::Seed;
 use super::{Grain, Growth, Limb};
+use crate::features::{Feature, Stuff};
 use crate::lorentz::*;
+use crate::mushrooms::{self, Room};
 use crate::params::{Rules, SLOT_MARGIN, SOLID_REACH};
 use crate::rng::{hash_n, Rng};
 use crate::solid::{spawn_slot, Ball, BallKind};
@@ -265,8 +267,16 @@ impl Tree<'_> {
 
 /// Grow the tree of a slot (nothing if the slot has none).
 pub fn grow(seed: u32, rules: &Rules, slot: Cell) -> Growth {
-    let mut g = grow_bare(seed, rules, slot);
+    let (mut g, rooms) = with_finds(seed, rules, slot);
     if !g.limbs.is_empty() {
+        // dice of their own: they came later than the rest, which may not change
+        let holes: Vec<Feature> = g
+            .features
+            .iter()
+            .filter(|f| f.stuff == Stuff::Hole)
+            .copied()
+            .collect();
+        g.glow = mushrooms::grow(hash_n(id_of(seed, slot), &[mushrooms::TAG]), &rooms, &holes);
         let mut dice = Rng::new(hash_n(seed, &[slot.i, slot.j, slot.k, twigs::TAG, VERSION]));
         let rate = kind_of(seed, slot).twigs;
         twigs::hang(rate, &mut g.limbs, &mut g.balls, &g.taken, &mut dice);
@@ -277,15 +287,21 @@ pub fn grow(seed: u32, rules: &Rules, slot: Cell) -> Growth {
 /// The same without twigs and fruits, which are too small to be seen from afar and take
 /// longer to grow than all the rest.
 pub fn grow_bare(seed: u32, rules: &Rules, slot: Cell) -> Growth {
+    with_finds(seed, rules, slot).0
+}
+
+/// The same, and where mushrooms may grow.
+fn with_finds(seed: u32, rules: &Rules, slot: Cell) -> (Growth, Vec<Room>) {
     let mut growth = grow_limbs(seed, rules, slot);
     if growth.limbs.is_empty() {
-        return growth;
+        return (growth, vec![]);
     }
     let mut dice = Rng::new(hash_n(id_of(seed, slot), &[finds::TAG]));
     let found = finds::place(kind_of(seed, slot), &growth.limbs, &mut dice);
     growth.balls.extend(found.balls);
     (growth.features, growth.taken) = (found.features, found.taken);
-    growth
+    growth.halls = found.halls;
+    (growth, found.rooms)
 }
 
 /// What the dice of a slot's tree start from.
@@ -314,6 +330,8 @@ pub fn grow_limbs(seed: u32, rules: &Rules, slot: Cell) -> Growth {
         balls: vec![],
         features: vec![],
         taken: vec![],
+        glow: vec![],
+        halls: vec![],
     };
     if !grows(rules, &first) {
         return growth;
