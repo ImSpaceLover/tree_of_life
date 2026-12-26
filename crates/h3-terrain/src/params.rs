@@ -3,19 +3,12 @@
 use crate::places::Older;
 use crate::testworld::TestWorld;
 
-/// Built with `NEXT_TREES=1`, the game grows version 2, whose trees may still change. So a
-/// world saved by such a build is only for trying it out.
-pub const NEXT_TREES: bool = option_env!("NEXT_TREES").is_some();
 /// The newest generator version: what new places grow by. Older ones are kept for good
 /// (see [`crate::tree`]), and saves tell where they still hold (see [`crate::places`]).
-pub const GEN_VERSION: i64 = if NEXT_TREES {
-    crate::tree::v2::VERSION
-} else {
-    crate::tree::v1::VERSION
-};
+pub const GEN_VERSION: i64 = crate::tree::v2::VERSION;
 /// How far (R) you see on a fast computer. Trees that reach farther from their roots are
 /// looked for farther out, so the view is as much shorter.
-const VIEW: f64 = if NEXT_TREES { 5.0 } else { 5.5 };
+const VIEW: f64 = 5.0;
 
 /// One generated solid lives per order-`SLOT` block ("slot", about 7R across).
 pub const SLOT: i64 = 7;

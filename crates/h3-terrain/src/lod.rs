@@ -301,8 +301,12 @@ pub fn piece_seen(
     }
     for b in piece.balls.iter().map(|&i| &t.balls[i]) {
         let d = (hdist(&b.c, &v.at) - b.r).max(0.0);
-        if v.missing(d, ball_look(b).0) < v.margin {
-            add_ball(&mut m, &piece.map, b, d, v);
+        let lump = matches!(b.kind, BallKind::Burl | BallKind::Resin);
+        if lump && gaps.iter().any(|g| g.swallows(&b.c, b.r)) {
+            continue;
+        }
+        if v.missing(d, ball_look(b, &t.grain).0) < v.margin {
+            add_ball(&mut m, &piece.map, b, &t.grain, d, v);
         }
     }
     m
@@ -310,22 +314,22 @@ pub fn piece_seen(
 
 /// Add a clump or fruit at distance `d`: all of it, or from farther off the side that
 /// faces `v`.
-fn add_ball(m: &mut MeshData, map: &M4, b: &Ball, d: f64, v: &Viewer) {
-    let (r, tol) = (ball_look(b).0, v.tolerance(d));
+fn add_ball(m: &mut MeshData, map: &M4, b: &Ball, grain: &Grain, d: f64, v: &Viewer) {
+    let (r, tol) = (ball_look(b, grain).0, v.tolerance(d));
     if d > ONE_SIDE * v.margin && r < FAN * (d - v.margin).sinh() {
         let sides = if r < TINY * tol {
             3
         } else {
             sides_for(r, LEAF_ROUND * tol).min(round_sides(r, LEAF_SIDES))
         };
-        m.puff(map, b, &v.at, sides);
+        m.puff(map, b, grain, &v.at, sides);
     } else {
         let n = match b.kind {
             BallKind::Leaf => sides_for(r, LEAF_ROUND * tol).min(round_sides(r, mesh::LEAF_SIDES)),
             // its outline isn't ragged
             _ => sides_for(r, TUBE_ROUND * tol).min(mesh::FRUIT_SIDES),
         };
-        m.clump(map, b, n, (n / 2).max(2));
+        m.clump(map, b, grain, n, (n / 2).max(2));
     }
 }
 
@@ -469,8 +473,8 @@ fn far_mesh(
     }
     for b in balls {
         let d = (hdist(&b.c, &v.at) - b.r).max(0.0);
-        if look.see(d, ball_look(b).0) {
-            add_ball(m, map, b, d, v);
+        if look.see(d, ball_look(b, grain).0) {
+            add_ball(m, map, b, grain, d, v);
         }
     }
     m.parts.extend(Around::around(&m.pos[first..]));
@@ -608,10 +612,8 @@ mod tests {
         }
         assert!(seen[1] > 500.0 && seen[2] > 500.0, "{seen:?}");
         // they give as much light as round ones
-        if crate::params::NEXT_TREES {
-            let share = glow[1] / glow[0];
-            assert!(share > 0.85 && share < 1.15, "fruits: {glow:?}");
-        }
+        let share = glow[1] / glow[0];
+        assert!(share > 0.85 && share < 1.15, "fruits: {glow:?}");
     }
 
     /// The straight edges of a stretch of tube are geodesics, which come nearer to the axis

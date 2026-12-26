@@ -22,7 +22,7 @@
   networking after the first slice.
 - **Preferred specs:** 30–60 fps at 1280×800 on a 4-core Zen 2 CPU and a GPU
   of ~1.6 TFLOPS.
-  - A low preset with a 4 R view (PC: 5.5 R) and coarser far trees.
+  - A low preset with a 4 R view (PC: 5 R) and coarser far trees.
   - CI checks its triangle budget.
 - **Death:** the satchel drops as a stash with a beacon; respawn at base;
   wands kept.
@@ -407,6 +407,9 @@ machine.
 is 5.5 R instead of 4 R; 2.8 M triangles loaded, 0.6 M drawn on average and
 2.5 M in the worst view; first full view in 8.4 s. The low preset sees 4 R
 instead of 2 R and draws 1.0 M in its worst view (budget 1.5 M).
+
+**With the giant trees of generator 2** (M5): the view is 5 R; the low preset
+draws 1.36 M in its worst view; first full view in 6.9 s.
 
 **Models** (found in M2): Godot skins and solves inverse kinematics before our
 vertex shader, so creatures are ordinary Godot scenes in metres.

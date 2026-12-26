@@ -863,7 +863,7 @@ impl Suspects {
 mod tests {
     use super::*;
     use crate::edits::EditMode;
-    use crate::solid::spawn_slot;
+    use crate::solid::{self, spawn_slot, BallKind};
     use crate::stream::{Cmd, FakeFront, Streamer};
 
     /// A camera above the thickest branch of the first tree, a front end with a slow
@@ -1019,6 +1019,8 @@ mod tests {
             .map(|pc| crate::mesh::mesh_piece(&t, pc, &pc.runs, true, 1.0).tris())
             .sum();
         let (trunk, up) = (&t.chains[0].pts[0], &t.chains[0].e1[0]);
+        let on_bark = |b: &&solid::Ball| matches!(b.kind, BallKind::Burl | BallKind::Resin);
+        let lumps: Vec<&solid::Ball> = t.balls.iter().filter(on_bark).collect();
         let mut before = full;
         for away in [0.3, 1.5, 3.0] {
             let at = exp_map(trunk, up, t.chains[0].rs[0] + away);
@@ -1034,12 +1036,13 @@ mod tests {
                 let m = piece_seen(&t, pc, &[], level, 1.0, &v);
                 tris += m.tris();
                 let back = chart_map(pc.chunk, t.slot);
-                // tubes: every vertex is near the surface of some branch
+                // every vertex is near the surface of some branch, or of a lump on one
                 let bark = |e: &[f32; 4]| e[2] < 0.1;
                 for (p, _) in m.pos.iter().zip(&m.ex).filter(|x| bark(x.1)).step_by(17) {
                     let q = hnorm(&back.apply(&p.map(|x| x as f64)));
                     let caps = t.caps.iter().map(|c| c.sdf(&q));
-                    let off = caps.fold(f64::INFINITY, f64::min);
+                    let lumps = lumps.iter().map(|b| hdist(&b.c, &q) - b.r);
+                    let off = caps.chain(lumps).fold(f64::INFINITY, f64::min);
                     let tol = params.detail * hdist(&at, &q).sinh();
                     assert!(off < 1.2 * tol + 1e-3, "{off} off, {tol} allowed");
                     barks += 1;

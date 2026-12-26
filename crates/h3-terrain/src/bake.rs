@@ -483,6 +483,7 @@ mod tests {
         let base = CellField {
             cell,
             caps: f.caps.clone(),
+            features: f.features.clone(),
             ..Default::default()
         };
         let ph = to_half(&q);

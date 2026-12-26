@@ -8,6 +8,10 @@
 use crate::lorentz::{hnorm, lin, V4};
 pub use libm::{acos, acosh, cos, cosh, pow, sin, sinh, tanh};
 
+/// The distance of two points.
+pub fn hdist(a: &V4, b: &V4) -> f64 {
+    acosh((-crate::lorentz::mdot(a, b)).max(1.0))
+}
 /// The point at distance `s` from `p` along the unit tangent `u`.
 pub fn exp_map(p: &V4, u: &V4, s: f64) -> V4 {
     lin(p, cosh(s), u, sinh(s))

@@ -362,11 +362,7 @@ mod tests {
     use h3_sim::walker::Order;
 
     /// How a save comes back that doesn't know where you had been.
-    const BEFORE_PLACES: Loaded = if GEN_VERSION > 1 {
-        Loaded::NewTrees
-    } else {
-        Loaded::Whole
-    };
+    const BEFORE_PLACES: Loaded = Loaded::NewTrees;
 
     const FORMAT3: &[u8] = include_bytes!("../../tests/data/world-format3.sav");
     const FORMAT4: &[u8] = include_bytes!("../../tests/data/world-format4.sav");

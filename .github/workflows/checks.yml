@@ -79,26 +79,3 @@ jobs:
         with:
           name: probes
           path: probes.txt
-
-  # Generator 2 is not what the game grows yet, but it is tested as if it were.
-  next-trees:
-    name: The next trees
-    runs-on: ubuntu-latest
-    env:
-      NEXT_TREES: 1
-    steps:
-      - uses: actions/checkout@v4
-
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy
-
-      - uses: Swatinem/rust-cache@v2
-
-      - run: cargo clippy --workspace --all-targets -- -D warnings
-
-      - run: cargo test --release --workspace
-
-      - run: cargo run --release -p h3-cli -- probe gait
-
-      - run: cargo run --release -p h3-cli -- probe budget

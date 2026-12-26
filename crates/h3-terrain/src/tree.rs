@@ -10,6 +10,7 @@
 //! versions share. The general geometry (chains, capsules, [`Solid`], chunk pieces) lives in
 //! [`crate::solid`].
 
+use crate::features::Feature;
 use crate::frame::Position;
 use crate::lorentz::*;
 use crate::params::*;
@@ -105,6 +106,9 @@ pub struct Growth {
     /// The trunk first.
     pub limbs: Vec<Limb>,
     pub balls: Vec<Ball>,
+    pub features: Vec<Feature>,
+    /// Balls around them, where nothing else may grow.
+    pub taken: Vec<(V4, f64)>,
 }
 
 /// Grow the tree of a slot (nothing if the slot has none). Deterministic. Test worlds
@@ -125,13 +129,21 @@ pub fn grow_bare(params: &WorldParams, slot: Cell) -> Growth {
     }
 }
 
+/// Where the limbs of a tree are, and no more: the quickest there is to ask for.
+fn grow_limbs(params: &WorldParams, slot: Cell) -> Growth {
+    match version_of(params, slot) {
+        v2::VERSION => v2::grow_limbs(params.seed, &params.rules, slot),
+        _ => grow(params, slot),
+    }
+}
+
 /// The limb of a slot's tree that you start on: its trunk. In version 1 it is the one that
 /// begins thickest, as it always was.
 pub fn first_limb(params: &WorldParams, slot: Cell) -> Option<Chain> {
     if params.test != TestWorld::Default {
         return generate(params, slot).chains.into_iter().next();
     }
-    let g = grow_bare(params, slot);
+    let g = grow_limbs(params, slot);
     let mut limbs = g.limbs.into_iter();
     let (pts, rs) = match version_of(params, slot) {
         v1::VERSION => limbs.max_by(|a, b| a.1[0].total_cmp(&b.1[0])),
@@ -193,7 +205,7 @@ impl Outline {
         };
         let mut balls = vec![];
         let limbs = match params.test {
-            TestWorld::Default => grow_bare(params, slot).limbs,
+            TestWorld::Default => grow_limbs(params, slot).limbs,
             // these are quick to make
             _ => {
                 let chains = generate(params, slot).chains.into_iter();
@@ -245,6 +257,7 @@ pub fn build(slot: Cell, g: Growth) -> Solid {
         slot,
         chains: g.limbs.into_iter().filter_map(chain).collect(),
         balls: g.balls,
+        features: g.features,
         caps: vec![],
         pieces: vec![],
         piece_of: vec![],

@@ -221,8 +221,14 @@ impl Balls {
 }
 
 /// Hang fruits on the limbs of a tree, on so many twigs for each R of limb. The first one
-/// is the trunk, which stays bare.
-pub fn hang(rate: f64, limbs: &mut Vec<Limb>, balls: &mut Vec<Ball>, dice: &mut Rng) {
+/// is the trunk, which stays bare. They keep out of the balls in `taken`.
+pub fn hang(
+    rate: f64,
+    limbs: &mut Vec<Limb>,
+    balls: &mut Vec<Ball>,
+    taken: &[(V4, f64)],
+    dice: &mut Rng,
+) {
     let mut wood = Balls::default();
     limbs.iter().for_each(|l| wood.add(filled(l, 6)));
     let widest = wood.all.iter().fold(0.0, |m: f64, w| m.max(w.1));
@@ -232,6 +238,8 @@ pub fn hang(rate: f64, limbs: &mut Vec<Limb>, balls: &mut Vec<Ball>, dice: &mut 
     leaves.add(balls.iter().map(|b| (b.c, b.r)));
     let mut fruits: Vec<(V4, f64)> = vec![];
     let mut twigs = vec![];
+    let far_from: Vec<f64> = taken.iter().map(|x| cosh(widest + FAR + x.1)).collect();
+    let mut taken_here: Vec<(V4, f64)> = vec![];
     for limb in limbs.iter().skip(1) {
         let (pts, rs) = limb;
         for k in 1..pts.len() - 1 {
@@ -246,6 +254,9 @@ pub fn hang(rate: f64, limbs: &mut Vec<Limb>, balls: &mut Vec<Ball>, dice: &mut 
             others.clear();
             let reach = cosh(r + FAR);
             others.extend(fruits.iter().filter(|f| -mdot(&f.0, &p) < reach));
+            taken_here.clear();
+            let here = |x: &(&(V4, f64), &f64)| -mdot(&x.0 .0, &p) < *x.1;
+            taken_here.extend(taken.iter().zip(&far_from).filter(here).map(|x| *x.0));
             let nearest = |q: &V4| {
                 let far = |x: &&V4| -mdot(q, x);
                 *pts.iter().min_by(|a, b| far(a).total_cmp(&far(b))).unwrap()
@@ -268,6 +279,11 @@ pub fn hang(rate: f64, limbs: &mut Vec<Limb>, balls: &mut Vec<Ball>, dice: &mut 
                 // that doesn't hang on it
                 let limbs = b.wood();
                 let new = || limbs.iter().flat_map(|l| filled(l, 4));
+                let ripe = b.fruits().iter().map(|f| (f.0, 1.03 * f.1));
+                let free = |w: (V4, f64)| taken_here.iter().all(|x| clear(&x.0, &w.0, x.1 + w.1));
+                if !new().chain(ripe).all(free) {
+                    continue;
+                }
                 let own = b.fruits().iter().enumerate().all(|(i, f)| {
                     let rest = limbs.iter().enumerate().filter(|l| l.0 != i + 1);
                     rest.flat_map(|l| filled(l.1, 4))

@@ -18,6 +18,7 @@ pub const HEARTWOOD: Id = 2;
 pub const RESIN: Id = 3;
 /// What was filled in. Digging it out gives nothing.
 pub const PACKED: Id = 4;
+pub const BURL: Id = 5;
 
 pub struct Material {
     /// Its name in saves and for scripts: never change it.
@@ -31,7 +32,7 @@ pub struct Material {
     pub ticks: u64,
 }
 
-pub const ALL: [Material; 5] = [
+pub const ALL: [Material; 6] = [
     Material {
         id: "wood",
         label: "Wood",
@@ -61,6 +62,12 @@ pub const ALL: [Material; 5] = [
         label: "Packed wood",
         color: [0.60, 0.50, 0.42],
         ticks: 5,
+    },
+    Material {
+        id: "burl",
+        label: "Burl wood",
+        color: [0.50, 0.36, 0.17],
+        ticks: 9,
     },
 ];
 
@@ -249,7 +256,10 @@ mod tests {
     #[test]
     fn names_stay_what_saves_know() {
         let ids: Vec<&str> = ALL.iter().map(|m| m.id).collect();
-        assert_eq!(ids, ["wood", "bark", "heartwood", "resin", "packed"]);
+        assert_eq!(
+            ids,
+            ["wood", "bark", "heartwood", "resin", "packed", "burl"]
+        );
         assert_eq!(by_id("resin"), Some(RESIN));
         assert_eq!(by_id("cheese"), None);
     }

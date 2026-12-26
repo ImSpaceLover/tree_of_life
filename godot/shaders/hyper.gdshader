@@ -158,7 +158,7 @@ void fragment() {
 	vec3 base = pow(vcol.rgb, vec3(2.2));
 	// How open to the sky this point is: 1 outside, 0 deep in a dug cave.
 	float open = vcol.a;
-	if (mat > 0.02 && mat <= 0.1) {
+	if (mat > 0.02 && mat <= 0.07) {
 		base *= pow(bark_ridges(vex.x / 1.5, vex.y * 6.2831853, vex.w, d), 2.2);
 	} else if (mat <= 0.02) { // plates and cracks in the branch's own coordinates
 		float a = vex.x;

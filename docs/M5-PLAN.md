@@ -191,15 +191,13 @@ bark digs exactly as before.
   back too, until you load or leave.
 - This is world format 5. A save made by a newer game is refused with a
   message on screen, and the autosave is kept beside the new one.
-- Until there is a version 2, nothing in the game looks different. The tests
-  use made-up versions; T9 repeats them with real trees.
+- The tests use made-up versions; T9 repeats them with real trees.
 
 ## T9: generator 2, trunks and types (done)
 Everything in T9 and T10 is one new version: new worlds get all of it, and
-places you visited in an old world keep their trees. The game goes on growing
-version 1 until T10 is done too: else saves would write down version 2 for
-places whose trees still change. Built with `NEXT_TREES=1` it grows version 2,
-to try it out, and the online checks run both ways.
+places you visited in an old world keep their trees. The game grows it since
+T10 was done; from then on it never changes again, and what comes later is a
+version 3 or no part of the generator.
 
 - **Few, giant trees.** You see one or two at a time, rarely more than four,
   and what was spread over many is gathered in them. Fruits are today's glowing
@@ -267,17 +265,32 @@ to try it out, and the online checks run both ways.
 types lie within 9 R of the start; the budgets of the low preset hold, with
 holes in the trees too.
 
-## T10: generator 2, things to find on a branch
-- **Hollow limbs:** some thick limbs are empty inside, with a way in where a
-  branch broke off.
-- **Knots and knotholes:** a swelling with rings where a branch was, some of
-  them open and a few metres deep.
-- **Burls:** round lumps of the wood itself, with a denser grain.
-- **Resin drips:** resin that ran out of a crack and set, which you can dig.
+## T10: generator 2, things to find on a branch (done)
+- **Hollow limbs:** about one in eight pieces of a limb 80 to 240 m in radius,
+  more in old growth. A hall beside the core, 200 to 300 m long and a quarter
+  of the limb wide, with one sloping way in where a branch broke off.
+  - Down is toward the axis, so the core is the floor. That is why it runs
+    beside the core and not through the middle: there you would float.
+  - It is pitch dark, and a headlamp reaches 80 m. Mushrooms (T11) will light
+    some of them.
+- **Knots and knotholes:** a swelling with a ring where a branch was, some of
+  them open and up to three quarters of the radius deep.
+- **Burls:** heaps of round lumps, up to 90 m in radius, of a wood of their
+  own. It takes nearly twice as long to dig as plain wood.
+- **Resin drips:** one to three runs along the bark, thick where they stopped.
+  Amber wood is full of them.
 - All of these are part of the ground: you can stand on them, hook on to them
   and dig them, and creatures walk over them.
-- What cuts into the wood needs nothing far away. What sticks out also needs a
-  far version, or it appears out of nowhere as you come closer.
+- **What a tree keeps free:** finds keep away from each other, from every
+  other limb and from where you start. No hole comes nearer to the axis of any
+  limb than a fifth of its radius, so nothing hangs in the air.
+- Holes are only cut into limbs so thick that you see their terrain wherever
+  there is terrain. What sticks out also has a far version, balls in the colour
+  of the bark or the resin, which goes when you dig it away.
+- **What it costs:** a forest tree has about 1,100 holes, 1,400 lumps and 4,100
+  parts of resin. The first full view takes 6.9 s instead of 5.8, but 8.4 with
+  the trees of version 1. The worst view of the low preset grows from 1.34 to
+  1.36 million triangles, of 1.5.
 
 ## T11: what grows on it
 - **Moss and lichen:** moss on the side away from the light and in hollows,

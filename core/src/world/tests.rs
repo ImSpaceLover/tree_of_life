@@ -4,6 +4,40 @@ use crate::tree::generate;
 use h3_engine::query::TerrainQuery;
 use std::collections::HashMap;
 
+/// Whatever the seed, you start above plain bark: not inside a burl, over a hole or
+/// between other branches.
+#[test]
+fn you_start_in_the_open() {
+    for seed in 0..4 {
+        let params = WorldParams {
+            seed,
+            view: 0.5,
+            voxel_range: 0.05,
+            ..WorldParams::default()
+        };
+        let r_m = params.r_meters;
+        let w = World::new(params.clone());
+        let (slot, stand) = w.start();
+        let (at, up) = (stand.col(3), stand.col(1));
+        let t = generate(&params, slot);
+        let mut index = crate::field::FieldIndex::new();
+        index.set_world(&params);
+        index.add_solid(&t);
+        let solids = HashMap::from([(t.slot, std::sync::Arc::new(t))]);
+        let mut ground = |h: f64| {
+            let (cell, m) = locate(slot, &exp_map(&at, &up, h / r_m));
+            let field = index.cell_field(&solids, cell);
+            field.eval(&m.apply(&exp_map(&at, &up, h / r_m))) * r_m
+        };
+        let below = ground(0.0);
+        assert!((15.0..45.0).contains(&below), "seed {seed}: {below} m");
+        for h in [10.0, 20.0, 40.0] {
+            let room = ground(h);
+            assert!(room > 15.0, "seed {seed}: {room} m of room {h} m up");
+        }
+    }
+}
+
 /// What physics feels lies on the surface that is drawn: at every vertex of a
 /// finest chunk (cut by a dug box, with its sharp edges) the collision field is ~0.
 #[test]
@@ -922,13 +956,15 @@ fn settled() -> World {
     // Freeze at the spawn and stream the field to a complete, static
     // state before the body moves.
     w.time_scale = 0.0;
-    let mut frames = 0;
-    while !(w.stats.candidates > 0 && w.stats.solids >= w.stats.candidates) && frames < 4000 {
+    // other tests share the computer: this only ends what would never end
+    let t0 = Instant::now();
+    while !(w.stats.candidates > 0 && w.stats.solids >= w.stats.candidates)
+        && t0.elapsed() < Duration::from_secs(90)
+    {
         w.update(1.0 / 60.0, &f);
         w.sync_streamer();
         upload_all(&mut w);
         std::thread::sleep(Duration::from_millis(1));
-        frames += 1;
     }
     assert!(
         w.stats.candidates > 0 && w.stats.solids >= w.stats.candidates,

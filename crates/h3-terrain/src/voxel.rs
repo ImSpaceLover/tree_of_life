@@ -13,6 +13,7 @@
 //! * The case table is generated at startup by walking each cube's faces with a
 //!   face-consistent rule for ambiguous faces, so adjacent cubes always agree.
 
+use crate::features;
 use crate::field::{CellField, BLEND};
 use crate::lorentz::*;
 use crate::mesh::MeshData;
@@ -337,6 +338,7 @@ pub fn mesh_node(job: &NodeJob) -> MeshData {
                 CellField {
                     cell: *c,
                     caps,
+                    features: features::near(&f.features, &ctr, reach),
                     edits: f.edits.clone(),
                     makeup: f.makeup,
                 },
@@ -678,7 +680,16 @@ mod tests {
         count: u32,
     ) -> ([usize; 7], [usize; 7]) {
         use crate::materials::{ALL, HEARTWOOD, RESIN, WOOD};
-        let (mut index, solids) = world_of(params);
+        let (_, mut solids) = world_of(params);
+        // a hole that grew is meant to show wood
+        let mut index = crate::field::FieldIndex::new();
+        index.set_world(params);
+        for t in solids.values_mut() {
+            let t = Arc::make_mut(t);
+            t.features.clear();
+            t.by_cell = Default::default();
+            index.add_solid(t);
+        }
         let mut caps: Vec<(Cell, crate::solid::Capsule)> = solids
             .values()
             .flat_map(|t| t.caps.iter().map(|c| (t.slot, *c)))

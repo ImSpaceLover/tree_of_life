@@ -12,6 +12,7 @@
 //! It is removed with dig balls that cover it without reaching any other solid.
 
 use crate::edits::{apply_edit, EditMode, EditOp};
+use crate::features;
 use crate::field::{CellField, FieldIndex};
 use crate::lorentz::*;
 use crate::solid::Solid;
@@ -268,6 +269,7 @@ impl IslandJob {
                     Arc::new(CellField {
                         cell: c,
                         caps,
+                        features: features::near(&f.features, &ctr, near),
                         edits: f.edits.clone(),
                         makeup: f.makeup,
                     }),

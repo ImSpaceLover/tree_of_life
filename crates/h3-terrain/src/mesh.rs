@@ -13,6 +13,8 @@ use std::f64::consts::TAU;
 pub const MAT_BARK: f32 = 0.0;
 /// Bark in ridges instead of plates.
 pub const MAT_RIDGES: f32 = 0.05;
+/// Resin that ran: plain, and left to the terrain where that is fine enough, like bark.
+pub const MAT_RESIN: f32 = 0.08;
 pub const MAT_LEAF: f32 = 0.5;
 pub const MAT_GLOW: f32 = 1.0;
 
@@ -150,14 +152,14 @@ impl MeshData {
     /// A clump of leaves or a spore, with `n_lon` segments around. `map` takes the chart
     /// of its solid to that of the mesh. It is turned the same way in every mesh, or its
     /// lumps and the paint on it would jump as you come closer.
-    pub(crate) fn clump(&mut self, map: &M4, b: &Ball, n_lon: usize, n_lat: usize) {
-        let (r, col, mat, lumps) = ball_look(b);
+    pub(crate) fn clump(&mut self, map: &M4, b: &Ball, grain: &Grain, n_lon: usize, n_lat: usize) {
+        let (r, col, mat, lumps) = ball_look(b, grain);
         let frame = complete_basis(&b.c, &[]).map(|f| map.apply(&f));
         self.ball_in(frame, &map.apply(&b.c), r, col, mat, lumps, n_lon, n_lat);
     }
     /// The side of a clump or fruit that faces `from`, for one that is far away: a fan of
     /// `sides` triangles around its middle, or a single one. It is painted like the whole.
-    pub(crate) fn puff(&mut self, map: &M4, b: &Ball, from: &V4, sides: usize) {
+    pub(crate) fn puff(&mut self, map: &M4, b: &Ball, grain: &Grain, from: &V4, sides: usize) {
         /// The middle's directions are this much longer than the rim's. Mixed and made
         /// one long again they nearly are those of a ball, and with a little more width,
         /// so is where the paint ends.
@@ -166,7 +168,7 @@ impl MeshData {
         /// The same for a single triangle, which is as large as four are.
         const LEAN: f64 = 0.7;
         const WIDE: f64 = 1.25;
-        let (r, col, mat, lumps) = ball_look(b);
+        let (r, col, mat, lumps) = ball_look(b, grain);
         // a fruit glows as brightly from afar, so it is as large as the round one
         let (widen, wide) = if mat == MAT_GLOW {
             let step = TAU / sides as f64;
@@ -174,7 +176,7 @@ impl MeshData {
         } else {
             (WIDEN, WIDE)
         };
-        let own = complete_basis(&b.c, &[]);
+        let (own, ball) = (complete_basis(&b.c, &[]), r);
         let front = toward(&b.c, from);
         let [_, a1, a2] = complete_basis(&b.c, &[front]);
         // `out` is where the point lies, `face` where the ball faces there
@@ -189,9 +191,11 @@ impl MeshData {
             let long = mdot(face, face).sqrt();
             let nor = lin(&b.c, s * long, face, c);
             let i = self.vert(&map.apply(&lin(&b.c, c, out, s)), &map.apply(&nor), col, ex);
-            if mat == MAT_LEAF {
-                self.ex.last_mut().unwrap()[3] = z;
-            }
+            self.ex.last_mut().unwrap()[3] = match mat {
+                MAT_LEAF => z,
+                m if m < 0.1 => ball as f32,
+                _ => 0.0,
+            };
             i
         };
         let fan = sides > 3;
@@ -247,9 +251,12 @@ impl MeshData {
                     [(ph * 3.0) as f32, (lo as f64 / n_lon as f64) as f32, mat]
                 };
                 self.vert(&lin(cen, cs, &u, sn), &lin(cen, sn, &u, cs), c, ex);
-                if mat == MAT_LEAF {
-                    self.ex.last_mut().unwrap()[3] = cp as f32;
-                }
+                self.ex.last_mut().unwrap()[3] = match mat {
+                    MAT_LEAF => cp as f32,
+                    // the terrain takes its place like that of a limb
+                    m if m < 0.1 => r as f32,
+                    _ => 0.0,
+                };
             }
         }
         // a row at a pole has one triangle per segment, the rest two
@@ -336,7 +343,7 @@ fn lump(seed: Option<f64>, th: f64, ph: f64) -> f64 {
 }
 
 /// How a leaf or spore is drawn: radius, color, material and the seed of its lumps.
-pub(crate) fn ball_look(b: &Ball) -> (f64, [f32; 3], f32, Option<f64>) {
+pub(crate) fn ball_look(b: &Ball, grain: &Grain) -> (f64, [f32; 3], f32, Option<f64>) {
     match b.kind {
         BallKind::Leaf => {
             let h = b.hue as f32;
@@ -349,6 +356,12 @@ pub(crate) fn ball_look(b: &Ball) -> (f64, [f32; 3], f32, Option<f64>) {
         }
         BallKind::Spore => (b.r * 0.5, SPORE, MAT_GLOW, None),
         BallKind::Fruit => (b.r, SPORE, MAT_GLOW, None),
+        // just inside the lump that the terrain has there, like a tube
+        BallKind::Burl => (0.95 * b.r, bark_color(b.hue, grain), bark_look(grain), None),
+        BallKind::Resin => {
+            let col = crate::materials::ALL[crate::materials::RESIN].color;
+            (0.95 * b.r, col, MAT_RESIN, None)
+        }
     }
 }
 
@@ -506,12 +519,12 @@ pub fn mesh_piece(
     if leaves {
         for &bi in &piece.balls {
             let b = &solid.balls[bi];
-            let (r, _, _, lumps) = ball_look(b);
+            let (r, _, _, lumps) = ball_look(b, &solid.grain);
             let n = match lumps {
                 Some(_) => round_sides(r, LEAF_SIDES),
                 None => FRUIT_SIDES,
             };
-            m.clump(map, b, n, (n / 2).max(4));
+            m.clump(map, b, &solid.grain, n, (n / 2).max(4));
         }
     }
     m
@@ -600,7 +613,7 @@ mod tests {
         let turned = boost([0.6, 0.0, 0.8], 0.7);
         let make = |map: &M4, n: usize| {
             let mut m = MeshData::default();
-            m.clump(map, b, n, n / 2);
+            m.clump(map, b, &Grain::plates(1.0), n, n / 2);
             m
         };
         let (near, far) = (make(&M4::IDENTITY, 24), make(&turned, 8));

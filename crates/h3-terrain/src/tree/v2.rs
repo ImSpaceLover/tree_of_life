@@ -17,6 +17,7 @@ use h3_space::exact::{self, cos, pow, sin};
 use std::collections::VecDeque;
 use std::f64::consts::TAU;
 
+mod finds;
 mod kinds;
 mod twigs;
 pub use kinds::{kind_of, Kind};
@@ -268,7 +269,7 @@ pub fn grow(seed: u32, rules: &Rules, slot: Cell) -> Growth {
     if !g.limbs.is_empty() {
         let mut dice = Rng::new(hash_n(seed, &[slot.i, slot.j, slot.k, twigs::TAG, VERSION]));
         let rate = kind_of(seed, slot).twigs;
-        twigs::hang(rate, &mut g.limbs, &mut g.balls, &mut dice);
+        twigs::hang(rate, &mut g.limbs, &mut g.balls, &g.taken, &mut dice);
     }
     g
 }
@@ -276,10 +277,28 @@ pub fn grow(seed: u32, rules: &Rules, slot: Cell) -> Growth {
 /// The same without twigs and fruits, which are too small to be seen from afar and take
 /// longer to grow than all the rest.
 pub fn grow_bare(seed: u32, rules: &Rules, slot: Cell) -> Growth {
+    let mut growth = grow_limbs(seed, rules, slot);
+    if growth.limbs.is_empty() {
+        return growth;
+    }
+    let mut dice = Rng::new(hash_n(id_of(seed, slot), &[finds::TAG]));
+    let found = finds::place(kind_of(seed, slot), &growth.limbs, &mut dice);
+    growth.balls.extend(found.balls);
+    (growth.features, growth.taken) = (found.features, found.taken);
+    growth
+}
+
+/// What the dice of a slot's tree start from.
+fn id_of(seed: u32, slot: Cell) -> u32 {
+    hash_n(seed, &[slot.i, slot.j, slot.k, 65, VERSION])
+}
+
+/// Limbs and leaves alone, without what there is to find on them.
+pub fn grow_limbs(seed: u32, rules: &Rules, slot: Cell) -> Growth {
     let first = Seed::of(seed, slot);
     let root = root_of(&first);
     let kind = kind_of(seed, slot);
-    let id = hash_n(seed, &[slot.i, slot.j, slot.k, 65, VERSION]);
+    let id = id_of(seed, slot);
     let mut dice = Rng::new(id);
     let girth = rules.girth * kind.girth;
     let mut growth = Growth {
@@ -292,6 +311,8 @@ pub fn grow_bare(seed: u32, rules: &Rules, slot: Cell) -> Growth {
         g_rel: (exact::tanh(rules.girth) / exact::tanh(girth)).min(1.0),
         limbs: vec![],
         balls: vec![],
+        features: vec![],
+        taken: vec![],
     };
     if !grows(rules, &first) {
         return growth;
@@ -346,7 +367,7 @@ pub fn grow_bare(seed: u32, rules: &Rules, slot: Cell) -> Growth {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::params::WorldParams;
     use crate::tree::build;
@@ -355,7 +376,7 @@ mod tests {
     const SEED: u32 = 7;
 
     /// Trees around the start, up to `n` of each kind.
-    fn some_trees(n: usize) -> Vec<(&'static Kind, Cell, Growth)> {
+    pub fn some_trees(n: usize) -> Vec<(&'static Kind, Cell, Growth)> {
         let rules = WorldParams::default().rules;
         let mut found: Vec<(&Kind, Cell)> = vec![];
         for i in 0..160_000 {
@@ -461,7 +482,7 @@ mod tests {
             hang.par_iter().for_each(|f| {
                 let (cell, _) = locate(slot, &f.c);
                 let mut stalks = vec![];
-                for &i in t.by_cell().get(&cell).into_iter().flatten() {
+                for &i in t.by_cell().get(&cell).into_iter().flat_map(|h| &h.caps) {
                     let c = &t.caps[i as usize];
                     if c.sdf(&f.c) < f.r && !stalks.contains(&c.chain) {
                         stalks.push(c.chain);

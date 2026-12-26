@@ -5,6 +5,7 @@
 //! build them directly.
 
 use crate::cuts::Gap;
+use crate::features::Feature;
 use crate::lorentz::*;
 use crate::params::*;
 use crate::rng::hash_n;
@@ -78,6 +79,11 @@ pub enum BallKind {
     /// What glows in trees of version 1. It is drawn half as large.
     Spore,
     Fruit,
+    /// What the lumps of a burl look like from afar. The hue is the radius of the limb
+    /// they are on, which tells the color of its bark.
+    Burl,
+    /// The same for resin that ran.
+    Resin,
 }
 
 #[derive(Clone, Debug)]
@@ -470,6 +476,13 @@ impl Piece {
     }
 }
 
+/// What of a solid matters in one cell: indices of its capsules and features.
+#[derive(Clone, Debug, Default)]
+pub struct Here {
+    pub caps: Vec<u32>,
+    pub features: Vec<u32>,
+}
+
 /// One slot's generated solid: the chains and balls its content is made of, the
 /// capsules the distance field is built from, and the chunk pieces the mesher
 /// and culling work on.
@@ -478,12 +491,14 @@ pub struct Solid {
     pub slot: Cell,
     pub chains: Vec<Chain>,
     pub balls: Vec<Ball>,
+    /// Lumps, holes and resin, in the slot chart.
+    pub features: Vec<Feature>,
     /// Capsules in the slot chart (the input to the distance field).
     pub caps: Vec<Capsule>,
     pub pieces: Vec<Piece>,
     /// Which piece each capsule is in.
     pub piece_of: Vec<u32>,
-    pub(crate) by_cell: OnceLock<HashMap<Cell, Vec<u32>>>,
+    pub(crate) by_cell: OnceLock<HashMap<Cell, Here>>,
     pub grain: Grain,
     pub root: V4,
     /// Dimensionless pull of this solid's chains (1.0 = the world's standard
@@ -524,15 +539,21 @@ impl Solid {
         }
         unreachable!("capsule {cap} of {}", self.caps.len())
     }
-    /// The cells it matters to, and its capsules that matter there. This is worked out
+    /// The cells it matters to, and what of it matters there. This is worked out
     /// when first asked for, and takes longer than growing the tree.
-    pub fn by_cell(&self) -> &HashMap<Cell, Vec<u32>> {
+    pub fn by_cell(&self) -> &HashMap<Cell, Here> {
         self.by_cell.get_or_init(|| {
-            let mut out: HashMap<Cell, Vec<u32>> = HashMap::new();
+            let mut out: HashMap<Cell, Here> = HashMap::new();
             for (i, c) in self.caps.iter().enumerate() {
                 let (mid, rb) = c.bound();
                 for cell in crate::field::cells_near(self.slot, &mid, rb + FIELD_MARGIN) {
-                    out.entry(cell).or_default().push(i as u32);
+                    out.entry(cell).or_default().caps.push(i as u32);
+                }
+            }
+            for (i, x) in self.features.iter().enumerate() {
+                let (mid, rb) = x.bound();
+                for cell in crate::field::cells_near(self.slot, &mid, rb + FIELD_MARGIN) {
+                    out.entry(cell).or_default().features.push(i as u32);
                 }
             }
             out

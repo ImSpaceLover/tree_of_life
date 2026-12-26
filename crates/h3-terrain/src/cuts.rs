@@ -35,6 +35,14 @@ impl Gap {
             .map(|h| face(h.1))
             .fold(f64::MAX, f64::min)
     }
+    /// Whether a lump of `r` at `c` on the bark was dug away: it reaches into a hole, and
+    /// all of it is where the terrain is drawn instead.
+    pub fn swallows(&self, c: &V4, r: f64) -> bool {
+        self.holes.iter().any(|(at, hole)| {
+            let d = hdist(at, c);
+            d < hole + 0.3 * r && d + r < hole + 2.0 * face(*hole)
+        })
+    }
 }
 
 /// The same for a single hole of radius `r`.
@@ -168,7 +176,7 @@ impl Cuts {
             let c = at.in_chart(t.slot);
             let mut hit: Vec<u32> = vec![];
             for cell in cells_near(op.cell, &op.center, op.radius) {
-                let caps = t.by_cell().get(&cell).into_iter().flatten();
+                let caps = t.by_cell().get(&cell).into_iter().flat_map(|h| &h.caps);
                 // what is all inside the wood opens nothing
                 let opens = |&&i: &&u32| {
                     let cap = &t.caps[i as usize];
@@ -361,6 +369,21 @@ mod tests {
         }
         assert!(cuts.settled());
         cuts.on(t.slot)
+    }
+
+    /// A lump that was dug away goes, and one beside the hole or too large for it stays.
+    #[test]
+    fn a_dug_lump_is_gone_from_afar_too() {
+        let at = to_h(0.2, 0.1, 1.1);
+        let gap = Gap {
+            stretch: (0, 0),
+            holes: vec![(at, 0.01)],
+        };
+        let along = complete_basis(&at, &[])[0];
+        let gone = |d: f64, r: f64| gap.swallows(&exp_map(&at, &along, d), r);
+        assert!(gone(0.0, 0.01) && gone(0.009, 0.01) && gone(0.012, 0.012));
+        assert!(!gone(0.02, 0.01), "it is beside the hole");
+        assert!(!gone(0.0, 0.06), "it is larger than the ground there");
     }
 
     #[test]

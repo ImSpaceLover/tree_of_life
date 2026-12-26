@@ -182,19 +182,22 @@ fn generator_v2_is_exact() {
                     .chain(&[b.r, b.hue, kind])
                     .for_each(|x| exact(&mut h, *x));
             }
-            got.push((kind, g.limbs.len(), g.balls.len(), h));
+            for f in &g.features {
+                f.numbers().iter().for_each(|x| exact(&mut h, *x));
+            }
+            got.push((kind, g.limbs.len(), g.balls.len(), g.features.len(), h));
         }
         assert_eq!(kinds.len(), 4, "{kinds:?}");
     }
     let want = [
-        ("forest", 7111, 11644, 7645317694329830909),
-        ("old growth", 2514, 3721, 16862530925711590578),
-        ("thicket", 4458, 7678, 2189605174330854686),
-        ("amber wood", 3796, 5638, 14682416121526714193),
-        ("forest", 9149, 15096, 15454062981935681392),
-        ("old growth", 2893, 4171, 5105580899472161078),
-        ("amber wood", 5820, 8618, 17027581500008503395),
-        ("thicket", 5107, 8911, 5836618753038892959),
+        ("forest", 7153, 16792, 9616, 14495726083601622118),
+        ("old growth", 2452, 6219, 5060, 13470473975353075214),
+        ("thicket", 4489, 8119, 904, 1178420080542391326),
+        ("amber wood", 3817, 11550, 8789, 18154420329992934376),
+        ("forest", 9085, 20365, 10603, 8779565647888177094),
+        ("old growth", 2781, 7054, 6164, 2624638574041666823),
+        ("amber wood", 5889, 16089, 11164, 16056847470130374111),
+        ("thicket", 5127, 9445, 1020, 1379349616174815466),
     ];
     assert_eq!(got, want);
 }

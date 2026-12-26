@@ -1,5 +1,6 @@
 //! The kinds of forest, and which one a tree belongs to.
 
+use super::finds::Finds;
 use crate::rng::hash_n;
 use crate::solid::spawn_slot;
 use crate::tiling::*;
@@ -32,6 +33,7 @@ pub struct Kind {
     pub puff: f64,
     /// Twigs with fruits for each R of limb.
     pub twigs: f64,
+    pub finds: Finds,
     pub grain: Grain,
 }
 
@@ -58,6 +60,12 @@ pub static FOREST: Kind = Kind {
     leaves: 0.2,
     puff: 1.2,
     twigs: 1.1,
+    finds: Finds {
+        knots: 0.35,
+        holes: 0.25,
+        burls: 0.15,
+        hollow: 0.12,
+    },
     grain: WOOD,
 };
 /// Fewer, thicker limbs with a lot of heartwood.
@@ -70,6 +78,12 @@ pub static OLD_GROWTH: Kind = Kind {
     bend: 0.7,
     puff: 1.5,
     twigs: 1.6,
+    finds: Finds {
+        knots: 0.3,
+        holes: 0.3,
+        burls: 0.25,
+        hollow: 0.3,
+    },
     grain: Grain { heart: 1.6, ..WOOD },
     ..FOREST
 };
@@ -82,6 +96,12 @@ pub static THICKET: Kind = Kind {
     bend: 1.8,
     puff: 1.0,
     twigs: 1.6,
+    finds: Finds {
+        knots: 0.5,
+        holes: 0.15,
+        burls: 0.3,
+        hollow: 0.05,
+    },
     grain: Grain { heart: 0.3, ..WOOD },
     ..FOREST
 };
@@ -92,6 +112,12 @@ pub static AMBER_WOOD: Kind = Kind {
     spacing: (0.99, 0.35),
     side: (0.1, 0.4),
     leaves: 0.1,
+    finds: Finds {
+        knots: 0.15,
+        holes: 0.15,
+        burls: 0.1,
+        hollow: 0.12,
+    },
     grain: Grain {
         gold: 1.0,
         resin: 6.0,

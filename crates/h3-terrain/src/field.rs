@@ -9,6 +9,7 @@
 use crate::bake::{Baker, CellEdits};
 use crate::bark;
 use crate::edits::EditOp;
+use crate::features::{self, smin, Feature, Shaped};
 use crate::lorentz::*;
 use crate::materials::{self, Makeup, Tally};
 use crate::params::SLOT;
@@ -26,12 +27,6 @@ const FINE_VOXEL_M: f64 = 2.0;
 /// Value returned far from everything.
 pub const FAR: f64 = 4.0;
 
-#[inline]
-fn smin(a: f64, b: f64, k: f64) -> f64 {
-    let h = (k - (a - b).abs()).max(0.0) / k;
-    a.min(b) - h * h * k * 0.25
-}
-
 /// How far from each other two chains of radius `r` start to melt together.
 #[inline]
 fn blend_width(r: f64) -> f64 {
@@ -42,6 +37,7 @@ fn blend_width(r: f64) -> f64 {
 pub struct CellField {
     pub cell: Cell,
     pub caps: Vec<Capsule>,
+    pub features: Vec<Feature>,
     /// The player's edits, baked (None where there are none).
     pub edits: Option<Arc<CellEdits>>,
     pub makeup: Makeup,
@@ -49,12 +45,14 @@ pub struct CellField {
 
 /// What is known of a point of the generated terrain.
 pub struct Spot<'a> {
-    /// How deep it lies (R), negative outside.
+    /// How deep it lies (R) in what grew, holes and resin aside; negative outside.
     pub depth: f64,
     /// The nearest capsule, and the radius of its branch there.
     near: Option<(&'a Capsule, f64)>,
     /// Whether it is in the heart of some branch.
     heart: bool,
+    burl: bool,
+    resin: bool,
 }
 
 impl CellField {
@@ -95,11 +93,11 @@ impl CellField {
     }
     /// The generated terrain at `p`, before any edits.
     pub fn eval_base(&self, p: &V4) -> f64 {
-        self.eval_each(p, |_, _, _| ())
+        self.eval_each(p, |_, _, _| ()).f
     }
     /// The same, showing `see` each capsule, the distance to its axis and its radius.
     #[inline]
-    fn eval_each<'a>(&'a self, p: &V4, mut see: impl FnMut(&'a Capsule, f64, f64)) -> f64 {
+    fn eval_each<'a>(&'a self, p: &V4, mut see: impl FnMut(&'a Capsule, f64, f64)) -> Shaped {
         let mut f = FAR;
         // the branch at hand, if it is one shape: its distance, and how far it melts
         let mut whole: Option<(u64, f64, f64)> = None;
@@ -128,7 +126,11 @@ impl CellField {
             }
             whole = Some((c.chain, g, blend_width(r)));
         }
-        whole.map_or(f, |(_, least, wide)| smin(f, least, wide))
+        let f = whole.map_or(f, |(_, least, wide)| smin(f, least, wide));
+        if self.features.is_empty() {
+            return Shaped::plain(f);
+        }
+        features::shape(&self.features, p, f)
     }
     /// What the generated terrain is like at `p`.
     pub fn spot(&self, p: &V4) -> Spot<'_> {
@@ -142,9 +144,11 @@ impl CellField {
             heart |= c.kind != CapsuleKind::Plane && d < c.grain.heart * self.makeup.heart(r);
         });
         Spot {
-            depth: -f,
+            depth: -f.whole,
             near: near.map(|(_, c, r)| (c, r)),
             heart,
+            burl: f.burl,
+            resin: f.resin,
         }
     }
     /// What the generated terrain is made of at `p`, a point of this cell.
@@ -154,6 +158,9 @@ impl CellField {
     /// The same for a surface known to `blur` (R): that much deeper still counts as
     /// bark, and pockets too small for it are left out.
     fn grown_at(&self, p: &V4, s: &Spot, blur: f64) -> materials::Id {
+        if s.resin {
+            return materials::RESIN;
+        }
         let small = blur == 0.0;
         if small && self.makeup.resin_depth(s.depth) {
             let resin = s.near.map_or(0.0, |(c, _)| c.grain.resin);
@@ -168,6 +175,8 @@ impl CellField {
         };
         if s.depth < bark + blur {
             materials::BARK
+        } else if s.burl {
+            materials::BURL
         } else if s.heart {
             materials::HEARTWOOD
         } else {
@@ -200,7 +209,12 @@ impl CellField {
             self.grown_at(p, &s, if fine { 0.0 } else { voxel })
         };
         // nor is bark ever thinner than a voxel, which on a thin branch it may be
-        if s.depth < voxel && matches!(what, materials::WOOD | materials::HEARTWOOD) {
+        if s.depth < voxel
+            && matches!(
+                what,
+                materials::WOOD | materials::HEARTWOOD | materials::BURL
+            )
+        {
             what = materials::BARK;
         }
         let color = match (what, s.near) {
@@ -270,7 +284,8 @@ impl CellField {
                 }
             });
         }
-        (whole.map_or(lo, |(_, l, w)| smin(lo, l, w)), hi)
+        let most = (whole.map_or(lo, |(_, l, w)| smin(lo, l, w)), hi);
+        features::bounds(&self.features, p, radius, most)
     }
 }
 
@@ -317,25 +332,31 @@ pub fn cells_from(c0: Cell, p: &V4, wanted: impl Fn(Cell) -> bool) -> Vec<Cell> 
     out
 }
 
-/// The capsules that matter in `cell`, in its chart.
-fn caps_of(
+/// The capsules and features that matter in `cell`, in its chart.
+fn shapes_of(
     by_cell: &HashMap<Cell, Vec<Cell>>,
     solids: &HashMap<Cell, Arc<Solid>>,
     cell: Cell,
-) -> Vec<Capsule> {
-    let mut caps = vec![];
+) -> (Vec<Capsule>, Vec<Feature>) {
+    let (mut caps, mut features) = (vec![], vec![]);
     if let Some(whole) = solids.get(&block_of(cell, SLOT)).and_then(|t| t.whole()) {
-        return vec![whole.transformed(&chart_map(block_of(cell, SLOT), cell))];
+        let whole = whole.transformed(&chart_map(block_of(cell, SLOT), cell));
+        return (vec![whole], features);
     }
     for slot in by_cell.get(&cell).into_iter().flatten() {
         let Some(t) = solids.get(slot) else {
             continue;
         };
         let m = chart_map(*slot, cell);
-        let here = t.by_cell().get(&cell).into_iter().flatten();
-        caps.extend(here.map(|&i| t.caps[i as usize].transformed(&m)));
+        let Some(here) = t.by_cell().get(&cell) else {
+            continue;
+        };
+        let cap = |i: &u32| t.caps[*i as usize].transformed(&m);
+        caps.extend(here.caps.iter().map(cap));
+        let feature = |i: &u32| t.features[*i as usize].transformed(&m);
+        features.extend(here.features.iter().map(feature));
     }
-    caps
+    (caps, features)
 }
 
 /// Which solids matter in which cells, cached per-cell fields, and the baked edits.
@@ -372,11 +393,15 @@ impl FieldIndex {
     /// Add an edit, baked now. Returns what was dug out.
     pub fn push_edit(&mut self, solids: &HashMap<Cell, Arc<Solid>>, op: EditOp) -> Tally {
         let (by_cell, makeup) = (&self.by_cell, self.makeup);
-        let mut base = |c: Cell| CellField {
-            cell: c,
-            caps: caps_of(by_cell, solids, c),
-            edits: None,
-            makeup,
+        let mut base = |cell: Cell| {
+            let (caps, features) = shapes_of(by_cell, solids, cell);
+            CellField {
+                cell,
+                caps,
+                features,
+                edits: None,
+                makeup,
+            }
         };
         let mut dug = Tally::default();
         let cells = self.bake.push(op, Some((&mut base, &mut dug)));
@@ -408,7 +433,7 @@ impl FieldIndex {
             return vec![];
         }
         if solid.whole().is_some() {
-            // `caps_of` finds it; only what was read too early is out of date
+            // `shapes_of` finds it; only what was read too early is out of date
             let mut touched: Vec<Cell> = self.cache.keys().cloned().collect();
             touched.retain(|c| block_of(*c, SLOT) == solid.slot);
             self.invalidate(&touched);
@@ -453,9 +478,11 @@ impl FieldIndex {
         if let Some(f) = self.cache.get(&cell) {
             return f.clone();
         }
+        let (caps, features) = shapes_of(&self.by_cell, solids, cell);
         let mut f = CellField {
             cell,
-            caps: caps_of(&self.by_cell, solids, cell),
+            caps,
+            features,
             edits: None,
             makeup: self.makeup,
         };

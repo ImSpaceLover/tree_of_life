@@ -39,7 +39,7 @@ impl Ord for Item {
 /// version 2, but taper, so what is left out is a thousandth of what there is to see: thin
 /// limbs less than 10 pixels wide near the edge of the view, in the haze. In version 2 the
 /// clumps of leaves on them are up to 40 pixels wide. They appear when you come closer.
-pub const VISIBLE_REACH: f64 = if NEXT_TREES { 3.0 } else { 2.5 };
+pub const VISIBLE_REACH: f64 = 3.0;
 
 /// Slots whose solid's root lies within `lim` of the viewer at chart point `p` of
 /// `cell`, sorted by that distance.

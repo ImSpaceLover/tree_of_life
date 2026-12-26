@@ -6,6 +6,7 @@ pub mod bake;
 pub mod bark;
 pub mod cuts;
 pub mod edits;
+pub mod features;
 pub mod field;
 pub mod gravity;
 pub mod helpers;
