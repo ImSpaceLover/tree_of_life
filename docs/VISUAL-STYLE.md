@@ -1,12 +1,12 @@
 # Tree of Life · Visual style guide
 
-A small wizard walks around the underside of an enormous branch. Light from his lantern catches the bark. High above him, a cluster of fruit answers with the same warm colour. Keep the traveller easy to find and the scale of the tree a little unsettling.
+A small wizard walks around the underside of an enormous branch. Light from his wand catches the bark. High above him, a cluster of fruit answers with the same warm colour. Keep the traveller easy to find and the scale of the tree a little unsettling.
 
 Use this guide when making terrain, models, materials, effects, icons and interfaces. The images are design studies. The procedural avatar and existing game screens can still differ from the target.
 
 | Decision | Reference |
 | --- | --- |
-| Chosen player | [W2 Timber, Wick the lantern mage](visual/Wick.png) |
+| Chosen player | [W2 Timber, earlier silhouette study](visual/Wick.png) |
 | Chosen creatures | [S2 Spindle, C3 Retort and B3 Cradle](visual/Creatures.png), revised textures in the lower row |
 | Chosen interface | Cinder, a rough copper Gothic frame around an [open pouch](visual/Pouch.png) and a [seven-sided loom](visual/Loom.png) |
 | Current direction | [3D items and organic spell forms](visual/Collection.png). The exact graft shapes are proposals. |
@@ -26,7 +26,7 @@ Use Valheim as a reference for coarse texels on angular surfaces, Deep Rock Gala
 2. Apply the same high-contrast pixel treatment to the player, creatures and carryable items. Start with a broad midtone. Darken under overlapping plates, flaps, rims and cuffs. Place a lighter band on the exposed plane. Keep these changes readable with scene lighting switched off.
 3. Group neighbouring texels into a few stepped marks. Follow the fold of the cloth, curve of the shell or grain of the wood. Leave quiet areas next to the focal detail. Avoid uniform speckle and repeated glitter.
 4. Use nearest sampling on the base colour. Keep the world camera at display resolution. Check the imported material and any shader overrides. Terrain has its own coarser scale, described under [Terrain textures](#terrain-textures).
-5. Give luminous organs and lantern cores separate emission. Use lights when the glow must reach nearby bark or cloth. Preserve shape and movement cues with bloom disabled.
+5. Give wand tips and luminous fruit separate emission. Use lights when the glow must reach nearby bark or cloth. Preserve shape and movement cues with bloom disabled.
 
 The studies use roughly 33–43 texels per metre on creatures and 38 on Wick. A small item can use more texels per metre to keep a readable rim at pouch size. Judge the visible size of the marks. Atlas dimensions also include UV padding and unused space.
 
@@ -41,7 +41,7 @@ Use these sRGB starting swatches before lighting. Reuse value relationships acro
 | Wool | `#DF4E36` and `#AE2930` | Scarf and hat ribbon |
 | Leather and ash | `#633329`, `#C77034`, `#643329` | Belt, flap, crook and grips |
 | Brass | `#F7AC47` | Narrow bands, studs and clasps |
-| Ember | `#FF9231` and `#FFB738` | Eyes, lantern core and occasional warm cues |
+| Ember | `#FF9231` and `#FFB738` | Eyes, wand tip and occasional warm cues |
 | Cinder | `#160F16`, `#643B31`, `#CA8546`, `#FFD88A` | Dark wells, seams, copper and lit edges |
 
 ## Wick · W2 Timber
@@ -50,9 +50,9 @@ Use these sRGB starting swatches before lighting. Reuse value relationships acro
 
 Keep the short bell coat, oversized cuffs, little boots and a dark hood with two amber pinlights. Leave the rest of the face blank. The broad wavy brim extends past both shoulders. Bend the felt cone sideways and suspend a small ember from its tip.
 
-Wrap vermilion wool high under the eyes. Two unequal tails reach towards the ankles, with paired gold stripes and cut fringe. Sweep them away from the pole and clear of the legs. A leather flap pouch with a brass stud sits on the **wearer's left**. A bound wooden crook rises from the back and carries a caged lantern clear of the brim. Check the gap from the chase camera.
+The study predates the [first tree](FIRST-TREE-PLAN.md). **Remove the scarf, lantern and back pole.** Keep a leather flap pouch with a brass stud on the wearer's left. Move the vermilion to a narrow strip under the brim or inside a cuff. Let the leading hand and the lit fork of the wand carry the eye.
 
-Keep the lantern crook separate from the forked casting wand. Add a ribbed Rootpack, a harness spool or a small chitin guard sparingly as the traveller progresses. Preserve the outline of the hat. Let loose silk and cloth settle towards local down and respond to acceleration. The W2 study has 1,830 triangles and is static. Its scale and triangle count are useful comparison points.
+Use the 1,830-triangle W2 study as a scale and density reference. Keep the outline free of armour, mechanical packs and extra tools. Show progression on the wand, in the pouch and in the places the player grows.
 
 ## Creatures and their mechanics
 
@@ -64,14 +64,15 @@ Start with a familiar organism and one adaptation. Let the player see the action
 | --- | --- | --- |
 | S2 Spindle spider | Magic, storage and H² {7,3} patterns | Indigo abdomen, one rust band and two pale spinnerets. Tension passes along a strand between branch forks. |
 | B3 Cradle beetle | Local gravity | Broad steel-blue wing cases, one rust seam and an open horn. The amber mass is a balance weight. A shift in the weight and loose bark can signal a change in pull. |
-| C3 Retort centipede | Potions and alchemy | Three warm sap glands interrupt quiet teal plates. A travelling contraction suggests ingredient order on damp shelves. |
-| Ants and bees | Building | Ants can demonstrate bracing across gaps. Bees can seal a cracked panel with wax. Their division of work is exploratory. |
+| C3 Retort centipede | Open | A travelling contraction makes its segments readable. Its role remains undecided. |
+| Ants | Farming | Tend shoots in sheltered galleries. |
+| Bees | Alchemy | Gather and refine sap. A station can communicate its function without resembling a honeycomb. |
 
 Keep dark moving parts separate from the shell and pale cutting edges clear of the background. Use a shed fork, dried secretion or abandoned web to teach a rule even when the animal is absent. Let later encounters explore mimicry, parasitism or colonies without filling every surface with ornament.
 
 **Proportions.** The centipede has a large body and very small legs. The rhinoceros beetle can fly, and charges at you. Spiders walk on dug and filled ground as well as on bark.
 
-**Giants.** A boss can be larger than the curvature radius, for example one with a huge main body and tentacles. Its body is not diggable.
+**Progression.** Small spiders show a usable spell before their gland can be processed. Raw organs are inert. Refine and imbue a beetle organ before it changes local gravity. Spider looms alone edit wand programs.
 
 ## Items and spells
 
@@ -108,7 +109,7 @@ Digging is done with spells. Each has its own shape and size, breaks the terrain
 
 Keep the Gothic character through dark recessed wells, worn copper, leather, carved wood, shell ribs and knotted thread. Concentrate ornament at joins. Rasterise **all frame elements** on one coarse pixel grid, including lettering, needles, gems, curves, bevels, highlights and rivets. Keep the sharper item and spell portraits on their own layer. Check that the pointer, selection and active routes stay legible.
 
-Keep the centre clear for aiming, the hook and landing cues. Leave space below for the avatar. Group health, staff reserve and stamina near an edge with distinct shapes and labels. Keep tools low, diagnostics separate and the **local-down compass unlabelled with no tooltip**. Show the grapple line during travel, cast readiness in combat and connection and cost when building. Prototype fuel and proposed staff reserve are distinct.
+Keep the centre clear. The round red health and amber mana wells share a copper housing in the lower left. Keep the local-down compass unlabelled with no tooltip. No quest bar or persistent tutorial. The compact card shows item, count and actions. Omit the unavailable loom button. Use paired mandibles for Sever, a living thorn for Bolt and a wing for Vault. Never use scissors.
 
 | [Rootpack · open pouch](visual/Pouch.png) | [Living Weave · spider loom](visual/Loom.png) |
 | --- | --- |
@@ -125,7 +126,7 @@ In Living Weave, trace the pulse from Root through sequential modifiers. Fork co
 
 ### What there is to see
 
-Trees are not the main point of interest. **Beehives, anthills and spider nests are landmarks of their own**, independent of trees. Big hollow spheres and sponge-like or brain-like structures are wanted as further kinds of terrain. About two trees and one or two landmarks are in view at a time. The player can go in any direction from the start, and what is farther out is harder. How regions are laid out is open.
+Start with a single living tree. Other structures include independent spider nests, anthills and beehives with their own sources of light. Avoid requirements for large moving structures or large transparent objects.
 
 ### Trees
 
@@ -133,6 +134,12 @@ Trees are not the main point of interest. **Beehives, anthills and spider nests 
 - **Trunks look like trunks.** They are thick and long. Their ridges run along the trunk, never around it.
 - **Fruits hang on twigs** that stick out of the branches, sometimes several together. They never grow out of a branch directly.
 - **The surface is never empty.** Moss, lichen, knots, knotholes, burls, drips of resin and glowing mushrooms grow on it, anchored in the ground.
+
+### Ground cover at walking height
+
+Follow [the first-tree landscape plan](FIRST-TREE-PLAN.md). Moss is a walkable landscape of deep, overlapping cushions. Give it a low fringe, then stalks with bent seed heads that overtop Wick. Put small pools of mushroom light beneath the canopy. On exposed faces, lichen forms separate low, pale rosettes with lifted margins and dark undersides. Let separate lobes overlap. The bark colour is the distant layer. Close to the player these forms should show depth and parallax.
+
+Give nearby harvestables a single identifying contour and roughly 100 triangles where possible. Paint broad, coherent blocks on padded UV islands. Keep the quiet planes, the darker overlap and a single identifying light mark. Leave large areas of bare wood between concentrated groups.
 
 ### Terrain textures
 
@@ -163,8 +170,8 @@ Painted puffs: low-poly clumps with clean, sharp outlines, painted with broad st
 ### Light
 
 - **Fruits are the main light.** No strong light comes from infinitely far away, like a sun.
-- **Night.** The ambient light is very dark, so that fruits, mushrooms and lanterns matter.
-- **The headlamp is on from the start.** It is a cone of light that shows the ground nearby, not the landscape.
+- **Night.** The ambient light is very dark, so that fruits, mushrooms and lit wands matter.
+- **The starter wand casts Light continuously.** It is a cone of light that shows the ground nearby, not the landscape.
 - A landmark without fruits needs a light of its own.
 
 ### Movement and gravity
@@ -175,14 +182,14 @@ Painted puffs: low-poly clumps with clean, sharp outlines, painted with broad st
 
 ## World and camera
 
-Frame ordinary play in landscape, behind and slightly above Wick. Show the boots, the next landing and one distant mystery. Retain the warmth of a handmade shelter as the player moves into cooler forest depths and immense living structures. Use occlusion and giant limbs to show distance. The working H³ curvature radius is 2,000 m. Keep rooms visually ordinary and verify projection in engine captures. Global up and cosmology remain open.
+Frame ordinary play in landscape, over the right shoulder, with Wick left of centre. Show the boots, the next landing and one distant mystery. Retain the warmth of a handmade shelter as the player moves into cooler forest depths and immense living structures. Use occlusion and giant limbs to show distance. The working H³ curvature radius is 2,000 m. Keep rooms visually ordinary and verify projection in engine captures. Global up and cosmology remain open.
 
 Fruit clusters, fungal gills and cultivated sacs cast local light. Show what they illuminate. Explain a machine through visible joins, valves and material flow. For magic, show an opening pod, taut thread or roots biting into bark. Keep violet primarily in dyed cloth. Avoid generic gold particle showers and luminous purple crystals.
 
 ## Handoff checks
 
 - For terrain, compare pictures from 3 m, 30 m, 100 m and across to the next tree. Look for smooth patches, repeating lines, stretched pixels, shimmer and visible steps between levels of detail.
-- Compare front, profile and rear at full size and about 80 pixels tall. Check silhouettes against bark, bright leaves and the headlamp. Compare options at matching scale and lighting.
+- Compare front, profile and rear at full size and about 80 pixels tall. Check silhouettes against bark, bright leaves and the wand light. Compare options at matching scale and lighting.
 - Test the smallest pouch and loom cells, panning, focus and a branched cast. Confirm that selection and flow remain legible without colour.
 - Export GLB in metres, Y up, forward −Z. Place character feet at zero. Preserve procedural creature rigs in `tools/make_*.py`, bone names, rest poses, wing hinges and animation names. Check `godot/creatures/rig.gd` and the species in `content/creatures` before changing articulation.
 - Preview locomotion, attacks and procedural poses. Check foot placement, wing clearance, segment gaps and collision. Verify nearest filtering in the actual game shader.
