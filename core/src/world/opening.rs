@@ -20,7 +20,11 @@ pub(super) fn kinds() -> impl Iterator<Item = Item> {
         label: label.into(),
         color,
         most: 99,
-        shape: if id == "seed" { Shape::Fruit } else { Shape::Lump },
+        shape: if id == "seed" {
+            Shape::Fruit
+        } else {
+            Shape::Lump
+        },
     })
 }
 
@@ -158,7 +162,11 @@ impl World {
             None => eyes(self).to_h([0.0, 0.0, if opening.bolt { -16.0 } else { -3.2 }]),
         };
         let [x, y, z] = LocalFrame::new(self.camera.frame, r).to_m(&aim);
-        if z < -0.01 { [-x / z, y / z] } else { [0.0; 2] }
+        if z < -0.01 {
+            [-x / z, y / z]
+        } else {
+            [0.0; 2]
+        }
     }
 
     pub fn start_opening(&mut self) {
@@ -180,7 +188,11 @@ impl World {
     }
 
     pub fn opening_count(&self, id: &str) -> u64 {
-        self.items.kinds.by_id(id).zip(self.items.satchel()).map_or(0, |(k, c)| c.total(k))
+        self.items
+            .kinds
+            .by_id(id)
+            .zip(self.items.satchel())
+            .map_or(0, |(k, c)| c.total(k))
     }
 
     pub fn shift_pocket(&mut self, from: u16, to: u16) {
@@ -209,7 +221,13 @@ enum Target {
 }
 
 fn eyes(w: &World) -> LocalFrame {
-    LocalFrame::new(Frame { cell: w.player.cell, m: w.player.camera() }, w.params.r_meters)
+    LocalFrame::new(
+        Frame {
+            cell: w.player.cell,
+            m: w.player.camera(),
+        },
+        w.params.r_meters,
+    )
 }
 
 fn visible(w: &World, from: Position, at: Position) -> bool {
@@ -244,19 +262,27 @@ impl Opening {
 
     fn seed(&mut self, w: &World) {
         let start = w.body_frame();
-        let rest: Vec<_> = BANK.iter().map(|&(_, ahead, side)| [side, 0.0, -ahead]).collect();
+        let rest: Vec<_> = BANK
+            .iter()
+            .map(|&(_, ahead, side)| [side, 0.0, -ahead])
+            .collect();
         let feet = w.feet(&start, &rest, 16., 21.);
         let mut sites = Vec::with_capacity(BANK.len() + 1);
         for (&(id, _, _), point) in BANK.iter().zip(feet) {
             let Some(point) = point else { continue };
             let mut anchor = start;
             anchor.step(point);
-            sites.push(Site { id, anchor: anchor.anchor });
+            sites.push(Site {
+                id,
+                anchor: anchor.anchor,
+            });
         }
         // Keep all of the first supplies together. An optional outlying
         // tuft over a drop must never prevent the rest of the patch growing.
         if sites.len() >= BANK.len() * 3 / 4
-            && ["shoot", "bast", "rosin", "seed", "den"].iter().all(|id| sites.iter().any(|s| s.id == *id))
+            && ["shoot", "bast", "rosin", "seed", "den"]
+                .iter()
+                .all(|id| sites.iter().any(|s| s.id == *id))
             && sites.iter().filter(|s| s.id == "rosin").count() >= 2
         {
             self.sites = sites;
@@ -264,13 +290,18 @@ impl Opening {
     }
 
     fn stir_den(&mut self, w: &mut World) {
-        let Some(den) = self.sites.iter_mut().find(|s| s.id == "den") else { return };
+        let Some(den) = self.sites.iter_mut().find(|s| s.id == "den") else {
+            return;
+        };
         let here = w.body_pos();
         let nest = LocalFrame::new(den.anchor, w.params.r_meters);
         if here.dist(&nest.anchor.pos()) * nest.r_meters < 4.5
             && visible(w, here, nest.to_h([0., 0.6, 0.]))
         {
-            w.enqueue(Command::Spawn { kind: KIND_SPIDER, at: nest.anchor.pos() });
+            w.enqueue(Command::Spawn {
+                kind: KIND_SPIDER,
+                at: nest.anchor.pos(),
+            });
             den.id = "";
         }
     }
@@ -289,7 +320,11 @@ impl Opening {
             if miss >= 1.0 {
                 return;
             }
-            let miss = if matches!(t, Target::Spider(_)) { miss - 1.0 } else { miss };
+            let miss = if matches!(t, Target::Spider(_)) {
+                miss - 1.0
+            } else {
+                miss
+            };
             if miss < best && visible(w, eyes.anchor.pos(), at) {
                 best = miss;
                 target = Some(t);
@@ -327,18 +362,24 @@ impl Opening {
                 let id = self.sites[i].id;
                 let kind = w.items.kinds.by_id(id).unwrap();
                 let n = if matches!(id, "shoot" | "bast") { 2 } else { 1 };
-                if w.items.satchel().is_none_or(|c| c.room(&w.items.kinds, kind) < n) {
+                if w.items
+                    .satchel()
+                    .is_none_or(|c| c.room(&w.items.kinds, kind) < n)
+                {
                     self.notice(w, "Pouch full");
                     return;
                 }
                 w.give(kind, n);
                 self.sites[i].id = "";
-                self.notice(w, match id {
-                    "shoot" => "+2  Splinters",
-                    "bast" => "+2  Bast fibres",
-                    "rosin" => "+1  Amber",
-                    _ => "+1  Spring seed",
-                });
+                self.notice(
+                    w,
+                    match id {
+                        "shoot" => "+2  Splinters",
+                        "bast" => "+2  Bast fibres",
+                        "rosin" => "+1  Amber",
+                        _ => "+1  Spring seed",
+                    },
+                );
             }
             Target::Spider(e) => {
                 w.hurt(e, 35.0);
@@ -389,12 +430,20 @@ impl Opening {
                 self.notice(w, "Clear the bark in front of you");
                 return;
             }
-            self.sites.push(Site { id: BED, anchor: bed.anchor });
+            self.sites.push(Site {
+                id: BED,
+                anchor: bed.anchor,
+            });
             self.notice(w, "Graft bed rooted");
         }
         for &(id, n) in recipe {
             let k = w.items.kinds.by_id(id).unwrap();
-            let paid = w.items.containers.get_mut(items::SATCHEL).unwrap().pay(k, n);
+            let paid = w
+                .items
+                .containers
+                .get_mut(items::SATCHEL)
+                .unwrap()
+                .pay(k, n);
             debug_assert!(paid);
         }
     }
@@ -422,7 +471,11 @@ impl Opening {
         }
         if w.digging.is_some() {
             self.sever(w);
-        } else if w.fights.casting && self.bolt && self.mana >= BOLT_COST && w.cast_bolt(w.engine.body) {
+        } else if w.fights.casting
+            && self.bolt
+            && self.mana >= BOLT_COST
+            && w.cast_bolt(w.engine.body)
+        {
             self.mana -= BOLT_COST;
         }
     }
@@ -430,8 +483,13 @@ impl Opening {
 
 /// Project the same slot order the item container uses into a Poincaré disc.
 pub fn pouch() -> Vec<[[f32; 2]; 7]> {
-    h3_space::h2::Tiling::new(2).slots.iter()
-        .map(|s| s.corners().map(|[x, y, t]| [(x / (t + 1.0)) as f32, (y / (t + 1.0)) as f32]))
+    h3_space::h2::Tiling::new(2)
+        .slots
+        .iter()
+        .map(|s| {
+            s.corners()
+                .map(|[x, y, t]| [(x / (t + 1.0)) as f32, (y / (t + 1.0)) as f32])
+        })
         .collect()
 }
 
@@ -479,7 +537,11 @@ mod tests {
             dig: true,
             toggle_headlamp: true,
             toggle_lamp: true,
-            player: Input { hook: true, toggle_fly: true, ..Default::default() },
+            player: Input {
+                hook: true,
+                toggle_fly: true,
+                ..Default::default()
+            },
             ..Default::default()
         };
         w.update(TICK_S, &input);
@@ -513,7 +575,10 @@ mod tests {
         give(&mut w, "rosin", 2);
         use_bed(&mut w);
         assert!(w.opening.as_ref().unwrap().bed().is_none());
-        let cut = FrameInput { dig: true, ..Default::default() };
+        let cut = FrameInput {
+            dig: true,
+            ..Default::default()
+        };
         w.update(TICK_S, &cut);
         use_bed(&mut w);
         assert!(w.opening.as_ref().unwrap().bed().is_some());
@@ -526,10 +591,15 @@ mod tests {
         for _ in 0..440 {
             w.update(TICK_S, &cut);
             w.sync_streamer();
-            if w.opening_count("bolt_gland") == 1 { break; }
+            if w.opening_count("bolt_gland") == 1 {
+                break;
+            }
         }
         assert_eq!(w.opening_count("bolt_gland"), 1);
-        let cast = FrameInput { fill: true, ..Default::default() };
+        let cast = FrameInput {
+            fill: true,
+            ..Default::default()
+        };
         w.update(TICK_S, &cast);
         assert!(w.glows().is_empty());
         let before = w.save();

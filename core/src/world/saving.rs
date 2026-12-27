@@ -100,7 +100,11 @@ fn sane(x: f64, most: f64) -> Result<f64, save::LoadError> {
 
 impl World {
     pub(super) fn save_living(&self) -> Vec<u8> {
-        let version = if self.opening.is_some() { VERSION } else { SANDBOX_VERSION };
+        let version = if self.opening.is_some() {
+            VERSION
+        } else {
+            SANDBOX_VERSION
+        };
         let mut out = version.to_le_bytes().to_vec();
         self.write_items(&mut out);
         self.write_spells(&mut out);
@@ -421,7 +425,10 @@ fn read_opening(r: &mut Reader<'_>) -> Result<opening::Opening, save::LoadError>
             opening::BED if tree.bed().is_none() => opening::BED,
             _ => opening::site_name(&name).ok_or(Corrupt)?,
         };
-        tree.sites.push(opening::Site { id, anchor: read_frame(r)? });
+        tree.sites.push(opening::Site {
+            id,
+            anchor: read_frame(r)?,
+        });
     }
     if tree.bolt && tree.bed().is_none() {
         return Err(Corrupt);
@@ -529,7 +536,11 @@ fn read(bytes: &[u8], kept: &mut Kept) -> Result<Living, save::LoadError> {
             memories.push((e, r.take(n)?.to_vec()));
         }
     }
-    let opening = if version >= 9 { Some(read_opening(&mut r)?) } else { None };
+    let opening = if version >= 9 {
+        Some(read_opening(&mut r)?)
+    } else {
+        None
+    };
     Ok(Living {
         opening,
         state,

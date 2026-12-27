@@ -61,7 +61,11 @@ pub struct Camera {
 
 impl Camera {
     fn boom_axis(&self) -> [f64; 3] {
-        let (right, up): (f64, f64) = if self.shoulder { (0.45, 0.18) } else { (0.0, 0.25) };
+        let (right, up): (f64, f64) = if self.shoulder {
+            (0.45, 0.18)
+        } else {
+            (0.0, 0.25)
+        };
         let len = (1.0 + up * up + right * right).sqrt();
         [right / len, up / len, 1.0 / len]
     }

@@ -339,13 +339,20 @@ impl World {
             color: LAMP_COLOR,
             range: LAMP_RANGE_M,
         });
-        let wick = self.opening.as_ref().filter(|_| !self.is_dead()).map(|_| Source {
-            at: self.traveller_frame().to_h([0.94, 0.13, -0.44]),
-            color: [0.72, 0.52, 0.28],
-            range: 8.0,
-        });
+        let wick = self
+            .opening
+            .as_ref()
+            .filter(|_| !self.is_dead())
+            .map(|_| Source {
+                at: self.traveller_frame().to_h([0.94, 0.13, -0.44]),
+                color: [0.72, 0.52, 0.28],
+                range: 8.0,
+            });
         // The small mushrooms under each bank share a pool of light.
-        let caps = self.opening.iter().flat_map(|o| o.sites.iter())
+        let caps = self
+            .opening
+            .iter()
+            .flat_map(|o| o.sites.iter())
             .filter(|s| s.id == "caps")
             .map(|s| Source {
                 at: LocalFrame::new(s.anchor, self.params.r_meters).to_h([0., 0.89, 0.]),
