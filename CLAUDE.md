@@ -1,3 +1,12 @@
+# Visual work in Tree of Life
+
+Before making or changing any player, creature, prop, terrain, material, texture, animation, lighting, VFX, icon, HUD, menu, screenshot or concept, read [the current art direction](docs/VISUAL-STYLE.md) and [the first tree plan](docs/FIRST-TREE-PLAN.md). Inspect the relevant comparison image in [docs/visual](docs/visual). Apply the user's latest choices first, then the current guides, then older references. This includes prototypes and procedurally generated content.
+
+- Match W2 without scarf, lantern or pole, S2 / B3 / C3 creatures, F3 item density and the Cinder interface. Keep the left pouch. Frame Wick over the right shoulder, left of centre. Reuse the round wells and the open leather pouch. Keep the compass silent. No quest bar, scissors or spider insignia.
+- Build sharp low-poly silhouettes and high-contrast nearest-sampled pixel textures with directional grain and selective highlights. Moss forms deep banks with tall stalks. Lichen forms low, overlapping fans. Use coarse pixels throughout the interface frames and sharper 3D portraits.
+- Review materials in the running shader at close and gameplay distances. For UI, also check the smallest readable slot. Label incomplete work explicitly and name any checks you could not run.
+- When the user revises a choice, update the relevant guide, prompt or test in the same change. Keep this section outside generated tool blocks.
+
 <!-- gitnexus:start -->
 # GitNexus — Code Intelligence
 

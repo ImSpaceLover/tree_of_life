@@ -45,6 +45,8 @@ pub enum CamMode {
 // Every camera update takes the REAL frame dt, never the time-scaled one.
 #[derive(Clone, Debug)]
 pub struct Camera {
+    /// Move the chase boom to the right in the living tree scene.
+    pub shoulder: bool,
     /// The camera's own view: its cell and its `[right, up, back, position]`.
     pub frame: Frame,
     /// Third person: the camera's turn relative to the body's view. Gravity's turns of
@@ -58,6 +60,12 @@ pub struct Camera {
 }
 
 impl Camera {
+    fn boom_axis(&self) -> [f64; 3] {
+        let (right, up): (f64, f64) = if self.shoulder { (0.45, 0.18) } else { (0.0, 0.25) };
+        let len = (1.0 + up * up + right * right).sqrt();
+        [right / len, up / len, 1.0 / len]
+    }
+
     /// Place the camera on the body: your eyes in first person; behind and above
     /// you in third person, kept out of the terrain (`clear` reports how far it
     /// may go before the terrain), with "up" following gravity slowly. Returns
@@ -82,8 +90,7 @@ impl Camera {
             let pivot = body.frame.mul(&boost([0.0, 1.0, 0.0], CAM_PIVOT_M / r_m));
             let c0 = pivot.mul(&rot([1.0, 0.0, 0.0], body.pitch)).mul(&self.lag);
             // behind you and a little above the line of sight
-            let l = (1.0f64 + 0.25 * 0.25).sqrt();
-            let back = [0.0, 0.25 / l, 1.0 / l];
+            let back = self.boom_axis();
             let want = CAM_DISTANCE_M / r_m;
             let dir = c0.apply(&[back[0], back[1], back[2], 0.0]);
             let clearance = clear(c0.col(3), dir, want);
@@ -125,8 +132,7 @@ impl Camera {
         let m = if third_person {
             let pivot = body.frame.mul(&boost([0.0, 1.0, 0.0], CAM_PIVOT_M / r_m));
             let c0 = pivot.mul(&rot([1.0, 0.0, 0.0], body.pitch));
-            let l = (1.0f64 + 0.25 * 0.25).sqrt();
-            let back = [0.0, 0.25 / l, 1.0 / l];
+            let back = self.boom_axis();
             let mut c = c0.mul(&boost(back, self.boom));
             reorth(&mut c);
             c
@@ -229,6 +235,7 @@ mod tests {
 
     fn camera() -> Camera {
         Camera {
+            shoulder: false,
             frame: Frame {
                 cell: Cell::new(0, 0, 0),
                 m: M4::IDENTITY,
@@ -238,6 +245,20 @@ mod tests {
             drift_s: 0.0,
             mode: CamMode::Follow,
         }
+    }
+
+    #[test]
+    fn shoulder_boom_traces_the_offset_and_retracts_at_a_wall() {
+        let body = Player::new(Cell::new(1, 2, 3), M4::IDENTITY);
+        let mut cam = camera();
+        cam.shoulder = true;
+        cam.snap(&body, 1000.0, true);
+        assert!(cam.frame.m.col(3)[0] > 0.001);
+        cam.follow(&body, 1000.0, 0.016, 0.0, true, |_, dir, _| {
+            assert!(dir[0] > 0.3);
+            0.0007
+        });
+        assert!((cam.boom - 0.0007).abs() < 1e-8);
     }
 
     #[test]

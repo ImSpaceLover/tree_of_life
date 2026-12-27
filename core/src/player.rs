@@ -289,6 +289,17 @@ impl Player {
 
     /// Advance one step. `r_m` is the curvature radius in meters.
     pub fn step(&mut self, dt: f64, input: &Input, f: &mut dyn FieldQuery, r_m: f64) {
+        self.step_with_grip(dt, input, f, r_m, false);
+    }
+
+    pub(crate) fn step_with_grip(
+        &mut self,
+        dt: f64,
+        input: &Input,
+        f: &mut dyn FieldQuery,
+        r_m: f64,
+        grip: bool,
+    ) {
         use tuning::*;
         let m = |x: f64| x / r_m; // meters → R
         self.look(input);
@@ -428,7 +439,18 @@ impl Player {
             }
         }
         if felt {
-            self.vel = add3(self.vel, g_local, dt);
+            // Static friction on walkable bark. Leave takeoff and steep slopes alone.
+            let steady = grip
+                && self.grounded
+                && !input.jump
+                && dot3(nl, up_g) >= 0.7
+                && dot3(self.vel, nl) <= m(0.1);
+            let acceleration = if steady {
+                scale3(nl, dot3(g_local, nl))
+            } else {
+                g_local
+            };
+            self.vel = add3(self.vel, acceleration, dt);
             if !self.grounded {
                 self.vel = scale3(self.vel, (-AIR * dt).exp());
             }

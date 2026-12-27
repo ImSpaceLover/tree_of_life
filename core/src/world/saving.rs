@@ -18,12 +18,15 @@ use h3_space::local::LocalFrame;
 /// 4: creatures of several parts. 5: what you gathered. 6: that comes first, so damage to
 /// the rest doesn't cost it. 7: instead of that, what holds items and what lies on the
 /// ground; at the end, what creatures have in mind. 8: digging spells, after the items.
-const VERSION: u32 = 8;
+/// 9 adds harvested sites, a graft bed and wand infusions to the living tree only.
+const VERSION: u32 = 9;
+const SANDBOX_VERSION: u32 = 8;
 /// No creature has more parts than this.
 const MAX_PARTS: u32 = 64;
 
 /// The parts of a save that aren't terrain, read and checked but not yet in use.
 pub(super) struct Living {
+    opening: Option<opening::Opening>,
     state: SavedState,
     camera: Entity,
     /// None if you were dead: you come back at home.
@@ -97,7 +100,8 @@ fn sane(x: f64, most: f64) -> Result<f64, save::LoadError> {
 
 impl World {
     pub(super) fn save_living(&self) -> Vec<u8> {
-        let mut out = VERSION.to_le_bytes().to_vec();
+        let version = if self.opening.is_some() { VERSION } else { SANDBOX_VERSION };
+        let mut out = version.to_le_bytes().to_vec();
         self.write_items(&mut out);
         self.write_spells(&mut out);
         let state = save::save(&SavedState::of(
@@ -159,6 +163,16 @@ impl World {
             out.extend_from_slice(&(m.len() as u32).to_le_bytes());
             out.extend_from_slice(&m);
         }
+        if let Some(tree) = &self.opening {
+            out.extend_from_slice(&tree.mana.to_le_bytes());
+            out.extend_from_slice(&tree.next_cut.to_le_bytes());
+            out.push(tree.bolt as u8 | (tree.vault as u8) << 1);
+            out.extend_from_slice(&(tree.sites.len() as u32).to_le_bytes());
+            for site in &tree.sites {
+                write_name(&mut out, site.id);
+                write_frame(&mut out, &site.anchor);
+            }
+        }
         out
     }
 
@@ -198,6 +212,8 @@ impl World {
 
     /// Put what `read_living` found into the world. The terrain is in place already.
     pub(super) fn take_living(&mut self, l: Living) {
+        self.opening = l.opening;
+        self.camera.shoulder = self.opening.is_some();
         self.engine = Engine {
             clock: Clock::at(l.state.tick),
             now: l.state.tick,
@@ -384,6 +400,35 @@ fn read_gathered(r: &mut Reader<'_>) -> Result<Tally, save::LoadError> {
     Ok(gathered)
 }
 
+fn read_opening(r: &mut Reader<'_>) -> Result<opening::Opening, save::LoadError> {
+    use save::LoadError::Corrupt;
+    let mana = r.f64()?;
+    let next_cut = r.u64()?;
+    let flags = r.take(1)?[0];
+    let count = r.u32()?;
+    if !(0.0..=100.0).contains(&mana) || !matches!(flags, 0 | 1 | 3) || count > 64 {
+        return Err(Corrupt);
+    }
+    let mut tree = opening::Opening::default();
+    tree.mana = mana;
+    tree.next_cut = next_cut;
+    tree.bolt = flags & 1 != 0;
+    tree.vault = flags & 2 != 0;
+    for _ in 0..count {
+        let name = read_name(r)?;
+        let id = match name.as_str() {
+            "" => "",
+            opening::BED if tree.bed().is_none() => opening::BED,
+            _ => opening::site_name(&name).ok_or(Corrupt)?,
+        };
+        tree.sites.push(opening::Site { id, anchor: read_frame(r)? });
+    }
+    if tree.bolt && tree.bed().is_none() {
+        return Err(Corrupt);
+    }
+    Ok(tree)
+}
+
 /// `kept` has what you carried as soon as that is read, whatever comes after it.
 fn read(bytes: &[u8], kept: &mut Kept) -> Result<Living, save::LoadError> {
     let mut r = Reader::new(bytes);
@@ -484,7 +529,9 @@ fn read(bytes: &[u8], kept: &mut Kept) -> Result<Living, save::LoadError> {
             memories.push((e, r.take(n)?.to_vec()));
         }
     }
+    let opening = if version >= 9 { Some(read_opening(&mut r)?) } else { None };
     Ok(Living {
+        opening,
         state,
         camera,
         you,
