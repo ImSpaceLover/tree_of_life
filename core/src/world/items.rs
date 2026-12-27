@@ -25,6 +25,9 @@ const SLOT_CM3: u64 = 10_000 * M3;
 /// So much of a material dug out drops at once; the rest when you stop.
 const LUMP_CM3: u64 = 50 * M3;
 
+/// Thousandths of what is broken that are left as items: nothing is lost.
+pub(super) const ALL_OF_IT: u16 = 1000;
+
 /// A scoop is paid so many ticks after it was taken. The streamer needs some of them, and
 /// whatever it needs, the same digging pays on the same tick.
 const PAID_AFTER: u64 = 12;
@@ -226,7 +229,7 @@ pub(super) struct Items {
     /// The next one's age.
     born: u64,
     /// When each edit is to be paid that the streamer has yet to answer...
-    owed: VecDeque<u64>,
+    owed: VecDeque<(u64, u16)>,
     /// ...and what it answered.
     came: VecDeque<(u64, Yield)>,
     heap: Option<Heap>,
@@ -284,12 +287,16 @@ impl Items {
     pub(super) fn unpaid(&self) -> usize {
         self.owed.len()
     }
-    pub(super) fn owe(&mut self, now: u64) {
-        self.owed.push_back(now + PAID_AFTER);
+    /// `leaves` thousandths of what an edit breaks will be there as items.
+    pub(super) fn owe(&mut self, now: u64, leaves: u16) {
+        self.owed.push_back((now + PAID_AFTER, leaves));
     }
     /// The streamer answers in the order of the edits.
-    pub(super) fn answer(&mut self, y: Yield) {
-        let due = self.owed.pop_front().unwrap_or(0);
+    pub(super) fn answer(&mut self, mut y: Yield) {
+        let (due, leaves) = self.owed.pop_front().unwrap_or((0, ALL_OF_IT));
+        for n in &mut y.what {
+            *n = (*n as u128 * leaves as u128 / ALL_OF_IT as u128) as u64;
+        }
         self.came.push_back((due, y));
     }
     /// The list of edits is another one: whatever is still to come belongs to the old one.
@@ -838,6 +845,7 @@ pub(super) mod tests {
             for seed in 0..3 {
                 s.spawn(move || {
                     let mut w = small_branch(20.0);
+                    w.free_building = true;
                     let mut rng = Rng::new(seed);
                     let (mut want, mut most, mut thrown) = (Tally::default(), 0, 0);
                     dug(&mut w);

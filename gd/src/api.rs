@@ -52,6 +52,7 @@ pub(crate) fn get_setting(hw: &HyperWorld, name: GString) -> f64 {
         "seed" => p.seed as f64,
         "third_person" => hw.world.third_person as i32 as f64,
         "dig_cursor" => hw.dig_cursor as i32 as f64,
+        "free_building" => hw.world.free_building as i32 as f64,
         "pace" => hw.world.pace,
         "wild" => hw.world.wild as i32 as f64,
         "test_radius_m" => p.test_radius * p.r_meters,
@@ -120,6 +121,10 @@ pub(crate) fn set_setting(hw: &mut HyperWorld, name: GString, value: f64) -> boo
         }
         "wild" => {
             hw.world.wild = value > 0.5;
+            false
+        }
+        "free_building" => {
+            hw.world.free_building = value > 0.5;
             false
         }
         "dig_cursor" => {

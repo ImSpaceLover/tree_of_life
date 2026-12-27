@@ -4,6 +4,7 @@
 
 use super::items::{satchel_of, Lying};
 use super::lights::Ideal;
+use super::spells::SavedSpells;
 use super::*;
 use h3_engine::save::{self, read_position, write_position, Reader, SavedState};
 use h3_game::container::{Container, Containers};
@@ -16,8 +17,8 @@ use h3_space::local::LocalFrame;
 /// 2: where the sun is. 3: where home is, dead or alive, and which spiders are wild.
 /// 4: creatures of several parts. 5: what you gathered. 6: that comes first, so damage to
 /// the rest doesn't cost it. 7: instead of that, what holds items and what lies on the
-/// ground; at the end, what creatures have in mind.
-const VERSION: u32 = 7;
+/// ground; at the end, what creatures have in mind. 8: digging spells, after the items.
+const VERSION: u32 = 8;
 /// No creature has more parts than this.
 const MAX_PARTS: u32 = 64;
 
@@ -43,6 +44,8 @@ pub(super) struct Kept {
     pub containers: Containers,
     /// What lay on the ground, with the handles it had.
     pub lying: Vec<(Entity, Lying)>,
+    /// None from before there were digging spells.
+    pub spells: Option<SavedSpells>,
 }
 
 fn write_frame(out: &mut Vec<u8>, f: &Frame) {
@@ -96,6 +99,7 @@ impl World {
     pub(super) fn save_living(&self) -> Vec<u8> {
         let mut out = VERSION.to_le_bytes().to_vec();
         self.write_items(&mut out);
+        self.write_spells(&mut out);
         let state = save::save(&SavedState::of(
             self.engine.clock.tick(),
             &self.engine.store,
@@ -156,6 +160,16 @@ impl World {
             out.extend_from_slice(&m);
         }
         out
+    }
+
+    fn write_spells(&self, out: &mut Vec<u8>) {
+        let s = self.spells_to_save();
+        out.push(s.free as u8);
+        write_name(out, &s.chosen);
+        out.extend_from_slice(&(s.known.len() as u32).to_le_bytes());
+        for id in &s.known {
+            write_name(out, id);
+        }
     }
 
     pub(super) fn write_items(&self, out: &mut Vec<u8>) {
@@ -284,18 +298,39 @@ pub(super) fn read_living(bytes: &[u8]) -> Result<(Option<Living>, Kept), Unread
     }
 }
 
+fn write_name(out: &mut Vec<u8>, name: &str) {
+    out.push(name.len() as u8);
+    out.extend_from_slice(name.as_bytes());
+}
+
+fn read_name(r: &mut Reader<'_>) -> Result<String, save::LoadError> {
+    let len = r.take(1)?[0] as usize;
+    Ok(String::from_utf8_lossy(r.take(len)?).into_owned())
+}
+
+fn read_spells(r: &mut Reader<'_>) -> Result<SavedSpells, save::LoadError> {
+    let free = r.take(1)?[0] != 0;
+    let chosen = read_name(r)?;
+    let mut known = vec![];
+    for _ in 0..r.u32()? {
+        known.push(read_name(r)?);
+    }
+    Ok(SavedSpells {
+        free,
+        known,
+        chosen,
+    })
+}
+
 /// Kinds are saved by name: their numbers may change.
 fn write_stack(out: &mut Vec<u8>, kinds: &Kinds, s: &Stack) {
-    let id = &kinds.get(s.kind).id;
-    out.push(id.len() as u8);
-    out.extend_from_slice(id.as_bytes());
+    write_name(out, &kinds.get(s.kind).id);
     out.extend_from_slice(&s.n.to_le_bytes());
 }
 
 /// None if there no longer is such a kind.
 fn read_stack(r: &mut Reader<'_>, kinds: &Kinds) -> Result<Option<Stack>, save::LoadError> {
-    let len = r.take(1)?[0] as usize;
-    let kind = kinds.by_id(&String::from_utf8_lossy(r.take(len)?));
+    let kind = kinds.by_id(&read_name(r)?);
     let n = r.u64()?;
     if n == 0 {
         return Err(save::LoadError::Corrupt);
@@ -360,6 +395,9 @@ fn read(bytes: &[u8], kept: &mut Kept) -> Result<Living, save::LoadError> {
         6 => kept.containers = satchel_of(&items::kinds(), &read_gathered(&mut r)?),
         7.. => read_items(&mut r, kept)?,
         _ => {}
+    }
+    if version >= 8 {
+        kept.spells = Some(read_spells(&mut r)?);
     }
     let n = r.u32()? as usize;
     let state = save::load(r.take(n)?)?;

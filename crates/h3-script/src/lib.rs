@@ -73,6 +73,73 @@ impl Shared {
     }
 }
 
+/// A field of a content file that is only data.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Datum {
+    Number(f64),
+    Text(String),
+    Flag(bool),
+}
+
+/// Run `source`, which returns a table of numbers, texts and flags with names.
+pub fn read_data(name: &str, source: &str) -> Result<BTreeMap<String, Datum>, String> {
+    let read = || {
+        let (lua, _) = sandbox()?;
+        let made: Table = lua.load(source).set_name(format!("={name}")).eval()?;
+        let mut all = BTreeMap::new();
+        for pair in made.pairs::<String, Value>() {
+            let (key, value) = pair?;
+            let datum = match value {
+                Value::Integer(i) => Datum::Number(i as f64),
+                Value::Number(x) => Datum::Number(x),
+                Value::String(s) => Datum::Text(s.to_str()?.to_string()),
+                Value::Boolean(b) => Datum::Flag(b),
+                _ => {
+                    let what = format!("{name}: `{key}` is no number, text or flag");
+                    return Err(mlua::Error::runtime(what));
+                }
+            };
+            all.insert(key, datum);
+        }
+        Ok(all)
+    };
+    read().map_err(told)
+}
+
+/// Luau with nothing in it that could reach out of the game or stall it, and how much
+/// longer it may run.
+fn sandbox() -> mlua::Result<(Lua, Arc<AtomicU32>)> {
+    let libs = StdLib::TABLE | StdLib::STRING | StdLib::MATH | StdLib::BIT | StdLib::UTF8;
+    let lua = Lua::new_with(libs, LuaOptions::default())?;
+    // chance comes from the world, or the same world would not repeat
+    let math: Table = lua.globals().get("math")?;
+    math.set("random", Value::Nil)?;
+    math.set("randomseed", Value::Nil)?;
+    for name in [
+        "require",
+        "loadstring",
+        "collectgarbage",
+        "getfenv",
+        "setfenv",
+        "newproxy",
+        "print",
+    ] {
+        lua.globals().set(name, Value::Nil)?;
+    }
+    lua.set_memory_limit(MEMORY)?;
+    lua.sandbox(true)?;
+    let left = Arc::new(AtomicU32::new(BUDGET));
+    let count = left.clone();
+    lua.set_interrupt(move |_| match count.load(Relaxed) {
+        0 => Err(mlua::Error::runtime("ran too long")),
+        n => {
+            count.store(n - 1, Relaxed);
+            Ok(VmState::Continue)
+        }
+    });
+    Ok((lua, left))
+}
+
 /// A script, ready to run.
 pub struct Script {
     lua: Lua,
@@ -105,34 +172,7 @@ impl Script {
     }
 
     fn build(name: &str, source: &str) -> mlua::Result<Script> {
-        let libs = StdLib::TABLE | StdLib::STRING | StdLib::MATH | StdLib::BIT | StdLib::UTF8;
-        let lua = Lua::new_with(libs, LuaOptions::default())?;
-        // chance comes from the world, or the same world would not repeat
-        let math: Table = lua.globals().get("math")?;
-        math.set("random", Value::Nil)?;
-        math.set("randomseed", Value::Nil)?;
-        for name in [
-            "require",
-            "loadstring",
-            "collectgarbage",
-            "getfenv",
-            "setfenv",
-            "newproxy",
-            "print",
-        ] {
-            lua.globals().set(name, Value::Nil)?;
-        }
-        lua.set_memory_limit(MEMORY)?;
-        lua.sandbox(true)?;
-        let left = Arc::new(AtomicU32::new(BUDGET));
-        let count = left.clone();
-        lua.set_interrupt(move |_| match count.load(Relaxed) {
-            0 => Err(mlua::Error::runtime("ran too long")),
-            n => {
-                count.store(n - 1, Relaxed);
-                Ok(VmState::Continue)
-            }
-        });
+        let (lua, left) = sandbox()?;
         let now = Shared::default();
         let (me, world) = (lua.create_table()?, lua.create_table()?);
         offer(&lua, &me, &world, &now)?;

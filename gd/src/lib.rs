@@ -45,7 +45,7 @@ unsafe impl ExtensionLibrary for TreeOfLife {}
 pub(crate) const KLEIN_SCALE: f32 = 1000.0;
 
 /// The input actions `read_input` knows; `ui/controls.gd` makes and binds them.
-const ACTIONS: [&str; 24] = [
+const ACTIONS: [&str; 28] = [
     "forward",
     "back",
     "left",
@@ -60,6 +60,10 @@ const ACTIONS: [&str; 24] = [
     "dig",
     "fill",
     "brush_size",
+    "hand_1",
+    "hand_2",
+    "hand_3",
+    "hand_4",
     "cast",
     "headlamp",
     "lamp",
@@ -308,6 +312,11 @@ impl HyperWorld {
         if self.key_edge("collision_view") {
             self.world.debug_collision = !self.world.debug_collision;
         }
+        for (i, key) in ["hand_1", "hand_2", "hand_3", "hand_4"].iter().enumerate() {
+            if self.key_edge(key) {
+                self.world.choose_spell(i);
+            }
+        }
         if self.key_edge("spectator") {
             self.world.toggle_spectator();
         }
@@ -322,6 +331,10 @@ impl HyperWorld {
             if self.world.player.mode == Mode::Fly && !self.key_down("brush_size") {
                 self.world.player.fly_speed =
                     (self.world.player.fly_speed * (1.15f64).powf(self.wheel)).clamp(1.0, 20000.0);
+            } else if !self.world.free_building {
+                let steps = self.wheel as i32;
+                let one = self.wheel.signum() as i32;
+                self.world.turn_spell(if steps == 0 { one } else { steps });
             } else {
                 self.brush_scale = (self.brush_scale * (1.15f64).powf(self.wheel)).clamp(0.3, 8.0);
             }

@@ -70,6 +70,7 @@ func _run() -> void:
 	await _hold({"pitch": -0.02}, 30)
 	print("orientation after pitch: ", w.debug_orientation())
 	var e0: int = w.hud()["edits"]
+	w.set_setting("free_building", 1.0)
 	await _hold({"dig": true, "brush": 2.0}, 40)
 	await _hold({"pitch": 0.012}, 30)
 	await _settle(w)

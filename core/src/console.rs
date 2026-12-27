@@ -19,6 +19,8 @@
 //! time <scale>           time scale, 0..8 (clamped); 0 freezes the world
 //! entities               every entity, with its active/dormant flag
 //! gathered               what you carry, and what you aim at
+//! spell [name]           take a digging spell in your hand, or name those you know
+//! learn <spell>          know one more digging spell
 //! give <material> <m³>   put some of a material into your satchel
 //! throw <slot> [m³]      throw what is in a slot of the satchel on the ground
 //! events                 how many engine events are pending
@@ -48,7 +50,7 @@ const USAGE: &str =
     "usage: teleport <u> <v> <w> | spawn <kind | spider | centipede | beetle> [u v w] \
      | order <ahead> <turn> [climb] | order off | damage <amount> \
      | kill | param <name> <value> | fly | walk | respawn | spectator | time <scale> \
-     | entities | gathered | give <material> <m³> | throw <slot> [m³] | events | world <default|cylinder|sphere|hyperplane> [radius] \
+     | entities | gathered | spell [name] | learn <spell> | give <material> <m³> | throw <slot> [m³] | events | world <default|cylinder|sphere|hyperplane> [radius] \
      | preset <pc|low> | sun <here|back>";
 
 /// Run one console line against `world`; the answer is exactly one line.
@@ -114,6 +116,8 @@ pub fn run(world: &mut World, line: &str) -> String {
             }
             gathered(world)
         }
+        "spell" => spell(world, &args),
+        "learn" => learn(world, &args),
         "give" => give(world, &args),
         "throw" => throw(world, &args),
         "world" => enter_world(world, &args),
@@ -156,6 +160,26 @@ pub fn run(world: &mut World, line: &str) -> String {
 
 fn usage(what: &str) -> String {
     format!("error: {what} — {USAGE}")
+}
+
+/// Take a digging spell in your hand, or say which you know.
+fn spell(world: &mut World, args: &[&str]) -> String {
+    match args {
+        [] => {}
+        [id] if world.choose_spell_called(id) => {}
+        [id] => return format!("error: you know no spell `{id}`"),
+        _ => return usage("spell takes one name"),
+    }
+    let known: Vec<_> = world.known_spells().map(|s| s.id.as_str()).collect();
+    format!("{} in hand, of {}", world.spell().id, known.join(", "))
+}
+
+fn learn(world: &mut World, args: &[&str]) -> String {
+    match args {
+        [id] if world.learn_spell(id) => format!("you know {id}"),
+        [id] => format!("error: there is no spell `{id}`"),
+        _ => usage("learn takes the name of a spell"),
+    }
 }
 
 /// Put something into the satchel that nobody dug.

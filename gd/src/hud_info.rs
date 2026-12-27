@@ -33,7 +33,9 @@ pub(crate) fn hud(hw: &mut HyperWorld) -> VarDictionary {
     d.set("uploads_pending", hw.uploads.len() as i64);
     d.set("cell", format!("{},{},{}", pl.cell.i, pl.cell.j, pl.cell.k));
     d.set("grappled", pl.grapple.is_some());
-    d.set("brush_m", hw.world.brush_m * hw.brush_scale);
+    d.set("brush_m", hw.world.dig_radius_m(hw.brush_scale));
+    d.set("spell", hw.world.spell().label.as_str());
+    d.set("free_building", hw.world.free_building);
     let label = |id: usize| h3core::materials::ALL[id].label;
     let aimed = hw.world.aimed_material().map_or("", label);
     d.set("aimed", aimed);

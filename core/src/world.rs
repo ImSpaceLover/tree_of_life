@@ -12,6 +12,7 @@ pub mod lights;
 mod minds;
 mod placing;
 mod saving;
+pub mod spells;
 
 use crate::camera::{CamMode, Camera, CAM_PAD_M};
 use crate::edits::{self, EditLayer, EditMode, EditOp, Lamp};
@@ -56,7 +57,8 @@ pub struct FrameInput {
     pub player: Input,
     pub dig: bool,
     pub fill: bool,
-    /// Multiplies the brush radius (e.g. from the mouse wheel).
+    /// Multiplies the radius of the spell in your hand (from the mouse wheel), with
+    /// free building.
     pub brush_scale: f64,
     pub set_home: bool,
     /// Go back to the spawn; while you are dead, home at once.
@@ -89,11 +91,13 @@ const FILL_TICKS: u64 = 5;
 /// ...no more than this many ahead of the streamer: about a second of digging, so a hole
 /// is never far behind the hand, and saving, which waits for it, never waits long.
 const MOST_UNPAID: usize = 12;
-/// ...each one cutting this deep (m) at the center of the brush, so the surface
-/// gives way gradually and smoothly where you aim (~4 m/s).
+/// ...each one cutting this deep (m) at the center unless the spell says otherwise, so
+/// the surface gives way gradually and smoothly where you aim (~4 m/s).
 const SCULPT_BITE_M: f64 = 0.35;
 /// The scoop is the cap of a ball this many times the brush radius.
 const SCULPT_BALL: f64 = 1.0;
+/// How far away (m) you can put a lamp.
+const REACH_M: f64 = 40.0;
 /// Below this distance (m) the third-person camera is too close to you and your
 /// own body is hidden (the camera rules live in [`crate::camera`]).
 const AVATAR_HIDE_M: f64 = 1.2;
@@ -235,8 +239,6 @@ pub struct World {
     pub player: Player,
     /// How many times as fast as usual you move (see `Player::pace`).
     pub pace: f64,
-    /// Brush radius in meters.
-    pub brush_m: f64,
     /// Global scale on terrain gravity; spells and the console set it.
     pub grav_mod: GravityModifier,
     /// Scales `dt` at the top of `update` (the console's `time` command);
@@ -273,6 +275,10 @@ pub struct World {
     digging: Option<(bool, f64)>,
     /// When the last scoop was taken, and how many ticks it takes.
     last_scoop: Option<(u64, u64)>,
+    /// Digging and filling as if you knew every spell, in any size.
+    pub free_building: bool,
+    /// The digging spells you know.
+    spells: spells::Spells,
     /// What lies on the ground and what you carry.
     items: items::Items,
     pub headlamp: bool,
@@ -373,7 +379,6 @@ impl World {
             params,
             player: Player::new(spawn_slot(), M4::IDENTITY),
             pace: 1.0,
-            brush_m: 3.0,
             grav_mod: GravityModifier::default(),
             time_scale: 1.0,
             wild: false,
@@ -395,6 +400,8 @@ impl World {
             thread: Some(thread),
             digging: None,
             last_scoop: None,
+            free_building: false,
+            spells: spells::Spells::default(),
             items: items::Items::default(),
             // it is night, and the start can be far from any fruit
             headlamp: true,
@@ -491,7 +498,7 @@ impl World {
             // pieces a dig cut loose fall away: they join the edit list (and saves)
             for (_, op) in &out.auto_edits {
                 self.edits.push(*op);
-                self.items.owe(self.engine.now);
+                self.items.owe(self.engine.now, items::ALL_OF_IT);
                 self.wake_items(op);
             }
             let _ = self.tx.send(Cmd::AutoEdits(out.auto_edits));
@@ -827,6 +834,8 @@ impl World {
         self.params.test = test;
         self.params.test_radius = test.radius(radius_m, self.params.r_meters);
         self.clear_edits();
+        self.spells = spells::Spells::default();
+        self.free_building &= test != TestWorld::Default;
         self.clear_lamps();
         self.sun_back();
         self.drop_creatures();
@@ -980,6 +989,7 @@ impl World {
             }
         }
         self.take_items(kept.containers, kept.lying);
+        self.take_spells(kept.spells);
         self.wait_for_ground(Duration::from_secs(30));
         Ok(if damaged {
             Loaded::TerrainOnly
@@ -1289,10 +1299,15 @@ impl World {
     /// A queued dig/fill through the same path as the dig button: one scoop
     /// on the surface normal at `at`, into the edit list and the streamer.
     fn push_edit(&mut self, at: &Position, radius: f64, dig: bool) {
+        self.push_scoop(at, radius, dig, SCULPT_BITE_M, items::ALL_OF_IT);
+    }
+
+    /// One that goes `bite` (m) deep and leaves so many thousandths of what it breaks.
+    fn push_scoop(&mut self, at: &Position, radius: f64, dig: bool, bite: f64, leaves: u16) {
         let q = at.in_chart(self.player.cell);
-        let op = self.sculpt(&q, radius, dig);
+        let op = self.sculpt(&q, radius, dig, bite);
         self.edits.push(op);
-        self.items.owe(self.engine.now);
+        self.items.owe(self.engine.now, leaves);
         self.wake_items(&op);
         let _ = self.tx.send(Cmd::Edit(self.engine.body.0, op));
         self.engine.bus.push(Event::TerrainChanged { at: *at });
@@ -1381,7 +1396,7 @@ impl World {
         } else {
             self.fights.casting |= input.cast;
             if input.dig || input.fill {
-                self.digging = Some((input.dig, self.brush_m * input.brush_scale.max(0.1)));
+                self.digging = Some((input.dig, self.dig_radius_m(input.brush_scale)));
             }
             self.pressed.jump |= pin.jump;
             self.pressed.hook |= pin.hook;
@@ -1524,15 +1539,18 @@ impl World {
         let Some((dig, brush)) = self.digging.filter(|_| ready && !self.is_dead()) else {
             return;
         };
-        if let Some(q) = self.aimed_at(&self.player) {
+        let s = self.spell();
+        let (pace, bite, reach, leaves) = (s.pace, s.bite_m, s.reach_m, s.leaves);
+        if let Some(q) = self.aimed_at(&self.player, reach) {
             let at = Position::new(self.player.cell, q);
             let hard = |m: materials::Id| materials::ALL[m].ticks;
             let takes = self
                 .material_at(&at)
                 .filter(|_| dig)
                 .map_or(FILL_TICKS, hard);
+            let takes = (takes as f64 / pace).round().max(1.0) as u64;
             self.last_scoop = Some((now, takes));
-            self.push_edit(&at, brush / self.params.r_meters, dig);
+            self.push_scoop(&at, brush / self.params.r_meters, dig, bite, leaves);
         }
     }
 
@@ -1638,24 +1656,29 @@ impl World {
 
     /// The point of the terrain you look at (in the body's chart).
     fn aim(&self) -> Option<V4> {
-        let q = self.aimed_at(&self.seen())?;
+        self.aim_within(REACH_M)
+    }
+    /// The same, if it is no farther than `reach` (m).
+    fn aim_within(&self, reach: f64) -> Option<V4> {
+        let q = self.aimed_at(&self.seen(), reach)?;
         Some(chart_map(self.shown.cell, self.player.cell).apply(&q))
     }
 
     /// The point of the terrain that `body` looks at, in its own chart.
-    fn aimed_at(&self, body: &Player) -> Option<V4> {
+    fn aimed_at(&self, body: &Player, reach: f64) -> Option<V4> {
         let r_m = self.params.r_meters;
         let mut f = self.field();
-        let hit = body.trace(&mut f, 40.0 / r_m, 0.05 / r_m, 0.1 / r_m)?;
+        let hit = body.trace(&mut f, reach / r_m, 0.05 / r_m, 0.1 / r_m)?;
         Some(hit.0)
     }
 
-    /// What the terrain you look at is made of, while it is in reach of the brush.
+    /// What the terrain you look at is made of, while your spell reaches it.
     pub fn aimed_material(&self) -> Option<materials::Id> {
         if self.camera_leads() {
             return None;
         }
-        self.material_at(&Position::new(self.player.cell, self.aim()?))
+        let q = self.aim_within(self.spell().reach_m)?;
+        self.material_at(&Position::new(self.player.cell, q))
     }
     /// What the terrain is made of at `at`, or would be if there were any. None where
     /// it isn't loaded.
@@ -1836,12 +1859,12 @@ impl World {
     }
 
     /// One scoop: a ball of the brush radius `b` set on the surface normal at the
-    /// aimed-at point `q`, so that it reaches `SCULPT_BITE_M` into the surface there
+    /// aimed-at point `q`, so that it reaches `bite` (m) into the surface there
     /// when digging, or bulges that far out of it when filling. Its cap is a smooth,
     /// shallow dish centered on the reticle whatever the viewing angle; holding the
     /// button keeps shaving (or building up) where you aim, like Astroneer's tool.
-    fn sculpt(&self, q: &V4, b: f64, dig: bool) -> EditOp {
-        let (center, rad) = self.scoop(q, b, dig);
+    fn sculpt(&self, q: &V4, b: f64, dig: bool, bite: f64) -> EditOp {
+        let (center, rad) = self.scoop(q, b, dig, bite);
         EditOp::ball(
             self.player.cell,
             center,
@@ -1851,10 +1874,10 @@ impl World {
     }
 
     /// The ball of one scoop at `q` (center in the player's chart, radius).
-    fn scoop(&self, q: &V4, b: f64, dig: bool) -> (V4, f64) {
+    fn scoop(&self, q: &V4, b: f64, dig: bool, bite: f64) -> (V4, f64) {
         let r_m = self.params.r_meters;
         let rad = SCULPT_BALL * b;
-        let bite = (SCULPT_BITE_M / r_m).min(0.5 * b);
+        let bite = (bite / r_m).min(0.5 * b);
         let n = self
             .normal_at(q)
             .unwrap_or_else(|| snorm(&toward(q, &self.player.camera().col(3))));
@@ -1892,9 +1915,9 @@ impl World {
             return None;
         }
         let r_m = self.params.r_meters;
-        let q = self.aim()?;
-        let b = self.brush_m * brush_scale.max(0.1) / r_m;
-        let (c, rad) = self.scoop(&q, b, true);
+        let q = self.aim_within(self.spell().reach_m)?;
+        let b = self.dig_radius_m(brush_scale) / r_m;
+        let (c, rad) = self.scoop(&q, b, true, self.spell().bite_m);
         Some((self.in_camera(&c), rad))
     }
 
@@ -1937,7 +1960,7 @@ impl World {
         if self.camera_leads() {
             return None;
         }
-        let q = self.aim()?;
+        let q = self.aim_within(self.spell().reach_m)?;
         Some(self.in_camera(&q))
     }
     /// Surface distance (R) and outward normal in body coordinates, for debugging.

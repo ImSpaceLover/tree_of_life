@@ -47,6 +47,29 @@ func _walk(way: float, secs: float) -> void:
 	while Time.get_ticks_msec() < end:
 		await _press({"forward": way})
 
+func _send(event: InputEvent) -> void:
+	Input.parse_input_event(event)
+	for i in 3:
+		await process_frame
+
+## Keys and the wheel change the spell. They need a screen, or no mouse is captured.
+func _keys() -> void:
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	for want in [[KEY_1, "Nibble"], [KEY_2, "Gnaw"], [KEY_3, "Gnaw"]]:
+		for down in [true, false]:
+			var k := InputEventKey.new()
+			k.physical_keycode = want[0]
+			k.pressed = down
+			await _send(k)
+		_check(main.world.hud()["spell"] == want[1], "key %d: %s" % [want[0] - KEY_0, main.world.hud()["spell"]])
+	for want in [[MOUSE_BUTTON_WHEEL_DOWN, "Nibble"], [MOUSE_BUTTON_WHEEL_UP, "Gnaw"]]:
+		var b := InputEventMouseButton.new()
+		b.button_index = want[0]
+		b.pressed = true
+		await _send(b)
+		_check(main.world.hud()["spell"] == want[1], "the wheel: %s" % main.world.hud()["spell"])
+	print("keys and wheel change the spell")
+
 func _run() -> void:
 	var w = main.world
 	for line in ["param view 1", "param voxel_range 0.2", "param voxel_m 0.5", "world cylinder 45"]:
@@ -57,6 +80,8 @@ func _run() -> void:
 			break
 	await _settle()
 	w.set_setting("dig_cursor", 0.0)
+	if DisplayServer.get_name() != "headless":
+		await _keys()
 	# one of each, side by side
 	await _press({"pitch": -0.1})
 	await _press({"yaw": 0.6})
@@ -77,6 +102,11 @@ func _run() -> void:
 	main.hud.visible = false
 	await _shot("items_all")
 	main.hud.visible = true
+	if shots:
+		# drawn in software the game is too slow to walk about in
+		print("SMOKE OK")
+		quit(0)
+		return
 	# what you threw stays until you have been away from it; then it comes to you
 	_check(_carried() == 0.0, "what you threw away stays there")
 	await _walk(-1.0, 6.0)

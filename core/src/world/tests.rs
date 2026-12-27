@@ -265,7 +265,7 @@ fn brush_outline_marks_the_next_scoop() {
     w.player.pitch = -1.5;
     let r_m = w.params.r_meters;
     let (c, rad) = w.brush_camera(1.0).expect("ground in reach");
-    assert!((rad * r_m - w.brush_m).abs() < 1e-6);
+    assert!((rad * r_m - w.dig_radius_m(1.0)).abs() < 1e-6);
     // the aimed-at surface point is the scoop's bite inside its ball
     let mut fq = w.field();
     let (q, _) = w
@@ -314,6 +314,7 @@ fn digging_does_not_depend_on_the_frame_rate() {
 /// A branch 45 m thick, hovering over it and looking down, with time to load.
 fn over_a_branch() -> World {
     let mut w = super::creatures::tests::small_branch(45.0);
+    w.free_building = true;
     let mut fly = FrameInput::default();
     fly.player.toggle_fly = true;
     run(&mut w, 1, fly);

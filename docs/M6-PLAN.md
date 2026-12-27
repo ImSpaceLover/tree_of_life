@@ -120,7 +120,7 @@ a tick. (0.01 ms at rest; 0.4 ms while all 200 fall at once.)
 that was gathered; cutting a save short at any place never crashes and never
 costs a satchel that was read before the cut.
 
-## T5: digging spells
+## T5: digging spells (done)
 - **A digging spell is data:** the shape and size it takes, how fast, how far
   it reaches, and what share of the terrain it leaves as items. New ones need
   no new code, like creatures.
@@ -140,7 +140,8 @@ costs a satchel that was read before the cut.
   are things to find. M7 lets you build your own from the same parts.
 - With **free building** in the settings the wheel sets the size, as today.
 - Their pictures are living things that gnaw, not tools (style guide, Items
-  and spells).
+  and spells). They come with the slots at hand (T7); until then the HUD names
+  the spell, and keys 1 to 4 or the wheel change it.
 
 **Done when.** A fourth spell can be added with a file alone; what the usual
 brush dug in a second it still digs with Gnaw.
@@ -237,7 +238,7 @@ itself back when you take it.
 ---
 
 ## Order
-T1 to T4 are done. T5 to T9 can be played one by one. M6b waits until M6a has been played.
+T1 to T5 are done. T6 to T9 can be played one by one. M6b waits until M6a has been played.
 
 ## Decided
 - **Nothing is lost when the satchel is full:** it stays on the ground.

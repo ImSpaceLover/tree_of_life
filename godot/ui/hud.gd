@@ -30,6 +30,7 @@ var _death_label: Label
 # red for a moment when something hurts you
 var _hurt: ColorRect
 # comfort settings, kept in COMFORT_PATH between runs
+var _free_ui: CheckBox
 var _comfort := {"fov": 100.0, "pace": 1.0, "vignette": 0.6, "horizon": true, "dig_cursor": true, "third_person": false, "wild": true, "see_through": true}
 var _comfort_ui := {}
 # what the machine can take, as a console `preset`; empty until you choose one
@@ -291,6 +292,13 @@ func _build_panel() -> void:
 		cb.toggled.connect(_on_comfort_toggle.bind(t[0]))
 		v.add_child(cb)
 		_comfort_ui[t[0]] = cb
+	# it belongs to the world, not to you, so it is not among the comfort settings
+	_free_ui = CheckBox.new()
+	_free_ui.text = "Free building: every digging spell, and the wheel sets the size"
+	_free_ui.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_free_ui.focus_mode = Control.FOCUS_NONE
+	_free_ui.toggled.connect(func(on: bool): world.set_setting("free_building", 1.0 if on else 0.0))
+	v.add_child(_free_ui)
 	v.add_child(HSeparator.new())
 	var buttons := [
 		["Apply and regenerate", _apply],
@@ -639,6 +647,8 @@ func _process(delta: float) -> void:
 		_tell(before, h)
 	if h["world"] != _world_shown:
 		_show_world(h["world"])
+	if _free_ui.button_pressed != h["free_building"]:
+		_free_ui.set_pressed_no_signal(h["free_building"])
 	# scripts can switch the camera too; keep the checkbox and the saved setting in step
 	if h["third_person"] != _comfort["third_person"]:
 		_comfort["third_person"] = h["third_person"]
@@ -656,9 +666,9 @@ func _process(delta: float) -> void:
 	var speed_txt := "%8.1f m/s" % h["speed_m_s"]
 	if h["mode"] == "free flight":
 		speed_txt += " (set %.0f)" % h["fly_speed"]
-	_readout.text = "%s · gravity %.1f m/s²\nspeed     %s\nsurface   %s\nhome      %s\nfuel      %3d%%\nbrush     %6.1f m%s\nsatchel   %s\ncell      %s\nsolids %d · voxel nodes %d/%d (%d empty) · jobs %d\n%.2f of %.2fM tris · %d edits · core %.1f ms" % [
+	_readout.text = "%s · gravity %.1f m/s²\nspeed     %s\nsurface   %s\nhome      %s\nfuel      %3d%%\nspell     %s, %.1f m%s\nsatchel   %s\ncell      %s\nsolids %d · voxel nodes %d/%d (%d empty) · jobs %d\n%.2f of %.2fM tris · %d edits · core %.1f ms" % [
 		h["mode"], h["gravity"], speed_txt, _dist(surf) if surf >= 0.0 else "—", _dist(h["home_m"]),
-		int(h["fuel"] * 100.0), h["brush_m"], " on " + h["aimed"].to_lower() if h["aimed"] else "", _gathered(h["gathered"]), h["cell"], h["solids"], h["voxel_nodes"], h["voxel_targets"], h["nodes_empty"],
+		int(h["fuel"] * 100.0), h["spell"], h["brush_m"], " on " + h["aimed"].to_lower() if h["aimed"] else "", _gathered(h["gathered"]), h["cell"], h["solids"], h["voxel_nodes"], h["voxel_targets"], h["nodes_empty"],
 		h["jobs"], h["tris_drawn"] / 1.0e6, h["triangles"] / 1.0e6, h["edits"], h["core_ms"]]
 	if _toast_t > 0.0:
 		_toast_t -= delta
@@ -682,6 +692,8 @@ func _tell(before: Dictionary, now: Dictionary) -> void:
 		say("The sky is as it was.")
 	if now["holds_lamp"] and not before["holds_lamp"]:
 		say("%s puts the lamp down." % Controls.key("carry_lamp"))
+	if now["spell"] != before["spell"]:
+		say("%s digs %s m at a time." % [now["spell"], String.num(now["brush_m"], 1)])
 	if now["no_room"] and now["no_room"] != before["no_room"]:
 		say("Your satchel is full. The %s stays on the ground." % now["no_room"].to_lower())
 

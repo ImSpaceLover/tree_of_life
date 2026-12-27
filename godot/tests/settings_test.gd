@@ -46,6 +46,23 @@ func _land() -> bool:
 	return false
 
 
+## What you dig with, and the box in the settings: free building gives the wheel its size.
+func _spells() -> void:
+	w.console("spell nibble")
+	await _frames(2)
+	_check(w.hud()["spell"] == "Nibble" and is_equal_approx(w.hud()["brush_m"], 0.9), "Nibble is in hand: %s" % w.hud()["spell"])
+	_check(hud._toast.text.begins_with("Nibble digs 0.9 m"), "the HUD says so: " + hud._toast.text)
+	_check("Nibble, 0.9 m" in hud._readout.text, "the readout names it")
+	_check(w.console("spell hollow").begins_with("error"), "Hollow is not known yet")
+	hud._free_ui.button_pressed = true
+	await _frames(2)
+	_check(w.hud()["free_building"], "the box turns free building on")
+	_check(w.console("spell hollow").begins_with("hollow in hand"), "with it you know every spell")
+	w.console("world default")
+	await _frames(2)
+	_check(not w.hud()["free_building"] and not hud._free_ui.button_pressed, "a new world starts without it")
+
+
 func _pick_world(i: int) -> void:
 	hud._world_ui.selected = i
 	hud._world_ui.item_selected.emit(i)
@@ -259,5 +276,6 @@ func _run() -> void:
 				await process_frame
 			await RenderingServer.frame_post_draw
 			root.get_texture().get_image().save_png("user://world%d.png" % i)
+	await _spells()
 	print("SMOKE OK" if ok else "SMOKE FAILED")
 	quit(0 if ok else 1)

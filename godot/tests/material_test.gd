@@ -52,6 +52,7 @@ func _run() -> void:
 	await _press({"pitch": -0.9}, 1)
 	await process_frame
 	_check(w.hud()["aimed"] in ["Bark", "Resin"], "the HUD names bark")
+	w.set_setting("free_building", 1.0)
 	var seen := {}
 	for i in 900:
 		await _press({"dig": true, "brush": 2.0})
