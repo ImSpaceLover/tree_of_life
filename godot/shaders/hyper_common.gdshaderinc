@@ -254,6 +254,9 @@ float dice(ivec2 x, int seed) {
 // large or all of it is not, and where it changes neighbours don't agree: no line shows.
 int level_at(vec2 x, vec2 dx, vec2 dy, float d, float from, int most) {
 	float far = log2(max(d * hyp_r_meters / from, 1e-3)) + 1.0;
+	// larger, too, where you look along the surface: else they would be too thin to show there
+	vec2 foot = sqrt(dx * dx + dy * dy);
+	far = max(far, min(log2(max(max(foot.x, foot.y), 1e-6)) + 1.6, max(far, 0.0) + 3.0));
 	vec2 slope = vec2(dFdx(far), dFdy(far));
 	for (int k = min(int(floor(far)) + 1, most); k > 0; k--) {
 		float big = exp2(float(k));
@@ -344,12 +347,16 @@ float lumps(vec3 at, float wide) {
 	return (sin(at.x + 1.7 * sin(0.6 * at.y + 0.3 * at.z)) + sin(at.y + 1.6 * sin(0.7 * at.z + 1.0)) + sin(at.z + 1.8 * sin(0.5 * at.x + 2.0))) / 3.0;
 }
 
-// Growth rings `wide` (m), the last of each dark: 0 to 1.
-float rings(float deep, float wide) {
+// Growth rings `wide` (m) apart, each of a tone of its own (-0.5 to 0.5) and darker toward its
+// end. Lines of one or two texels would fall apart into dots, so where what can be seen must be
+// large (`px`) there are fewer and wider rings.
+float rings(float deep, float wide, float px) {
+	wide *= exp2(max(ceil(log2(4.0 * px / wide)), 0.0));
 	// no two years are alike
 	float x = deep / wide;
-	float f = fract(x + 0.35 * sin(1.1 * x) + 0.15 * sin(2.9 * x));
-	return smoothstep(0.55, 0.85, f) * (1.0 - smoothstep(0.93, 1.0, f));
+	x += 0.30 * sin(1.1 * x) + 0.10 * sin(2.9 * x);
+	float year = floor(x);
+	return 0.8 * (dice(ivec2(int(year), 5), 50) - 0.5) + 0.3 - 0.8 * smoothstep(0.55, 0.65, x - year);
 }
 
 // What is drawn on the material `kind` (see materials.rs) where it was cut open: its color
@@ -359,12 +366,11 @@ vec3 grain(Grain g, int kind) {
 	float broad = lumps(g.at, 9.0);
 	float tone = 1.0;
 	if (kind == 0) { // wood: wide pale rings, that show as lines where it is cut lengthwise
-		float s = seen(0.7, g.px);
-		tone += 0.05 * broad + 0.16 * rough + s * (0.07 - 0.30 * rings(g.deep + 0.35 * broad, 0.9));
+		tone += 0.05 * broad + 0.16 * rough + 0.30 * rings(g.deep + 0.35 * broad, 0.9, g.px);
 	} else if (kind == 2) { // heartwood: narrow dark rings, and cracks
 		float s = seen(0.45, g.px);
 		float crack = smoothstep(0.93, 0.97, 1.0 - abs(lumps(g.at + 40.0, 5.0))) * smoothstep(0.1, 0.4, lumps(g.at + 90.0, 7.0));
-		tone += 0.08 * broad + 0.18 * rough + s * (0.12 - 0.34 * rings(g.deep + 0.25 * broad, 0.6) - 0.30 * crack);
+		tone += 0.08 * broad + 0.18 * rough + 0.34 * rings(g.deep + 0.25 * broad, 0.75, g.px) - 0.30 * s * crack;
 	} else if (kind == 3) { // resin: clouds and small bubbles
 		float cloud = lumps(g.at, 2.2) + 0.5 * lumps(g.at + 17.0, 0.9);
 		float bubble = step(0.985, dice(g.texel, 30 + g.side)) * g.shown;
@@ -373,10 +379,10 @@ vec3 grain(Grain g, int kind) {
 		ivec2 chip = ivec2((g.texel.x + 3 * (g.texel.y >> 1 & 1) + int(8.0 * dice(ivec2(g.texel.y >> 1, 0), 40))) / 5, g.texel.y >> 1);
 		float s = g.shown;
 		tone += s * 0.42 * (dice(chip, 41 + g.side) - 0.5) + 0.14 * rough - 0.05 * broad;
-	} else if (kind == 5) { // burl: rings that curl around many eyes
-		float curl = lumps(g.at, 2.6);
-		float eye = smoothstep(0.62, 0.75, abs(curl));
-		tone += 0.14 * rough + seen(0.5, g.px) * (0.12 - 0.36 * rings(2.2 * curl + 0.3 * g.deep, 0.55) - 0.25 * eye);
+	} else if (kind == 5) { // burl: a few wide rings around each of many eyes
+		float curl = lumps(g.at, 6.0);
+		float eye = smoothstep(0.66, 0.72, abs(curl));
+		tone += 0.16 * rough + 0.34 * rings(1.7 * curl + 0.2 * g.deep, 0.6, g.px) - 0.22 * eye;
 	} else { // bark without ridges
 		tone += 0.08 * broad + 0.20 * rough;
 	}

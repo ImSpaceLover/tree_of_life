@@ -1706,7 +1706,8 @@ fn loading_far_from_any_branch_is_quick() {
         let t0 = Instant::now();
         let bytes = w.save();
         assert_eq!(w.load(&bytes), Ok(Loaded::Whole));
-        assert!(t0.elapsed() < Duration::from_secs(5), "{:?}", t0.elapsed());
+        // Waiting in vain takes 30 s. Beside all other tests a good load can take over 10.
+        assert!(t0.elapsed() < Duration::from_secs(20), "{:?}", t0.elapsed());
         if tried == 3 {
             break;
         }

@@ -148,9 +148,9 @@ Valheim is the reference for bark, moss, lichen and leaves.
 
 | Material | What is drawn where it is cut open |
 | --- | --- |
-| Wood | Wide pale growth rings, as lines where the cut runs along the branch |
-| Heartwood | Narrow dark rings, a few cracks |
-| Burl | Rings that curl around eyes |
+| Wood | Growth rings as wide bands, each of its own tone. Never thin lines, which break into dots |
+| Heartwood | Darker, narrower bands, a few cracks |
+| Burl | Broad swirls around dark eyes |
 | Packed wood | Short chips in rows |
 | Resin | Clouds and small bubbles |
 
