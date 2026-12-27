@@ -144,7 +144,8 @@ func _run() -> void:
 	await _hold({"hook": true}, 1)
 	print("grappled: ", w.hud()["grappled"])
 	var landed := false
-	for i in 60:
+	# it lets go near the anchor, and with so little gravity the rest is a slow fall
+	for i in 120:
 		await _frames(10)
 		if w.hud()["mode"] == "walking":
 			landed = true
