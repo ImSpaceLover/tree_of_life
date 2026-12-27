@@ -2,17 +2,22 @@
 //! the creatures stood. It is the last part of the save (`edits::save`), opaque to the
 //! terrain.
 
+use super::items::{satchel_of, Lying};
 use super::lights::Ideal;
 use super::*;
 use h3_engine::save::{self, read_position, write_position, Reader, SavedState};
+use h3_game::container::{Container, Containers};
+use h3_game::items::{Kinds, Stack};
 use h3_space::frame::EDGE;
+use h3_space::h2::MOST_RINGS;
 use h3_space::local::LocalFrame;
 
 /// The version of this part. Bump it per change and keep reading the older ones.
 /// 2: where the sun is. 3: where home is, dead or alive, and which spiders are wild.
 /// 4: creatures of several parts. 5: what you gathered. 6: that comes first, so damage to
-/// the rest doesn't cost it.
-const VERSION: u32 = 6;
+/// the rest doesn't cost it. 7: instead of that, what holds items and what lies on the
+/// ground; at the end, what creatures have in mind.
+const VERSION: u32 = 7;
 /// No creature has more parts than this.
 const MAX_PARTS: u32 = 64;
 
@@ -28,7 +33,16 @@ pub(super) struct Living {
     /// None in an older save made while you were dead.
     home: Option<(Cell, V4)>,
     wild: Vec<Entity>,
-    gathered: Tally,
+    /// What creatures have in mind, as their scripts wrote it.
+    memories: Vec<(Entity, Vec<u8>)>,
+}
+
+/// What a damaged save still gives you, as long as it was read before the damage.
+#[derive(Default)]
+pub(super) struct Kept {
+    pub containers: Containers,
+    /// What lay on the ground, with the handles it had.
+    pub lying: Vec<(Entity, Lying)>,
 }
 
 fn write_frame(out: &mut Vec<u8>, f: &Frame) {
@@ -81,7 +95,7 @@ fn sane(x: f64, most: f64) -> Result<f64, save::LoadError> {
 impl World {
     pub(super) fn save_living(&self) -> Vec<u8> {
         let mut out = VERSION.to_le_bytes().to_vec();
-        self.write_gathered(&mut out);
+        self.write_items(&mut out);
         let state = save::save(&SavedState::of(
             self.engine.clock.tick(),
             &self.engine.store,
@@ -132,16 +146,39 @@ impl World {
         for e in wild {
             out.extend_from_slice(&e.0.to_le_bytes());
         }
+        let mut minded = vec![];
+        store.each(&mut |e| minded.extend(store.kind(e).map(|k| (e, k))));
+        let memories = self.minds.memories(minded.into_iter());
+        out.extend_from_slice(&(memories.len() as u32).to_le_bytes());
+        for (e, m) in memories {
+            out.extend_from_slice(&e.0.to_le_bytes());
+            out.extend_from_slice(&(m.len() as u32).to_le_bytes());
+            out.extend_from_slice(&m);
+        }
         out
     }
 
-    fn write_gathered(&self, out: &mut Vec<u8>) {
-        // by name: the numbers may change
-        out.extend_from_slice(&(materials::ALL.len() as u32).to_le_bytes());
-        for (m, cm3) in materials::ALL.iter().zip(&self.gathered) {
-            out.push(m.id.len() as u8);
-            out.extend_from_slice(m.id.as_bytes());
-            out.extend_from_slice(&cm3.to_le_bytes());
+    pub(super) fn write_items(&self, out: &mut Vec<u8>) {
+        let (kinds, all) = (&self.items.kinds, &self.items.containers);
+        out.extend_from_slice(&(all.iter().count() as u32).to_le_bytes());
+        for (id, c) in all.iter() {
+            let slots = c.slots().iter().enumerate();
+            let full: Vec<_> = slots.filter_map(|(i, s)| Some((i, (*s)?))).collect();
+            for x in [id, c.rings() as u32, full.len() as u32] {
+                out.extend_from_slice(&x.to_le_bytes());
+            }
+            for (slot, s) in full {
+                out.extend_from_slice(&(slot as u32).to_le_bytes());
+                write_stack(out, kinds, &s);
+            }
+        }
+        let lying = self.items.by_age();
+        out.extend_from_slice(&(lying.len() as u32).to_le_bytes());
+        for (e, l) in lying {
+            out.extend_from_slice(&e.0.to_le_bytes());
+            write_stack(out, kinds, &l.stack);
+            out.push(l.still as u8 | (l.thrown as u8) << 1);
+            write_frame(out, &l.frame.anchor);
         }
     }
 
@@ -162,7 +199,6 @@ impl World {
         }
         self.engine.store.set_active(self.engine.camera, true);
         self.lights.sun = l.sun;
-        self.gathered = l.gathered;
         self.fights = fights::Fights::at(l.state.tick);
         self.fights.wild = l.wild.into_iter().collect();
         let r_m = self.params.r_meters;
@@ -171,6 +207,12 @@ impl World {
                 let parts = body.into_iter().map(|f| LocalFrame::new(f, r_m));
                 (e, parts.collect())
             }));
+        self.refresh_scripts();
+        for (e, m) in l.memories {
+            if let Some(kind) = self.engine.store.kind(e) {
+                self.minds.remind(e, kind, &m);
+            }
+        }
         if let Some((body, _)) = l.you {
             self.engine.body = body;
         }
@@ -222,24 +264,75 @@ pub(super) fn visit_works(been: &mut Places, version: i64, edits: &EditLayer, la
 }
 
 /// Why this part can't be used.
-#[derive(Debug)]
 pub(super) enum Unread {
     /// Written by a newer version of the game.
     Newer(u32),
-    /// What you gathered may still be readable.
-    Damaged(Tally),
+    /// What you carried may still be readable.
+    Damaged(Kept),
 }
 
-/// Read and check. None for a save from before there was such a part.
-pub(super) fn read_living(bytes: &[u8]) -> Result<Option<Living>, Unread> {
+/// Read and check. Nobody was anywhere in a save from before there was such a part.
+pub(super) fn read_living(bytes: &[u8]) -> Result<(Option<Living>, Kept), Unread> {
+    let mut kept = Kept::default();
     if bytes.is_empty() {
-        return Ok(None);
+        return Ok((None, kept));
     }
-    let mut gathered = Tally::default();
-    read(bytes, &mut gathered).map(Some).map_err(|e| match e {
-        save::LoadError::UnknownVersion(v) if v > VERSION => Unread::Newer(v),
-        _ => Unread::Damaged(gathered),
-    })
+    match read(bytes, &mut kept) {
+        Ok(living) => Ok((Some(living), kept)),
+        Err(save::LoadError::UnknownVersion(v)) if v > VERSION => Err(Unread::Newer(v)),
+        Err(_) => Err(Unread::Damaged(kept)),
+    }
+}
+
+/// Kinds are saved by name: their numbers may change.
+fn write_stack(out: &mut Vec<u8>, kinds: &Kinds, s: &Stack) {
+    let id = &kinds.get(s.kind).id;
+    out.push(id.len() as u8);
+    out.extend_from_slice(id.as_bytes());
+    out.extend_from_slice(&s.n.to_le_bytes());
+}
+
+/// None if there no longer is such a kind.
+fn read_stack(r: &mut Reader<'_>, kinds: &Kinds) -> Result<Option<Stack>, save::LoadError> {
+    let len = r.take(1)?[0] as usize;
+    let kind = kinds.by_id(&String::from_utf8_lossy(r.take(len)?));
+    let n = r.u64()?;
+    if n == 0 {
+        return Err(save::LoadError::Corrupt);
+    }
+    Ok(kind.map(|kind| Stack { kind, n }))
+}
+
+/// What holds items goes into `kept` container by container, then what lay on the ground
+/// piece by piece: whatever was read before the damage is still yours.
+fn read_items(r: &mut Reader<'_>, kept: &mut Kept) -> Result<(), save::LoadError> {
+    let there = |ok: bool| ok.then_some(()).ok_or(save::LoadError::Corrupt);
+    let kinds = items::kinds();
+    for _ in 0..r.u32()? {
+        let (id, rings) = (r.u32()?, r.u32()? as usize);
+        there(rings <= MOST_RINGS)?;
+        let mut c = Container::new(rings);
+        for _ in 0..r.u32()? {
+            let slot = r.u32()? as usize;
+            if let Some(s) = read_stack(r, &kinds)? {
+                there(c.put(slot, s))?;
+            }
+        }
+        kept.containers.insert(id, c);
+    }
+    for _ in 0..r.u32()? {
+        let e = Entity(r.u64()?);
+        let stack = read_stack(r, &kinds)?;
+        let flags = r.take(1)?[0];
+        let frame = read_frame(r)?;
+        if let Some(stack) = stack {
+            // the world sets its scale
+            let mut l = Lying::new(stack, LocalFrame::new(frame, 1.0));
+            (l.still, l.thrown) = (flags & 1 != 0, flags & 2 != 0);
+            kept.lying.push((e, l));
+        }
+    }
+    Ok(())
 }
 
 fn read_gathered(r: &mut Reader<'_>) -> Result<Tally, save::LoadError> {
@@ -256,15 +349,17 @@ fn read_gathered(r: &mut Reader<'_>) -> Result<Tally, save::LoadError> {
     Ok(gathered)
 }
 
-/// `gathered` is what you gathered as soon as that is read, whatever comes after it.
-fn read(bytes: &[u8], gathered: &mut Tally) -> Result<Living, save::LoadError> {
+/// `kept` has what you carried as soon as that is read, whatever comes after it.
+fn read(bytes: &[u8], kept: &mut Kept) -> Result<Living, save::LoadError> {
     let mut r = Reader::new(bytes);
     let version = r.u32()?;
     if version == 0 || version > VERSION {
         return Err(save::LoadError::UnknownVersion(version));
     }
-    if version >= 6 {
-        *gathered = read_gathered(&mut r)?;
+    match version {
+        6 => kept.containers = satchel_of(&items::kinds(), &read_gathered(&mut r)?),
+        7.. => read_items(&mut r, kept)?,
+        _ => {}
     }
     let n = r.u32()? as usize;
     let state = save::load(r.take(n)?)?;
@@ -341,7 +436,15 @@ fn read(bytes: &[u8], gathered: &mut Tally) -> Result<Living, save::LoadError> {
         }
     }
     if version == 5 {
-        *gathered = read_gathered(&mut r)?;
+        kept.containers = satchel_of(&items::kinds(), &read_gathered(&mut r)?);
+    }
+    let mut memories = vec![];
+    if version >= 7 {
+        for _ in 0..r.u32()? {
+            let e = Entity(r.u64()?);
+            let n = r.u32()? as usize;
+            memories.push((e, r.take(n)?.to_vec()));
+        }
     }
     Ok(Living {
         state,
@@ -351,7 +454,7 @@ fn read(bytes: &[u8], gathered: &mut Tally) -> Result<Living, save::LoadError> {
         sun,
         home,
         wild,
-        gathered: *gathered,
+        memories,
     })
 }
 
@@ -371,6 +474,8 @@ mod tests {
     const LIVING3: &[u8] = include_bytes!("../../tests/data/world-living3.sav");
     const LIVING5: &[u8] = include_bytes!("../../tests/data/world-living5.sav");
     const LIVING6: &[u8] = include_bytes!("../../tests/data/world-living6.sav");
+
+    const LIVING7: &[u8] = include_bytes!("../../tests/data/world-living7.sav");
 
     fn quick() -> WorldParams {
         WorldParams {
@@ -513,7 +618,7 @@ mod tests {
         run(&mut w, 2);
         assert_eq!(w.creatures().next().unwrap().kind, KIND_BEETLE);
         w.sync_streamer();
-        assert_eq!(*w.gathered(), Tally::default(), "nobody was paid back then");
+        assert_eq!(w.gathered(), Tally::default(), "nobody was paid back then");
     }
 
     /// From before the sun could be moved.
@@ -568,7 +673,7 @@ mod tests {
         assert_eq!((w.edits().len(), w.body_health()), (8, Some(70.0)));
         let mut have = Tally::default();
         have[materials::BARK] = 40_149_750;
-        assert_eq!(*w.gathered(), have);
+        assert_eq!(w.gathered(), have);
     }
 
     /// Bent round a branch, or in the air, they are as they were.
@@ -639,7 +744,13 @@ mod tests {
             pos: w.player.pos(),
         });
         spider(&mut w);
-        w.gathered[materials::WOOD] = 5;
+        let wood = w.items.kinds.by_id("wood").unwrap();
+        let kinds = w.items.kinds.clone();
+        let satchel = w.items.containers.get_mut(items::SATCHEL).unwrap();
+        assert_eq!(satchel.add(&kinds, wood, 5), 0);
+        let mut there = w.body_frame();
+        there.step([20.0, 0.0, 0.0]);
+        w.lay(Lying::new(Stack { kind: wood, n: 7 }, there));
         let good = w.save();
         let before = w.fingerprint();
         for n in 0..good.len() {
@@ -648,7 +759,7 @@ mod tests {
         assert_eq!(w.fingerprint(), before, "a cut save changes nothing");
         let living = w.save_living().len();
         let mut count = vec![];
-        w.write_gathered(&mut count);
+        w.write_items(&mut count);
         let mut damaged = vec![];
         for i in good.len() - living + 4 + count.len()..good.len() {
             let mut bad = good.clone();
@@ -661,13 +772,47 @@ mod tests {
         // your work survives damage to who was where
         for bad in [&damaged[4], &damaged[damaged.len() / 2]] {
             w.clear_lamps();
-            w.gathered = Tally::default();
+            w.clear_items();
             assert_eq!(w.load(bad), Ok(Loaded::TerrainOnly));
             assert_eq!(w.gathered()[materials::WOOD], 5);
+            assert_eq!(w.items().count(), 1, "what lay on the ground lies there");
             assert_eq!(w.lamps().count(), 1);
             assert!(!w.is_dead() && w.body_pos().in_world());
         }
         assert_eq!(w.load(&good), Ok(Loaded::Whole));
+    }
+
+    /// The first with a satchel: wood and resin in it, bark and burl on
+    /// the ground, the burl still falling, and a spider that is after you.
+    #[test]
+    fn the_first_save_with_items_opens() {
+        let mut w = World::new(quick());
+        assert_eq!(w.load(LIVING7), Ok(Loaded::Whole));
+        let kinds = w.item_kinds().clone();
+        let id = |name| kinds.by_id(name).unwrap();
+        let c = w.containers().get(items::SATCHEL).unwrap();
+        let full = c.slots().iter().enumerate();
+        let full: Vec<_> = full.filter_map(|(i, s)| Some((i, (*s)?))).collect();
+        let stack = |name, n| Stack { kind: id(name), n };
+        assert_eq!(
+            full,
+            [(0, stack("wood", 1_234_567)), (4, stack("resin", 89))]
+        );
+        let lying: Vec<_> = w
+            .items
+            .by_age()
+            .iter()
+            .map(|(_, l)| (l.stack, l.still))
+            .collect();
+        assert_eq!(
+            lying,
+            [(stack("bark", 4_000_000), true), (stack("burl", 5), false)]
+        );
+        let mut all = vec![];
+        let store = &w.engine.store;
+        store.each(&mut |e| all.extend(store.kind(e).map(|k| (e, k))));
+        let mind = w.minds.memories(all.into_iter());
+        assert_eq!(mind.len(), 1);
     }
 
     /// Whatever grows in new worlds, those from before it keep the trees around you.

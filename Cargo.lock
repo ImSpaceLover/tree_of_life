@@ -233,6 +233,7 @@ name = "h3core"
 version = "0.1.0"
 dependencies = [
  "h3-engine",
+ "h3-game",
  "h3-script",
  "h3-sim",
  "h3-space",

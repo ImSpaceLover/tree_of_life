@@ -185,9 +185,100 @@ impl Script {
         m.is_some_and(|m| m.contains_key(what).unwrap_or(false))
     }
 
+    /// What creature `id` has in mind, for a save: numbers, text, flags and tables of
+    /// them. Anything else, such as a function, is left out. Empty if there is nothing.
+    pub fn memory(&self, id: u64) -> Vec<u8> {
+        let kept = self.memory.get(&id).and_then(|t| written(t, 0));
+        kept.filter(|b| b.len() > 5).unwrap_or_default()
+    }
+
+    /// Give creature `id` the memory that [`Script::memory`] wrote. Bytes that make no
+    /// sense leave it without.
+    pub fn remind(&mut self, id: u64, kept: &[u8]) {
+        let mut left = kept;
+        if let Some(Value::Table(t)) = read(&self.lua, &mut left, 0) {
+            self.memory.insert(id, t);
+        }
+    }
+
     /// Creature `id` is gone.
     pub fn forget(&mut self, id: u64) {
         self.memory.remove(&id);
+    }
+}
+
+/// Tables in tables are kept so deep, and so many bytes of a memory.
+const DEEPEST: u32 = 4;
+const MOST_KEPT: usize = 16 << 10;
+
+/// `value` in bytes: a tag, then what it is. None for what can't be kept.
+fn write(value: &Value, depth: u32) -> Option<Vec<u8>> {
+    let tagged = |tag: u8, rest: &[u8]| [&[tag][..], rest].concat();
+    let number = |x: f64| tagged(1, &x.to_le_bytes());
+    match value {
+        Value::Boolean(b) => Some(vec![0, *b as u8]),
+        Value::Integer(i) => Some(number(*i as f64)),
+        Value::Number(x) => Some(number(*x)),
+        Value::String(s) => {
+            let s = s.as_bytes();
+            let all = [&(s.len() as u32).to_le_bytes()[..], &s].concat();
+            (s.len() <= MOST_KEPT).then(|| tagged(2, &all))
+        }
+        Value::Table(t) => written(t, depth),
+        _ => None,
+    }
+}
+
+/// A table and what in it can be kept, always in the same order.
+fn written(t: &Table, depth: u32) -> Option<Vec<u8>> {
+    if depth >= DEEPEST {
+        return None;
+    }
+    let mut all = vec![];
+    for (key, value) in t.pairs::<Value, Value>().flatten() {
+        if matches!(key, Value::Table(_)) {
+            continue;
+        }
+        if let (Some(k), Some(v)) = (write(&key, depth), write(&value, depth + 1)) {
+            all.push([k, v].concat());
+        }
+    }
+    all.sort();
+    let mut out = vec![3];
+    out.extend_from_slice(&(all.len() as u32).to_le_bytes());
+    out.extend(all.concat());
+    (out.len() <= MOST_KEPT).then_some(out)
+}
+
+/// The next value `write` wrote, taken off `left`.
+fn read(lua: &Lua, left: &mut &[u8], depth: u32) -> Option<Value> {
+    fn take<'a>(left: &mut &'a [u8], n: usize) -> Option<&'a [u8]> {
+        let (a, b) = left.split_at_checked(n)?;
+        *left = b;
+        Some(a)
+    }
+    let count = |b: &[u8]| Some(u32::from_le_bytes(b.try_into().ok()?) as usize);
+    match take(left, 1)?[0] {
+        0 => Some(Value::Boolean(take(left, 1)?[0] != 0)),
+        1 => Some(Value::Number(f64::from_le_bytes(
+            take(left, 8)?.try_into().ok()?,
+        ))),
+        2 => {
+            let n = count(take(left, 4)?)?;
+            lua.create_string(take(left, n)?).ok().map(Value::String)
+        }
+        3 if depth < DEEPEST => {
+            let n = count(take(left, 4)?)?;
+            let t = lua.create_table().ok()?;
+            for _ in 0..n {
+                let key = read(lua, left, depth + 1)?;
+                let value = read(lua, left, depth + 1)?;
+                // not every number can be a key
+                t.raw_set(key, value).ok()?;
+            }
+            Some(Value::Table(t))
+        }
+        _ => None,
     }
 }
 
@@ -414,6 +505,43 @@ mod tests {
         assert!(e.starts_with("bad.luau:2: "), "{e}");
         assert!(Script::load("empty.luau", "").is_err());
         assert!(Script::load("none.luau", "return {}").is_err());
+    }
+
+    /// What it had in mind comes back in another run of the script, all but what is no
+    /// more than code; damaged, it comes back as nothing.
+    #[test]
+    fn memory_can_be_kept() {
+        let source = "return { think = function(self, world)
+            local m = self.memory
+            if m.n == nil then
+                m.n, m.on, m.who = 2.5, false, { id = '18446744073709551614', at = { 7, 8 } }
+                m.f = function() end
+                m.me = m
+            else
+                assert(m.on == false and m.who.id == '18446744073709551614' and m.f == nil)
+                self:walk(m.n, m.who.at[2])
+            end
+        end }";
+        let mut a = Script::load("a.luau", source).unwrap();
+        assert!(a.memory(4).is_empty());
+        a.think(4, senses()).unwrap();
+        let kept = a.memory(4);
+        assert_eq!(kept, a.memory(4));
+        let mut b = Script::load("a.luau", source).unwrap();
+        b.remind(4, &kept);
+        let d = b.think(4, senses()).unwrap();
+        assert_eq!((d.ahead, d.turn), (2.5, 8.0));
+        for n in 0..kept.len() {
+            let mut c = Script::load("a.luau", source).unwrap();
+            c.remind(4, &kept[..n]);
+            assert!(!c.remembers(4, "n"), "cut at {n}");
+            c.think(4, senses()).unwrap();
+        }
+        for i in 0..kept.len() {
+            let mut bad = kept.clone();
+            bad[i] ^= 0xff;
+            Script::load("a.luau", source).unwrap().remind(4, &bad);
+        }
     }
 
     #[test]

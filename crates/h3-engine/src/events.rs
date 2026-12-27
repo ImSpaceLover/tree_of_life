@@ -53,8 +53,10 @@ pub enum Event {
     AreaUnloaded {
         cell: Cell,
     },
+    /// Something changed slots: the container and the number of each.
     ItemMoved {
-        item: u32,
+        from: (u32, u16),
+        to: (u32, u16),
     },
     CastFired {
         caster: Entity,
@@ -97,7 +99,9 @@ impl fmt::Display for Event {
             Event::AreaUnloaded { cell } => {
                 write!(f, "area_unloaded {} {} {}", cell.i, cell.j, cell.k)
             }
-            Event::ItemMoved { item } => write!(f, "item_moved {item}"),
+            Event::ItemMoved { from, to } => {
+                write!(f, "item_moved {}:{} {}:{}", from.0, from.1, to.0, to.1)
+            }
             Event::CastFired { caster } => write!(f, "cast_fired {}", caster.0),
         }
     }
@@ -149,7 +153,10 @@ mod tests {
         bus.push(Event::AreaLoaded {
             cell: Cell::new(1, 2, 3),
         });
-        bus.push(Event::ItemMoved { item: 9 });
+        bus.push(Event::ItemMoved {
+            from: (1, 0),
+            to: (1, 3),
+        });
 
         let out = bus.drain();
         assert_eq!(out.len(), 4);
@@ -161,7 +168,13 @@ mod tests {
                 cell: Cell::new(1, 2, 3)
             }
         );
-        assert_eq!(out[3], Event::ItemMoved { item: 9 });
+        assert_eq!(
+            out[3],
+            Event::ItemMoved {
+                from: (1, 0),
+                to: (1, 3),
+            }
+        );
 
         // drained: the bus is empty again
         assert!(bus.drain().is_empty());

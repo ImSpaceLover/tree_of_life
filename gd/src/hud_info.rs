@@ -38,12 +38,14 @@ pub(crate) fn hud(hw: &mut HyperWorld) -> VarDictionary {
     let aimed = hw.world.aimed_material().map_or("", label);
     d.set("aimed", aimed);
     let mut gathered = VarDictionary::new();
-    for (id, &cm3) in hw.world.gathered().iter().enumerate() {
+    for (id, cm3) in hw.world.gathered().into_iter().enumerate() {
         if cm3 > 0 {
             gathered.set(label(id), cm3 as f64 / 1e6);
         }
     }
     d.set("gathered", &gathered);
+    d.set("items", hw.items.shown() as i64);
+    d.set("no_room", hw.world.no_room_for().unwrap_or_default());
     d.set("solids", st.solids as i64);
     d.set("triangles", st.triangles as i64);
     d.set("meshes", hw.culling.meshes as i64);

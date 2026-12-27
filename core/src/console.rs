@@ -18,7 +18,9 @@
 //! spectator              let the camera fly on its own, or bring it back
 //! time <scale>           time scale, 0..8 (clamped); 0 freezes the world
 //! entities               every entity, with its active/dormant flag
-//! gathered               what you dug out, and what you aim at
+//! gathered               what you carry, and what you aim at
+//! give <material> <m³>   put some of a material into your satchel
+//! throw <slot> [m³]      throw what is in a slot of the satchel on the ground
 //! events                 how many engine events are pending
 //! preset <pc | low>      view distance and detail for a machine
 //! sun <here | back>      put the sun where the camera looks, or back in its place
@@ -34,6 +36,7 @@ use crate::materials::ALL;
 use crate::params::Preset;
 use crate::player::Mode;
 use crate::testworld::TestWorld;
+use crate::world::items::{M3, SATCHEL};
 use crate::world::{
     creatures::{MAX_AHEAD, MAX_CLIMB, MAX_FLY, MAX_TURN},
     kind_named, Kind, World, ACTIVE_RADIUS, MAX_TIME_SCALE, PARAM_RANGES, RESPAWN_DELAY_S,
@@ -45,7 +48,7 @@ const USAGE: &str =
     "usage: teleport <u> <v> <w> | spawn <kind | spider | centipede | beetle> [u v w] \
      | order <ahead> <turn> [climb] | order off | damage <amount> \
      | kill | param <name> <value> | fly | walk | respawn | spectator | time <scale> \
-     | entities | gathered | events | world <default|cylinder|sphere|hyperplane> [radius] \
+     | entities | gathered | give <material> <m³> | throw <slot> [m³] | events | world <default|cylinder|sphere|hyperplane> [radius] \
      | preset <pc|low> | sun <here|back>";
 
 /// Run one console line against `world`; the answer is exactly one line.
@@ -111,6 +114,8 @@ pub fn run(world: &mut World, line: &str) -> String {
             }
             gathered(world)
         }
+        "give" => give(world, &args),
+        "throw" => throw(world, &args),
         "world" => enter_world(world, &args),
         "sun" => match args.as_slice() {
             ["here"] => {
@@ -153,11 +158,50 @@ fn usage(what: &str) -> String {
     format!("error: {what} — {USAGE}")
 }
 
-/// What you dug out (m³ by material), and what the terrain you look at is made of.
+/// Put something into the satchel that nobody dug.
+fn give(world: &mut World, args: &[&str]) -> String {
+    let [what, m3] = args else {
+        return usage("give takes a material and how many m³");
+    };
+    let Some(kind) = world.item_kinds().by_id(what) else {
+        let all: Vec<_> = world.item_kinds().iter().map(|k| k.1.id.clone()).collect();
+        return format!("error: unknown item `{what}` — {}", all.join(", "));
+    };
+    let Ok(m3) = m3.parse::<f64>() else {
+        return usage("an amount is a number");
+    };
+    let left = world.give(kind, (m3.max(0.0) * M3 as f64) as u64);
+    format!("gave {what}; {:.1} m³ did not fit", left as f64 / M3 as f64)
+}
+
+/// Throw all or some of what is in a slot of the satchel on the ground.
+fn throw(world: &mut World, args: &[&str]) -> String {
+    let (slot, m3) = match args {
+        [slot] => (slot.parse::<u16>(), Ok(f64::INFINITY)),
+        [slot, m3] => (slot.parse(), m3.parse::<f64>()),
+        _ => return usage("throw takes a slot and, if not all of it, how many m³"),
+    };
+    let (Ok(slot), Ok(m3)) = (slot, m3) else {
+        return usage("a slot is a number, and so is an amount");
+    };
+    let satchel = world.containers().get(SATCHEL);
+    let Some(have) = satchel.and_then(|c| *c.slots().get(slot as usize)?) else {
+        return format!("error: nothing is in slot {slot}");
+    };
+    let n = ((m3.max(0.0) * M3 as f64) as u64).min(have.n);
+    world.enqueue(Command::Throw {
+        from: (SATCHEL, slot),
+        n,
+    });
+    let what = &world.item_kinds().get(have.kind).id;
+    format!("threw {:.1} m³ of {what}", n as f64 / M3 as f64)
+}
+
+/// What you carry (m³ by material), and what the terrain you look at is made of.
 fn gathered(world: &World) -> String {
     let have = ALL.iter().zip(world.gathered());
     let have: Vec<String> = have
-        .map(|(m, &cm3)| format!("{} {:.1}", m.id, cm3 as f64 / 1e6))
+        .map(|(m, cm3)| format!("{} {:.1}", m.id, cm3 as f64 / 1e6))
         .collect();
     let aim = world.aimed_material().map_or("nothing", |m| ALL[m].id);
     format!("{} m³, aiming at {aim}", have.join(", "))

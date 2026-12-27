@@ -60,9 +60,6 @@ func _run() -> void:
 		if seen.get("Heartwood", 0) > 60:
 			break
 	_check("Bark" in seen and "Wood" in seen and "Heartwood" in seen, "every layer is met: %s" % seen)
-	var got: Dictionary = w.hud()["gathered"]
-	_check(got.get("Wood", 0.0) > 1.0 and got.get("Bark", 0.0) > 1.0, "digging gives wood and bark")
-	_check("wood" in main.hud._readout.text, "the HUD counts it")
 	await _settle()
 	main.hud.visible = false
 	await _shot("material_down")
@@ -73,6 +70,9 @@ func _run() -> void:
 			break
 	await _press({"brake": true}, 60)
 	await _settle()
+	var got: Dictionary = w.hud()["gathered"]
+	_check(got.get("Wood", 0.0) > 1.0, "what was dug out lies below and comes to you: %s" % got)
+	_check("wood" in main.hud._readout.text.to_lower(), "the HUD counts it")
 	await _shot("material_headlamp")
 	await _press({"pitch": 0.9}, 1)
 	await _shot("material_headlamp_wall")

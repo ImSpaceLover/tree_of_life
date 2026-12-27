@@ -55,6 +55,11 @@ impl Models {
                 };
                 m.set_shader_parameter("albedo", &color.to_variant());
                 m.set_shader_parameter("glow", &glow.to_variant());
+                for name in ["made_of", "pith"] {
+                    if b.has_meta(name) {
+                        m.set_shader_parameter(name, &b.get_meta(name));
+                    }
+                }
                 if let Some(t) = b.get_texture(TextureParam::ALBEDO) {
                     m.set_shader_parameter("albedo_tex", &t.to_variant());
                 }

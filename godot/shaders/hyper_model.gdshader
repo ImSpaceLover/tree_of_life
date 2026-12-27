@@ -26,11 +26,24 @@ uniform bool glow = false;
 // false: Klein, straight edges stay straight. true: the exponential map, lengths along
 // rays from the anchor stay exact; for models that span many metres.
 uniform bool bend = false;
+// What an item is made of (see materials.rs), or -1: it looks as that does where it was cut.
+uniform int made_of = -1;
+// Where the middle of its tree was, across the length of the piece (its x axis).
+uniform vec2 pith = vec2(0.0);
+// So many texels are on an item from end to end.
+const float ITEM_TEXELS = 24.0;
 
 varying vec4 vh;
 varying vec4 vn;
+// on the item, 1 long, and how large it is (m)
+varying vec3 local;
+varying flat vec3 side;
+varying flat float size;
 
 void vertex() {
+	local = VERTEX;
+	side = NORMAL;
+	size = length(MODEL_MATRIX[0].xyz);
 	vec3 v = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz / hyp_r_meters;
 	vec3 n = normalize(mat3(MODEL_MATRIX) * NORMAL);
 	vec4 h;
@@ -52,6 +65,28 @@ void vertex() {
 	POSITION = PROJECTION_MATRIX * vec4(vh.xyz * klein_scale, vh.w);
 }
 
+// Items are drawn like the ground they are from, a lump as if it were some metres wide.
+Grain item_grain(float d) {
+	vec3 n = abs(side);
+	Grain g;
+	g.side = n.x > n.y ? (n.x > n.z ? 0 : 2) : (n.y > n.z ? 1 : 2);
+	vec3 x = local * ITEM_TEXELS;
+	vec3 ax = dFdx(x);
+	vec3 ay = dFdy(x);
+	vec2 q = across(x, g.side);
+	vec2 dx = across(ax, g.side);
+	vec2 dy = across(ay, g.side);
+	float from = coarse_m * size / (ITEM_TEXELS * texel_m);
+	float big = exp2(float(level_at(q, dx, dy, d, from, 3)));
+	Texel t = texel_at(q / big, dx / big, dy / big);
+	g.texel = ivec2(floor(q / big));
+	g.shown = t.shown;
+	g.at = (x + ax * t.off.x + ay * t.off.y) * texel_m;
+	g.deep = length(g.at.yz - pith * ITEM_TEXELS * texel_m);
+	g.px = max(length(abs(ax) + abs(ay)), 0.9 * big * t.shown) * texel_m;
+	return g;
+}
+
 void fragment() {
 	vec4 h = vh * inversesqrt(max(vh.w * vh.w - dot(vh.xyz, vh.xyz), 1e-30));
 	float d = hyp_dist(h);
@@ -63,6 +98,9 @@ void fragment() {
 	// Forward+ has done this to every source_color
 	base = pow(base, vec3(2.2));
 #endif
+	if (made_of >= 0) {
+		base *= grain(item_grain(d), made_of);
+	}
 	vec4 shine = vec4(fruit_light.xyz, dot(fruit_light.xyz, h.xyz) / h.w);
 	vec3 col = hyp_lit(h, d, n, base, glow ? 1.0 : 0.25, open_sky, hyp_shine(n, shine, fruit_light.w));
 	ALBEDO = hyp_out(hyp_haze(col, h, d, glow, open_sky));

@@ -82,6 +82,26 @@ impl Minds {
         }
     }
 
+    /// What each creature has in mind, for a save.
+    pub(super) fn memories(
+        &self,
+        all: impl Iterator<Item = (Entity, u32)>,
+    ) -> Vec<(Entity, Vec<u8>)> {
+        let of = |(e, kind): (Entity, u32)| {
+            let script = self.minds.get(&kind)?.script.as_ref()?;
+            Some((e, script.memory(e.0))).filter(|(_, m)| !m.is_empty())
+        };
+        all.filter_map(of).collect()
+    }
+
+    /// Give a creature of this kind the memory it had.
+    pub(super) fn remind(&mut self, e: Entity, kind: u32, memory: &[u8]) {
+        let mind = self.minds.get_mut(&kind);
+        if let Some(s) = mind.and_then(|m| m.script.as_mut()) {
+            s.remind(e.0, memory);
+        }
+    }
+
     /// What creature `e` does now, and whether it has just decided to bite. `sense` is
     /// only asked when it is time to think. An error comes once.
     pub(super) fn order(
@@ -156,7 +176,7 @@ impl World {
             .filter(|&o| o != e)
             .filter_map(|o| {
                 let kind = match store.kind(o)? {
-                    KIND_CAMERA => return None,
+                    KIND_CAMERA | items::KIND_ITEM => return None,
                     KIND_BODY => "player".to_string(),
                     other => Kind::of(other).map_or(other.to_string(), |k| k.name.into()),
                 };

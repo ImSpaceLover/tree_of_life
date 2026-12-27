@@ -1,3 +1,4 @@
+use super::items::tests::everywhere;
 use super::*;
 use crate::camera::{CAM_DISTANCE_M, CAM_MIN_M, CAM_PIVOT_M};
 use crate::player::tuning::WALK;
@@ -332,10 +333,10 @@ fn dig_to_the_heart(brush: f64) -> (World, [Vec<u64>; materials::ALL.len()]) {
     let mut took: [Vec<u64>; materials::ALL.len()] = Default::default();
     let mut last: Option<(u64, materials::Id)> = None;
     for _ in 0..3000 {
-        let before = w.unpaid + w.edits().len();
+        let before = w.items.unpaid() + w.edits().len();
         let aimed = w.aimed_material();
         w.update(TICK_S, &dig);
-        if w.unpaid + w.edits().len() > before {
+        if w.items.unpaid() + w.edits().len() > before {
             let now = w.engine_tick();
             if let Some((t, m)) = last {
                 took[m].push(now - t);
@@ -363,12 +364,12 @@ fn hard_wood_takes_longer() {
         for id in [materials::BARK, materials::WOOD, materials::HEARTWOOD] {
             assert!(took[id].len() > 3, "brush {brush}: {took:?}");
             assert!(
-                w.gathered()[id] > 100_000,
+                everywhere(&w)[id] > 100_000,
                 "brush {brush}: {:?}",
-                w.gathered()
+                everywhere(&w)
             );
         }
-        assert_eq!(w.gathered()[materials::PACKED], 0);
+        assert_eq!(everywhere(&w)[materials::PACKED], 0);
     }
 }
 
@@ -384,13 +385,13 @@ fn what_you_gathered_is_saved() {
     };
     run(&mut w, 30, dig);
     let bytes = w.save();
-    let have = *w.gathered();
+    let have = everywhere(&w);
     assert!(have[materials::BARK] > 5_000_000, "{have:?}");
     let told: u64 = w
         .drain_events()
         .iter()
         .map(|e| match e {
-            Event::Gathered { by, cm3, .. } if *by == w.engine.body => *cm3,
+            Event::Gathered { cm3, .. } => *cm3,
             _ => 0,
         })
         .sum();
@@ -407,20 +408,20 @@ fn what_you_gathered_is_saved() {
     run(&mut w, 5, FrameInput::default());
     assert!(w.is_dead());
     w.come_back();
-    assert_eq!(*w.gathered(), have);
+    assert_eq!(everywhere(&w), have);
 
     let mut v = World::new(params());
     assert_eq!(v.load(&bytes), Ok(Loaded::Whole));
-    assert_eq!(*v.gathered(), have);
+    assert_eq!(everywhere(&v), have);
     v.sync_streamer();
     run(&mut v, 30, FrameInput::default());
     v.sync_streamer();
-    assert_eq!(*v.gathered(), have, "loading gives nothing");
+    assert_eq!(everywhere(&v), have, "loading gives nothing");
     assert_eq!(v.save(), v.save());
     v.clear_edits();
-    assert_eq!(*v.gathered(), Tally::default());
+    assert_eq!(everywhere(&v), Tally::default());
     v.sync_streamer();
-    assert_eq!(*v.gathered(), Tally::default());
+    assert_eq!(everywhere(&v), Tally::default());
 }
 
 /// New rules or voxels right after digging, before the streamer got to it: the holes
@@ -437,7 +438,7 @@ fn regenerating_costs_no_wood() {
         for _ in 0..30 {
             w.update(TICK_S, &dig);
         }
-        assert!(w.unpaid > 0);
+        assert!(w.items.unpaid() > 0);
         if again {
             w.params.voxel_m = 2.0;
             w.regenerate();
@@ -445,8 +446,8 @@ fn regenerating_costs_no_wood() {
         for _ in 0..8 {
             w.sync_streamer();
         }
-        assert_eq!(w.unpaid, 0);
-        (w.edits().len(), *w.gathered())
+        assert_eq!(w.items.unpaid(), 0);
+        (w.edits().len(), everywhere(&w))
     });
     assert!(have[0].1.iter().sum::<u64>() > 5_000_000, "{have:?}");
     assert_eq!(have[0], have[1]);
@@ -465,7 +466,11 @@ fn digging_waits_for_a_slow_streamer() {
     // ten seconds in the blink of an eye
     for _ in 0..600 {
         w.update(TICK_S, &dig);
-        assert!(w.unpaid <= MOST_UNPAID, "{} behind", w.unpaid);
+        assert!(
+            w.items.unpaid() <= MOST_UNPAID,
+            "{} behind",
+            w.items.unpaid()
+        );
     }
     let edits = w.edits().len();
     assert!(edits >= MOST_UNPAID);
@@ -994,7 +999,7 @@ fn settled() -> World {
 /// how many ticks a frame carries, not what the ticks do.
 #[test]
 fn scenario_fingerprint_is_frame_rate_independent() {
-    fn scenario(dt: f64) -> (u64, u64) {
+    fn scenario(dt: f64) -> (u64, u64, Vec<Position>) {
         let mut w = settled();
         let f = FrameInput::default();
         let base = w.engine_tick();
@@ -1031,10 +1036,20 @@ fn scenario_fingerprint_is_frame_rate_independent() {
             base + 400,
             "the run did not reach the end tick"
         );
-        (w.fingerprint(), base)
+        // what was dug lies where you slid to, which is the same to less than a
+        // millimetre, not to the last digit: it is compared below
+        let (store, not) = (&w.engine.store, [KIND_CAMERA, items::KIND_ITEM]);
+        let all = Replay::fingerprint_of(w.engine_tick(), store, |e| {
+            store.kind(e).is_some_and(|k| !not.contains(&k))
+        });
+        let items = w.items().map(|i| i.frame.anchor.pos()).collect();
+        (all, base, items)
     }
-    let (slow, slow_base) = scenario(1.0 / 30.0);
-    let (fast, fast_base) = scenario(1.0 / 120.0);
+    let (slow, slow_base, a) = scenario(1.0 / 30.0);
+    let (fast, fast_base, b) = scenario(1.0 / 120.0);
+    assert_eq!((a.len(), b.len()), (1, 1), "the dig left an item");
+    let apart = a[0].dist(&b[0]) * params().r_meters;
+    assert!(apart < 0.01, "the item is {apart} m from where it was");
     assert_eq!(
         slow_base, fast_base,
         "the two runs settled on different ticks"

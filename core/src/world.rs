@@ -6,6 +6,7 @@
 pub mod creatures;
 mod field;
 pub mod fights;
+pub mod items;
 pub mod kinds;
 pub mod lights;
 mod minds;
@@ -272,10 +273,8 @@ pub struct World {
     digging: Option<(bool, f64)>,
     /// When the last scoop was taken, and how many ticks it takes.
     last_scoop: Option<(u64, u64)>,
-    /// What you carry of what you dug out (cm³).
-    gathered: Tally,
-    /// Edits whose yield the streamer has yet to send back.
-    unpaid: usize,
+    /// What lies on the ground and what you carry.
+    items: items::Items,
     pub headlamp: bool,
     lights: lights::Lights,
     stream_draws: Vec<Draw>,
@@ -396,8 +395,7 @@ impl World {
             thread: Some(thread),
             digging: None,
             last_scoop: None,
-            gathered: Tally::default(),
-            unpaid: 0,
+            items: items::Items::default(),
             // it is night, and the start can be far from any fruit
             headlamp: true,
             lights: lights::Lights::default(),
@@ -493,14 +491,14 @@ impl World {
             // pieces a dig cut loose fall away: they join the edit list (and saves)
             for (_, op) in &out.auto_edits {
                 self.edits.push(*op);
+                self.items.owe(self.engine.now);
+                self.wake_items(op);
             }
-            self.unpaid += out.auto_edits.len();
             let _ = self.tx.send(Cmd::AutoEdits(out.auto_edits));
         }
         if same_edits {
-            self.unpaid = self.unpaid.saturating_sub(out.yields.len());
-            for y in &out.yields {
-                self.gather(y);
+            for y in out.yields {
+                self.items.answer(y);
             }
         }
         if let Some(d) = out.draws {
@@ -523,28 +521,6 @@ impl World {
         self.stream_stats = s;
     }
 
-    /// Take what somebody dug out.
-    fn gather(&mut self, y: &Yield) {
-        let by = Entity(y.by);
-        // the body that dug may have died since: you still get it
-        let yours = by == self.engine.body || !self.engine.store.alive(by);
-        for (id, cm3) in y.what.iter().enumerate().filter(|(_, &cm3)| cm3 > 0) {
-            if yours {
-                self.gathered[id] = self.gathered[id].saturating_add(*cm3);
-            }
-            self.engine.bus.push(Event::Gathered {
-                by,
-                at: y.at,
-                material: materials::ALL[id].id,
-                cm3: *cm3,
-            });
-        }
-    }
-    /// What you have dug out so far and carry (cm³ of each material).
-    pub fn gathered(&self) -> &Tally {
-        &self.gathered
-    }
-
     fn send_pos(&self) {
         // While dead or spectating the camera is the anchor (F3/F4): the
         // streamer keeps what the camera sees loaded — the death point while
@@ -564,7 +540,7 @@ impl World {
             )
         };
         self.engine.store.each_active(|e, at| {
-            if e != self.engine.body && e != self.engine.camera {
+            if e != self.engine.body && e != self.engine.camera && self.items.moves(e) {
                 others.push(at);
             }
         });
@@ -870,11 +846,12 @@ impl World {
         // a save holds every edit, so it must hold what came of them too; a piece that
         // fell off meanwhile is one more edit
         for _ in 0..8 {
-            if self.unpaid == 0 {
+            if self.items.unpaid() == 0 {
                 break;
             }
             self.sync_streamer();
         }
+        self.drop_all_dug();
         self.remember_place();
         let lamps = self.lamps_to_save();
         edits::save(
@@ -966,17 +943,14 @@ impl World {
     /// can't be read changes nothing.
     ///
     /// If only the part about who was where is damaged, the terrain with all your
-    /// digging loads, you have what you gathered, and you are at the spawn.
+    /// digging loads, with all you carried and left on the ground, and you are at the
+    /// spawn.
     pub fn load(&mut self, data: &[u8]) -> Result<Loaded, edits::LoadError> {
         let l = edits::load(data)?;
-        let mut gathered = Tally::default();
-        let (living, damaged) = match saving::read_living(&l.tail) {
-            Ok(living) => (living, false),
+        let (living, kept, damaged) = match saving::read_living(&l.tail) {
+            Ok((living, kept)) => (living, kept, false),
             Err(saving::Unread::Newer(v)) => return Err(edits::LoadError::UnsupportedFormat(v)),
-            Err(saving::Unread::Damaged(have)) => {
-                gathered = have;
-                (None, true)
-            }
+            Err(saving::Unread::Damaged(kept)) => (None, kept, true),
         };
         self.been = match &l.places {
             Some(places) => places.clone(),
@@ -988,7 +962,7 @@ impl World {
         self.params.rules = l.rules;
         self.params.older = self.been.older(GEN_VERSION);
         self.edits = l.edits;
-        self.gathered = gathered;
+        self.clear_items();
         self.clear_lamps();
         self.sun_back();
         for lamp in l.lamps {
@@ -1005,6 +979,7 @@ impl World {
                 self.start_over();
             }
         }
+        self.take_items(kept.containers, kept.lying);
         self.wait_for_ground(Duration::from_secs(30));
         Ok(if damaged {
             Loaded::TerrainOnly
@@ -1014,17 +989,18 @@ impl World {
             Loaded::Whole
         })
     }
-    /// Undo all digging and filling. The wood is back, so you no longer have it.
+    /// Undo all digging and filling. The wood is back, so there is none of it anywhere
+    /// else.
     pub fn clear_edits(&mut self) {
         self.edits.clear();
-        self.gathered = Tally::default();
+        self.clear_items();
         self.send_edits();
     }
     /// The list of edits is another one, not only longer.
     fn send_edits(&mut self) {
         let _ = self.tx.send(Cmd::SetEdits(self.edits.ops.clone()));
         self.edit_gen += 1;
-        self.unpaid = 0;
+        self.items.forget_owed();
         self.forget_ground();
     }
     /// The streamer was told to start over: the snapshot is out of date, and so is
@@ -1032,6 +1008,7 @@ impl World {
     fn forget_ground(&mut self) {
         self.epoch += 1;
         self.snap = Arc::new(Snapshot::default());
+        self.items.wake_all();
     }
 
     pub(crate) fn field(&self) -> SnapField<'_> {
@@ -1142,7 +1119,11 @@ impl World {
         self.update_active();
         let at = Position::new(self.player.cell, self.player.pos());
         let mut holders = vec![(self.engine.body, at)];
-        self.engine.store.each_active(|e, p| holders.push((e, p)));
+        self.engine.store.each_active(|e, p| {
+            if self.items.moves(e) {
+                holders.push((e, p));
+            }
+        });
         let (loaded, unloaded) =
             self.engine
                 .interest
@@ -1223,6 +1204,9 @@ impl World {
             };
             if on != active {
                 self.engine.store.set_active(e, on);
+                if self.engine.store.kind(e) == Some(items::KIND_ITEM) {
+                    continue;
+                }
                 self.engine.bus.push(if on {
                     Event::Activated { e }
                 } else {
@@ -1271,8 +1255,8 @@ impl World {
                 }
             }
             Command::SetParam { name, value } => self.set_param(&name, value),
-            // no inventory yet: the event is the whole effect
-            Command::MoveItem { item, .. } => self.engine.bus.push(Event::ItemMoved { item }),
+            Command::MoveItem { from, to, n } => self.move_item(from, to, n),
+            Command::Throw { from, n } => self.throw_item(from, n),
             Command::Cast { caster, program } => {
                 if program != fights::BOLT || self.cast_bolt(caster) {
                     self.engine.bus.push(Event::CastFired { caster });
@@ -1308,7 +1292,8 @@ impl World {
         let q = at.in_chart(self.player.cell);
         let op = self.sculpt(&q, radius, dig);
         self.edits.push(op);
-        self.unpaid += 1;
+        self.items.owe(self.engine.now);
+        self.wake_items(&op);
         let _ = self.tx.send(Cmd::Edit(self.engine.body.0, op));
         self.engine.bus.push(Event::TerrainChanged { at: *at });
     }
@@ -1500,6 +1485,7 @@ impl World {
         self.dig_by_hand();
         self.tick_creatures();
         self.tick_fights();
+        self.tick_items();
         // the death timer (F3): after RESPAWN_DELAY_S of engine ticks the body
         // comes back on its own, at home
         if let Life::Dead { tick: died, .. } = self.life {
@@ -1534,7 +1520,7 @@ impl World {
             .last_scoop
             .is_none_or(|(t, takes)| now.abs_diff(t) >= takes);
         // a computer that can't keep up digs more slowly
-        let ready = ready && self.unpaid < MOST_UNPAID;
+        let ready = ready && self.items.unpaid() < MOST_UNPAID;
         let Some((dig, brush)) = self.digging.filter(|_| ready && !self.is_dead()) else {
             return;
         };

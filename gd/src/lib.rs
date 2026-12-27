@@ -17,6 +17,7 @@ mod culling;
 mod dabs;
 mod glows;
 mod hud_info;
+mod items;
 mod meshes;
 mod models;
 
@@ -114,6 +115,7 @@ pub struct HyperWorld {
     pub(crate) culling: crate::culling::Culling,
     pub(crate) creatures: crate::creatures::Creatures,
     pub(crate) glows: crate::glows::Glows,
+    pub(crate) items: crate::items::Items,
 }
 
 #[godot_api]
@@ -147,6 +149,7 @@ impl INode3D for HyperWorld {
             culling: Default::default(),
             creatures: Default::default(),
             glows: Default::default(),
+            items: Default::default(),
         }
     }
 
@@ -224,6 +227,7 @@ impl INode3D for HyperWorld {
         self.models.follow_scale(self.world.params.r_meters);
         self.update_creatures();
         self.update_glows();
+        self.update_items();
         self.cull();
         self.update_avatar();
         self.update_uniforms();

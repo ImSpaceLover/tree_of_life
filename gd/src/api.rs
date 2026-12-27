@@ -248,7 +248,7 @@ pub(crate) fn load_world(hw: &mut HyperWorld, path: GString) -> GString {
     }
     match loaded {
         Ok(Loaded::Whole) => "".into(),
-        Ok(Loaded::TerrainOnly) => "Loaded your terrain and what you gathered, but where you and the creatures were is damaged: you are at the spawn.".into(),
+        Ok(Loaded::TerrainOnly) => "Loaded your terrain and your items, but where you and the creatures were is damaged: you are at the spawn.".into(),
         Ok(Loaded::NewTrees) => "Loaded. The game has new trees now. They stay as they were around your home, you, and all you dug or left somewhere; other places may have changed.".into(),
         Err(LoadError::UnsupportedFormat(_) | LoadError::UnknownRules(_)) => "This save was made by a newer version of the game.".into(),
         Err(e) => GString::from(format!("Could not read the save: {e:?}").as_str()),

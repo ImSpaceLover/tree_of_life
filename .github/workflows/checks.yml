@@ -60,6 +60,9 @@ jobs:
       - name: Material test (bark, wood, heartwood, what digging gives)
         run: tools/smoke.sh tests/material_test.gd
 
+      - name: Items test (what lies on the ground, picking up, a full satchel)
+        run: tools/smoke.sh tests/items_test.gd
+
       - name: Presets and bench
         run: tools/smoke.sh tests/bench_test.gd
 

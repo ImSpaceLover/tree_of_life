@@ -42,6 +42,17 @@ impl Container {
         all.fold(0, |sum, s| sum.saturating_add(s.n))
     }
 
+    /// How much more of a kind fits in.
+    pub fn room(&self, kinds: &Kinds, kind: KindId) -> u64 {
+        let most = kinds.get(kind).most;
+        let free = self.slots.iter().map(|s| match s {
+            None => most,
+            Some(s) if s.kind == kind => most.saturating_sub(s.n),
+            Some(_) => 0,
+        });
+        free.fold(0, u64::saturating_add)
+    }
+
     /// Put `n` in: first onto stacks of the same kind, then into free slots, the lowest
     /// numbers first. Returns how much didn't fit.
     pub fn add(&mut self, kinds: &Kinds, kind: KindId, mut n: u64) -> u64 {
@@ -211,7 +222,9 @@ mod tests {
                 match below(8) {
                     0 | 1 => {
                         let n = below(150);
+                        let room = all.get(id).unwrap().room(&k, kind);
                         let left = all.get_mut(id).unwrap().add(&k, kind, n);
+                        assert_eq!(n - left, n.min(room), "seed {seed}, step {step}");
                         want[kind as usize] += n - left;
                     }
                     2 => {

@@ -7,25 +7,55 @@ use h3_space::frame::Position;
 /// change nothing until a tick boundary flushes them.
 #[derive(Clone, Debug)]
 pub enum Command {
-    Dig { at: Position, radius: f64 },
-    Fill { at: Position, radius: f64 },
-    Spawn { kind: u32, at: Position },
-    Despawn { e: Entity },
-    Damage { e: Entity, amount: f64 },
-    MoveItem { item: u32, to: u32, slot: u32 },
-    Cast { caster: Entity, program: u64 },
-    SetParam { name: String, value: f64 },
+    Dig {
+        at: Position,
+        radius: f64,
+    },
+    Fill {
+        at: Position,
+        radius: f64,
+    },
+    Spawn {
+        kind: u32,
+        at: Position,
+    },
+    Despawn {
+        e: Entity,
+    },
+    Damage {
+        e: Entity,
+        amount: f64,
+    },
+    /// Move `n` of what is in one slot to another. A slot is a container and its number.
+    MoveItem {
+        from: (u32, u16),
+        to: (u32, u16),
+        n: u64,
+    },
+    /// Throw `n` of what is in a slot on the ground in front of the body.
+    Throw {
+        from: (u32, u16),
+        n: u64,
+    },
+    Cast {
+        caster: Entity,
+        program: u64,
+    },
+    SetParam {
+        name: String,
+        value: f64,
+    },
 }
 
 impl Command {
     /// Fixed application order: dig/fill, spawn/despawn, damage,
-    /// MoveItem, Cast, SetParam. Lower goes first.
+    /// MoveItem and Throw, Cast, SetParam. Lower goes first.
     fn priority(&self) -> u8 {
         match self {
             Command::Dig { .. } | Command::Fill { .. } => 0,
             Command::Spawn { .. } | Command::Despawn { .. } => 1,
             Command::Damage { .. } => 2,
-            Command::MoveItem { .. } => 3,
+            Command::MoveItem { .. } | Command::Throw { .. } => 3,
             Command::Cast { .. } => 4,
             Command::SetParam { .. } => 5,
         }
@@ -38,7 +68,7 @@ impl Command {
             Command::Dig { .. } | Command::Fill { .. } => "edit",
             Command::Spawn { .. } | Command::Despawn { .. } => "roster",
             Command::Damage { .. } => "damage",
-            Command::MoveItem { .. } => "item",
+            Command::MoveItem { .. } | Command::Throw { .. } => "item",
             Command::Cast { .. } => "cast",
             Command::SetParam { .. } => "param",
         }
@@ -103,9 +133,9 @@ mod tests {
             amount: 5.0,
         });
         q.push(Command::MoveItem {
-            item: 1,
-            to: 2,
-            slot: 3,
+            from: (1, 0),
+            to: (1, 3),
+            n: 5,
         });
         q.push(Command::Fill {
             at: pos(),
