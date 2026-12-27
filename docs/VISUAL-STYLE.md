@@ -2,7 +2,7 @@
 
 A small wizard walks around the underside of an enormous branch. Light from his lantern catches the bark. High above him, a cluster of fruit answers with the same warm colour. Keep the traveller easy to find and the scale of the tree a little unsettling.
 
-Use this guide when making models, materials, effects, icons and interfaces. The images are design studies. The procedural avatar and existing game screens can still differ from the target.
+Use this guide when making terrain, models, materials, effects, icons and interfaces. The images are design studies. The procedural avatar and existing game screens can still differ from the target.
 
 | Decision | Reference |
 | --- | --- |
@@ -10,16 +10,22 @@ Use this guide when making models, materials, effects, icons and interfaces. The
 | Chosen creatures | [S2 Spindle, C3 Retort and B3 Cradle](visual/Creatures.png), revised textures in the lower row |
 | Chosen interface | Cinder, a rough copper Gothic frame around an [open pouch](visual/Pouch.png) and a [seven-sided loom](visual/Loom.png) |
 | Current direction | [3D items and organic spell forms](visual/Collection.png). The exact graft shapes are proposals. |
+| Chosen models | Sharp and low-poly. Only textures are pixelated, never the models |
+| Chosen terrain look | Irregular textures in square pixels, larger with distance, on sharp low-poly shapes. See [Terrain and generation](#terrain-and-generation) |
+| Chosen leaves | Painted puffs, with square pixels in their texture and a sharp outline |
+| Chosen light | Night. Glowing fruits are the main light, and the ambient light is very dark |
 | Chosen item detail | [F3 sap flask](visual/Sap-flask.png). Use its broad facets, selective bevels and restrained texture as the reference for new items. |
 
 ## Shape and texture
 
 Use Valheim as a reference for coarse texels on angular surfaces, Deep Rock Galactic for strong functional shapes and Astroneer for readable equipment. Noita and YAPYAP inform the scale and mystery of the mage. The darker medieval interface takes cues from Diablo. Draw original silhouettes and surface marks.
 
+**Models are sharp and low-poly. Pixels belong to their textures.** Outlines, facets and corners are clean straight edges at the full resolution of the screen, at every distance. Never pixelate the whole picture, cut an outline in texels, or build shapes from cubes to look pixelated.
+
 1. Block out the silhouette. Give each subject one feature that explains its purpose at a distance. Spend triangles on the contour, moving joints and visible gaps.
 2. Apply the same high-contrast pixel treatment to the player, creatures and carryable items. Start with a broad midtone. Darken under overlapping plates, flaps, rims and cuffs. Place a lighter band on the exposed plane. Keep these changes readable with scene lighting switched off.
 3. Group neighbouring texels into a few stepped marks. Follow the fold of the cloth, curve of the shell or grain of the wood. Leave quiet areas next to the focal detail. Avoid uniform speckle and repeated glitter.
-4. Use nearest sampling on the base colour. Keep the world camera at display resolution. Check the imported material and any shader overrides. Terrain has its own coarser scale in `godot/shaders/hyper.gdshader`.
+4. Use nearest sampling on the base colour. Keep the world camera at display resolution. Check the imported material and any shader overrides. Terrain has its own coarser scale, described under [Terrain textures](#terrain-textures).
 5. Give luminous organs and lantern cores separate emission. Use lights when the glow must reach nearby bark or cloth. Preserve shape and movement cues with bloom disabled.
 
 The studies use roughly 33–43 texels per metre on creatures and 38 on Wick. A small item can use more texels per metre to keep a readable rim at pouch size. Judge the visible size of the marks. Atlas dimensions also include UV padding and unused space.
@@ -63,6 +69,10 @@ Start with a familiar organism and one adaptation. Let the player see the action
 
 Keep dark moving parts separate from the shell and pale cutting edges clear of the background. Use a shed fork, dried secretion or abandoned web to teach a rule even when the animal is absent. Let later encounters explore mimicry, parasitism or colonies without filling every surface with ornament.
 
+**Proportions.** The centipede has a large body and very small legs. The rhinoceros beetle can fly, and charges at you. Spiders walk on dug and filled ground as well as on bark.
+
+**Giants.** A boss can be larger than the curvature radius, for example one with a huge main body and tentacles. Its body is not diggable.
+
 ## Items and spells
 
 ![Eight 3D pouch items above eight proposed living spell forms](visual/Collection.png)
@@ -90,6 +100,10 @@ Render item and spell portraits at higher resolution than their surrounding GUI.
 
 For a new item, spend geometry on one identifying contour change and paint the smaller reflection or wear mark. Check it at pouch scale before adding a fitting. Match the visual density of F3 across different shapes. The 218 triangles describe this flask only. The five versions are design alternatives. Automatic distance switching remains open.
 
+### Digging
+
+Digging is done with spells. Each has its own shape and size, breaks the terrain and leaves items on the ground. The size depends on the spell, not on an upgrade. A full pouch leaves the rest lying there. The player can hide the blue outline of what a spell would take.
+
 ## Cinder interface
 
 Keep the Gothic character through dark recessed wells, worn copper, leather, carved wood, shell ribs and knotted thread. Concentrate ornament at joins. Rasterise **all frame elements** on one coarse pixel grid, including lettering, needles, gems, curves, bevels, highlights and rivets. Keep the sharper item and spell portraits on their own layer. Check that the pointer, selection and active routes stay legible.
@@ -107,14 +121,66 @@ Both networks use the regular H² {7,3} tiling. In a Poincaré disk, three hepta
 
 In Living Weave, trace the pulse from Root through sequential modifiers. Fork copies pending modifiers. Echo carries a continuation to impact. Distinguish branches by labels as well as colour. Show consumed modifiers and termination. A useful test sends Swift into Thorn on one arm and Echo into Silk followed by Anchor on the other. Keep programming independent of the four quick-access tools. Costs and loop rules remain open.
 
+## Terrain and generation
+
+### What there is to see
+
+Trees are not the main point of interest. **Beehives, anthills and spider nests are landmarks of their own**, independent of trees. Big hollow spheres and sponge-like or brain-like structures are wanted as further kinds of terrain. How they share space with trees, and how regions and difficulty are laid out, is open.
+
+### Trees
+
+- **Few and giant.** At most three or four trees are in view. Each is wide, with many branches and many fruits: the same amount of wood and leaves, in fewer trees.
+- **Trunks look like trunks.** They are thick and long. Their ridges run along the trunk, never around it.
+- **Fruits hang on twigs** that stick out of the branches, sometimes several together. They never grow out of a branch directly.
+- **The surface is never empty.** Moss, lichen, knots, knotholes, burls, drips of resin and glowing mushrooms grow on it, anchored in the ground.
+
+### Terrain textures
+
+Valheim is the reference for bark, moss, lichen and leaves.
+
+- **Every material has a texture:** bark, wood, heartwood, burl, packed wood and resin. None is one flat colour.
+- **Square pixels,** a palette of few tones, and patterns lined up with the branch.
+- **Pixels grow with distance,** in steps like the detail of the models. The texture of what is far away looks coarser, never smooth or blurred. Its outline stays sharp.
+- **Irregular.** Cracks vary in depth and length, have frayed edges and sit between plates of different tones. Evenly spaced lines look wrong.
+- **Fine detail goes away with distance.** Small dark cracks that are only drawn, not part of the shape, disappear from afar, because there they show as a repeating pattern. Ridges that are part of the shape stay.
+- **Never stretched,** at any distance or thickness of branch.
+- **One look at every distance.** Voxels near you and the simple meshes far away have the same colours and patterns.
+
+| Material | What is drawn where it is cut open |
+| --- | --- |
+| Wood | Wide pale growth rings, as lines where the cut runs along the branch |
+| Heartwood | Narrow dark rings, a few cracks |
+| Burl | Rings that curl around eyes |
+| Packed wood | Short chips in rows |
+| Resin | Clouds and small bubbles |
+
+**Resin is see-through.** Where it touches wood you see the wood behind it. There is never a gap or a hole at the border.
+
+### Leaves
+
+Painted puffs: low-poly clumps with clean, sharp outlines, painted with broad strokes in a few tones from cool shade to warm light. Square pixels show in the paint, not in the outline. Never one solid colour.
+
+### Light
+
+- **Fruits are the main light.** No strong light comes from infinitely far away, like a sun.
+- **Night.** The ambient light is very dark, so that fruits, mushrooms and lanterns matter.
+- A landmark without fruits needs a light of its own.
+
+### Movement and gravity
+
+- **Slow.** The traveller is small and moves slowly, which makes everything around them large.
+- **The nearest branch always pulls hardest.** Small branches pull more than their size suggests, so that you can stand on them.
+- **Orbiting a branch is hard.** You should fall back onto it.
+
 ## World and camera
 
-Frame ordinary play in landscape, behind and slightly above Wick. Show the boots, the next landing and one distant mystery. Retain the warmth of a handmade shelter as the player moves into cooler forest depths and immense living structures. Use occlusion and giant limbs to show distance. The working H³ curvature radius is 2,000 m. Keep rooms visually ordinary and verify projection in engine captures. Global up, cosmology and the distant light model remain open.
+Frame ordinary play in landscape, behind and slightly above Wick. Show the boots, the next landing and one distant mystery. Retain the warmth of a handmade shelter as the player moves into cooler forest depths and immense living structures. Use occlusion and giant limbs to show distance. The working H³ curvature radius is 2,000 m. Keep rooms visually ordinary and verify projection in engine captures. Global up and cosmology remain open.
 
 Fruit clusters, fungal gills and cultivated sacs cast local light. Show what they illuminate. Explain a machine through visible joins, valves and material flow. For magic, show an opening pod, taut thread or roots biting into bark. Keep violet primarily in dyed cloth. Avoid generic gold particle showers and luminous purple crystals.
 
 ## Handoff checks
 
+- For terrain, compare pictures from 3 m, 30 m, 100 m and across to the next tree. Look for smooth patches, repeating lines, stretched pixels, shimmer and visible steps between levels of detail.
 - Compare front, profile and rear at full size and about 80 pixels tall. Check silhouettes against bark, bright leaves and the headlamp. Compare options at matching scale and lighting.
 - Test the smallest pouch and loom cells, panning, focus and a branched cast. Confirm that selection and flow remain legible without colour.
 - Export GLB in metres, Y up, forward −Z. Place character feet at zero. Preserve procedural creature rigs in `tools/make_*.py`, bone names, rest poses, wing hinges and animation names. Check `godot/creatures/rig.gd` and the species in `content/creatures` before changing articulation.

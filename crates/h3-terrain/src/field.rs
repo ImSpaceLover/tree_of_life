@@ -54,6 +54,7 @@ const STEM: f64 = 0.0008;
 pub struct Looks {
     /// None where there is no branch.
     pub color: Option<[f32; 3]>,
+    pub what: materials::Id,
     /// How deep it lies in the generated terrain (R).
     pub depth: f64,
     /// Whose slot's tree it is on.
@@ -314,6 +315,7 @@ impl CellField {
         let ridged = s.near.filter(|n| n.0.grain.ridges);
         Looks {
             color,
+            what,
             depth: s.depth,
             tree: self.shine.get(tree).map(|t| t.0),
             ridges: ridged.is_some() && what == materials::BARK && !bare,

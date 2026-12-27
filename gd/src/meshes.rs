@@ -122,6 +122,10 @@ impl HyperWorld {
         arrays.resize(13, &Variant::nil());
         arrays.set(0, &verts.to_variant());
         arrays.set(3, &cols.to_variant());
+        if !data.inner.is_empty() {
+            let uv = data.inner.iter().map(|i| Vector2::new(i[0], i[1]));
+            arrays.set(4, &uv.collect::<PackedVector2Array>().to_variant());
+        }
         arrays.set(6, &c0.to_variant());
         arrays.set(7, &c1.to_variant());
         arrays.set(8, &c2.to_variant());

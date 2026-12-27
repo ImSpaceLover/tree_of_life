@@ -36,6 +36,9 @@ pub struct MeshData {
     /// around it, in turns; the material; its radius (R); how far along it, in the radius it
     /// has at each place on the way.
     pub ex: Vec<[f32; 5]>,
+    /// For voxels: how deep they lie in the generated terrain (R), and which material they
+    /// are. The shader draws the grain with it. Empty for all else.
+    pub inner: Vec<[f32; 2]>,
     /// The light on it (see `shine`). Empty: what the mesh shows moves, and is lit as a
     /// whole, or glows.
     pub lit: Vec<[f32; 4]>,
@@ -75,6 +78,7 @@ impl MeshData {
                 part.nor.push(self.nor[i]);
                 part.col.push(self.col[i]);
                 part.ex.push(self.ex[i]);
+                part.inner.extend(self.inner.get(i));
                 part.lit.extend(self.lit.get(i));
             }
             part.idx.push(new[i]);

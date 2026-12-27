@@ -22,6 +22,8 @@ varying vec4 vn;
 varying vec4 vshine;
 varying float vall;
 varying float vopen;
+varying vec3 vhalf;
+varying vec3 vfaces;
 
 void vertex() {
 	mat4 chart = mat4(c0, c1, c2, c3);
@@ -31,6 +33,8 @@ void vertex() {
 	vshine = hyp_view_m * (chart * vec4(CUSTOM3.xyz, dot(CUSTOM3.xyz, CUSTOM0.xyz) / CUSTOM0.w));
 	vall = CUSTOM3.w;
 	vopen = COLOR.a;
+	vhalf = half_space(CUSTOM0);
+	vfaces = half_space_dir(CUSTOM0, CUSTOM1.xyz);
 	POSITION = PROJECTION_MATRIX * vec4(vh.xyz * klein_scale, vh.w);
 }
 
@@ -53,10 +57,12 @@ void fragment() {
 	vec4 facet = hyp_flat(h, vh, n);
 	float open = clamp(vopen, 0.0, 1.0);
 	float through = max(far_at(SCREEN_UV, INV_PROJECTION_MATRIX) - d, 0.0) * hyp_r_meters;
-	vec3 left = exp(-through * takes);
+	// clouds in it take more of the light, and bubbles shine
+	vec3 clouds = grain(grain_at(vhalf, vfaces, 0.0, d), 3);
+	vec3 left = exp(-through * takes * mix(vec3(1.0), 1.0 / max(clouds, 0.3), 0.8));
 	vec3 behind = hyp_in(textureLod(picture, SCREEN_UV, 0.0).rgb);
 	float e = hyp_shine(facet, vshine, vall);
-	vec3 own = hyp_lit(h, d, facet, body, 0.25, open, e) * (1.0 - left);
+	vec3 own = hyp_lit(h, d, facet, body * clouds, 0.25, open, e) * (1.0 - left);
 	// it is smooth: the sky at its rim, and the fruits in it
 	// where it runs out on the wood there is nothing left to shine
 	float shines = smoothstep(0.0, 0.4, through);

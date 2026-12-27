@@ -382,6 +382,7 @@ fn lay_bark(
                 m.pos.push(m.pos[old]);
                 m.nor.push(m.nor[old]);
                 m.col.push(m.col[old]);
+                m.inner.push(m.inner[old]);
                 m.lit.push(m.lit[old]);
                 m.ex.push(ex(&b, m.ex[old][2]));
                 m.pos.len() as i32 - 1
@@ -736,6 +737,7 @@ fn mesh_sampled(job: &NodeJob, undug: Option<&Undug>, skip: bool) -> MeshData {
             },
         ];
         let vi = m.vert(&p, &nrm, look.color.unwrap_or(job.color), ex);
+        m.inner.push([look.depth as f32, look.what as f32]);
         places.push((c, cp, look.on_bark));
         // light goes through what is clear: behind it is as light as at its surface
         let under = if wall { -(fa + (fb - fa) * t) } else { 0.0 };
@@ -809,6 +811,7 @@ fn mesh_sampled(job: &NodeJob, undug: Option<&Undug>, skip: bool) -> MeshData {
         c.draw(&mut m);
         for i in first..m.pos.len() {
             let p = hnorm(&m.pos[i].map(|x| x as f64));
+            m.inner.push([0.0; 2]);
             m.lit.push(shine::packed(&s.in_the_open(&p, 0.0)));
             m.col[i][3] = 0.0;
         }
@@ -829,6 +832,7 @@ fn mesh_sampled(job: &NodeJob, undug: Option<&Undug>, skip: bool) -> MeshData {
                 let w = m.vert(&q, &n, [c[0], c[1], c[2]], [e[0], e[1], e[2]]);
                 m.ex[w as usize] = e;
                 m.col[w as usize][3] = c[3];
+                m.inner.push(m.inner[vi as usize]);
                 m.lit.push(m.lit[vi as usize]);
                 w
             })
@@ -996,6 +1000,8 @@ mod tests {
             let b = mesh_sampled(&job, None, true);
             some += (a.tris() > 0) as usize;
             clear += !a.clear.is_empty() as usize;
+            assert_eq!(a.inner.len(), a.pos.len(), "{key:?}");
+            assert_eq!((a.ex, a.inner), (b.ex, b.inner), "{key:?}");
             assert_eq!((a.pos, a.nor, a.col), (b.pos, b.nor, b.col), "{key:?}");
             assert_eq!((a.idx, a.clear, a.lit), (b.idx, b.clear, b.lit), "{key:?}");
         }

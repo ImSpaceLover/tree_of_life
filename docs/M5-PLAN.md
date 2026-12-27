@@ -342,7 +342,8 @@ with it, and the shape of a tree and its fixed test values stay the same.
   edges between the tones run around them. Sizes too small to see are left out,
   and the tile is half grey on average: far away nothing flickers or changes
   its tone.
-- **The outline** is cut ragged and round, however few triangles the ball has.
+- **The outline** is the ball itself, sharp and low-poly. (It was cut ragged at
+  first.)
 - A clump is turned the same way in every mesh, so the paint stays where it is
   when you come closer. Up close it has 24 sides instead of 14.
 - **Spores**, one ball in 25, are still plain glowing balls.
@@ -491,10 +492,11 @@ pixels of old games, and moss and lichen with it.
   one triangle.
 - **Leaves have pixels of about 1.6 m**, in all worlds: clumps are 100 m wide
   and more, and mostly seen from afar. They keep their dabs and four tones,
-  but a pixel is all of one tone, and the outline is cut along pixels too.
+  but a pixel is all of one tone. The outline stays sharp.
   They lie on the six sides of a cube around the clump.
-- Trees of version 1 keep their plates. Wood, resin and what you fill in or
-  build have no pixels yet.
+- **Pixels double in size with distance,** like the voxels: bark from 14 m on.
+- **Wood, heartwood, burl, packed wood and resin** have textures of their own
+  where they are cut open. Trees of version 1 keep their plates.
 
 **Done when.** Bark, moss and lichen are sharp in pictures from 12 m away; in
 those from 120 m the pixels have given way to cracks and patches; nearly no

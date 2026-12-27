@@ -213,3 +213,173 @@ vec4 hyp_flat(vec4 h, vec4 vh, vec4 n) {
 	}
 	return n;
 }
+
+// Surfaces are drawn in square texels of this size (m) up close. They are twice as large
+// from `coarse_m` (m) on, four times from twice as far, and so on, like the voxels.
+uniform float texel_m = 0.15;
+uniform float coarse_m = 14.0;
+
+// How the middle of the texel that a pixel is in lies from it.
+struct Texel {
+	// in texels, and in pixels of the screen
+	vec2 to_mid;
+	vec2 off;
+	// how much texels show: not once they are too small to see
+	float shown;
+};
+
+// The texel at `x`, counted in texels; `dx` and `dy` are how far the next pixels are.
+Texel texel_at(vec2 x, vec2 dx, vec2 dy) {
+	// on what you look along they get too small in one direction first
+	vec2 shown = 1.0 - smoothstep(vec2(0.5), vec2(1.0), sqrt(dx * dx + dy * dy));
+	Texel t;
+	t.shown = shown.x * shown.y;
+	t.to_mid = (floor(x) + 0.5 - x) * shown;
+	float det = dx.x * dy.y - dx.y * dy.x;
+	t.off = abs(det) > 1e-12 ? vec2(t.to_mid.x * dy.y - t.to_mid.y * dy.x, dx.x * t.to_mid.y - dx.y * t.to_mid.x) / det : vec2(0.0);
+	t.off = clamp(t.off, vec2(-60.0), vec2(60.0));
+	return t;
+}
+
+// A number from 0 to 1 for each texel.
+float dice(ivec2 x, int seed) {
+	uvec3 v = uvec3(uint(x.x), uint(x.y), uint(seed)) * uvec3(1597334677u, 3812015801u, 2798796415u);
+	uint n = (v.x ^ v.y ^ v.z) * 1597334677u;
+	n ^= n >> 15u;
+	return float((n * 2246822519u) >> 8u) / 16777215.0;
+}
+
+// How often the texels at `x` are to be doubled, `d` (R) from the camera, if they are of the
+// smallest size up to `from` (m) and there are at most `most` levels. All of a large texel is
+// large or all of it is not, and where it changes neighbours don't agree: no line shows.
+int level_at(vec2 x, vec2 dx, vec2 dy, float d, float from, int most) {
+	float far = log2(max(d * hyp_r_meters / from, 1e-3)) + 1.0;
+	vec2 slope = vec2(dFdx(far), dFdy(far));
+	for (int k = min(int(floor(far)) + 1, most); k > 0; k--) {
+		float big = exp2(float(k));
+		Texel t = texel_at(x / big, dx / big, dy / big);
+		float mid = far + clamp(dot(slope, t.off), -0.5, 0.5);
+		if (mid + 0.7 * dice(ivec2(floor(x / big)), 60 + k) - 0.35 >= float(k)) {
+			return k;
+		}
+	}
+	return 0;
+}
+
+// The part of `v` across the side `axis` of a cube, and back.
+vec2 across(vec3 v, int axis) {
+	return axis == 0 ? v.yz : (axis == 1 ? v.zx : v.xy);
+}
+vec3 on_side(vec2 q, float m, int axis) {
+	return axis == 0 ? vec3(m, q) : (axis == 1 ? vec3(q.y, m, q.x) : vec3(q, m));
+}
+
+// `x` in so many tones to 1, like in a small palette. Between two of them it is not cut off
+// quite sharply: a whole texel can lie there, and rounding would make its pixels differ.
+float tones(float x, float many) {
+	x *= many;
+	return (floor(x) - 0.5 + smoothstep(0.0, 0.25, fract(x))) / many;
+}
+
+// The point `p` of a cell in upper half-space, where its texels are lined up.
+vec3 half_space(vec4 p) {
+	float z = 1.0 / (p.w - p.z);
+	return vec3(p.xy * z, z);
+}
+
+// The direction `n` at the point `p` of a cell, there.
+vec3 half_space_dir(vec4 p, vec3 n) {
+	float z = 1.0 / (p.w - p.z);
+	float dz = z * z * (n.z - dot(n, p.xyz) / p.w);
+	return vec3(n.xy * z + p.xy * dz, dz);
+}
+
+// Where a pixel is in what was cut open.
+struct Grain {
+	// its texel, on the side of a cube that the surface faces most, and which side
+	ivec2 texel;
+	int side;
+	float shown;
+	// the middle of that texel, and how deep in the wood that is (m)
+	vec3 at;
+	float deep;
+	// how large what can be seen must be (m)
+	float px;
+};
+
+// `x` is from half_space and `n` from half_space_dir, `deep` in R.
+Grain grain_at(vec3 x, vec3 n, float deep, float d) {
+	// a cell is from 1 to 2 high there, so its texels are only about as large as others
+	float m = hyp_r_meters / 1.45;
+	x *= m;
+	deep *= hyp_r_meters;
+	vec3 ax = dFdx(x);
+	vec3 ay = dFdy(x);
+	// not from ax and ay: where two sides are as good, rounding would choose for each pixel
+	n = abs(n);
+	Grain g;
+	g.side = n.x > n.y ? (n.x > n.z ? 0 : 2) : (n.y > n.z ? 1 : 2);
+	vec2 q = across(x, g.side) / texel_m;
+	vec2 dx = across(ax, g.side) / texel_m;
+	vec2 dy = across(ay, g.side) / texel_m;
+	float big = exp2(float(level_at(q, dx, dy, d, coarse_m, 10)));
+	q /= big;
+	Texel t = texel_at(q, dx / big, dy / big);
+	g.texel = ivec2(floor(q));
+	g.shown = t.shown;
+	g.at = x + ax * t.off.x + ay * t.off.y;
+	g.deep = deep + dot(vec2(dFdx(deep), dFdy(deep)), t.off);
+	g.px = max(length(abs(ax) + abs(ay)), 0.9 * texel_m * big * t.shown);
+	return g;
+}
+
+// How much of something `wide` (m) can still be seen.
+float seen(float wide, float px) {
+	return smoothstep(1.5, 4.0, wide / max(px, 1e-9));
+}
+
+// A smooth number from -1 to 1 that has no direction, lumps of about `wide` (m).
+float lumps(vec3 at, float wide) {
+	at *= 3.0 / wide;
+	return (sin(at.x + 1.7 * sin(0.6 * at.y + 0.3 * at.z)) + sin(at.y + 1.6 * sin(0.7 * at.z + 1.0)) + sin(at.z + 1.8 * sin(0.5 * at.x + 2.0))) / 3.0;
+}
+
+// Growth rings `wide` (m), the last of each dark: 0 to 1.
+float rings(float deep, float wide) {
+	// no two years are alike
+	float x = deep / wide;
+	float f = fract(x + 0.35 * sin(1.1 * x) + 0.15 * sin(2.9 * x));
+	return smoothstep(0.55, 0.85, f) * (1.0 - smoothstep(0.93, 1.0, f));
+}
+
+// What is drawn on the material `kind` (see materials.rs) where it was cut open: its color
+// is to be multiplied by that. It is about 1 on average.
+vec3 grain(Grain g, int kind) {
+	float rough = g.shown * (dice(g.texel, 20 + g.side) - 0.5);
+	float broad = lumps(g.at, 9.0);
+	float tone = 1.0;
+	if (kind == 0) { // wood: wide pale rings, that show as lines where it is cut lengthwise
+		float s = seen(0.7, g.px);
+		tone += 0.05 * broad + 0.16 * rough + s * (0.07 - 0.30 * rings(g.deep + 0.35 * broad, 0.9));
+	} else if (kind == 2) { // heartwood: narrow dark rings, and cracks
+		float s = seen(0.45, g.px);
+		float crack = smoothstep(0.93, 0.97, 1.0 - abs(lumps(g.at + 40.0, 5.0))) * smoothstep(0.1, 0.4, lumps(g.at + 90.0, 7.0));
+		tone += 0.08 * broad + 0.18 * rough + s * (0.12 - 0.34 * rings(g.deep + 0.25 * broad, 0.6) - 0.30 * crack);
+	} else if (kind == 3) { // resin: clouds and small bubbles
+		float cloud = lumps(g.at, 2.2) + 0.5 * lumps(g.at + 17.0, 0.9);
+		float bubble = step(0.985, dice(g.texel, 30 + g.side)) * g.shown;
+		tone += 0.16 * seen(0.9, g.px) * cloud + 0.10 * rough + 0.55 * bubble;
+	} else if (kind == 4) { // packed: chips that lie in rows, every other one shifted
+		ivec2 chip = ivec2((g.texel.x + 3 * (g.texel.y >> 1 & 1) + int(8.0 * dice(ivec2(g.texel.y >> 1, 0), 40))) / 5, g.texel.y >> 1);
+		float s = g.shown;
+		tone += s * 0.42 * (dice(chip, 41 + g.side) - 0.5) + 0.14 * rough - 0.05 * broad;
+	} else if (kind == 5) { // burl: rings that curl around many eyes
+		float curl = lumps(g.at, 2.6);
+		float eye = smoothstep(0.62, 0.75, abs(curl));
+		tone += 0.14 * rough + seen(0.5, g.px) * (0.12 - 0.36 * rings(2.2 * curl + 0.3 * g.deep, 0.55) - 0.25 * eye);
+	} else { // bark without ridges
+		tone += 0.08 * broad + 0.20 * rough;
+	}
+	tone = mix(tone, tones(tone, 11.0), g.shown);
+	return vec3(pow(max(tone, 0.0), 1.6));
+}
