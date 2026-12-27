@@ -21,7 +21,7 @@ instance uniform float open_sky = 1.0;
 // the strengths.
 instance uniform vec4 fruit_light = vec4(0.0);
 uniform vec4 albedo : source_color = vec4(1.0);
-uniform sampler2D albedo_tex : source_color, hint_default_white;
+uniform sampler2D albedo_tex : source_color, hint_default_white, filter_nearest, repeat_enable;
 uniform bool glow = false;
 // false: Klein, straight edges stay straight. true: the exponential map, lengths along
 // rays from the anchor stay exact; for models that span many metres.
