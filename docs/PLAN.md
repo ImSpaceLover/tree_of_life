@@ -543,7 +543,8 @@ All of it behind the `dev` feature.
     Trees are fewer and larger, and their glowing fruits are the main light.
     Painted leaves and see-through resin, which every world gets.
 - **M6: H² inventory** (details: `docs/M6-PLAN.md`).
-  - Geometry and tests, Control, rules, `MoveItem`, pickups, death stash.
+  - Geometry and tests, Control, rules, `MoveItem`, death stash.
+  - Digging spells (data) leave items on the ground, which you pick up.
   - The world save (`TOL1`) gets the inventory and script state, with a
     migration from the format before it, tested on a stored file.
 - **M7: wands.**

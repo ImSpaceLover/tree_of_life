@@ -935,7 +935,8 @@ mod tests {
             let end = Instant::now() + std::time::Duration::from_secs(60);
             for f in 0.. {
                 self.frame();
-                if f > 5 && self.s.tubes.settled() && self.s.cuts.settled() {
+                let grown = self.s.missing().is_empty();
+                if f > 5 && grown && self.s.tubes.settled() && self.s.cuts.settled() {
                     return;
                 }
                 assert!(Instant::now() < end, "the trees were never finished");

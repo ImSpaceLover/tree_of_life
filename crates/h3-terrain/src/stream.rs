@@ -721,7 +721,7 @@ impl Streamer {
     }
 
     /// The trees that are wanted in full and not there, nearest first.
-    fn missing(&self) -> Vec<Cell> {
+    pub(crate) fn missing(&self) -> Vec<Cell> {
         let slots = self.cands.iter().map(|c| c.slot);
         slots.filter(|s| !self.solids.contains_key(s)).collect()
     }
