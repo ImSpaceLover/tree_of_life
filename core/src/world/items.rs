@@ -63,7 +63,7 @@ const STILL_TICKS: u32 = 6;
 /// The most it is pushed out of the ground in a tick (m).
 const OUT_M: f64 = 0.4;
 
-/// Every kind of item there is: so far, what the ground is made of.
+/// Keep the old terrain indices stable. Growths stack by count.
 pub(super) fn kinds() -> Kinds {
     let all = materials::ALL.iter().map(|m| items::Kind {
         id: m.id.into(),
@@ -72,7 +72,7 @@ pub(super) fn kinds() -> Kinds {
         shape: Shape::Lump,
         most: SLOT_CM3,
     });
-    Kinds::new(all.collect())
+    Kinds::new(all.chain(opening::kinds()).collect())
 }
 
 /// How wide (m) an item with so much in it is: a heap 1,000 times as large is only about
@@ -1142,7 +1142,10 @@ pub(super) mod tests {
         ] {
             let all = satchel_of(&k, &have);
             let c = all.get(SATCHEL).unwrap();
-            assert_eq!((total(c), c.rings()), (have.to_vec(), rings));
+            // Legacy inventories carry no counted growths or organs.
+            let mut expected = have.to_vec();
+            expected.extend([0; opening::MATERIALS.len()]);
+            assert_eq!((total(c), c.rings()), (expected, rings));
         }
     }
 }

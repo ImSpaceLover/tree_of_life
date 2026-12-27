@@ -10,6 +10,7 @@ pub mod items;
 pub mod kinds;
 pub mod lights;
 mod minds;
+pub mod opening;
 mod placing;
 mod saving;
 pub mod spells;
@@ -235,6 +236,8 @@ struct Engine {
 }
 
 pub struct World {
+    /// Absent in the terrain sandbox and its saves.
+    pub opening: Option<opening::Opening>,
     pub params: WorldParams,
     pub player: Player,
     /// How many times as fast as usual you move (see `Player::pace`).
@@ -375,6 +378,7 @@ impl World {
     pub fn new(params: WorldParams) -> World {
         let (tx, rx, thread) = Streamer::spawn(params.clone());
         let mut w = World {
+            opening: None,
             sent_params: params.clone(),
             params,
             player: Player::new(spawn_slot(), M4::IDENTITY),
@@ -416,6 +420,7 @@ impl World {
             stats: Stats::default(),
             third_person: false,
             camera: Camera {
+                shoulder: false,
                 frame: spawn_frame(),
                 lag: M4::IDENTITY,
                 boom: 0.0,
@@ -1345,6 +1350,13 @@ impl World {
     }
 
     pub fn update(&mut self, dt: f64, input: &FrameInput) {
+        let filtered;
+        let input = if self.opening.is_some() {
+            filtered = opening::wand_input(input);
+            &filtered
+        } else {
+            input
+        };
         let t0 = Instant::now();
         // Time scale (the console's `time` command), scaled here ahead of
         // everything below so streaming sees the scaled motion too; 0 freezes
@@ -1489,7 +1501,10 @@ impl World {
         // queued intents apply at the tick boundary, in fixed order, so a replay of
         // N ticks applies them whatever the frame rate
         self.engine.now = tick;
-        if self.fights.casting {
+        if let Some(mut opening) = self.opening.take() {
+            opening.tick(self);
+            self.opening = Some(opening);
+        } else if self.fights.casting {
             // too soon after the last one it does nothing
             self.engine.queue.push(Command::Cast {
                 caster: self.engine.body,
@@ -1497,7 +1512,9 @@ impl World {
             });
         }
         self.apply_commands();
-        self.dig_by_hand();
+        if self.opening.is_none() {
+            self.dig_by_hand();
+        }
         self.tick_creatures();
         self.tick_fights();
         self.tick_items();
@@ -1608,7 +1625,16 @@ impl World {
             safe: self.safe_step(),
         };
         self.player.pace = self.pace;
-        self.player.step(dt, input, &mut f, self.params.r_meters);
+        if self.opening.is_some() {
+            self.player.fuel = 0.0;
+        }
+        self.player.step_with_grip(
+            dt,
+            input,
+            &mut f,
+            self.params.r_meters,
+            self.opening.is_some(),
+        );
         self.player.rechart();
         self.player.hold_in_world();
     }

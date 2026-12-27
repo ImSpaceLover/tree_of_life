@@ -20,6 +20,7 @@ mod hud_info;
 mod items;
 mod meshes;
 mod models;
+mod opening;
 
 use crate::meshes::Inst;
 use godot::classes::input::MouseMode;
@@ -104,6 +105,7 @@ pub struct HyperWorld {
     pub(crate) brush_scale: f64,
     /// Show on the terrain what the brush would take.
     pub(crate) dig_cursor: bool,
+    opening_actor: Option<i64>,
     /// New meshes waiting for upload, and the per-frame upload budget.
     pub(crate) uploads: h3core::uploads::Uploads,
     #[export]
@@ -143,6 +145,7 @@ impl INode3D for HyperWorld {
             sensitivity: 0.0024,
             brush_scale: 1.0,
             dig_cursor: true,
+            opening_actor: None,
             uploads: Default::default(),
             upload_budget_ms: 3.0,
             injected: Default::default(),
@@ -233,7 +236,13 @@ impl INode3D for HyperWorld {
         self.update_glows();
         self.update_items();
         self.cull();
-        self.update_avatar();
+        if let Some(id) = self.opening_actor {
+            if let Some(actor) = self.models.all.get_mut(&id) {
+                actor.frame = self.world.traveller_frame();
+            }
+        } else {
+            self.update_avatar();
+        }
         self.update_uniforms();
         self.update_models();
     }
@@ -309,6 +318,13 @@ impl HyperWorld {
         f.toggle_lamp = self.key_edge("lamp");
         f.carry_lamp = self.key_edge("carry_lamp");
         f.move_sun = self.key_edge("sun");
+        if self.world.opening.is_some() {
+            f.dig = self.key_down("dig");
+            f.fill = self.key_down("fill");
+            self.mouse = Vector2::ZERO;
+            self.wheel = 0.0;
+            return f;
+        }
         if self.key_edge("collision_view") {
             self.world.debug_collision = !self.world.debug_collision;
         }
@@ -348,6 +364,75 @@ impl HyperWorld {
 
 #[godot_api]
 impl HyperWorld {
+    #[func]
+    fn start_opening(&mut self) {
+        self.world.start_opening();
+        self.dig_cursor = false;
+    }
+
+    #[func]
+    fn opening_traveller(&mut self, root: Gd<Node3D>) {
+        self.world.third_person = true;
+        self.opening_actor = Some(self.add_root(root, self.world.traveller_frame()));
+    }
+
+    #[func]
+    fn opening_info(&self) -> VarDictionary {
+        opening::info(self)
+    }
+
+    #[func]
+    fn opening_action(&mut self, leap: bool) {
+        self.world.use_wand(leap);
+    }
+
+    #[func]
+    fn shift_pocket(&mut self, from: i64, to: i64) {
+        if let (Ok(from), Ok(to)) = (u16::try_from(from), u16::try_from(to)) {
+            self.world.shift_pocket(from, to);
+        }
+    }
+
+    #[func]
+    fn opening_pouch(&self) -> Array<PackedVector2Array> {
+        h3core::world::opening::pouch()
+            .into_iter()
+            .map(|corners| {
+                let points = corners.map(|[x, y]| Vector2::new(x, y));
+                PackedVector2Array::from(points.as_slice())
+            })
+            .collect()
+    }
+
+    /// Survey a growth in player-relative metres, including in smoke tests.
+    #[func]
+    fn opening_offset(&self, index: i64) -> Vector3 {
+        let Some(site) = self
+            .world
+            .opening
+            .as_ref()
+            .and_then(|o| o.sites.get(index as usize))
+        else {
+            return Vector3::ZERO;
+        };
+        let [x, y, z] = self.world.body_frame().to_m(&site.anchor.pos());
+        Vector3::new(x as f32, y as f32, z as f32)
+    }
+
+    #[func]
+    fn opening_model(&mut self, index: i64, root: Gd<Node3D>) -> i64 {
+        let Some(site) = self
+            .world
+            .opening
+            .as_ref()
+            .and_then(|o| o.sites.get(index as usize))
+        else {
+            return 0;
+        };
+        let frame = h3core::local::LocalFrame::new(site.anchor, self.world.params.r_meters);
+        self.add_root(root, frame)
+    }
+
     /// Engine events of one frame, batched: one line per event (see
     /// `h3_engine::events::Event`'s Display). The HUD feeds them to its feed.
     #[signal]
