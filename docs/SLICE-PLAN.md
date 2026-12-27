@@ -1,0 +1,236 @@
+# First playable slice: the living tree
+
+What will be built, from the decisions document of 28 December and the three
+model files that came with it (Grove, Material study, Pouch and Loom).
+
+---
+
+## The idea
+
+You are a small wizard on a tree too large to see whole. **The landscape is
+made of the tree's own parts**: a crack is a ravine, moss is a forest, a fruit
+on another limb is a patch of sky. You start with a wand that shines and cuts.
+Everything else comes from what grows and lives here: you gather it, change it
+at stations you root into the bark, and carry it in a pouch where neighbours
+matter. In the end you leave the tree.
+
+**Three systems, no other tools.** The wand does, the pouch gives, the
+stations change.
+
+---
+
+## What changes for the player
+
+- **A new world starts in the slice.** No flying, grapple, jets, digging or
+  lamps there. Old saves and the test worlds stay as they are: a sandbox.
+- **Digging is not in the slice.** The three digging spells stay in the
+  sandbox until they have a creature and a graft of their own.
+- **Lantern and scarf are gone,** as are clothing charms and the lantern item.
+- **The bolt no longer comes for free,** and neither do lamps.
+
+---
+
+## Choices left to me
+
+| Question | Choice | Why |
+| --- | --- | --- |
+| How you get Bind | Grafted from the tree itself: heartwood, a seed and sap at the grafting station | It builds with living wood, and it must come before any fight, because bridges lead to the first Weaver |
+| Amber gives | Amber | Binds charms and the better wand |
+| A small fern gives | Leaf | Patches wounds a little, and feeds charms |
+| A glowing mushroom gives | Glowcap | Needed to extract a spell. It grows back, so the path stays lit |
+| Spindle is | The Weaver, half as large again | Its spinnerets and band read as a maker of silk. The Threadling gets a small model of its own with a raised needle |
+| Which branch | `claude/adoring-heisenberg-es85wd`, with the three commits of `codex/living-tree-first-slice` merged in | The request says so. `main` and the codex branch stay untouched |
+
+---
+
+## The place
+
+- **The start is searched for, not built.** On the first tree the game looks
+  for a spot with bare bark, dense moss 8–30 m ahead and a fruit beyond it
+  that lights another limb. It works for every seed.
+- **At your feet** a small arranged group: pale splinters in a crack with a
+  fern between them, three pieces of amber in a groove, a beetle shell under a
+  fallen leaf.
+- **Growths.** Every patch of bark, about 4 m wide, has growths of its own,
+  worked out from its branch and the seed. They need no memory. Only what you
+  cut is saved, and it grows back after 20 minutes.
+- **What grows where** follows the moss and lichen that the bark already
+  shows, the light of the fruits, resin and thickness. Density varies between
+  patches, and some stay open.
+- **Moss** is a carpet of overlapping cushions with stalks above your head and
+  glowing mushrooms under them. **Lichen** is low, pale fans on the lit, dry
+  faces.
+- **Homes.** Weaver: on another limb across a small gap. Beetle: up the steep
+  side. Centipede: on the underside. Filter feeders: by the nearest fruit.
+  Threadlings: in cracks, everywhere.
+
+| Growth | Gives | Where |
+| --- | --- | --- |
+| Fallen twig, small sapling | Wood | Bare bark |
+| Bark flake | Bark | Bare bark |
+| Exposed bast | Fibre | Bare bark |
+| Resin droplet, amber piece | Resin, amber | By resin and in cracks |
+| Moss tuft, moss stalk | Moss, spores | Moss |
+| Mushroom cluster, shelf fungus | Mushroom | Moss, shade |
+| Glowing mushroom | Glowcap | Moss |
+| Small fern | Leaf | Edge of the moss |
+| Fallen fruit | Fruit and seeds | Near fruits |
+| Sap blister | Sap | Lit bark |
+| Mineral nodule, lichen cluster | Minerals, lichen | Lichen |
+| Shed beetle shell | Chitin | Open bark, rare |
+| Spider silk bundle | Silk | Around the Weaver, rare elsewhere |
+| Heartwood splinter | Heartwood | Cracks |
+
+Decoration without use or collision: splinters, fallen leaves, dirt clumps,
+bark fragments, dried roots, insect legs, tiny mushrooms.
+
+---
+
+## You
+
+- **Health and mana, nothing else.** Food heals, sap refills the wand. Mana
+  always comes back a little, and an empty wand still glows weakly.
+- **Moving:** walk, run, a short jump, and steps over small ledges, on any
+  side of a branch.
+- **Keys:** left mouse is the primary spell, right mouse the secondary, `F`
+  turns the continuous one on and off, `E` uses a station, `I` opens the
+  pouch, `1` is the wand, `2`–`4` eat or drink what you put there.
+
+---
+
+## Wand and spells
+
+The first wand holds Light and Sever and can't be changed. At the grafting
+station it becomes the **ash wand**, with four sockets that never move:
+
+| Socket | When it acts |
+| --- | --- |
+| Primary | Left mouse |
+| Secondary | Right mouse |
+| Continuous | Always, while it is on |
+| On hit | Where a Bolt lands |
+
+The grafting station can only fill the secondary socket. **The spider loom
+fills all four.** Taking a graft out gives it back.
+
+| Spell | From | What it does | Mana |
+| --- | --- | --- | --- |
+| Light | First wand | Shows the ground around you | 0.6 a second |
+| Sever | First wand | Cuts what grows, and creatures, up close | 4 |
+| Bind | The tree | Grows a platform from where you stand. It pulls you toward itself | 15 and 2 wood |
+| Bolt | Threadling | Flies and hurts, and sets off the socket "on hit" | 12 |
+| Silk | Weaver | A strand between you and what you aim at, to glide along. Holds a creature for 5 s | 15 |
+| Impulse | Centipede | Throws everything near the point you aim at away from it, you too | 20 |
+| Perception | Filter feeder | Shows the currents between fruits, and living things in the dark | 3 a second |
+| Gravity | Cradle beetle | What you aim at pulls you until you land there. Lifts creatures | 30 |
+
+**Currents** flow from fruit to fruit, also to the next tree, and carry
+whoever is in them. You can only see them with Perception. Riding one out is
+how you leave the tree.
+
+---
+
+## Stations
+
+Both are handmade things of wood, sinew, horn and glass. Neither looks like an
+animal.
+
+- **Grafting station:** 4 wood, 3 fibre, 2 resin. Grafting, extracting and
+  imbuing in one.
+- **Spider loom:** 6 wood, 2 heartwood, 6 silk and a Weaver's silk gland.
+
+| Made at the grafting station | From |
+| --- | --- |
+| Ash wand | 3 heartwood, 2 fibre, 1 amber |
+| Bind | 2 heartwood, 1 seed, 2 sap |
+| Bolt, Silk, Impulse, Perception, Gravity | The organ of its creature, 1 sap, 1 glowcap |
+| Sap flask | 2 sap, 1 resin |
+| Ember seed | 2 seeds, 2 fruit, 1 resin |
+| Sap heart | 3 sap, 1 amber, 2 moss |
+| Quick knot | Pulse organ, 3 fibre, 1 resin |
+| Clear lens | Sieve organ, 1 amber, 2 minerals |
+| Refined stone, then feather stone | Gravity organ, 3 minerals; then 2 sap, 2 spores, 1 lichen |
+
+**Organs do nothing by themselves,** neither in the pouch nor in the wand.
+
+---
+
+## Pouch
+
+29 seven-sided pockets on the hyperbolic plane. Raw materials and organs give
+nothing. A charm works from any pocket, and half as strongly again for every
+neighbour that feeds it:
+
+| Charm | Gives | Fed by |
+| --- | --- | --- |
+| Ember seed | Heals slowly | Silk |
+| Sap heart | More mana | Moss |
+| Quick knot | Faster steps | Fibre |
+| Clear lens | The wand shines farther | Glowcap |
+| Feather stone | Less weight, higher jumps | Heartwood |
+
+Two charms of a kind count as the better one.
+
+---
+
+## Creatures
+
+| Creature | Model | What it does | Health | Hurts |
+| --- | --- | --- | --- | --- |
+| Threadling | New: 0.6 m, raised needle | Keeps its distance and shoots small bolts | 60 | 6 |
+| Weaver | Spindle, 2.8 m wide | Hunts you, binds you with silk, bites | 220 | 14 |
+| Centipede | Retort | Runs past and bites in passing | 130 | 9 |
+| Cradle beetle | Cradle | Flies up and charges, throws you | 200 | 25 |
+| Filter feeder | New: a stalk with a fan of combs | Harmless. Sifts the currents, folds up when you come close | 50 | – |
+
+Each leaves its organ when it dies. A home fills again after 20 minutes.
+
+---
+
+## Models and looks
+
+- **The supplied models go in with their own shapes and textures.** An
+  importer reads them from the HTML files.
+- **Polished where they need it:** Wick without scarf, lantern and staff gets
+  a closed neck and a wand in the hand. The creatures get bones for the
+  existing gaits, and Cradle gets wings under its cases. Items scattered in
+  numbers get simpler versions.
+- **Everything new** is made by scripts in the same style: flat facets,
+  hand-painted looking pixels of 31–39 a metre, shadows toward plum, one warm
+  accent.
+- **Interface:** the supplied bag, loom frame, compass, wells and letters, on
+  a 640 × 360 grid with sharper item pictures on top.
+
+---
+
+## Steps
+
+1. **Models.** Importer, Wick, items, grafts, creature bones, the maker of new
+   models, all growths.
+2. **Growths.** Patches, zones, drawing in batches, cutting, growing back,
+   saving, the search for the start.
+3. **Wand, health and mana.** Sockets, all eight spells, food and sap.
+4. **Stations and pouch.** Recipes, organs, charms and neighbours.
+5. **Creatures.** Five kinds, homes, organs.
+6. **Interface.** Wells, compass, pouch, grafting station, loom.
+7. **The way out.** Currents, the next tree.
+8. **Check.** The whole way from the first splinter to the next tree as a
+   test, cost on bare and dense bark, pictures against the references.
+
+---
+
+## Done when
+
+- The whole progression can be played, and a test plays it without a screen.
+- A save made at any point of it loads again, and all older saves still load.
+- Growths cost less than 1 ms a frame on the processor and fewer than 60 draw
+  calls.
+- All 19 prefabs, 7 decorations, 5 creatures and 2 stations are in the game
+  and match the references side by side.
+
+---
+
+## Not in the slice
+
+A greater loom with free programming, further stations, further wands to carry,
+nests and hives, digging, what is dropped at death, multiplayer, swarms.
