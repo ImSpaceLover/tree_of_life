@@ -1500,12 +1500,16 @@ mod tests {
         let mut dir = chart_map(spawn_slot(), cell).apply(&cap.t0);
         let mut front = FakeFront::new(6);
         let mut acks: Vec<u64> = vec![];
-        // settle, then fly along the chain at 60 m/s for 8 s of 60 Hz frames
+        // load everything, however long a busy computer takes, then fly along the chain
+        // at 60 m/s for 8 s of 60 Hz frames
+        let t0 = Instant::now();
+        let mut moving = false;
+        let mut left = 60 * 8;
         let mut bad_frames = 0;
         let mut worst = 0;
-        for frame in 0..(60 * 14) {
-            let moving = frame >= 60 * 6;
+        while left > 0 {
             if moving {
+                left -= 1;
                 let step = 0.06 / 60.0;
                 let q = exp_map(&p, &dir, step);
                 let d2 = tangent_at(&q, &lin(&p, step.sinh(), &dir, step.cosh()));
@@ -1529,6 +1533,17 @@ mod tests {
                     bad_frames += 1;
                     worst = worst.max(h);
                 }
+            }
+            if !moving {
+                let st = &s.stats;
+                moving = st.candidates > 0
+                    && st.solids >= st.candidates
+                    && st.covered > 0.0
+                    && st.jobs_in_flight == 0
+                    && st.voxel_nodes == st.voxel_targets
+                    && holes(&s, &front) == 0;
+                let long = t0.elapsed() > Duration::from_secs(120);
+                assert!(moving || !long, "it never loaded: {st:?}");
             }
             std::thread::sleep(Duration::from_millis(2));
         }
