@@ -125,11 +125,11 @@ In Living Weave, trace the pulse from Root through sequential modifiers. Fork co
 
 ### What there is to see
 
-Trees are not the main point of interest. **Beehives, anthills and spider nests are landmarks of their own**, independent of trees. Big hollow spheres and sponge-like or brain-like structures are wanted as further kinds of terrain. How they share space with trees, and how regions and difficulty are laid out, is open.
+Trees are not the main point of interest. **Beehives, anthills and spider nests are landmarks of their own**, independent of trees. Big hollow spheres and sponge-like or brain-like structures are wanted as further kinds of terrain. About two trees and one or two landmarks are in view at a time. The player can go in any direction from the start, and what is farther out is harder. How regions are laid out is open.
 
 ### Trees
 
-- **Few and giant.** At most three or four trees are in view. Each is wide, with many branches and many fruits: the same amount of wood and leaves, in fewer trees.
+- **Few and giant.** At most three or four trees are in view, and about two once there are landmarks. Each is wide, with many branches and many fruits: the same amount of wood and leaves, in fewer trees.
 - **Trunks look like trunks.** They are thick and long. Their ridges run along the trunk, never around it.
 - **Fruits hang on twigs** that stick out of the branches, sometimes several together. They never grow out of a branch directly.
 - **The surface is never empty.** Moss, lichen, knots, knotholes, burls, drips of resin and glowing mushrooms grow on it, anchored in the ground.
@@ -164,6 +164,7 @@ Painted puffs: low-poly clumps with clean, sharp outlines, painted with broad st
 
 - **Fruits are the main light.** No strong light comes from infinitely far away, like a sun.
 - **Night.** The ambient light is very dark, so that fruits, mushrooms and lanterns matter.
+- **The headlamp is on from the start.** It is a cone of light that shows the ground nearby, not the landscape.
 - A landmark without fruits needs a light of its own.
 
 ### Movement and gravity

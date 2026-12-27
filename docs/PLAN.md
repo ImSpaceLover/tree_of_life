@@ -51,10 +51,16 @@
   `.claude/skills/gitnexus-*` skills are part of the workflow.
 - **Detailed plans.** Finished: `docs/M0-M1-TASKS.md`, `docs/M1-FIXES.md`,
   `docs/M2-PLAN.md` (models + culling), `docs/M3-PLAN.md` (one spider),
-  `docs/M4-PLAN.md` (a fight) and `docs/CREATURES-PLAN.md`. Now:
-  `docs/M5-PLAN.md` (terrain and materials).
+  `docs/M4-PLAN.md` (a fight), `docs/CREATURES-PLAN.md` and
+  `docs/M5-PLAN.md` (terrain and materials). Now: `docs/M6-PLAN.md`
+  (inventory).
 - **Generation is frozen until M5:** the golden fingerprints may not change
   before old generator versions can be kept.
+
+- **You can go in any direction from the start,** as in Valheim. No gates: what
+  is farther out is harder.
+- **Finding what is far away:** the user has an idea for it. Nothing is planned
+  until it is told.
 
 **Risks:**
 - 40 creatures with IK on the preferred specs (decided by M10's probe;
@@ -536,7 +542,7 @@ All of it behind the `dev` feature.
   changed: more creatures, terrain, inventory and wands before swarms.
 - **M4b (done): a centipede and a beetle that flies** (details:
   `docs/CREATURES-PLAN.md`). Creatures become data.
-- **M5: terrain and materials** (details: `docs/M5-PLAN.md`).
+- **M5 (done): terrain and materials** (details: `docs/M5-PLAN.md`).
   - M5a: materials and what digging gives you, on the terrain there is.
   - M5b: generator versions side by side, regions with trees of their own,
     and generation on a pure-Rust maths library with the first new version.
@@ -551,7 +557,19 @@ All of it behind the `dev` feature.
   - Rules, compiler, preview.
   - Spells (Luau + data): dig and fill bolts, splitter, light, trigger.
   - Edit-storm budget.
-- **M8:** structures.
+- **M8: landmarks.** Trees stop being the main point of interest.
+  - **Places of their own:** beehives, anthills and spider nests stand
+    without any tree. What grows on a plot is asked first; a tree is one
+    answer among several.
+  - **How much is in view:** about two trees and one or two landmarks.
+  - Each brings its own shape (the `Shape` trait), gravity (the closest
+    source wins, as now), light and far mesh.
+  - Order: that frame, anthill, beehive, spider nest, regions, then hollow
+    spheres and terrain like sponges or brains.
+  - New ground only: a new generator version, so places you have been to stay
+    as they are.
+  - Structures inside trees, such as a chamber with a nest, use the same
+    parts.
 - **M9:** first playable slice, with a HUD that reads at 1280×800 and the
   first sounds (steps, digging, wind).
 - **M10: swarms.**

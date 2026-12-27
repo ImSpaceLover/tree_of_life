@@ -77,11 +77,11 @@ func _run() -> void:
 	print("edits %d -> %d" % [e0, e1])
 	_check(e1 > e0, "digging should add edits")
 	await _shot("dig")
-	# lights: headlamp on, then a lamp placed in the shaft
-	await _hold({"headlamp": true}, 1)
-	await _frames(5)
+	# lights: the headlamp is on from the start, then a lamp placed in the shaft
+	_check(w.hud()["headlamp"], "the headlamp should be on at the start")
 	await _shot("dig_headlamp")
 	await _hold({"headlamp": true}, 1)
+	_check(not w.hud()["headlamp"], "T should turn the headlamp off")
 	await _hold({"lamp": true}, 1)
 	await _frames(5)
 	print("lamps: ", w.hud()["lamps"])

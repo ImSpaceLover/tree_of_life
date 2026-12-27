@@ -67,7 +67,7 @@ These are the defaults. **Controls** in the settings panel (Tab) binds the keys 
 | V | Spectator camera: fly around freely; press again to land back on your body |
 | P | Pause: freeze the world; the camera keeps working |
 | Middle mouse / B (hold) | Cast bolts where you look |
-| T | Headlamp on/off |
+| T | Headlamp off/on (it is on when you start) |
 | L | Place a lamp on the surface you're aiming at, or remove the one there |
 | G | Take the lamp you're aiming at along, or put it down |
 | K | Move the paler side of the night sky to where you look; look at it and press again to put it back |

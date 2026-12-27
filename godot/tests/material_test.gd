@@ -73,7 +73,6 @@ func _run() -> void:
 			break
 	await _press({"brake": true}, 60)
 	await _settle()
-	await _press({"headlamp": true})
 	await _shot("material_headlamp")
 	await _press({"pitch": 0.9}, 1)
 	await _shot("material_headlamp_wall")

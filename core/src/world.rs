@@ -398,7 +398,8 @@ impl World {
             last_scoop: None,
             gathered: Tally::default(),
             unpaid: 0,
-            headlamp: false,
+            // it is night, and the start can be far from any fruit
+            headlamp: true,
             lights: lights::Lights::default(),
             stream_draws: vec![],
             stream_stats: StreamStats::default(),
