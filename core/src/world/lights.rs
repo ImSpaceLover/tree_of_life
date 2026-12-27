@@ -470,7 +470,7 @@ mod tests {
         // it comes along and shines from where you are
         let mut f = FrameInput::default();
         f.player.forward = 1.0;
-        for _ in 0..90 {
+        for _ in 0..240 {
             w.update(TICK_S, &f);
             w.sync_streamer();
         }

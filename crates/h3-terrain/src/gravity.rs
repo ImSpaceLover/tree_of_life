@@ -1,6 +1,6 @@
 //! Gravity: the closest branch pulls you toward its axis, whatever the size of those
-//! farther off. How hard, comes from size: each chain is a solid cylinder of uniform
-//! density in H³, with the surface gravity growing with width.
+//! farther off. How hard, comes from size: thin branches hold you tighter than thick ones,
+//! so that you stay on them as you walk round and don't end up circling them.
 //!
 //! **Which way.** Chains are ranked by the distance to their surface. The closest has the
 //! largest share, and one that is `s` farther has e times less, where `s` is a small part
@@ -8,9 +8,7 @@
 //! nearest to, and it turns over smoothly, not at once, where two are equally near.
 //!
 //! **How hard.** As hard as the pulls of all chains together, each toward its own axis,
-//! and never less than the strongest of them, which they would be where they cancel out. A
-//! twig alone is weak; beside a limb you are held to it as firmly as the limb would hold
-//! you.
+//! and never less than the strongest of them, which they would be where they cancel out.
 //!
 //! By Gauss's law on a tube of radius `d` around the axis (area per unit length
 //! `π·sinh 2d`, enclosed volume per unit length `π·sinh² d`):
@@ -20,9 +18,12 @@
 //! * outside (`d > r`): `g = g_s · sinh 2r / sinh 2d` — fading over a distance that
 //!   grows with the chain's width.
 //!
-//! The surface gravity itself grows with width, `g_s ∝ tanh r` (a cylinder's mass
-//! per length over its perimeter), normalized so a main limb (radius `girth`) has
-//! the configured surface gravity, times the solid's dimensionless `g_rel`. The
+//! The surface gravity itself is a rule of this world, not physics. To circle a chain just
+//! above its surface takes a speed of `√(g_s · r)`, so with the same pull everywhere a
+//! brisk walk would throw you off a twig. So `g_s` falls with the fourth root of the
+//! radius: a main limb (radius `girth`) has the configured surface gravity, one a tenth as
+//! thick 1.7 times that, and the thinnest twigs three times, but no more ([`FINE`]). The
+//! solid's dimensionless `g_rel` multiplies it. The
 //! world's `surface_g`, `r_meters` and `girth` are read live at query time, so a
 //! parameter change takes effect without regenerating. The snapshot's capsules are
 //! the generated ones — digging does not change gravity, so "down" stays steady in
@@ -46,6 +47,8 @@ pub const CUTOFF: f64 = 2.5;
 /// part of the closest one's distance, and never less than [`BLEND_MIN`] (R).
 pub const BLEND_SHARE: f64 = 0.15;
 pub const BLEND_MIN: f64 = 0.002;
+/// Chains much thinner than this part of a main limb pull no harder still.
+pub const FINE: f64 = 0.0115;
 
 /// Strength of one chain at axis distance `d` (R), as a fraction of its surface gravity.
 #[inline]
@@ -58,10 +61,12 @@ pub fn profile(d: f64, r: f64) -> f64 {
 }
 
 /// Surface gravity of a chain of radius `r`, relative to a main limb of radius
-/// `girth`: thicker chains pull harder.
+/// `girth`: thinner chains pull harder.
 #[inline]
 pub fn surface_scale(r: f64, girth: f64) -> f64 {
-    r.tanh() / girth.tanh().max(1e-12)
+    let girth = girth.max(1e-9);
+    let fine = FINE * girth;
+    ((girth + fine) / (r + fine)).sqrt().sqrt()
 }
 
 /// A global runtime scale on terrain gravity. Spells and the console can weaken,
@@ -205,20 +210,31 @@ mod tests {
     fn surface_scale_is_one_at_the_girth() {
         let girth = 0.22;
         assert!((surface_scale(girth, girth) - 1.0).abs() < 1e-12);
-        // thinner chains pull less, thicker chains more
-        assert!(surface_scale(girth / 4.0, girth) < 1.0);
-        assert!(surface_scale(2.0 * girth, girth) > 1.0);
+        // thinner chains pull harder, thicker chains less, and none beyond all bounds
+        let at = [2.0, 1.0, 0.1, 0.01, 0.001, 0.0].map(|x| surface_scale(x * girth, girth));
+        assert!(at.windows(2).all(|x| x[0] < x[1]), "{at:?}");
+        assert!(at[0] > 0.8 && (1.6..1.8).contains(&at[2]) && at[5] < 3.1);
+    }
+
+    /// The speed that keeps you circling is far above a walk, on a twig too.
+    #[test]
+    fn it_takes_speed_to_circle_a_branch() {
+        for (r_m, least) in [(1.0, 5.0), (3.0, 8.0), (10.0, 14.0), (100.0, 35.0)] {
+            let g = 9.8 * surface_scale(r_m / 2000.0, 0.22);
+            let v = (g * r_m).sqrt();
+            assert!(v > least, "{v} m/s around {r_m} m");
+        }
     }
 
     #[test]
-    fn thicker_chains_pull_harder() {
+    fn thinner_chains_pull_harder() {
         let girth = 0.22;
         let a = to_h(0.2, 0.5, 1.0);
         let b = to_h(0.8, 0.5, 1.0);
         let mid = hnorm(&add(&a, &b));
         // Each capsule is measured at its own surface, where `profile` is 1, so
         // the ratio of the pulls is exactly the ratio of surface gravities:
-        // tanh(2·girth) / tanh(girth).
+        // how their `surface_scale`s compare.
         let pull_at_surface = |r: f64| {
             let mut c = Capsule::new(a, b, r, r, [0.0, 1.0, 0.0, 0.0], 0.0, r);
             c.g_rel = 1.0;
@@ -226,10 +242,10 @@ mod tests {
             let g = axis_gravity(&[c], &p, girth, 1.0);
             mdot(&g, &g).sqrt()
         };
-        let thin = pull_at_surface(girth);
-        let thick = pull_at_surface(2.0 * girth);
-        let want = surface_scale(2.0 * girth, girth);
-        assert!((thick / thin - want).abs() < 1e-6, "{thin} {thick} {want}");
+        let thin = pull_at_surface(0.1 * girth);
+        let thick = pull_at_surface(girth);
+        let want = surface_scale(0.1 * girth, girth);
+        assert!((thin / thick - want).abs() < 1e-6, "{thin} {thick} {want}");
     }
 
     /// Two parallel branches, `gap` apart between their surfaces, and the point on the
@@ -288,7 +304,7 @@ mod tests {
         let len = |v: &V4| mdot(v, v).sqrt();
         assert!(mdot(&g, &toward(&p, &axes[0])) > 0.99 * len(&limb));
         assert!(len(&limb) > 0.5);
-        // alone, it is as weak as it is thin
+        // alone, too
         let alone = axis_gravity(&caps[..1], &p, 0.22, 1.0);
         assert!((len(&alone) - surface_scale(0.004, 0.22)).abs() < 1e-9);
     }

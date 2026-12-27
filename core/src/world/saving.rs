@@ -301,7 +301,7 @@ fn read(bytes: &[u8], gathered: &mut Tally) -> Result<Living, save::LoadError> {
         p.pitch = sane(r.f64()?, 1.6)?;
         p.fuel = sane(r.f64()?, 1.0)?;
         p.fly_speed = sane(r.f64()?, 1e7)?;
-        if p.fly_speed == crate::player::tuning::OLD_FLY_SPEED {
+        if crate::player::tuning::OLD_FLY_SPEEDS.contains(&p.fly_speed) {
             p.fly_speed = crate::player::tuning::FLY_SPEED;
         }
         for x in p.vel.iter_mut().chain(&mut p.fly_vel) {
@@ -421,8 +421,12 @@ mod tests {
     /// The flight speed you chose is kept; one that was never touched follows the default.
     #[test]
     fn the_flight_speed_is_kept_if_it_was_chosen() {
-        use crate::player::tuning::{FLY_SPEED, OLD_FLY_SPEED};
-        for (saved, loaded) in [(90.0, 90.0), (OLD_FLY_SPEED, FLY_SPEED)] {
+        use crate::player::tuning::{FLY_SPEED, OLD_FLY_SPEEDS};
+        for (saved, loaded) in [
+            (90.0, 90.0),
+            (OLD_FLY_SPEEDS[0], FLY_SPEED),
+            (OLD_FLY_SPEEDS[1], FLY_SPEED),
+        ] {
             let mut w = small_branch(3.0);
             w.player.fly_speed = saved;
             let bytes = w.save();

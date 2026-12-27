@@ -10,10 +10,12 @@ local NOTICE = 25 -- it notices you within this
 local GIVE_UP = 60 -- and forgets you beyond this
 local ANGRY = 95 -- both, while it is angry
 local TEMPER = 600 -- for this many ticks after it was hurt
-local HORN = 2.2 -- the horn reaches this far
+local HORN = 2.2 -- the horn reaches this far ahead
+local WIDE = 1.2 -- and this far to the side
 local STROLL = 0.7 -- m/s, on foot
 local CRUISE = 6 -- m/s, in the air
 local CHARGE = 10
+local STEER = 0.12 -- rad/s at most while it charges
 local TURN = 2.2 -- rad/s at most
 local HEIGHT = 3.5 -- it flies this high
 local NEAR = 8 -- it charges from between
@@ -49,7 +51,7 @@ local function hunt(self, world, at)
 
 	if m.charge then
 		m.charge -= 1
-		if at.distance < HORN then
+		if at.distance < HORN and math.abs(at.x) < WIDE then
 			self:bite()
 			m.charge = 0
 		end
@@ -61,7 +63,7 @@ local function hunt(self, world, at)
 		end
 		-- up or down so as to meet you, and hardly round
 		local climb = clamp((at.y - 0.3) * CHARGE / math.max(flat, 1), -5, 5)
-		self:fly(CHARGE, clamp(left, -0.25, 0.25), climb)
+		self:fly(CHARGE, clamp(left, -STEER, STEER), climb)
 		return
 	end
 

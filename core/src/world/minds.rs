@@ -3,7 +3,6 @@
 
 use super::creatures::{MAX_AHEAD, MAX_CLIMB, MAX_FLY, MAX_TURN};
 use super::*;
-use h3_engine::query::TerrainQuery;
 use h3_script::{Script, Seen, Senses};
 use h3_sim::walker::{Order, Walker};
 use std::collections::{BTreeMap, BTreeSet};
@@ -171,7 +170,7 @@ impl World {
         Senses {
             tick: self.engine.now,
             speed: w.speed(),
-            height: Ground(self.field()).sample(&here).unwrap_or(0.0) * w.frame.r_meters,
+            height: Ground(self.field()).height(&here).unwrap_or(0.0) * w.frame.r_meters,
             flies: w.flies(),
             health: store.health(e).unwrap_or(0.0),
             near,

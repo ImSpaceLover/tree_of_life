@@ -11,9 +11,9 @@ local ANGRY = 95 -- both, while it is angry
 local TEMPER = 600 -- for this many ticks after it was hurt
 local BITE = 2.1 -- it bites within this
 local STROLL = 1.2 -- m/s
-local CHASE = 3.2
+local CHASE = 2.2 -- faster than you walk, slower than you sprint
 local TURN = 2.4 -- rad/s at most
-local PAST = 13 -- it runs on for this many thoughts after a bite
+local PAST = 26 -- it runs on for this many thoughts after a bite
 
 local centipede = {}
 

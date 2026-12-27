@@ -232,7 +232,7 @@ struct Engine {
 pub struct World {
     pub params: WorldParams,
     pub player: Player,
-    /// How many times as fast as usual you walk and fly (see `Player::pace`).
+    /// How many times as fast as usual you move (see `Player::pace`).
     pub pace: f64,
     /// Brush radius in meters.
     pub brush_m: f64,

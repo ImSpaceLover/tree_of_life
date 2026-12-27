@@ -222,7 +222,7 @@ mod tests {
             up = up.max(off);
             far = far.max(at.dist(&from) * w.params.r_meters);
         }
-        assert!(up > 1.4 && far > 3.0, "thrown {far} m, {up} m up");
+        assert!(up > 1.2 && far > 3.0, "thrown {far} m, {up} m up");
         assert!(far < 25.0, "thrown {far} m");
         run(&mut w, 60);
         assert!(!w.creatures.walkers[&e].flies(), "it rests on its feet");
@@ -294,6 +294,31 @@ mod tests {
         assert!(stood > 90, "on its feet for {stood} ticks of 480");
     }
 
+    /// Where the ground was dug it knows how high it is, too: once it climbed away for
+    /// ever there, and you were ever farther below.
+    #[test]
+    fn a_dug_branch_does_not_send_it_up() {
+        let mut w = small_branch(8.0);
+        let r_m = w.params.r_meters;
+        let mut f = w.stand_ahead(0.0, 0.0).unwrap();
+        f.step([0.0, 0.0, 9.0]);
+        let hole = w.stand(&f).unwrap().anchor.pos();
+        w.push_edit(&hole, 2.0 / r_m, true);
+        run(&mut w, 120);
+        let e = creature(&mut w, KIND_BEETLE);
+        put(&mut w, e, 8.0, 3.0, 3.1);
+        w.order_creatures(None);
+        let mut far = 0.0f64;
+        for _ in 0..60 * 30 {
+            run(&mut w, 1);
+            if w.body_health() != Some(100.0) {
+                return;
+            }
+            far = far.max(gap(&w, e));
+        }
+        panic!("not hit in 30 s; it was up to {far} m away");
+    }
+
     /// Whoever walks across its way is missed.
     #[test]
     fn a_charge_can_be_dodged() {
@@ -304,12 +329,13 @@ mod tests {
         run(&mut w, 1);
         let mut fast = 0;
         for _ in 0..60 * 12 {
-            // stand still until it comes, then step aside
+            // stand still until it comes, then run aside
             let charging = w.creatures.walkers[&e].speed() > 7.0;
             fast += charging as u32;
             let aside = FrameInput {
                 player: Input {
                     right: charging as u32 as f64,
+                    sprint: true,
                     ..Default::default()
                 },
                 ..Default::default()

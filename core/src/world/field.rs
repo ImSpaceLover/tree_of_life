@@ -28,8 +28,8 @@ pub(crate) struct SnapField<'a> {
     pub(super) overlay: &'a [EditOp],
     /// Global scale on terrain gravity (spells, console).
     pub(super) grav: GravityModifier,
-    /// Main limb's girth (R) and surface gravity (R/s²), read live: surface
-    /// gravity grows with chain width (`gravity::surface_scale`).
+    /// Main limb's girth (R) and surface gravity (R/s²), read live: thinner
+    /// chains pull harder (`gravity::surface_scale`).
     pub(super) girth: f64,
     pub(super) g_main: f64,
     /// Grid spacing in chart coordinates (u, v and τ = log2 z), and the sample cache.
@@ -108,8 +108,8 @@ pub struct OwnedField {
     pub(super) overlay: Vec<EditOp>,
     /// Global scale on terrain gravity (spells, console).
     pub(super) grav: GravityModifier,
-    /// Main limb's girth (R) and surface gravity (R/s²), read live: surface
-    /// gravity grows with chain width (`gravity::surface_scale`).
+    /// Main limb's girth (R) and surface gravity (R/s²), read live: thinner
+    /// chains pull harder (`gravity::surface_scale`).
     pub(super) girth: f64,
     pub(super) g_main: f64,
     pub(super) h: f64,
@@ -154,6 +154,17 @@ impl TerrainQuery for OwnedField {
 /// The physics field as a [`TerrainQuery`], sharing the world's sample cache.
 pub(super) struct Ground<'a>(pub(super) SnapField<'a>);
 
+impl Ground<'_> {
+    /// How far the nearest ground is, for whoever wants to know their height: `sample`
+    /// never tells more than a step you can trust, about 2 m wherever something was dug.
+    /// A tall heap somebody filled in may be nearer than this says.
+    pub(super) fn height(&self, at: &Position) -> Option<f64> {
+        self.sample(at)?;
+        let (c, m) = locate(at.cell, &at.p);
+        Some(self.0.uncapped(c, &m.apply(&at.p)))
+    }
+}
+
 impl TerrainQuery for Ground<'_> {
     fn sample(&self, at: &Position) -> Option<f64> {
         // The cell that really contains the point (a Position can be stale).
@@ -189,15 +200,20 @@ pub(super) fn refresh_grid(grid: &RefCell<GridCache>, key: (usize, usize, u64)) 
 }
 
 impl SnapField<'_> {
-    /// The field at `p` in the chart of `cell`, blended between the grid's corners.
+    /// The field at `p` in the chart of `cell`, blended between the grid's corners, and
+    /// no greater than a step you can trust.
     fn blended(&self, cell: Cell, p: &V4) -> f64 {
         let (c, m) = locate(cell, p);
         let q = if c == cell { *p } else { m.apply(p) };
+        self.capped(c, &q, self.uncapped(c, &q))
+    }
+    /// The same at `q` in its own cell `c`, however far the ground is.
+    fn uncapped(&self, c: Cell, q: &V4) -> f64 {
         let Some((h, cache)) = self.grid else {
-            return self.capped(c, &q, self.exact(c, &q));
+            return self.exact(c, q);
         };
         let n = (1.0 / h).round() as u32;
-        let ph = to_half(&q);
+        let ph = to_half(q);
         let nf = n as f64;
         let g = [ph[0] * nf, ph[1] * nf, ph[2].log2() * nf];
         let i = g.map(|x| (x.floor().max(0.0) as u32).min(n - 1));
@@ -216,8 +232,7 @@ impl SnapField<'_> {
                 f += wt * self.corner(&mut cache, c, n, i[0] + a, i[1] + b, i[2] + d);
             }
         }
-        drop(cache);
-        self.capped(c, &q, f)
+        f
     }
     /// Gravity at `p` in the chart of `cell` (R/s²).
     fn pull(&self, cell: Cell, p: &V4) -> V4 {

@@ -104,8 +104,6 @@ pub type Limb = (Vec<V4>, Vec<f64>);
 pub struct Growth {
     pub root: V4,
     pub grain: Grain,
-    /// How hard it pulls, next to what the world says (see [`Solid::g_rel`]).
-    pub g_rel: f64,
     /// The light from infinity on it (see [`Shine`]).
     pub moon: f64,
     /// The trunk first.
@@ -274,7 +272,7 @@ pub fn build(slot: Cell, g: Growth) -> Solid {
         by_cell: Default::default(),
         grain: g.grain,
         root: g.root,
-        g_rel: g.g_rel,
+        g_rel: 1.0,
     };
     if !tree.chains.is_empty() {
         build_caps(&mut tree);

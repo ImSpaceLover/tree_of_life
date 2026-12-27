@@ -239,7 +239,6 @@ pub fn grow(seed: u32, rules: &Rules, slot: Cell) -> Growth {
     let mut tree = Growth {
         root,
         grain: Grain::plates(tint),
-        g_rel: 1.0,
         moon: MOON,
         limbs: vec![],
         balls: vec![],

@@ -159,13 +159,7 @@ fn generator_v2_is_exact() {
             kinds.push(kind);
             let g = v2::grow(seed, &rules, slot);
             let mut h = START;
-            for x in [
-                g.g_rel,
-                g.grain.tint,
-                g.grain.gold,
-                g.grain.heart,
-                g.grain.resin,
-            ] {
+            for x in [g.grain.tint, g.grain.gold, g.grain.heart, g.grain.resin] {
                 exact(&mut h, x);
             }
             g.root.iter().for_each(|x| exact(&mut h, *x));
@@ -190,14 +184,14 @@ fn generator_v2_is_exact() {
         assert_eq!(kinds.len(), 4, "{kinds:?}");
     }
     let want = [
-        ("forest", 7153, 16792, 9616, 14495726083601622118),
-        ("old growth", 2452, 6219, 5060, 13470473975353075214),
-        ("thicket", 4489, 8119, 904, 1178420080542391326),
-        ("amber wood", 3817, 11550, 8789, 18154420329992934376),
-        ("forest", 9085, 20365, 10603, 8779565647888177094),
-        ("old growth", 2781, 7054, 6164, 2624638574041666823),
-        ("amber wood", 5889, 16089, 11164, 16056847470130374111),
-        ("thicket", 5127, 9445, 1020, 1379349616174815466),
+        ("forest", 7153, 16792, 9616, 12492924378122735532),
+        ("old growth", 2452, 6219, 5060, 17663008808640220944),
+        ("thicket", 4489, 8119, 904, 3902813740582098927),
+        ("amber wood", 3817, 11550, 8789, 2618530724658331935),
+        ("forest", 9085, 20365, 10603, 4342945272483455600),
+        ("old growth", 2781, 7054, 6164, 16078190922435904285),
+        ("amber wood", 5889, 16089, 11164, 18424016359827357428),
+        ("thicket", 5127, 9445, 1020, 15983384237857724527),
     ];
     assert_eq!(got, want);
 }

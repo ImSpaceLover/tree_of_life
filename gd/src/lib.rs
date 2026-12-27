@@ -319,7 +319,7 @@ impl HyperWorld {
             // the wheel alone sets the flight speed when flying
             if self.world.player.mode == Mode::Fly && !self.key_down("brush_size") {
                 self.world.player.fly_speed =
-                    (self.world.player.fly_speed * (1.15f64).powf(self.wheel)).clamp(3.0, 20000.0);
+                    (self.world.player.fly_speed * (1.15f64).powf(self.wheel)).clamp(1.0, 20000.0);
             } else {
                 self.brush_scale = (self.brush_scale * (1.15f64).powf(self.wheel)).clamp(0.3, 8.0);
             }

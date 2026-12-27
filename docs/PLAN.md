@@ -36,8 +36,9 @@
   - Deferred until after the slice: liquids, giants, multiplayer, mod
     loading, inspectors, hot reload, Tracy.
 - **First goal:** M0, then one spider walking around a branch.
-- **Gravity scales with branch size:** surface pull = `surface_g · g_rel ·
-  tanh r / tanh girth`, params read live (see `docs/M1-FIXES.md` F1).
+- **Gravity depends on branch size:** thin branches hold you tighter, so you
+  don't end up circling them: `surface_g · g_rel · (girth / r)^¼`, at most
+  three times `surface_g`, params read live.
 - **Physics tick step is 1/60 s, not 1/120 s.** The engine tick is
   `TICK_S = 1/60` (`crates/h3-engine/src/tick.rs`); a normal physics step
   should match it. `World::update`'s substep splitter (`core/src/world.rs`,
@@ -229,8 +230,8 @@ The seed is `player::FieldQuery` (`at`, `gravity`, `max_step`) on
     the strongest alone;
   - zero on the axis, peak at the surface, fades outside; `CUTOFF` 2.5;
   - surface g 9.8 m/s² at a main limb (radius = girth 0.22); thinner
-    chains pull less (`tanh r / tanh girth`), times a per-solid `g_rel`
-    and the global `GravityModifier`.
+    chains pull harder (`(girth / r)^¼`, at most 3 times), times a
+    per-solid `g_rel` and the global `GravityModifier`.
 - **Sources:** axes, balls (Sleeper, sphere regions), biome multipliers,
   anomalies, zero-g pockets, spell anchors.
 - **Responses:**

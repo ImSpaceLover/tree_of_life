@@ -69,7 +69,7 @@ const SETTINGS := [
 # name, label, min, max, step, log scale, unit (the same layout as SETTINGS)
 const COMFORT_SLIDERS := [
 	["fov", "Field of view (horizontal)", 60.0, 120.0, 1.0, false, "°"],
-	["pace", "Movement speed", 0.5, 3.0, 0.1, false, "×"],
+	["pace", "Movement speed", 0.5, 4.0, 0.1, false, "×"],
 	["vignette", "Darken edges when moving", 0.0, 1.0, 0.05, false, ""],
 ]
 const COMFORT_TOGGLES := [

@@ -1,5 +1,6 @@
 use super::*;
 use crate::camera::{CAM_DISTANCE_M, CAM_MIN_M, CAM_PIVOT_M};
+use crate::player::tuning::WALK;
 use crate::tree::generate;
 use h3_engine::query::TerrainQuery;
 use std::collections::HashMap;
@@ -173,12 +174,12 @@ fn world_streams_lands_meshes_digs_and_saves() {
         "player not grounded: {:?}",
         w.player.surface.map(|s| s * w.params.r_meters)
     );
-    // Gravity near the ground: a main limb's declared surface pull, plus
-    // whatever neighbouring chains add to it.
+    // Gravity near the ground: a main limb's declared surface pull or more, as
+    // this branch is thinner, plus whatever neighbouring chains add to it.
     let g = w.player.gravity_ms2;
     assert!(
-        (g - 9.8).abs() < 3.0,
-        "gravity on a main limb, declared {} m/s²: {}",
+        (8.0..30.0).contains(&g),
+        "gravity on a branch, declared {} m/s² on a main limb: {}",
         w.params.surface_g,
         g
     );
@@ -240,7 +241,7 @@ fn surface_g_reads_live_without_regenerating() {
     run_until(&mut w, f, 60, |w| w.player.grounded);
     assert!(w.player.grounded, "{:?}", w.stats);
     let before = w.player.gravity_ms2;
-    assert!((before - 9.8).abs() < 3.0, "gravity {before}");
+    assert!((8.0..30.0).contains(&before), "gravity {before}");
     w.set_param("surface_g", 2.0 * 9.8);
     run(&mut w, 1, f);
     let after = w.player.gravity_ms2;
@@ -1522,7 +1523,7 @@ fn walking_is_the_same_at_every_frame_rate() {
         runs.map(|r| r.join().unwrap()).into()
     });
     let went = runs[0].player.home_distance() * runs[0].params.r_meters;
-    assert!(went > 12.0, "it only got {went} m");
+    assert!(went > 3.0 * WALK, "it only got {went} m");
     for w in &runs[1..] {
         assert_eq!(w.player.cell, runs[0].player.cell);
         assert_eq!(w.player.frame.to_f32(), runs[0].player.frame.to_f32());
@@ -1547,9 +1548,11 @@ fn a_fast_screen_shows_the_body_moving_every_frame() {
             w.update(1.0 / 144.0, &f);
             let step = from.log(&w.shown.pos()).map(|x| x * r_m * 144.0);
             // slower where the bark goes up
-            assert!((-9.0..-3.0).contains(&step[2]), "{step:?} m/s");
+            let share = -step[2] / WALK;
+            assert!((0.7..2.3).contains(&share), "{step:?} m/s");
             let seen = eye.dist(&w.camera.frame.pos()) * r_m * 144.0;
-            assert!((3.0..12.0).contains(&seen), "the eye went {seen} m/s");
+            let share = seen / WALK;
+            assert!((0.7..3.0).contains(&share), "the eye went {seen} m/s");
         }
     }
 }
@@ -1842,4 +1845,36 @@ fn a_creature_in_a_hollow_is_lit_by_mushrooms() {
     snap.fields.insert(ground.cell, Arc::new(filled));
     let dark = w.shine_on(&at);
     assert!(dark[3] < 0.01 * lit[3], "{dark:?}");
+}
+
+/// Whatever you do with your feet and your jets, you come down again soon: nobody ends up
+/// circling a branch. Round a twig a metre thick the jets carry you while there is fuel.
+#[test]
+fn nobody_circles_a_branch() {
+    use super::creatures::tests::small_branch;
+    std::thread::scope(|s| {
+        for r in [1.0, 3.0, 10.0, 40.0] {
+            for right in [0.0, 1.0] {
+                s.spawn(move || {
+                    let mut w = small_branch(r);
+                    let mut input = FrameInput::default();
+                    (input.player.forward, input.player.right) = (1.0 - right, right);
+                    input.player.sprint = true;
+                    let (mut up, mut air, mut longest) = (0.0f64, 0, 0);
+                    for tick in 0..60 * 20 {
+                        input.player.jump = tick % 60 == 0;
+                        w.update(TICK_S, &input);
+                        w.sync_streamer();
+                        up = up.max(w.player.surface.unwrap() * w.params.r_meters);
+                        air = if w.player.grounded { 0 } else { air + 1 };
+                        longest = longest.max(air);
+                    }
+                    assert!(
+                        up < 6.0 && longest < if r > 1.0 { 120 } else { 60 * 12 },
+                        "r = {r}, right {right}: {up} m up, {longest} ticks in the air"
+                    );
+                });
+            }
+        }
+    });
 }

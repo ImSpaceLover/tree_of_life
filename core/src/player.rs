@@ -57,25 +57,31 @@ pub mod tuning {
     /// Step (m) of the finite differences that give the surface normal in collisions:
     /// small, so creases left by digs push you the right way.
     pub const COLLIDE_H_M: f64 = 0.1;
-    pub const WALK: f64 = 4.0;
+    pub const WALK: f64 = 1.2;
     pub const SPRINT: f64 = 2.0;
     pub const JUMP: f64 = 6.5;
     pub const JET: f64 = 9.0;
+    /// The jets push you up to this speed (m/s) and no further: slower than what it takes
+    /// to circle a branch.
+    pub const JET_TOP: f64 = 4.0;
+    /// Near branches there is air: off the ground it takes this share of your speed a
+    /// second, so that no orbit lasts.
+    pub const AIR: f64 = 0.3;
     /// Below this gravity (m/s²) you are drifting: "up" stops following it.
     pub const FELT_G: f64 = 0.05;
-    pub const REEL: f64 = 30.0;
-    pub const REEL_FAST: f64 = 80.0;
+    pub const REEL: f64 = 9.0;
+    pub const REEL_FAST: f64 = 24.0;
     /// The grapple speeds you up and slows you down at most this fast (m/s²), and
     /// slows you before the anchor so you arrive gently.
     pub const REEL_ACCEL: f64 = 20.0;
     /// Free flight reaches its set speed in about this long (s) ...
     pub const FLY_RAMP: f64 = 1.5;
     /// ... but accelerates at least this fast (m/s²).
-    pub const FLY_ACCEL_MIN: f64 = 15.0;
+    pub const FLY_ACCEL_MIN: f64 = 5.0;
     /// Starting free-flight speed (m/s), and what it was in saves of before; one that was
     /// never changed there becomes the new one.
-    pub const FLY_SPEED: f64 = 25.0;
-    pub const OLD_FLY_SPEED: f64 = 60.0;
+    pub const FLY_SPEED: f64 = 7.5;
+    pub const OLD_FLY_SPEEDS: [f64; 2] = [60.0, 25.0];
     pub const HOOK_RANGE: f64 = 220.0;
     /// The grapple lets go this close to its anchor, so gravity lands you.
     pub const HOOK_RELEASE: f64 = 2.5;
@@ -92,7 +98,7 @@ pub struct Player {
     pub fuel: f64,
     /// Free-flight speed setting in m/s.
     pub fly_speed: f64,
-    /// Walking, sprinting and flying go this many times as fast as they are set to: the
+    /// Walking, sprinting, flying, the jets and the grapple go this many times as fast as they are set to: the
     /// player's own choice, not part of the world.
     pub pace: f64,
     /// Free-flight velocity in the body frame (R/s): it eases toward the set speed.
@@ -409,7 +415,9 @@ impl Player {
             self.fuel = (self.fuel + 0.35 * dt).min(1.0);
         } else {
             if len3(wish) > 0.0 && self.fuel > 0.0 {
-                self.vel = add3(self.vel, norm3(wish), m(JET) * dt);
+                let way = norm3(wish);
+                let left = m(JET_TOP * self.pace) - dot3(self.vel, way);
+                self.vel = add3(self.vel, way, (m(JET) * dt).min(left.max(0.0)));
                 self.fuel = (self.fuel - 0.1 * dt).max(0.0);
             }
             if input.brake && self.fuel > 0.0 && len3(self.vel) > 0.0 {
@@ -421,6 +429,9 @@ impl Player {
         }
         if felt {
             self.vel = add3(self.vel, g_local, dt);
+            if !self.grounded {
+                self.vel = scale3(self.vel, (-AIR * dt).exp());
+            }
         }
 
         if input.hook {
@@ -465,8 +476,8 @@ impl Player {
                 }
                 let a = m(REEL_ACCEL);
                 let left = (g.len.min(dist) - m(HOOK_RELEASE) - pr).max(0.0);
-                let want =
-                    m(if input.reel_fast { REEL_FAST } else { REEL }).min((2.0 * a * left).sqrt());
+                let want = m(self.pace * if input.reel_fast { REEL_FAST } else { REEL })
+                    .min((2.0 * a * left).sqrt());
                 let vr = dot3(self.vel, ul);
                 self.vel = add3(self.vel, ul, (want - vr).clamp(-a * dt, a * dt));
                 if let Some(g) = &mut self.grapple {
@@ -684,7 +695,7 @@ mod tests {
         pl.step(1.0 / 60.0, &inp, &mut ball, 1000.0);
         assert!(pl.grapple.is_some(), "hook missed");
         inp.hook = false;
-        for _ in 0..60 * 15 {
+        for _ in 0..60 * 30 {
             pl.step(1.0 / 60.0, &inp, &mut ball, 1000.0);
             pl.rechart();
         }

@@ -119,8 +119,7 @@ fn solid_grain(params: &WorldParams, slot: Cell) -> Grain {
 }
 
 /// A one-capsule solid: a straight, constant-radius chain of length
-/// `2·CYL_HALF` through the slot's root. Whatever its radius, its surface pulls as
-/// hard as the default one's.
+/// `2·CYL_HALF` through the slot's root.
 fn cylinder(params: &WorldParams, slot: Cell, root: &V4) -> Solid {
     let r = params.test_radius;
     let axis = tilted_axis(root);
@@ -142,7 +141,7 @@ fn cylinder(params: &WorldParams, slot: Cell, root: &V4) -> Solid {
         by_cell: Default::default(),
         grain,
         root: *root,
-        g_rel: CYL_R.tanh() / r.tanh(),
+        g_rel: 1.0,
     };
     build_caps(&mut solid);
     build_pieces(&mut solid);

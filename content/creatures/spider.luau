@@ -13,7 +13,7 @@ local TEMPER = 600 -- for this many ticks after it was hurt
 local ARM = 1.8 -- it stops this far from you
 local BITE = 2.6 -- and bites within this
 local STROLL = 0.8 -- m/s
-local CHASE = 2.6
+local CHASE = 1.9 -- faster than you walk, slower than you sprint
 local TURN = 2.0 -- rad/s at most
 
 local spider = {}

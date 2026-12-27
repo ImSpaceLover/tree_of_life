@@ -122,7 +122,7 @@ func _run() -> void:
 	_check(is_equal_approx(w.get_setting("pace"), 1.5), "the movement speed is passed on")
 	w.console("fly")
 	await _frames(3)
-	_check(absf(w.hud()["fly_speed"] - 37.5) < 0.1, "flying at 1.5x: %f" % w.hud()["fly_speed"])
+	_check(absf(w.hud()["fly_speed"] - 11.25) < 0.1, "flying at 1.5x: %f" % w.hud()["fly_speed"])
 	w.console("walk")
 	hud._comfort_ui["pace"][0].value = 1.0
 	# a save from when you were hurt does not hurt

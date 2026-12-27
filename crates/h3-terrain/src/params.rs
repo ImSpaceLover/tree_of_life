@@ -69,7 +69,7 @@ pub struct WorldParams {
     /// (see `crate::lod`). A pixel is about 0.0012 on a screen 1920 wide.
     pub detail: f64,
     /// Surface gravity of a main limb (radius `girth`), in m/s²; thinner chains
-    /// pull less (see `gravity::surface_scale`). Each chain pulls toward its own
+    /// pull harder (see `gravity::surface_scale`). Each chain pulls toward its own
     /// axis, strongest at its surface, zero on the axis. Read live at query time;
     /// the runtime `GravityModifier` scales it globally.
     pub surface_g: f64,
