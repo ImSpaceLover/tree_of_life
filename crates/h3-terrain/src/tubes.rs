@@ -20,7 +20,7 @@ use crate::lorentz::*;
 use crate::mesh::MeshData;
 use crate::params::WorldParams;
 use crate::solid::Solid;
-use crate::stream::{outline, Draw, MeshEvent, MeshKind, Outlines};
+use crate::stream::{outline, Draw, MeshEvent, MeshKind, Order, Outlines};
 use crate::testworld::TestWorld;
 use crate::tiling::*;
 use crate::tree::{generate, Fruits};
@@ -49,6 +49,8 @@ const LOOK_EVERY: f64 = 0.1;
 const GROUP: u32 = 3;
 /// Time for near meshes per round (s).
 const PIECES_TIME: f64 = 0.02;
+/// Faster than this (m/s) you pass what is near too soon for all its detail.
+const PASSING: f64 = 100.0;
 
 type PieceKey = (Cell, usize);
 
@@ -148,7 +150,6 @@ struct Done {
     seen: Vec<Cell>,
     /// Trees with nothing to be seen, and how far one can move before that changes.
     unseen: Vec<(Cell, f64)>,
-    nearest: f64,
     /// Fruits that nobody knew.
     fruits: Vec<(Cell, Arc<Fruits>)>,
 }
@@ -201,7 +202,6 @@ impl Task {
             mesh: None,
             seen: vec![],
             unseen: vec![],
-            nearest: f64::INFINITY,
             fruits: vec![],
         };
         if let Some(new) = &self.job.unless {
@@ -225,10 +225,6 @@ impl Task {
                 continue;
             }
             done.seen.push(slot);
-            if let Some(b) = m.parts.last() {
-                let d = hdist(&self.here.p, &b.center) - b.radius();
-                done.nearest = done.nearest.min(d);
-            }
         }
         done.mesh = Some(m);
         done
@@ -298,6 +294,7 @@ pub struct Ctx<'a> {
     pub params: &'a WorldParams,
     pub cell: Cell,
     pub p: V4,
+    pub speed_m_s: f64,
     /// Whole trees around the viewer, nearest first.
     pub near: &'a [SlotCand],
     /// Every tree that may be seen, nearest first.
@@ -460,8 +457,8 @@ impl Tubes {
         events.push(MeshEvent::Remove { id });
     }
 
-    /// Announce a new mesh for `owner`; `d` is its distance.
-    fn send(&mut self, ctx: &mut Ctx, owner: Owner, cell: Cell, data: MeshData, d: f64) -> Mesh {
+    /// Announce a new mesh for `owner`, in the chart of `cell`.
+    fn send(&mut self, ctx: &mut Ctx, owner: Owner, cell: Cell, data: MeshData) -> Mesh {
         let tris = data.tris();
         if tris == 0 {
             return Mesh {
@@ -477,7 +474,7 @@ impl Tubes {
             id,
             kind: MeshKind::Tube,
             data,
-            priority: d.max(0.0) as f32,
+            order: Order::Near(cell),
         });
         Mesh {
             id: Some(id),
@@ -533,8 +530,13 @@ impl Tubes {
             .iter()
             .filter_map(|&(k, d)| {
                 let now = self.pieces.get(&k).and_then(|s| s.latest());
+                let level = match level_at(d, now.map(|n| n.level)) {
+                    // there is no time to make it, nor to look at it
+                    FULL if ctx.speed_m_s > PASSING && now.is_none_or(|n| n.level != FULL) => 1,
+                    n => n,
+                };
                 let look = Look {
-                    level: level_at(d, now.map(|n| n.level)),
+                    level,
                     detail: ctx.params.detail,
                     left_out: ctx.cuts.left_out(k.0, k.1),
                     from: here,
@@ -543,7 +545,7 @@ impl Tubes {
             })
             .collect();
         let t0 = Instant::now();
-        for batch in missing.chunks(32) {
+        for batch in missing.chunks(rayon::current_num_threads().max(2)) {
             if t0.elapsed().as_secs_f64() > PIECES_TIME {
                 self.pieces_dirty = true;
                 break;
@@ -566,10 +568,10 @@ impl Tubes {
                     m
                 })
                 .collect();
-            for ((k, d, look), data) in batch.iter().zip(meshes) {
-                let (k, d, look) = (*k, *d, look.clone());
+            for ((k, _, look), data) in batch.iter().zip(meshes) {
+                let (k, look) = (*k, look.clone());
                 let chunk = ctx.solids[&k.0].pieces[k.1].chunk;
-                let mesh = self.send(ctx, Owner::Piece(k), chunk, data, d);
+                let mesh = self.send(ctx, Owner::Piece(k), chunk, data);
                 for id in Self::put(self.pieces.entry(k).or_default(), (mesh, look)) {
                     self.remove(id, ctx.events);
                 }
@@ -782,7 +784,7 @@ impl Tubes {
             old.iter().flat_map(|s| s.ids()).collect()
         } else {
             let owner = Owner::Group(done.group);
-            let mesh = self.send(ctx, owner, cell, data, done.nearest);
+            let mesh = self.send(ctx, owner, cell, data);
             let made = Made {
                 from: done.from,
                 slots: done.seen,
@@ -926,7 +928,7 @@ mod tests {
                 }
             }
             self.draws = out.draws.unwrap_or(std::mem::take(&mut self.draws));
-            self.acks = self.front.frame(out.events);
+            self.acks = self.front.frame(out.events, self.s.here());
             self.has.extend(&self.acks);
         }
         fn settle(&mut self) {

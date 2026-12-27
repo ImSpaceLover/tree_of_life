@@ -392,6 +392,28 @@ fn lay_bark(
 
 /// Mesh one node. Vertices are in the node's cell chart.
 pub fn mesh_node(job: &NodeJob) -> MeshData {
+    mesh_dug(job, None)
+}
+
+/// What the generated terrain is at each sample of a chunk, once somebody has asked. That
+/// is most of the work of making one, and digging leaves it as it is.
+pub type Undug = OnceLock<Vec<f64>>;
+
+/// [`mesh_node`] for a chunk that somebody digs in: `undug` is kept from one scoop to the
+/// next.
+pub fn mesh_dug(job: &NodeJob, undug: Option<&Undug>) -> MeshData {
+    mesh_sampled(job, undug, true)
+}
+
+/// Samples per side of a block that is looked at as a whole.
+const BLOCK: usize = 4;
+/// Samples this many voxels from any surface are not worth an exact number: only those next
+/// to one that touches it shape a triangle.
+const PLAIN: f64 = 4.0;
+
+/// [`mesh_dug`]. With `skip` it takes the samples far from any surface together, which
+/// changes nothing.
+fn mesh_sampled(job: &NodeJob, undug: Option<&Undug>, skip: bool) -> MeshData {
     let n = job.n;
     let key = job.key;
     let (u0, v0, t0, s) = key.extent();
@@ -443,63 +465,6 @@ pub fn mesh_node(job: &NodeJob) -> MeshData {
             here
         });
     }
-    // Baked edits of the node's own cell, if its samples are points of their grid:
-    // sample i is grid point (origin + i)·step.
-    let baked = fields
-        .get(&key.cell)
-        .and_then(|f| f.edits.as_ref())
-        .and_then(|e| {
-            let per = (1u64 << key.level) * n as u64;
-            (e.n as u64 >= per && (e.n as u64).is_multiple_of(per))
-                .then(|| (e, (e.n as u64 / per) as u32))
-        });
-    // samples: edited values from the own cell's grid, the rest evaluated in the
-    // chart of their canonical owner cell
-    let mut val = vec![0f64; n1 * n1 * n1];
-    let at = |i: usize, j: usize, k: usize| i + n1 * (j + n1 * k);
-    let origin = [key.x * n as u32, key.y * n as u32, key.z * n as u32];
-    for k in 0..n1 {
-        for j in 0..n1 {
-            for i in 0..n1 {
-                if let Some((e, step)) = baked {
-                    if let Some(x) = e.get(
-                        (origin[0] + i as u32) * step,
-                        (origin[1] + j as u32) * step,
-                        (origin[2] + k as u32) * step,
-                    ) {
-                        val[at(i, j, k)] = x;
-                        continue;
-                    }
-                }
-                let (c, u, v, t) = canonical(
-                    key.cell,
-                    u0 + h * i as f64,
-                    v0 + h * j as f64,
-                    t0 + h * k as f64,
-                );
-                val[at(i, j, k)] = match fields.get(&c) {
-                    Some(f) if baked.is_some() => f.eval_base(&point(u, v, t)),
-                    Some(f) => f.eval(&point(u, v, t)),
-                    None => crate::field::FAR,
-                };
-            }
-        }
-    }
-    // Whether what is clear can be seen into: from the air in this node, or perhaps in the
-    // next one if it goes on there. If not it gets no wall. Whoever digs it open changes
-    // samples in here, so then this node is made anew.
-    let shows = |clear: &[f64]| {
-        let side = |x: usize| x == 0 || x == n;
-        (0..val.len())
-            .filter(|x| clear[*x] < 0.0 && val[*x] < 0.0)
-            .any(|x| {
-                let (i, j, k) = (x % n1, x / n1 % n1, x / (n1 * n1));
-                side(i) || side(j) || side(k) || {
-                    let around = |a: usize| a - 1..=a + 1;
-                    around(k).any(|k| around(j).any(|j| around(i).any(|i| val[at(i, j, k)] >= 0.0)))
-                }
-            })
-    };
     // half a cell up, a voxel is this wide (R)
     let voxel = 0.7 * h;
     // Where there is something clear, the ground has two surfaces. One is that of all that
@@ -519,6 +484,122 @@ pub fn mesh_node(job: &NodeJob) -> MeshData {
     let pockets = match fields.get(&key.cell) {
         Some(f) if fine => (f.makeup).pockets(key.cell, [u0, v0, t0], top, f.most_resin()),
         _ => vec![],
+    };
+    // Baked edits of the node's own cell, if its samples are points of their grid:
+    // sample i is grid point (origin + i)·step.
+    let baked = fields
+        .get(&key.cell)
+        .and_then(|f| f.edits.as_ref())
+        .and_then(|e| {
+            let per = (1u64 << key.level) * n as u64;
+            (e.n as u64 >= per && (e.n as u64).is_multiple_of(per))
+                .then(|| (e, (e.n as u64 / per) as u32))
+        });
+    // samples: edited values from the own cell's grid, the rest evaluated in the
+    // chart of their canonical owner cell
+    let mut val = vec![0f64; n1 * n1 * n1];
+    let at = |i: usize, j: usize, k: usize| i + n1 * (j + n1 * k);
+    let origin = [key.x * n as u32, key.y * n as u32, key.z * n as u32];
+    // the sample's place in the chart of the cell that owns it
+    let owned = |i: usize, j: usize, k: usize| {
+        let (u, v, t) = (u0 + h * i as f64, v0 + h * j as f64, t0 + h * k as f64);
+        let (c, u, v, t) = canonical(key.cell, u, v, t);
+        (fields.get(&c), point(u, v, t))
+    };
+    let grown = |i: usize, j: usize, k: usize| match owned(i, j, k) {
+        (Some(f), p) => f.eval_base(&p),
+        _ => crate::field::FAR,
+    };
+    // What to take for all samples of a block, from `lo` up to but without `hi`, if it is
+    // far from any surface. Behind what is clear the depth of the ground matters.
+    let plain_block = |lo: [usize; 3], hi: [usize; 3]| {
+        let f = fields.get(&key.cell).filter(|_| skip)?;
+        let start = [u0, v0, t0];
+        if (0..3).any(|a| start[a] + h * (hi[a] - 1) as f64 >= 1.0) {
+            return None; // the neighbour's
+        }
+        let place = |x: [f64; 3]| point(u0 + h * x[0], v0 + h * x[1], t0 + h * x[2]);
+        let mid = std::array::from_fn(|a| 0.5 * (lo[a] + hi[a] - 1) as f64);
+        let mid = place(mid);
+        let far = (0..8).map(|c| {
+            let side = |a: usize| if c >> a & 1 == 0 { lo[a] } else { hi[a] - 1 };
+            hdist(
+                &mid,
+                &place([side(0) as f64, side(1) as f64, side(2) as f64]),
+            )
+        });
+        let (least, most) = f.bounds(&mid, 1.05 * far.fold(0.0, f64::max));
+        let enough = PLAIN * 2.0 * voxel;
+        if least > enough {
+            Some(least)
+        } else {
+            (most < -enough && !ran && pockets.is_empty()).then_some(most)
+        }
+    };
+    // the generated terrain at every sample
+    let all_grown = || {
+        let mut all = vec![0f64; n1 * n1 * n1];
+        let blocks = |k| (0..n1).step_by(BLOCK).map(move |j| (j, k));
+        for (bj, bk) in (0..n1).step_by(BLOCK).flat_map(blocks) {
+            for bi in (0..n1).step_by(BLOCK) {
+                let end = |b: usize| (b + BLOCK).min(n1);
+                let plain = plain_block([bi, bj, bk], [end(bi), end(bj), end(bk)]);
+                for k in bk..end(bk) {
+                    for j in bj..end(bj) {
+                        for i in bi..end(bi) {
+                            all[at(i, j, k)] = plain.unwrap_or_else(|| grown(i, j, k));
+                        }
+                    }
+                }
+            }
+        }
+        all
+    };
+    let kept: Vec<f64>;
+    let undug: Option<&Vec<f64>> = match undug {
+        _ if baked.is_none() && fields.get(&key.cell).is_some_and(|f| f.edits.is_some()) => None,
+        Some(u) => Some(u.get_or_init(all_grown)),
+        None => {
+            kept = all_grown();
+            Some(&kept)
+        }
+    };
+    for k in 0..n1 {
+        for j in 0..n1 {
+            for i in 0..n1 {
+                let dug = baked.and_then(|(e, step)| {
+                    e.get(
+                        (origin[0] + i as u32) * step,
+                        (origin[1] + j as u32) * step,
+                        (origin[2] + k as u32) * step,
+                    )
+                });
+                val[at(i, j, k)] = match (dug, undug) {
+                    (Some(x), _) => x,
+                    (_, Some(u)) => u[at(i, j, k)],
+                    // edits on a finer grid than its samples
+                    _ => match owned(i, j, k) {
+                        (Some(f), p) => f.eval(&p),
+                        _ => crate::field::FAR,
+                    },
+                };
+            }
+        }
+    }
+    // Whether what is clear can be seen into: from the air in this node, or perhaps in the
+    // next one if it goes on there. If not it gets no wall. Whoever digs it open changes
+    // samples in here, so then this node is made anew.
+    let shows = |clear: &[f64]| {
+        let side = |x: usize| x == 0 || x == n;
+        (0..val.len())
+            .filter(|x| clear[*x] < 0.0 && val[*x] < 0.0)
+            .any(|x| {
+                let (i, j, k) = (x % n1, x / n1 % n1, x / (n1 * n1));
+                side(i) || side(j) || side(k) || {
+                    let around = |a: usize| a - 1..=a + 1;
+                    around(k).any(|k| around(j).any(|j| around(i).any(|i| val[at(i, j, k)] >= 0.0)))
+                }
+            })
     };
     let clear = (ran || !pockets.is_empty()).then(|| {
         let mut clear = vec![crate::field::FAR; val.len()];
@@ -877,6 +958,101 @@ mod tests {
             kept > 1000 && skipped > 1000,
             "{kept} kept, {skipped} skipped"
         );
+    }
+
+    /// Samples far from any surface are taken together. The chunks are the same as if each
+    /// had been asked for, resin and all, and most samples are saved.
+    #[test]
+    fn far_samples_are_not_missed() {
+        let (mut index, solids) = default_world();
+        let mut rng = h3_space::rng::Rng::new(5);
+        let caps: Vec<_> = solids
+            .values()
+            .flat_map(|t| t.caps.iter().map(|c| (t.slot, *c)))
+            .filter(|(_, c)| c.r0 > 0.003)
+            .collect();
+        let (mut some, mut clear) = (0, 0);
+        for n in 0..500u32 {
+            let (slot, c) = caps[(rng.next() * caps.len() as f64) as usize];
+            let (cell, m) = locate(slot, &exp_map(&c.a, &c.n0, c.r0));
+            let p = to_half(&m.apply(&exp_map(&c.a, &c.n0, c.r0)));
+            let mut key = NodeKey::root(cell);
+            while u32::from(key.level) < 1 + n % 6 {
+                let kids = key.children();
+                key = *(kids.iter().min_by(|a, b| a.dist(p).total_cmp(&b.dist(p)))).unwrap();
+            }
+            let fields = owner_cells(cell).into_iter();
+            let fields = fields.map(|c| (c, index.cell_field(&solids, c)));
+            let job = NodeJob {
+                key,
+                fields: Arc::new(fields.collect()),
+                n: CHUNK_N,
+                skirt: 2.0,
+                color: [1.0; 3],
+                cave: (0.01, 0.02),
+                see_through: true,
+            };
+            let a = mesh_sampled(&job, None, false);
+            let b = mesh_sampled(&job, None, true);
+            some += (a.tris() > 0) as usize;
+            clear += !a.clear.is_empty() as usize;
+            assert_eq!((a.pos, a.nor, a.col), (b.pos, b.nor, b.col), "{key:?}");
+            assert_eq!((a.idx, a.clear, a.lit), (b.idx, b.clear, b.lit), "{key:?}");
+        }
+        assert!(
+            some > 300 && clear > 5,
+            "{some} with a surface, {clear} with resin"
+        );
+    }
+
+    /// What is kept of the ground between two scoops makes no difference to a chunk, and it
+    /// is asked for anew when a tree arrives, not when somebody digs.
+    #[test]
+    fn a_chunk_is_the_same_with_what_was_kept() {
+        let (mut index, solids) = default_world();
+        let tree = &solids[&crate::solid::spawn_slot()];
+        let cap = tree.caps.iter().max_by(|a, b| a.r0.total_cmp(&b.r0));
+        let cap = cap.unwrap();
+        let level = index.bake_level() - 5;
+        let undug = Undug::new();
+        let mut before = None;
+        for scoop in 0..4 {
+            let along = exp_map(&cap.a, &cap.n0, cap.r0 - 0.0005 * scoop as f64);
+            let (cell, m) = locate(tree.slot, &along);
+            let p = m.apply(&along);
+            let was = index.changes(owner_cells(cell));
+            index.push_edit(&solids, EditOp::ball(cell, p, 0.002, EditMode::Dig));
+            assert_eq!(index.changes(owner_cells(cell)), was);
+            let mut key = NodeKey::root(cell);
+            while key.level < level {
+                let kids = key.children();
+                let near = |k: &&NodeKey| k.dist(to_half(&p));
+                key = *kids
+                    .iter()
+                    .min_by(|a, b| near(a).total_cmp(&near(b)))
+                    .unwrap();
+            }
+            let fields = owner_cells(cell).into_iter();
+            let fields = fields.map(|c| (c, index.cell_field(&solids, c)));
+            let job = NodeJob {
+                key: *before.get_or_insert(key),
+                fields: Arc::new(fields.collect()),
+                n: CHUNK_N,
+                skirt: 2.0,
+                color: [1.0; 3],
+                cave: (0.01, 0.02),
+                see_through: true,
+            };
+            let a = mesh_sampled(&job, None, false);
+            let b = mesh_dug(&job, Some(&undug));
+            assert!(a.tris() > 100 && undug.get().is_some());
+            assert_eq!((a.pos, a.nor, a.col), (b.pos, b.nor, b.col));
+            assert_eq!((a.idx, a.clear, a.lit), (b.idx, b.clear, b.lit));
+        }
+        let cell = locate(tree.slot, &cap.a).0;
+        let was = index.changes([cell]);
+        index.remove_solid(tree);
+        assert!(index.changes([cell]) > was);
     }
 
     /// Where nobody dug the surface is bark, however coarse its voxels are, or resin

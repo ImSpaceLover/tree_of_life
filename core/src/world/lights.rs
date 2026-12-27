@@ -242,7 +242,7 @@ impl World {
             id,
             kind: MeshKind::Tube,
             data: m,
-            priority: 0.0,
+            order: Order::Now(0.0),
         });
         self.lights.lamps.push((lamp, id));
     }

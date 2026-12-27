@@ -11,6 +11,7 @@ use crate::edits::{EditLayer, EditOp};
 use crate::field::{CellField, FieldIndex, BLEND};
 use crate::frame::Position;
 use crate::gravity::CUTOFF;
+use crate::growing::Growing;
 use crate::helpers::{init_workers, with_crew, Helpers};
 use crate::lorentz::*;
 use crate::materials::Tally;
@@ -22,13 +23,19 @@ use crate::terrain::{Ctx, Forced, Terrain};
 use crate::tiling::*;
 use crate::tree::{generate, seed_of, Outline};
 use crate::tubes::{self, Suspects, Tubes};
+use crate::uploads::Uploads;
 use crate::visibility::{candidate_slots, rooted_within, SlotCand, VISIBLE_REACH};
 use crate::voxel::NodeKey;
 use rayon::prelude::*;
 use std::collections::{HashMap, HashSet};
-use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender, TryRecvError};
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
+
+/// Up to this speed (m/s) you may be swinging to and fro: the ground around you is made for
+/// how fast you were a moment ago, or its detail would come and go. Whoever stops after a
+/// faster flight wants to see where they are.
+const SWING: f64 = 120.0;
 
 /// How far the field index tracks each capsule's influence (R). Sphere traces never
 /// step farther than this, since the field is only exact within it.
@@ -61,13 +68,23 @@ pub enum MeshKind {
     Debug,
 }
 
+/// When a mesh goes to the graphics card.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Order {
+    /// Before all that is farther away than this (R): what was just dug or put there.
+    Now(f32),
+    /// The nearer the sooner. Its vertices are in this cell's chart.
+    Near(Cell),
+}
+
+// there are few, and nearly all of them carry a mesh
+#[allow(clippy::large_enum_variant)]
 pub enum MeshEvent {
-    /// `priority`: upload order, smallest first (the mesh's distance from the player, R).
     Add {
         id: u64,
         kind: MeshKind,
         data: MeshData,
-        priority: f32,
+        order: Order,
     },
     Remove {
         id: u64,
@@ -197,7 +214,7 @@ pub struct Out {
 }
 
 /// A tree with all that is asked of it later on.
-fn grow_whole(params: &WorldParams, slot: Cell) -> Arc<Solid> {
+pub(crate) fn grow_whole(params: &WorldParams, slot: Cell) -> Arc<Solid> {
     let t = generate(params, slot);
     if t.whole().is_none() {
         t.by_cell();
@@ -243,7 +260,9 @@ pub struct Streamer {
     cand_dirty: bool,
     /// Trees that grow one after the other on another thread: each takes a quarter of a
     /// second, and a dig can't wait for that. It stops when nobody listens any more.
-    growing: Option<Receiver<Arc<Solid>>>,
+    growing: Growing,
+    /// The trees someone stands near that haven't grown yet.
+    waits_for: Vec<Cell>,
     index: FieldIndex,
     edits: EditLayer,
     pub(crate) tubes: Tubes,
@@ -303,7 +322,8 @@ impl Streamer {
             slots: vec![],
             cand_from: None,
             cand_dirty: true,
-            growing: None,
+            growing: Growing::default(),
+            waits_for: vec![],
             index,
             edits: EditLayer::default(),
             tubes: Tubes::default(),
@@ -386,6 +406,7 @@ impl Streamer {
                             if ack.is_none() || s.snap_complete {
                                 break;
                             }
+                            std::thread::sleep(Duration::from_millis(1));
                         }
                         if let Some(tx) = ack {
                             let _ = tx.send(());
@@ -412,7 +433,8 @@ impl Streamer {
                 self.p = p;
                 let dt = self.speed_at.elapsed().as_secs_f64();
                 self.speed_at = Instant::now();
-                self.speed_m_s = speed_m_s.max(self.speed_m_s * (-dt / 3.0).exp());
+                let slower = if self.speed_m_s > SWING { 0.4 } else { 3.0 };
+                self.speed_m_s = speed_m_s.max(self.speed_m_s * (-dt / slower).exp());
                 self.have_pos = true;
             }
             Cmd::Edit(by, op) => {
@@ -545,7 +567,7 @@ impl Streamer {
         self.terrain.clear(&mut self.events);
         self.tubes.clear(&mut self.events);
         self.solids.clear();
-        self.growing = None;
+        self.growing = Growing::default();
         self.cands.clear();
         self.outlines.clear();
         self.slots.clear();
@@ -596,6 +618,11 @@ impl Streamer {
     }
 
     /// Whether everything in view is built and on screen.
+    /// Where you are.
+    pub fn here(&self) -> Position {
+        Position::new(self.cell, self.p)
+    }
+
     pub fn settled(&self) -> bool {
         let grown = self.cands.iter().all(|c| self.solids.contains_key(&c.slot));
         let drawn = self.terrain.in_flight() == 0 && self.terrain.settled() && self.tubes.settled();
@@ -645,43 +672,23 @@ impl Streamer {
             self.snap_dirty = true;
             self.forget_solids();
         }
-        let mut grown = vec![];
-        while let Some(rx) = &self.growing {
-            match rx.try_recv() {
-                Ok(t) => grown.push(t),
-                Err(TryRecvError::Empty) => break,
-                Err(TryRecvError::Disconnected) => self.growing = None,
-            }
-        }
+        let grown = self.growing.grown();
         if !grown.is_empty() {
             self.take_in(grown);
         }
-        // what someone stands near can't wait
-        let t0 = Instant::now();
-        let mut missing = self.missing();
-        let mut now: Vec<Cell> = missing.clone();
-        now.retain(|s| self.needed_now(*s));
-        for some in now.chunks(8) {
-            let params = &self.params;
-            let made = some.par_iter().map(|s| grow_whole(params, *s)).collect();
-            self.take_in(made);
-            if t0.elapsed().as_secs_f64() > 0.02 {
-                break;
-            }
-        }
-        missing.retain(|s| !now.contains(s));
-        if self.growing.is_none() && !missing.is_empty() {
-            let (tx, rx) = channel();
-            self.growing = Some(rx);
-            let params = self.params.clone();
-            self.helpers.run(move || {
-                for s in missing {
-                    if tx.send(grow_whole(&params, s)).is_err() {
-                        return;
-                    }
-                }
-            });
-        }
+        // What someone stands near first, on all threads but one; the others are for later.
+        let missing = self.missing();
+        let (now, later): (Vec<Cell>, Vec<Cell>) =
+            missing.into_iter().partition(|s| self.needed_now(*s));
+        let threads = match self.params.mesh_workers {
+            _ if now.is_empty() => 1,
+            0 => rayon::current_num_threads().saturating_sub(1).max(1),
+            n => n,
+        };
+        let order = [&now[..], &later].concat();
+        self.growing
+            .want(&self.params, &order, threads, &mut self.helpers);
+        self.waits_for = now;
         let lim = (self.params.voxel_range + SOLID_REACH + FIELD_MARGIN + 0.5).max(near);
         let todo: Vec<Cell> = self
             .cands
@@ -883,6 +890,7 @@ impl Streamer {
             params: &self.params,
             cell: self.cell,
             p: self.p,
+            speed_m_s: self.speed_m_s,
             near: &self.cands,
             slots: &self.slots,
             solids: &self.solids,
@@ -893,6 +901,36 @@ impl Streamer {
         if self.tubes.update(&mut ctx) {
             self.draws_dirty = true;
         }
+    }
+
+    /// How much of `covered` (R) is around you before a tree comes that hasn't grown yet: the
+    /// ground there doesn't have it, so it has to be seen from afar.
+    fn up_to_unknown(&self, covered: f64) -> f64 {
+        let Some((cell, p)) = self.terrain.covered_from else {
+            return covered;
+        };
+        let from = Position::new(cell, p);
+        let meets = |d: f64| {
+            let mut trees = self.waits_for.iter();
+            trees.any(|s| {
+                self.outlines
+                    .get(s)
+                    .is_none_or(|t| t.comes_within(d, &from))
+            })
+        };
+        if self.waits_for.is_empty() || !meets(covered) {
+            return covered;
+        }
+        let (mut clear, mut met) = (0.0, covered);
+        for _ in 0..6 {
+            let mid = 0.5 * (clear + met);
+            if meets(mid) {
+                met = mid;
+            } else {
+                clear = mid;
+            }
+        }
+        clear
     }
 
     fn update_voxels(&mut self) {
@@ -938,7 +976,7 @@ impl Streamer {
         ) {
             self.draws_dirty = true;
         }
-        self.stats.covered = self.terrain.covered;
+        self.stats.covered = self.up_to_unknown(self.terrain.covered);
         self.stats.covered_from = self.terrain.covered_from;
         self.stats.voxel_nodes = self.terrain.shown.len();
         self.stats.voxel_targets = self.terrain.targets.len();
@@ -977,7 +1015,9 @@ impl Streamer {
         let (cell, p) = (self.cell, self.p);
         let others_moved = self.others_moved(&self.snap_others, SNAP_OTHER_MOVE);
         let lim = self.field_reach();
+        // (those that only pull at someone are in `waits_for` too)
         let complete = !self.cand_dirty
+            && self.waits_for.is_empty()
             && self
                 .cands
                 .iter()
@@ -1071,10 +1111,9 @@ impl Streamer {
 }
 
 /// A stand-in for the Godot front end: meshes become drawable only after an
-/// upload, only `budget` uploads happen per frame (like the 3 ms budget), and
-/// the nearest (smallest priority) go first, the oldest of equals.
+/// upload, and only `budget` uploads happen per frame (like the 3 ms budget).
 pub struct FakeFront {
-    pub queue: Vec<(f32, u64)>,
+    pub queue: Uploads,
     uploaded: HashSet<u64>,
     budget: usize,
     /// Temporary diagnostic: simulated upload cost per mesh (ms), like Godot's
@@ -1091,26 +1130,31 @@ impl FakeFront {
             cost_ms: 0.0,
         }
     }
-    /// Apply one frame's events; returns the ids uploaded this frame.
-    pub fn frame(&mut self, events: Vec<MeshEvent>) -> Vec<u64> {
+    /// Apply the events of one frame, in which you are at `at`; returns the ids uploaded
+    /// in it.
+    pub fn frame(&mut self, events: Vec<MeshEvent>, at: Position) -> Vec<u64> {
         for e in events {
             match e {
-                MeshEvent::Add { id, priority, .. } => self.queue.push((priority, id)),
+                MeshEvent::Add {
+                    id,
+                    kind,
+                    data,
+                    order,
+                } => self.queue.add(id, kind, data, order),
                 MeshEvent::Remove { id } => {
                     self.uploaded.remove(&id);
-                    self.queue.retain(|q| q.1 != id);
+                    self.queue.remove(id);
                 }
             }
         }
-        self.queue
-            .sort_by(|a, b| b.0.total_cmp(&a.0).then(b.1.cmp(&a.1)));
+        self.queue.sort(&at);
         let mut done = vec![];
         for _ in 0..self.budget {
-            let Some((_, id)) = self.queue.pop() else {
+            let Some(next) = self.queue.next_one() else {
                 break;
             };
-            self.uploaded.insert(id);
-            done.push(id);
+            self.uploaded.insert(next.id);
+            done.push(next.id);
             if self.cost_ms > 0.0 {
                 std::thread::sleep(Duration::from_secs_f64(self.cost_ms / 1000.0));
             }
@@ -1194,7 +1238,7 @@ mod tests {
                 others: vec![],
             });
             s.handle(Cmd::Uploaded(std::mem::take(&mut acks)));
-            acks = front.frame(s.step().events);
+            acks = front.frame(s.step().events, s.here());
             for _ in 0..20 {
                 busy = busy.max(s.terrain.busy_workers());
                 std::thread::sleep(Duration::from_micros(100));
@@ -1209,6 +1253,67 @@ mod tests {
 
     /// Chunks are chosen a few times a second only. Until they are, what is on screen is
     /// that of the last place, however complete.
+    /// A whole tree takes up to a second to grow. Nothing waits for that, and until it is
+    /// there, the ground without it doesn't count as all there is.
+    #[test]
+    fn trees_that_grow_hold_nothing_up() {
+        let (mut s, mut front, cell, p) = settled_on_a_limb(WorldParams {
+            view: 1.0,
+            ..WorldParams::default()
+        });
+        assert!(s.stats.covered > 0.0 && s.waits_for.is_empty());
+        // the tree you stand on is gone, and grows again
+        s.solids.remove(&spawn_slot());
+        s.index = Streamer::new_index(&s.params, &s.edits);
+        s.cand_dirty = true;
+        s.handle(Cmd::Pos {
+            cell,
+            p,
+            speed_m_s: 0.0,
+            others: vec![],
+        });
+        let out = s.step();
+        assert!(
+            s.waits_for.contains(&spawn_slot()),
+            "it waited for the tree"
+        );
+        assert!(out.snapshot.is_some_and(|x| !x.complete));
+        assert!(s.stats.covered < 0.05, "{} R without it", s.stats.covered);
+        front.frame(out.events, s.here());
+        let t0 = Instant::now();
+        while !(s.waits_for.is_empty() && s.snap_complete && s.stats.covered > 0.1) {
+            assert!(t0.elapsed().as_secs() < 60, "it never came");
+            let events = s.step().events;
+            let acks = front.frame(events, s.here());
+            s.handle(Cmd::Uploaded(acks));
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    /// Whoever stops after a fast flight soon gets all the detail; whoever swings to and fro
+    /// keeps the same.
+    #[test]
+    fn a_fast_flight_is_soon_forgotten() {
+        let mut s = Streamer::new(WorldParams::default());
+        let mut at = |speed_m_s: f64, after: f64| {
+            s.speed_at = Instant::now() - Duration::from_secs_f64(after);
+            s.handle(Cmd::Pos {
+                cell: Cell::default(),
+                p: ORIGIN,
+                speed_m_s,
+                others: vec![],
+            });
+            s.speed_m_s
+        };
+        assert_eq!(at(2000.0, 0.1), 2000.0);
+        for _ in 0..30 {
+            at(0.0, 0.1);
+        }
+        assert!(at(0.0, 0.0) < 70.0);
+        assert_eq!(at(100.0, 0.1), 100.0);
+        assert!(at(0.0, 1.0) > 60.0);
+    }
+
     #[test]
     fn a_new_place_is_not_settled_at_once() {
         let mut s = Streamer::new(WorldParams {
@@ -1234,7 +1339,7 @@ mod tests {
                     others: vec![],
                 });
                 s.handle(Cmd::Uploaded(std::mem::take(&mut acks)));
-                acks = front.frame(s.step().events);
+                acks = front.frame(s.step().events, s.here());
                 let from = s.terrain.selected_from();
                 if s.settled() {
                     assert!(
@@ -1278,8 +1383,8 @@ mod tests {
                     others: vec![],
                 });
                 s.handle(Cmd::Uploaded(std::mem::take(&mut acks)));
-                acks = front.frame(s.step().events);
-                if !stay && s.growing.is_some() || stay && s.settled() && s.missing().is_empty() {
+                acks = front.frame(s.step().events, s.here());
+                if !stay && s.growing.busy() || stay && s.settled() && s.missing().is_empty() {
                     break;
                 }
                 assert!(f < 10_000, "{} trees never came", s.missing().len());
@@ -1323,7 +1428,7 @@ mod tests {
                     others: vec![],
                 });
                 s.handle(Cmd::Uploaded(std::mem::take(&mut acks)));
-                acks = front.frame(s.step().events);
+                acks = front.frame(s.step().events, s.here());
                 if f > 5 && s.settled() {
                     break;
                 }
@@ -1417,7 +1522,7 @@ mod tests {
             });
             s.handle(Cmd::Uploaded(std::mem::take(&mut acks)));
             let out = s.step();
-            acks = front.frame(out.events);
+            acks = front.frame(out.events, s.here());
             if moving {
                 let h = holes(&s, &front);
                 if h > 0 {
@@ -1472,7 +1577,7 @@ mod tests {
             });
             s.handle(Cmd::Uploaded(std::mem::take(&mut acks)));
             let out = s.step();
-            acks = front.frame(out.events);
+            acks = front.frame(out.events, s.here());
             f += 1;
             if (s.settled() && f > 2) || f >= 60 * 150 {
                 break;
@@ -1513,7 +1618,7 @@ mod tests {
             }
             s.handle(Cmd::Uploaded(std::mem::take(&mut acks)));
             let out = s.step();
-            acks = front.frame(out.events);
+            acks = front.frame(out.events, s.here());
             if frame >= stop_dig_at && s.terrain.batch_wait().0 == 0 {
                 break;
             }
@@ -1554,7 +1659,7 @@ mod tests {
         });
         while !s.settled() || s.tick < 3 {
             let events = s.step().events;
-            let acks = FakeFront::new(1000).frame(events);
+            let acks = FakeFront::new(1000).frame(events, s.here());
             s.handle(Cmd::Uploaded(acks));
             std::thread::sleep(Duration::from_millis(2));
         }
@@ -1661,7 +1766,7 @@ mod tests {
         // the last meshes to arrive are shown one step later
         while !std::mem::replace(&mut done, s.settled() && s.tick >= from + 3) {
             let events = s.step().events;
-            let acks = front.frame(events);
+            let acks = front.frame(events, s.here());
             s.handle(Cmd::Uploaded(acks));
             std::thread::sleep(Duration::from_millis(4));
             // long, for a machine busy with other tests
@@ -1693,7 +1798,7 @@ mod tests {
             !events.iter().any(gone),
             "nothing leaves the screen at once"
         );
-        front.frame(events);
+        front.frame(events, s.here());
         settle(&mut s, &mut front);
         let after = ids(&s);
         assert!(after.len() > 30, "{} chunks", after.len());
@@ -1726,7 +1831,7 @@ mod tests {
             caught += (s.terrain.busy_workers() > 0) as usize;
             s.handle(Cmd::SetEdits(vec![]));
             events.extend(s.step().events);
-            let acks = front.frame(events);
+            let acks = front.frame(events, s.here());
             s.handle(Cmd::Uploaded(acks));
             settle(&mut s, &mut front);
             let old = s.terrain.shown.iter().filter(|k| s.terrain.ahead(k));
@@ -1748,7 +1853,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(1));
             s.handle(Cmd::SetEdits(vec![hole]));
             events.extend(s.step().events);
-            let acks = front.frame(events);
+            let acks = front.frame(events, s.here());
             s.handle(Cmd::Uploaded(acks));
             settle(&mut s, &mut front);
             assert_eq!(look(&s), right, "the hole should show");
@@ -1806,7 +1911,7 @@ mod tests {
                 events.extend(s.step().events);
                 std::thread::sleep(Duration::from_millis(5));
             }
-            let acks = front.frame(events);
+            let acks = front.frame(events, s.here());
             s.handle(Cmd::Uploaded(acks));
             for (n, chunks) in scoops.iter().enumerate() {
                 let has = |(k, v): &(NodeKey, u64)| s.terrain.versions(k).1.map(|x| x >= *v);
@@ -1857,7 +1962,7 @@ mod tests {
                 events.extend(s.step().events);
                 std::thread::sleep(Duration::from_secs_f64(FRAME_S / 20.0));
             }
-            let acks = front.frame(events);
+            let acks = front.frame(events, s.here());
             s.handle(Cmd::Uploaded(acks));
             worst = worst.max(dug(&s));
             torn = torn.max(s.terrain.torn);
@@ -1938,12 +2043,12 @@ mod tests {
             EditOp::ball(cell, p, 3.0 / r_m, EditMode::Dig),
         ));
         let mut front = FakeFront::new(8);
-        let mut acks = front.frame(s.step().events);
+        let mut acks = front.frame(s.step().events, s.here());
         assert!(s.terrain.batch_wait().0 > 0, "nothing to wait for");
         s.terrain.stand_still(60.0);
         for _ in 0..600 {
             s.handle(Cmd::Uploaded(std::mem::take(&mut acks)));
-            acks = front.frame(s.step().events);
+            acks = front.frame(s.step().events, s.here());
             if s.terrain.batch_wait().0 == 0 {
                 break;
             }
@@ -2008,7 +2113,7 @@ pub mod probes {
             });
             s.handle(Cmd::Uploaded(std::mem::take(&mut acks)));
             let out = s.step();
-            acks = front.frame(out.events);
+            acks = front.frame(out.events, s.here());
             let covered = s.stats.covered_at(cell, &p) * WorldParams::default().r_meters;
             if moving {
                 move_min = move_min.min(covered);
@@ -2156,7 +2261,7 @@ pub mod probes {
                     }
                 }
                 draws = out.draws.unwrap_or(draws);
-                acks = front.frame(out.events);
+                acks = front.frame(out.events, s.here());
                 if s.settled() && f > 5 {
                     if std::mem::take(&mut to_dig) == 0 {
                         break;
@@ -2257,7 +2362,7 @@ pub mod probes {
                     .iter()
                     .filter(|e| matches!(e, MeshEvent::Add { .. }))
                     .count();
-                *acks = front.frame(out.events);
+                *acks = front.frame(out.events, s.here());
                 frame += 1;
                 let secs = t0.elapsed().as_secs_f64();
                 if !s.terrain.editing() {
@@ -2332,7 +2437,7 @@ pub mod probes {
             let t0 = Instant::now();
             let out = s.step();
             worst_step = worst_step.max(t0.elapsed().as_secs_f64());
-            acks = front.frame(out.events);
+            acks = front.frame(out.events, s.here());
             if s.terrain.editing() {
                 lag_frames += 1;
             }
@@ -2445,7 +2550,7 @@ pub mod probes {
             });
             s.handle(Cmd::Uploaded(std::mem::take(&mut acks)));
             let o = s.step();
-            acks = front.frame(o.events);
+            acks = front.frame(o.events, s.here());
             f += 1;
             if (s.settled() && f > 2) || f >= 60 * 30 {
                 break;
@@ -2496,7 +2601,7 @@ pub mod probes {
             let tw = Instant::now();
             let o = s.step();
             worst_step = worst_step.max(tw.elapsed().as_secs_f64());
-            acks = front.frame(o.events);
+            acks = front.frame(o.events, s.here());
             let (batches, age, _need) = s.terrain.batch_wait();
             worst_age = worst_age.max(age);
             if batches > 0 && age > 0.5 {

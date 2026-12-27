@@ -3,7 +3,7 @@
 pub use h3_space::{cull, frame, local, lorentz, rng, tiling};
 pub use h3_terrain::{
     bake, edits, field, gravity, helpers, islands, materials, mesh, mushrooms, params, places,
-    shine, solid, stream, terrain, testworld, tree, visibility, voxel,
+    shine, solid, stream, terrain, testworld, tree, uploads, visibility, voxel,
 };
 
 pub mod camera;

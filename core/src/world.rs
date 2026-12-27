@@ -25,7 +25,7 @@ use crate::places::{Older, Places};
 use crate::player::{FieldQuery, Input, Mode, Player};
 use crate::solid::spawn_slot;
 use crate::stream::{Cmd, Out, Snapshot, StreamStats, Streamer, Yield};
-pub use crate::stream::{Draw, MeshEvent, MeshKind};
+pub use crate::stream::{Draw, MeshEvent, MeshKind, Order};
 use crate::testworld::TestWorld;
 use crate::tiling::*;
 use crate::tree::first_limb;
@@ -914,7 +914,7 @@ impl World {
                         id,
                         kind: MeshKind::Debug,
                         data,
-                        priority: -2.0,
+                        order: Order::Now(-2.0),
                     });
                     self.debug.shown = Some((id, cell));
                     self.debug.making = None;
@@ -1688,6 +1688,11 @@ impl World {
     /// death point's chart and the view follows it.
     pub fn view(&self) -> M4 {
         self.camera.frame.m.linv()
+    }
+
+    /// Where the camera is.
+    pub fn camera_pos(&self) -> Position {
+        Position::new(self.camera.frame.cell, self.camera.frame.m.col(3))
     }
 
     /// The cell the world is drawn in: the camera's cell. While alive this is

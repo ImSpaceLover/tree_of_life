@@ -28,7 +28,6 @@ use godot::classes::{
 };
 use godot::global::{Key, MouseButton};
 use godot::prelude::*;
-use h3core::mesh::MeshData;
 use h3core::params::WorldParams;
 use h3core::player::Mode;
 use h3core::tiling::Cell;
@@ -101,8 +100,7 @@ pub struct HyperWorld {
     /// Show on the terrain what the brush would take.
     pub(crate) dig_cursor: bool,
     /// New meshes waiting for upload, and the per-frame upload budget.
-    /// Meshes waiting for upload, farthest first: the nearest is popped next.
-    pub(crate) uploads: Vec<(f32, u64, MeshData, bool)>,
+    pub(crate) uploads: h3core::uploads::Uploads,
     #[export]
     pub(crate) upload_budget_ms: f64,
     /// Inputs injected by scripts (tests, demos), one per frame.

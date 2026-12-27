@@ -497,6 +497,9 @@ pub struct FieldIndex {
     by_cell: HashMap<Cell, Vec<Cell>>,
     indexed: HashSet<Cell>,
     cache: HashMap<Cell, Arc<CellField>>,
+    /// How often the generated terrain of each cell has changed, and that of all of them.
+    changes: HashMap<Cell, u64>,
+    worlds: u64,
     /// The edits, baked per cell.
     bake: Baker,
     makeup: Makeup,
@@ -513,11 +516,25 @@ impl FieldIndex {
     /// Take the baking grid (see `bake::bake_grid`) and the makeup of this world.
     pub fn set_world(&mut self, params: &crate::params::WorldParams) {
         self.makeup = Makeup::of(params);
+        self.worlds += 1;
         let (level, band) = crate::bake::bake_grid(params);
         if (level, band) != (self.bake.level, self.bake.band) {
             self.bake.set_grid(level, band);
             self.cache.clear();
         }
+    }
+    /// Goes up whenever the generated terrain of any of `cells` changes, but not when
+    /// somebody digs there.
+    pub fn changes(&self, cells: impl IntoIterator<Item = Cell>) -> u64 {
+        let of = |c| self.changes.get(&c).unwrap_or(&0);
+        self.worlds + cells.into_iter().map(of).sum::<u64>()
+    }
+    fn changed(&mut self, cells: &[Cell]) {
+        for c in cells {
+            *self.changes.entry(*c).or_default() += 1;
+        }
+        self.invalidate(cells);
+        self.bake.changed(cells);
     }
     pub fn bake_level(&self) -> u8 {
         self.bake.level
@@ -559,8 +576,7 @@ impl FieldIndex {
             // `grown_in` finds it; only what was read too early is out of date
             let mut touched: Vec<Cell> = self.cache.keys().cloned().collect();
             touched.retain(|c| block_of(*c, SLOT) == solid.slot);
-            self.invalidate(&touched);
-            self.bake.changed(&touched);
+            self.changed(&touched);
             return touched;
         }
         let touched: Vec<Cell> = solid.by_cell().keys().cloned().collect();
@@ -571,8 +587,7 @@ impl FieldIndex {
             let at = here.partition_point(|s| *s < solid.slot);
             here.insert(at, solid.slot);
         }
-        self.invalidate(&touched);
-        self.bake.changed(&touched);
+        self.changed(&touched);
         touched
     }
     pub fn remove_solid(&mut self, solid: &Solid) {
@@ -588,8 +603,7 @@ impl FieldIndex {
                 }
             }
         }
-        self.invalidate(&touched);
-        self.bake.changed(&touched);
+        self.changed(&touched);
     }
     pub fn invalidate(&mut self, cells: &[Cell]) {
         for c in cells {

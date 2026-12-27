@@ -10,6 +10,7 @@ use h3core::cull::Ball;
 use h3core::lorentz::V4;
 use h3core::mesh::MeshData;
 use h3core::tiling::Cell;
+use h3core::uploads::Upload;
 use h3core::world::{MeshEvent, MeshKind};
 use std::collections::HashSet;
 
@@ -248,26 +249,21 @@ impl HyperWorld {
     /// (`delta` seconds) it is a share of them, or little would ever arrive.
     pub(crate) fn apply_events(&mut self, delta: f64) {
         let budget_ms = self.upload_budget_ms.max(UPLOAD_SHARE * delta * 1000.0);
-        let mut added = false;
         for e in std::mem::take(&mut self.world.events) {
             match e {
                 MeshEvent::Add {
                     id,
-                    data,
-                    priority,
                     kind,
-                } => {
-                    self.uploads
-                        .push((priority, id, data, matches!(kind, MeshKind::Debug)));
-                    added = true;
-                }
+                    data,
+                    order,
+                } => self.uploads.add(id, kind, data, order),
                 MeshEvent::Remove { id } => {
                     if let Some(i) = self.insts.remove(&id) {
                         let mut rs = RenderingServer::singleton();
                         rs.free_rid(i.instance);
                         rs.free_rid(i.mesh);
                     } else {
-                        self.uploads.retain(|(_, u, _, _)| *u != id);
+                        self.uploads.remove(id);
                     }
                 }
             }
@@ -275,21 +271,16 @@ impl HyperWorld {
         if self.uploads.is_empty() {
             return;
         }
-        if added {
-            // of equals the oldest first: the chunks of an edit all matter the same, and
-            // those of the next one must not hold up what the screen waits for
-            self.uploads
-                .sort_by(|a, b| b.0.total_cmp(&a.0).then(b.1.cmp(&a.1)));
-        }
+        self.uploads.sort(&self.world.camera_pos());
         let scenario = match self.base().get_world_3d() {
             Some(w) => w.get_scenario(),
             None => return,
         };
         let t0 = std::time::Instant::now();
         let mut done = vec![];
-        while let Some((_, id, mut data, lines)) = self.uploads.pop() {
+        while let Some(Upload { id, kind, data, .. }) = self.uploads.next_one() {
             done.push(id);
-            let mesh = self.make_mesh(&data, lines);
+            let mesh = self.make_mesh(&data, matches!(kind, MeshKind::Debug));
             let mut rs = RenderingServer::singleton();
             let instance = rs.instance_create2(mesh, scenario);
             let big = 1.0e7;
@@ -308,16 +299,13 @@ impl HyperWorld {
                     cell: Cell::new(i64::MIN, 0, 0),
                     wanted: false,
                     visible: false,
-                    parts: match std::mem::take(&mut data.parts) {
-                        p if p.is_empty() => Ball::around(&data.pos).into_iter().collect(),
-                        p => p,
-                    },
                     tris: data.tris(),
                     clear: [(&data.idx, false), (&data.clear, true)]
                         .into_iter()
                         .filter(|(idx, _)| !idx.is_empty())
                         .map(|(_, clear)| clear)
                         .collect(),
+                    parts: data.parts,
                 },
             );
             if t0.elapsed().as_secs_f64() * 1000.0 > budget_ms {

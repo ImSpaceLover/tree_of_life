@@ -410,7 +410,7 @@ impl World {
             id,
             kind: MeshKind::Tube,
             data,
-            priority: 0.0,
+            order: Order::Now(0.0),
         });
         let foot = Position::new(home.cell, end(1.0));
         self.beacon = Some(Beacon {

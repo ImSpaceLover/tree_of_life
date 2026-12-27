@@ -21,9 +21,10 @@ use crate::frame::Position;
 use crate::lorentz::*;
 use crate::mesh::MeshData;
 use crate::solid::Solid;
-use crate::stream::{MeshEvent, MeshKind};
+use crate::stream::{MeshEvent, MeshKind, Order};
 use crate::tiling::*;
-use crate::voxel::{self, NodeJob, NodeKey, CHUNK_N};
+use crate::voxel::{self, NodeJob, NodeKey, Undug, CHUNK_N};
+use h3_space::cull::Ball;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Condvar, Mutex};
@@ -33,6 +34,8 @@ use std::time::{Duration, Instant};
 const CHUNK_CACHE: usize = 1500;
 /// Chunks split while closer than this many times their size.
 const SPLIT: f64 = 1.8;
+/// For so many chunks the generated terrain is kept while you dig (0.3 MB each).
+const UNDUG: usize = 64;
 /// Jobs queued per worker; the rest wait in the scheduler, sorted by distance.
 const QUEUE_PER_WORKER: usize = 3;
 /// More versions of a chunk than one world ever has (see `Terrain::base`).
@@ -70,6 +73,7 @@ struct Job {
     key: NodeKey,
     version: u64,
     job: NodeJob,
+    undug: Option<Arc<Undug>>,
 }
 
 #[derive(Default)]
@@ -118,6 +122,25 @@ impl Forced {
     }
 }
 
+/// The generated terrain in some chunks, the state of the world it is from
+/// ([`FieldIndex::changes`]) and when it was last asked for.
+type Kept = HashMap<NodeKey, (u64, u64, Arc<Undug>)>;
+
+/// The generated terrain in `key`, to be kept while somebody digs there.
+fn kept_undug(all: &mut Kept, key: &NodeKey, ctx: &Ctx) -> Arc<Undug> {
+    let now = ctx.index.changes(voxel::owner_cells(key.cell));
+    if all.len() >= UNDUG && !all.contains_key(key) {
+        let oldest = all.iter().min_by_key(|(_, u)| u.1).map(|(k, _)| *k);
+        oldest.and_then(|k| all.remove(&k));
+    }
+    let u = all.entry(*key).or_default();
+    if u.0 != now {
+        (u.0, u.2) = (now, Arc::default());
+    }
+    u.1 = ctx.tick;
+    u.2.clone()
+}
+
 pub struct Terrain {
     queue: Arc<Queue>,
     workers: Vec<std::thread::JoinHandle<()>>,
@@ -147,6 +170,8 @@ pub struct Terrain {
     /// For the cells of the last selection: which chunks may have any surface, with the
     /// field that was found in. A dig changes that of its own cell and leaves the rest.
     surface: HashMap<Cell, (Arc<CellField>, HashMap<NodeKey, bool>)>,
+    /// The chunks that were dug in last.
+    undug: Kept,
     /// Uploaded meshes of batched chunks, waiting for the rest of their batch.
     held: HashMap<NodeKey, Built>,
     shown_dirty: bool,
@@ -198,7 +223,9 @@ fn worker(queue: Arc<Queue>, done: Sender<(NodeKey, u64, MeshData)>) {
                 st = queue.cv.wait(st).unwrap();
             }
         };
-        let m = voxel::mesh_node(&job.job);
+        let mut m = voxel::mesh_dug(&job.job, job.undug.as_deref());
+        // here, not where the game's frames wait for it
+        m.parts = Ball::around(&m.pos).into_iter().collect();
         std::thread::sleep(slow);
         queue.state.lock().unwrap().active -= 1;
         queue.cv.notify_one();
@@ -259,6 +286,7 @@ impl Terrain {
             key_versions: HashMap::new(),
             batches: VecDeque::new(),
             surface: HashMap::new(),
+            undug: HashMap::new(),
             held: HashMap::new(),
             shown_dirty: true,
             select_dirty: true,
@@ -323,6 +351,7 @@ impl Terrain {
         // a worker may still be busy with a mesh of the world that is gone
         self.base = (self.base / WORLD + 1) * WORLD;
         self.held.clear();
+        self.undug.clear();
         self.batches.clear();
         self.surface.clear();
         while self.done.try_recv().is_ok() {}
@@ -369,6 +398,7 @@ impl Terrain {
     pub fn invalidate_all(&mut self) {
         self.base += 1;
         self.surface.clear();
+        self.undug.clear();
         self.built.values_mut().for_each(|b| b.stale = true);
     }
 
@@ -594,14 +624,17 @@ impl Terrain {
                 self.hold_or_install(key, b, ctx.events, ctx.tick);
             } else {
                 // edited chunks upload first, then nearer ones
-                let ph = to_half(&chart_map(cell, key.cell).apply(p));
                 let edited = self.batched(&key);
-                let priority = if edited { -1.0 } else { key.dist(ph) as f32 };
+                let order = if edited {
+                    Order::Now(-1.0)
+                } else {
+                    Order::Near(key.cell)
+                };
                 ctx.events.push(MeshEvent::Add {
                     id,
                     kind: MeshKind::Voxel,
                     data: m,
-                    priority,
+                    order,
                 });
                 self.incoming_ids.insert(id, key);
                 self.incoming.insert(key, b);
@@ -790,6 +823,7 @@ impl Terrain {
                 let f: Arc<CellField> = ctx.index.cell_field(ctx.solids, c);
                 map.insert(c, f);
             }
+            let undug = first.map(|_| kept_undug(&mut self.undug, key, ctx));
             let job = NodeJob {
                 key: *key,
                 fields: Arc::new(map),
@@ -804,6 +838,7 @@ impl Terrain {
                 key: *key,
                 version: v,
                 job,
+                undug,
             });
         }
         jobs.reverse(); // farthest first: workers pop the nearest

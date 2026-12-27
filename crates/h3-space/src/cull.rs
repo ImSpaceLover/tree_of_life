@@ -50,7 +50,8 @@ impl Ball {
         let (mut best_c, mut best_k) = (c, k);
         for i in 0..6 {
             let d = k.max(1.0).acosh();
-            if d < 1e-12 {
+            // so near that there is no telling which way
+            if d < 1e-7 {
                 break;
             }
             c = hnorm(&exp_map(&c, &toward(&c, &far), d / (i as f64 + 3.0)));
@@ -155,6 +156,18 @@ mod tests {
         let out = exp_map(&on_edge, &n, 0.1);
         assert!(f.visible(&Ball::new(out, 0.1001)), "touches the side");
         assert!(!f.visible(&Ball::new(out, 0.0999)), "just past the side");
+    }
+
+    /// The ball around a speck, wherever it is, is a speck there.
+    #[test]
+    fn a_ball_around_almost_nothing() {
+        let mut rng = Rng::new(3);
+        for _ in 0..500 {
+            let p = at([0; 3].map(|_| 3.0 * rng.next() - 1.5));
+            let b = Ball::around(&[p.map(|x| x as f32); 3]).unwrap();
+            assert!(valid_point(&b.center) && b.radius() < 1e-5, "{b:?}");
+            assert!(hdist(&b.center, &p) < 1e-5);
+        }
     }
 
     /// Whatever the real projection puts on screen is never culled, from any camera
