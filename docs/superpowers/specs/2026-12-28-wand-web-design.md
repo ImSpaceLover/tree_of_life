@@ -75,11 +75,21 @@ multiplies by.
 | --- | --- | --- | --- | --- | --- | --- |
 | Left | Left, hold to repeat | 1 | 1 | 1 | 1 | 1 |
 | Right | Right, hold to repeat | 2 | 2 | 1.5 | 2.5 | 4 |
-| Continuous | None: always | 0.1 | 0.1 | 0.3 | 0.4 | 0.25 |
+| Continuous | None: while the wand is selected | 0.1 | 0.1 | 0.3 | 0.4 | 0.25 |
 
-**Continuous can't be switched off** (decided). It casts for as long as you hold the wand,
-and that is its price: whatever is on it takes mana before the buttons get any. To stop it,
-change the web. The F switch goes. A wand lying on the loom's screen casts nothing (my call).
+**Continuous has no switch** (decided). It casts for as long as the wand is selected in the
+hotbar, and never otherwise (decided). That is its price: whatever is on it takes mana before
+the buttons get any. The F switch goes. A wand lying on the loom's screen casts nothing (my
+call).
+
+**Selecting,** which the hotbar can't do yet (how is my call):
+
+- Key 1 selects the wand. Keys 2 to 4 select a twig, or an empty hand where nothing is.
+  Food there is eaten at once, as today, and what was selected stays selected.
+- The selected place is marked, not by colour alone, and Wick holds what is selected.
+- With the wand put away the buttons cast nothing and it goes on refilling. What it cast
+  before lasts its time: Light from Continuous is gone after at most 9 s.
+- You start, and load, with the wand selected.
 
 Left and Continuous are decided, but for the last column. Both wands use this table. Others
 will have their own: that is what makes a wand good for Light and Glide (decided).
@@ -231,8 +241,8 @@ Everything Sever is made of has to be cut first, so a wand without it would be a
 The user's answer is a fallen twig, which therefore belongs here (how is my call):
 
 - Fallen twigs, stuck seeds and small glowing mushrooms are picked up with E, without mana.
-- A twig gives wood, as today. Wood can go on the keys 2 to 4, and the key strikes with it:
-  power 10, reach 2.2 m, twice a second, no mana, and the wood isn't used up.
+- A twig gives wood, as today. Wood can go on the keys 2 to 4. Selected, it strikes with
+  the left button: power 10, reach 2.2 m, twice a second, no mana, and the wood isn't used up.
 - What grows has no health until the next project, so a strike cuts it like Sever does.
 
 ## The loom screen
@@ -305,6 +315,8 @@ The user chose the first, without the automatic joining that was proposed with i
 - Tests cover: modifiers before and after a Fork, a loop, a loop through a Hatch, running
   out of mana half way, a Late Bloom on a Bolt that hits sooner, and random webs that always
   end.
+- Tests show that Continuous casts nothing while a twig or an empty hand is selected, and
+  starts again with the wand.
 - Tests show that a spell that achieves nothing costs its full mana, as does a modifier that
   changes nothing.
 - Tests show that a loop without spells, one of skipped spells and a Fork into itself end.
