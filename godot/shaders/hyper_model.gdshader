@@ -30,6 +30,12 @@ uniform bool bend = false;
 uniform int made_of = -1;
 // Where the middle of its tree was, across the length of the piece (its x axis).
 uniform vec2 pith = vec2(0.0);
+// A model of tools/slice: the texture is its color, the color of its vertices is what that
+// comes to from afar, their alpha is 0 where it glows, and UV2.x says how far (m) it sways.
+uniform bool painted = false;
+// Many of them in one mesh: each has its own light, as fruit_light but in the frame of all,
+// and how open to the sky it stands in the alpha of its color.
+uniform bool many = false;
 // So many texels are on an item from end to end.
 const float ITEM_TEXELS = 24.0;
 
@@ -39,12 +45,24 @@ varying vec4 vn;
 varying vec3 local;
 varying flat vec3 side;
 varying flat float size;
+varying flat vec4 shone;
+varying flat float open_here;
 
 void vertex() {
+	mat4 m = mat4(m0, m1, m2, m3);
+	shone = many ? vec4((m * vec4(INSTANCE_CUSTOM.xyz, 0.0)).xyz, INSTANCE_CUSTOM.w) : fruit_light;
+	open_here = many ? clamp(INSTANCE_CUSTOM.w < 0.0 ? 0.0 : COLOR.a * 2.0 - 1.0, 0.0, 1.0) : open_sky;
 	local = VERTEX;
 	side = NORMAL;
 	size = length(MODEL_MATRIX[0].xyz);
-	vec3 v = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz / hyp_r_meters;
+	vec3 at = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	if (painted && UV2.x > 0.0) {
+		// what stands near each other sways nearly alike, as in a breath of air
+		vec3 root = MODEL_MATRIX[3].xyz;
+		float t = TIME * 1.1 + dot(root, vec3(0.31, 0.17, 0.27));
+		at += UV2.x * (normalize(MODEL_MATRIX[0].xyz) * sin(t) + normalize(MODEL_MATRIX[2].xyz) * 0.6 * sin(1.37 * t + 1.0));
+	}
+	vec3 v = at / hyp_r_meters;
 	vec3 n = normalize(mat3(MODEL_MATRIX) * NORMAL);
 	vec4 h;
 	vec4 hn;
@@ -59,7 +77,6 @@ void vertex() {
 		h = vec4(v, 1.0) * inversesqrt(max(1.0 - s * s, 1e-6));
 		hn = vec4(n, dot(n, v));
 	}
-	mat4 m = mat4(m0, m1, m2, m3);
 	vh = m * h;
 	vn = m * hn;
 	POSITION = PROJECTION_MATRIX * vec4(vh.xyz * klein_scale, vh.w);
@@ -92,16 +109,36 @@ void fragment() {
 	float d = hyp_dist(h);
 	vec4 n = vn + md(vn, h) * h;
 	n *= inversesqrt(max(md(n, n), 1e-30));
-	// at an outline the color can be a little below 0 (see hyper.gdshader)
-	vec3 base = albedo.rgb * max(COLOR.rgb, 0.0) * texture(albedo_tex, UV).rgb;
+	vec3 base;
+	bool glows = glow;
+	if (painted) {
+		glows = COLOR.a < 0.25;
+		vec2 x = UV * vec2(textureSize(albedo_tex, 0));
+		vec2 foot = fwidth(x);
+		// texels that got too small to see give way to the color of the whole face
+		float shown = 1.0 - smoothstep(0.8, 1.6, max(foot.x, foot.y));
+		vec3 near = textureLod(albedo_tex, UV, 0.0).rgb;
 #if CURRENT_RENDERER == RENDERER_COMPATIBILITY
-	// Forward+ has done this to every source_color
-	base = pow(base, vec3(2.2));
+		base = mix(pow(max(COLOR.rgb, 0.0), vec3(1.0 / 2.2)), near, shown);
+#else
+		base = hyp_in(mix(max(COLOR.rgb, 0.0), near, shown));
 #endif
+	} else {
+		// at an outline the color can be a little below 0 (see hyper.gdshader)
+		base = albedo.rgb * max(COLOR.rgb, 0.0) * texture(albedo_tex, UV).rgb;
+#if CURRENT_RENDERER == RENDERER_COMPATIBILITY
+		// Forward+ has done this to every source_color
+		base = pow(base, vec3(2.2));
+#endif
+	}
 	if (made_of >= 0) {
 		base *= grain(item_grain(d), made_of);
 	}
-	vec4 shine = vec4(fruit_light.xyz, dot(fruit_light.xyz, h.xyz) / h.w);
-	vec3 col = hyp_lit(h, d, n, base, glow ? 1.0 : 0.25, open_sky, hyp_shine(n, shine, fruit_light.w));
-	ALBEDO = hyp_out(hyp_haze(col, h, d, glow, open_sky));
+	vec4 shine = vec4(shone.xyz, dot(shone.xyz, h.xyz) / h.w);
+	float kind = painted ? 0.25 : (glows ? 1.0 : 0.25);
+	vec3 col = hyp_lit(h, d, n, base, kind, open_here, hyp_shine(n, shine, shone.w));
+	if (painted && glows) {
+		col = base * (1.0 + 0.35 * max(hyp_facing(h, n), 0.0));
+	}
+	ALBEDO = hyp_out(hyp_haze(col, h, d, glows, open_here));
 }

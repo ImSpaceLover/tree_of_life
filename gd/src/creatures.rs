@@ -25,7 +25,7 @@ pub(crate) struct Creatures {
 }
 
 fn scene_of(kind: u32) -> Option<String> {
-    Kind::of(kind).map(|k| format!("res://models/proto_{}.glb", k.name))
+    Kind::of(kind).map(|k| format!("res://models/creatures/{}.glb", k.name))
 }
 
 /// `part` as seen from `body`: both are in metres, a few metres apart.

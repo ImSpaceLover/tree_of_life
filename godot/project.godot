@@ -14,6 +14,16 @@ config/features=PackedStringArray("4.6", "Forward Plus")
 window/size/viewport_width=1600
 window/size/viewport_height=900
 
+[importer_defaults]
+
+scene={
+"gltf/embedded_image_handling": 3,
+"meshes/create_shadow_meshes": false,
+"meshes/generate_lods": false,
+"meshes/ensure_tangents": false,
+"meshes/light_baking": 0
+}
+
 [rendering]
 
 renderer/rendering_method="forward_plus"

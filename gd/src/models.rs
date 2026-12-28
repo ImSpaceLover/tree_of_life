@@ -55,6 +55,9 @@ impl Models {
                 };
                 m.set_shader_parameter("albedo", &color.to_variant());
                 m.set_shader_parameter("glow", &glow.to_variant());
+                // what tools/slice made says so in the name of its material
+                let painted = b.get_name().to_string() == "painted";
+                m.set_shader_parameter("painted", &painted.to_variant());
                 for name in ["made_of", "pith"] {
                     if b.has_meta(name) {
                         m.set_shader_parameter(name, &b.get_meta(name));

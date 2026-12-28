@@ -43,7 +43,7 @@ func _run() -> void:
 		if h["mode"] == "walking" and h["surface_m"] < 1.0 and h["voxel_nodes"] == h["voxel_targets"] and h["voxel_nodes"] > 0:
 			break
 	w.inject_input({"pitch": -0.2})
-	var id: int = w.spawn_model("res://models/proto_spider.glb", 2.2, 0.0)
+	var id: int = w.spawn_model("res://models/creatures/spider.glb", 2.2, 0.0)
 	if id == 0:
 		print(w.hud())
 		_check(false, "the spider was not placed")
