@@ -91,7 +91,7 @@ Keep dark moving parts separate from the shell and pale cutting edges clear of t
 | Fork | Branching coral with two bright tips | Copy to both arms |
 | Swift | Swept moth wing | Accelerate a shot |
 | Thorn | Barbed spine | Pierce on impact |
-| Echo | Whorled shell | Carry a continuation to impact |
+| Hatch | Whorled shell | Carry a continuation to impact |
 | Silk | Cocoon paying out one strand | Launch a line |
 | Anchor | Roots gripping a stone | Pin at the hit |
 | Cut | Paired mandibles around broken silk | Clear a socket |
@@ -123,7 +123,7 @@ Keep each view's centre independent. Provide a way to focus a cell and return ho
 
 Both networks use the regular H² {7,3} tiling. In a Poincaré disk, three heptagons meet at 120 degrees. Geodesic edges follow diameters or circular arcs orthogonal to the boundary. The centre and first two rings contain 29 cells. Only shared edges connect. A heptagon has no directly opposite edge.
 
-In Living Weave, trace the pulse from Root through sequential modifiers. Fork copies pending modifiers. Echo carries a continuation to impact. Distinguish branches by labels as well as colour. Show consumed modifiers and termination. A useful test sends Swift into Thorn on one arm and Echo into Silk followed by Anchor on the other. Keep programming independent of the four quick-access tools. Costs and loop rules remain open.
+In Living Weave, trace the pulse from Root through sequential modifiers. Fork copies pending modifiers. Hatch carries a continuation to impact. Distinguish branches by labels as well as colour. Show consumed modifiers and termination. A useful test sends Swift into Thorn on one arm and Hatch into Silk followed by Anchor on the other. Keep programming independent of the four quick-access tools. Costs and loop rules remain open.
 
 ### Menu
 

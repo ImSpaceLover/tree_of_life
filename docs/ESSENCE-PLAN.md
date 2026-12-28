@@ -116,7 +116,9 @@ one thing, wherever it is. Any spell can go anywhere.
   - **Active range** is how far the effect itself reaches.
   - Light has only an active range, Glide only a cast range. Perception has
     both: how far you see, and who gets it.
-- **Structures:** Bind.
+  - Silk and Gravity have only a cast range: they hold or lift every creature in
+    it. Where there is none, they move you.
+- **Structures:** Bind, see [Building](#5-building-being-designed).
 - Modifiers, paths and cast types are the others.
 
 - Light costs 5 mana for 90 s and reaches 45 m, so 13 m in Continuous.
@@ -140,11 +142,10 @@ you find on the bark.
 
 - **Fork** splits it. A modifier before it goes to both arms, at full strength,
   and each spell pays for it. One after it changes only its own arm.
-- **Payload** (working name, a thematic one is to be chosen, but not Echo): the
-  rest of the branch happens where the last spell hits, pointing away from the
-  surface.
-- **Timed payload** (working name): the rest happens where the projectile or
-  effect is once it has existed for that time.
+- **Hatch:** the rest of the branch happens where the last spell hits, pointing
+  away from the surface.
+- **Late Bloom:** the rest happens where the projectile or effect is once it has
+  existed for that time. If it ends sooner, the rest happens there and then.
 - Both can be chained, cost full mana and lose no strength.
 - **Loops** are allowed. Each time the pulse comes back to a spell, that costs
   twice as much as the last time: 1, 2, 4 and so on.
@@ -164,6 +165,22 @@ you find on the bark.
 
 ---
 
+## 5. Building (being designed)
+
+It should feel familiar to players of Valheim and Rust: walls, floors and
+crafting stations that you place. There is no hammer or other item for it.
+
+- **Spectral pieces** are free. You place them where you want them and nothing is
+  used up.
+- **Bind** makes the spectral pieces in an area real. That takes mana, and what
+  they are made of from the pouch.
+- **The first Bind** comes in a wand that grows on the tree: one of the growths
+  there are, which looks like a wand.
+- **A base** is where you hide from creatures, wake up again, place crafting
+  stations, which will be connected later, and farm.
+
+---
+
 ## Order
 
 1. Ground (done).
@@ -173,3 +190,4 @@ you find on the bark.
    Sail sits in a socket like the other spells, and Perception costs 3 mana a
    second.
 5. The web.
+6. Building.
