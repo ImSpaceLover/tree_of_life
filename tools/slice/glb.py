@@ -18,14 +18,14 @@ sys.path.insert(0, os.path.dirname(HERE))
 
 
 def png(rgb):
-    """An image (h, w, 3) of bytes as a PNG file."""
-    h, w, _ = rgb.shape
+    """An image (h, w, 3 or 4) of bytes as a PNG file."""
+    h, w, deep = rgb.shape
     raw = b"".join(b"\0" + rgb[y].tobytes() for y in range(h))
 
     def chunk(kind, data):
         return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
 
-    head = struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)
+    head = struct.pack(">IIBBBBB", w, h, 8, 2 if deep == 3 else 6, 0, 0, 0)
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", head) + chunk(b"IDAT", zlib.compress(raw, 9)) + chunk(b"IEND", b"")
 
 
@@ -51,14 +51,18 @@ class Mesh:
         """The mean colour of each face (linear)."""
         h, w, _ = self.image.shape
         out = np.zeros((len(self.pos), 3))
-        lin = linear(self.image)
+        lin = linear(self.image[..., :3])
+        # what is cut out doesn't count
+        on = self.image[..., 3:] / 255.0 if self.image.shape[2] == 4 else np.ones((h, w, 1))
+        many = np.full((len(self.pos), 1), 1e-6)
         weights = [(a / 6 + 1 / 12, b / 6 + 1 / 12) for a in range(6) for b in range(6 - a)]
         for a, b in weights:
             p = self.uv[:, 0] * (1 - a - b) + self.uv[:, 1] * a + self.uv[:, 2] * b
             x = np.clip(p[:, 0].astype(int), 0, w - 1)
             y = np.clip(p[:, 1].astype(int), 0, h - 1)
-            out += lin[y, x]
-        return out / len(weights)
+            out += lin[y, x] * on[y, x]
+            many += on[y, x]
+        return out / many
 
     def normals(self):
         n = np.cross(self.pos[:, 1] - self.pos[:, 0], self.pos[:, 2] - self.pos[:, 0])
@@ -190,7 +194,7 @@ def read(path):
         a = doc["accessors"][i]
         return np.frombuffer(part(a["bufferView"]), "<f4").reshape(-1, 3, wide)
 
-    image = np.array(Image.open(io.BytesIO(part(doc["images"][0]["bufferView"]))).convert("RGB"))
+    image = np.array(Image.open(io.BytesIO(part(doc["images"][0]["bufferView"]))).convert("RGBA"))
     h, w, _ = image.shape
     at = doc["meshes"][0]["primitives"][0]["attributes"]
     glows = values(at["COLOR_0"], 4)[:, 0, 3] < 0.25
@@ -235,7 +239,9 @@ def picture(mesh, size=256, yaw=0.6, pitch=0.35, back=(38, 52, 60), light=(0.35,
         uv = u[..., None] * mesh.uv[t, 0] + v[..., None] * mesh.uv[t, 1] + w[..., None] * mesh.uv[t, 2]
         tx = np.clip(uv[..., 0].astype(int), 0, tw - 1)
         ty = np.clip(uv[..., 1].astype(int), 0, th - 1)
-        col = mesh.image[ty, tx].astype(float) * (1.0 if mesh.glows[t] else lit[t])
+        texel = mesh.image[ty, tx]
+        on &= texel[..., 3] > 127 if texel.shape[-1] == 4 else True
+        col = texel[..., :3].astype(float) * (1.0 if mesh.glows[t] else lit[t])
         img[y0:y1 + 1, x0:x1 + 1][on] = col[on]
         part[on] = z[on]
     return np.clip(img, 0, 255).astype(np.uint8)

@@ -129,8 +129,8 @@ impl Bot {
         if self.w.is_dead() {
             return;
         }
-        if self.w.body_health().unwrap_or(0.0) < 60.0 && self.w.have("fruit") > 0 {
-            self.w.eat_good("fruit");
+        if self.w.body_health().unwrap_or(0.0) < 60.0 && self.w.have("mushroom") > 0 {
+            self.w.eat_good("mushroom");
         }
         if state(&self.w).mana < 25.0 && self.w.have("sap") > 2 {
             self.w.eat_good("sap");
@@ -653,7 +653,8 @@ impl Bot {
     }
 }
 
-/// Leave the tree from where you wake up, with Bolt and Gravity in the wand.
+/// Leave the tree from where you wake up, with Bolt and Gravity in the wand. The bot often
+/// dies on the way, so no test counts on it.
 fn leave(seed: u32) {
     let mut b = Bot::new(seed);
     hold(&mut b.w, FIRST, Spell::Bolt);
@@ -668,8 +669,26 @@ fn leave(seed: u32) {
 
 #[test]
 fn a_current_takes_you_to_another_tree() {
-    // here the fruit is not far
-    leave(2);
+    let mut b = Bot::new(2);
+    let home = b.w.nearest_tree().unwrap();
+    b.rest(120);
+    // at the nearest fruit, on the side its current leaves it
+    let s = state(&b.w);
+    let near = s.currents.iter();
+    let near = near.min_by(|x, y| b.far(&x.from).total_cmp(&b.far(&y.from)));
+    let c = *near.expect("a current");
+    let way = toward(&c.from.p, &c.to.in_chart(c.from.cell));
+    let out = c.sizes[0] + 3.0 / b.w.params.r_meters;
+    let mut at = Position::new(c.from.cell, exp_map(&c.from.p, &way, out));
+    at.rechart();
+    b.w.teleport_to(at);
+    let mut rode = false;
+    while b.w.nearest_tree() == Some(home) || state(&b.w).ride.is_some() {
+        assert!(b.ticks < 60 * 600, "still on the first tree");
+        rode |= state(&b.w).ride.is_some();
+        b.rest(10);
+    }
+    assert!(rode);
 }
 
 #[test]
@@ -694,12 +713,12 @@ fn play(seed: u32) {
     assert!(b.w.graft(SECOND, pocket.unwrap()), "{}", notice(&b.w));
     b.say("casts bolts");
     // 4: a Weaver, and the loom
-    b.gather("fruit", 4);
+    b.gather("mushroom", 6);
     b.hunt(KIND_WEAVER);
     b.make("loom");
     b.reload();
     // 5: spells of perception and movement
-    b.gather("fruit", 6);
+    b.gather("mushroom", 8);
     b.gather("sap", 8);
     b.hunt(KIND_FEEDER);
     b.make("graft_perception");

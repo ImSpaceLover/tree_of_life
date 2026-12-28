@@ -68,7 +68,8 @@ stations change.
 
 | Growth | Gives | Where |
 | --- | --- | --- |
-| Fallen twig, small sapling | Wood | Bare bark |
+| Fallen twig | Wood | Bare bark |
+| Small sapling | Wood and a seed | Bare bark |
 | Bark flake | Bark | Bare bark |
 | Exposed bast | Fibre | Bare bark |
 | Resin droplet, amber piece | Resin, amber | By resin and in cracks |
@@ -76,7 +77,6 @@ stations change.
 | Mushroom cluster, shelf fungus | Mushroom | Moss, shade |
 | Glowing mushroom | Glowcap | Moss |
 | Small fern | Leaf | Edge of the moss |
-| Fallen fruit | Fruit and seeds | Near fruits |
 | Sap blister | Sap | Lit bark |
 | Mineral nodule, lichen cluster | Minerals, lichen | Lichen |
 | Shed beetle shell | Chitin | Open bark, rare |

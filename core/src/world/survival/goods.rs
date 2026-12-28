@@ -343,7 +343,7 @@ pub static RECIPES: &[Recipe] = &[
     Recipe {
         makes: "ember_seed",
         label: "Ember seed",
-        needs: &[("seed", 2), ("fruit", 2), ("piece_resin", 1)],
+        needs: &[("seed", 2), ("sap", 2), ("piece_resin", 1)],
         at: At::Grafting,
     },
     Recipe {

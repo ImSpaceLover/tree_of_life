@@ -10,16 +10,22 @@ import sys
 import numpy as np
 
 import glb
-from paint import Painter, unit, vec
+from paint import Painter, cells, unit, vec
 
 UP = vec([0, 1, 0])
 MADE = []
 
 
-def growth(rate=35, seed=1):
+# Texels per metre: 6 cm for what stands and lies on the bark; moss and lichen, which are
+# the ground itself, have 15 cm, as large as those of the bark.
+FINE = 16.5
+COARSE = 6.7
+
+
+def growth(rate=FINE, seed=1, deep=0.4):
     def add(f):
         def make():
-            p = Painter(rate, seed)
+            p = Painter(rate, seed, deep)
             f(p)
             return p.mesh()
         MADE.append((f.__name__, make))
@@ -78,13 +84,17 @@ def cap(p, mat, at, r, high, lean=(0, 0), sides=8, tone=0.55, under="pale", dots
             out.append(at + q + [0, y + lean[0] * q[0] + lean[1] * q[2], 0])
         return out
 
+    def spots(q):
+        # light on top, dark toward the rim, and mottled
+        return 1.9 * np.clip((q[..., 1] - at[1]) / high, 0, 1) - 1.0 + 1.5 * cells(q * p.rate / 1.4 + 31, p.seed + 9)
+
     rim = ring(1.0, 0.0)
     rows = [ring(0.92, -0.12 * high), rim, ring(0.78, 0.55 * high), ring(0.42, 0.9 * high), [at + [0, high, 0]]]
     if plain:
-        p.skin(mat, [rim, ring(0.66, 0.68 * high), rows[-1]], caps=(False, False), tone=tone)
+        p.skin(mat, [rim, ring(0.66, 0.68 * high), rows[-1]], caps=(False, False), tone=tone, marks=spots)
         rows[0] = rim
     else:
-        p.skin(mat, rows[1:], caps=(False, False), tone=tone)
+        p.skin(mat, rows[1:], caps=(False, False), tone=tone, marks=spots)
         p.skin(mat, rows[:2], caps=(False, False), tone=tone - 0.22)
     inner = ring(0.2, 0.12 * high)
     n = sides
@@ -122,6 +132,52 @@ def shroom(p, at, high, r, mat, lean, **how):
 def frond(p, mat, at, a, long, up=0.9, wide=0.2, tone=0.5, parts=3, bow=0.18):
     d = way(a, up)
     p.leaf(mat, at, vec(at) + d * long, wide, up=way(a + math.pi, math.pi / 2 - up), parts=parts, bow=bow, tone=tone)
+
+
+# what cards are cut out as: x across from 0 to 1, y up from 0 to 1, and the size in texels
+
+
+def as_leaf(x, y, wide, high):
+    return (np.abs(x - 0.5) * 2 <= np.sin(np.pi * np.clip(y, 0, 1) ** 0.75) ** 0.8 + 0.12) & (y >= 0) & (y <= 1)
+
+
+def as_blades(seed, low=0.35):
+    """Blades of different heights side by side, one texel wide."""
+    def shape(x, y, wide, high):
+        n = max(round(wide), 1)
+        i = np.floor(np.clip(x, 0, 0.9999) * n)
+        k = np.modf(np.abs(np.sin(i * 12.9898 + seed * 78.233) * 43758.5453))[0]
+        # one of two blades is short
+        top = np.where((i + seed) % 2 < 1, 0.72 + 0.28 * k, low + 0.3 * k)
+        return (x >= 0) & (x < 1) & (y >= -0.2) & (y < top)
+    return shape
+
+
+def as_frond(x, y, wide, high):
+    """A rib with leaflets on both sides, a gap between each two."""
+    off = np.abs(x - 0.5) * wide
+    row = np.floor((y * high - 0.45 * off) / 1.0)
+    reach = 0.5 * wide * np.clip(np.sin(np.pi * np.clip(0.12 + 0.88 * y, 0, 1)) * 1.25, 0, 1)
+    return (y >= 0) & (y <= 1) & ((off <= 0.6) | ((row % 2 == 0) & (off <= reach)))
+
+
+def as_spray(x, y, wide, high):
+    """A twig with small leaves, two texels each."""
+    off = (x - 0.5) * wide
+    row = np.floor(y * high / 2)
+    side = np.where(row % 2 == 0, 1, -1)
+    reach = 0.5 * wide * np.sin(np.pi * np.clip(0.1 + 0.8 * y, 0, 1))
+    return (y >= 0) & (y <= 1) & ((np.abs(off) <= 0.5) | ((off * side > 0) & (np.abs(off) <= reach)) | (np.abs(off) < 0.45 * reach))
+
+
+def as_fan(seed, lobes=3):
+    """A fan that opens from the middle of its foot, its rim in lobes."""
+    def shape(x, y, wide, high):
+        a = np.arctan2((x - 0.5) * wide, np.maximum(y, 0) * high + 1e-6)
+        far = np.hypot((x - 0.5) * wide, y * high)
+        most = min(wide / 2, high)
+        return (y >= -0.1) & (far <= most * (0.86 + 0.16 * np.cos(lobes * 2 * a + seed)))
+    return shape
 
 
 # wood, bark and what comes out of it ---------------------------------------------------
@@ -222,9 +278,13 @@ def sapling(p):
         at = vec(top[i]) * (1 - t) + vec(top[i + 1]) * t
         e = at + way(a, 0.6) * long
         p.limb("wood", at, e, 0.03, 0.012, 3, tone=0.5, caps=(False, False))
-        for da, l, t in ((-1.0, 0.36, 1.0), (0.1, 0.42, 1.0), (1.1, 0.36, 1.0), (-0.6, 0.34, 0.55))[:many]:
-            d = way(a + da, p.rand(0.0, 0.6))
-            p.leaf("leaf", at + (e - at) * t, at + (e - at) * t + d * l, 0.15, tone=p.rand(0.42, 0.68), parts=2)
+        # sprays of leaves, one over another
+        for da, l, t, up in ((-0.75, 0.5, 0.75, 0.05), (0.75, 0.5, 0.75, 0.1), (0.0, 0.56, 0.9, 0.35), (0.3, 0.42, 0.6, 0.8))[:many]:
+            d = way(a + da, up)
+            side = way(a + da + math.pi / 2) * 0.42
+            q = at + (e - at) * t
+            droop = q + d * l * 0.55, q + d * l + [0, -0.1, 0]
+            p.strip("leaf", [q, *droop], [side, side, side], as_spray, tone=p.rand(0.45, 0.68))
 
 
 @growth(seed=7)
@@ -321,57 +381,63 @@ def mound(p, at, wide, long, high, sides=8, tone=0.5, tip=0.0):
     p.foot = None
 
 
-def shoots(p, at, wide, long, high, count, tall=(0.13, 0.26)):
-    """Short shoots standing out of a mound."""
+def fringe(p, at, wide, long, high, count, tall=0.45, seed=0):
+    """Tufts that hang over the foot of a mound, and stand on top of it, cut out of cards."""
+    at = vec(at)
     for i in range(count):
-        a, t = p.rand(0, 6.28), p.rand(0.05, 0.92) ** 0.6
-        x, z = wide * t * math.sin(a), long * t * math.cos(a)
-        y = high * (1 - t ** 3.2) * 0.96
-        d = unit([x / wide * 0.7 + p.rand(-0.3, 0.3), 1, z / long * 0.7 + p.rand(-0.3, 0.3)])
-        w = p.rand(0.035, 0.06)
-        q = vec(at) + [x, y - 0.05, z]
-        u = unit(np.cross(d, way(p.rand(0, 6))))
-        v = np.cross(d, u)
-        ring = [q + w * (u * math.cos(b) + v * math.sin(b)) for b in (0, -2.1, -4.2)]
-        p.skin("moss", [ring, [q + d * p.rand(*tall)]], caps=(False, False), tone=p.rand(0.55, 0.85))
+        a = math.tau * (i + p.rand(-0.25, 0.25)) / count
+        out = way(a) * [wide, 1, long]
+        side = way(a + math.pi / 2) * p.rand(0.6, 0.8)
+        q = at + out * 0.93 + [0, -0.08, 0]
+        p.card("moss", q - side / 2, q + side / 2, way(a) * 0.16 + [0, tall * p.rand(0.8, 1.15), 0], as_blades(i + seed), tone=0.5)
+    for i in range(max(count // 2, 2)):
+        a = 2.4 * i + p.rand(0, 1)
+        t = 0.62 * ((i + 0.3) / (count // 2)) ** 0.5
+        q = at + way(a) * [wide * t, 1, long * t] + [0, high * (1 - t ** 3) - 0.1, 0]
+        side = way(a + p.rand(0.6, 2.4)) * p.rand(0.5, 0.75)
+        p.card("moss", q - side / 2, q + side / 2, way(a) * 0.12 + [0, tall * p.rand(0.85, 1.2), 0], as_blades(i + 7 + seed, 0.45), tone=0.62)
 
 
-@growth(rate=31, seed=21)
+@growth(rate=COARSE, seed=21, deep=0.6)
 def moss_bed(p):
     # a bank: pillows of different heights pressed together
-    for x, z, w, l, h in ((0, 0, 0.95, 0.85, 0.62), (0.85, 0.35, 0.7, 0.75, 0.42), (-0.8, 0.4, 0.72, 0.65, 0.46), (0.35, -0.8, 0.75, 0.6, 0.38),
-                          (-0.55, -0.62, 0.6, 0.62, 0.32), (0.1, 0.95, 0.7, 0.55, 0.34)):
-        mound(p, [x, 0, z], w, l, h, 8, p.rand(0.44, 0.58))
-        shoots(p, [x, 0, z], w, l, h, 7)
+    for k, (x, z, w, l, h) in enumerate(((0, 0, 0.95, 0.85, 0.62), (0.85, 0.35, 0.7, 0.75, 0.42), (-0.8, 0.4, 0.72, 0.65, 0.46),
+                                         (0.35, -0.8, 0.75, 0.6, 0.38), (-0.55, -0.62, 0.6, 0.62, 0.32), (0.1, 0.95, 0.7, 0.55, 0.34))):
+        mound(p, [x, 0, z], w, l, h, 7, p.rand(0.44, 0.58))
+        fringe(p, [x, 0, z], w, l, h, 5, seed=k)
 
 
-@growth(rate=31, seed=22)
+@growth(rate=COARSE, seed=22, deep=0.6)
 def moss_bed_b(p):
-    for x, z, w, l, h in ((0.1, 0.1, 0.8, 0.95, 0.86), (-0.72, -0.2, 0.66, 0.7, 0.5), (0.72, -0.4, 0.6, 0.62, 0.44), (-0.2, -0.85, 0.7, 0.5, 0.34),
-                          (0.3, 0.95, 0.55, 0.5, 0.3)):
-        mound(p, [x, 0, z], w, l, h, 8, p.rand(0.42, 0.55))
-        shoots(p, [x, 0, z], w, l, h, 7)
+    for k, (x, z, w, l, h) in enumerate(((0.1, 0.1, 0.8, 0.95, 0.86), (-0.72, -0.2, 0.66, 0.7, 0.5), (0.72, -0.4, 0.6, 0.62, 0.44),
+                                         (-0.2, -0.85, 0.7, 0.5, 0.34), (0.3, 0.95, 0.55, 0.5, 0.3))):
+        mound(p, [x, 0, z], w, l, h, 7, p.rand(0.42, 0.55))
+        fringe(p, [x, 0, z], w, l, h, 5, seed=k + 3)
 
 
-@growth(rate=31, seed=25)
+@growth(rate=COARSE, seed=25, deep=0.6)
 def moss_pad(p):
     # low and thin, for the edge of the carpet
-    for x, z, w, l, h in ((0, 0, 0.62, 0.55, 0.24), (0.5, 0.25, 0.42, 0.4, 0.17), (-0.42, 0.3, 0.4, 0.36, 0.15), (0.05, -0.5, 0.4, 0.32, 0.14)):
-        mound(p, [x, 0, z], w, l, h, 7, p.rand(0.48, 0.62))
-        shoots(p, [x, 0, z], w, l, h, 4, (0.08, 0.16))
+    for k, (x, z, w, l, h) in enumerate(((0, 0, 0.62, 0.55, 0.24), (0.5, 0.25, 0.42, 0.4, 0.17), (-0.42, 0.3, 0.4, 0.36, 0.15),
+                                         (0.05, -0.5, 0.4, 0.32, 0.14))):
+        mound(p, [x, 0, z], w, l, h, 6, p.rand(0.48, 0.62))
+        fringe(p, [x, 0, z], w, l, h, 3, 0.3, seed=k)
 
 
 @growth(seed=23)
 def moss_tuft(p):
     # brighter than the beds and standing up like a crown, so that you see what to take
     mound(p, [0, 0, 0], 0.34, 0.32, 0.2, 5, 0.55)
-    for i in range(11):
+    for i in range(9):
         a = 2.4 * i
-        t = (i / 11) ** 0.5
-        frond(p, "leaf" if i % 3 else "moss", way(a) * 0.24 * t + [0, 0.1, 0], a, p.rand(0.34, 0.46), 1.35 - 0.7 * t, 0.075, 0.42 + 0.3 * (1 - t), 1, 0.12)
+        t = (i / 9) ** 0.5
+        q = way(a) * 0.2 * t + [0, 0.04, 0]
+        side = way(a + math.pi / 2) * 0.44
+        up = way(a, 1.4 - 0.75 * t) * p.rand(0.42, 0.56)
+        p.card("leaf" if i % 3 else "moss", q - side / 2, q + side / 2, up, as_blades(i, 0.4), tone=0.44 + 0.25 * (1 - t))
 
 
-@growth(rate=31, seed=24)
+@growth(seed=24)
 def moss_stalk(p):
     p.sway = lambda q: 0.035 * max(q[1], 0) ** 1.6
     for x, z, high, a, r in ((0, 0, 2.75, 0.5, 0.034), (0.16, 0.1, 2.2, 1.9, 0.028), (-0.14, 0.08, 1.75, 4.4, 0.026)):
@@ -387,7 +453,9 @@ def moss_stalk(p):
         p.tube("leaf", [e + dd * 0.31, e + dd * 0.35, e + dd * 0.43], [r * 2.1, r * 1.6, 0], 6, tip=True, tone=0.8)
         for k in range(3):
             y = high * (0.05 + 0.09 * k)
-            frond(p, "moss", at + [0, y, 0], a + 2.2 * k, 0.34, 0.75, 0.05, 0.62, 2)
+            b = a + 2.2 * k
+            side = way(b + math.pi / 2) * 0.24
+            p.card("moss", at + [0, y, 0] - side / 2, at + [0, y, 0] + side / 2, way(b, 0.8) * 0.4, as_frond, tone=0.6)
 
 
 @growth(seed=26)
@@ -407,19 +475,12 @@ def glowcap(p):
 @growth(seed=28)
 def fern(p):
     p.sway = lambda q: 0.03 * max(q[1], 0)
-    # fronds with leaflets, and one that is still rolled up
-    for a, long in ((0.3, 0.8), (1.6, 0.7), (2.7, 0.78), (4.0, 0.72), (5.2, 0.8)):
-        pts = [way(a) * long * t * 0.9 + [0, 0.62 * long * math.sin(2.1 * t), 0] for t in (0, 0.3, 0.6, 0.85, 1.0)]
-        p.tube("leaf", pts, [0.022, 0.018, 0.014, 0.01, 0.004], 4, tone=0.3, caps=(False, False))
-        side = way(a + math.pi / 2)
-        for k in range(1, 7):
-            t = 0.16 + 0.8 * k / 7
-            i = min(int(np.searchsorted((0, 0.3, 0.6, 0.85, 1.0), t)) - 1, 3)
-            u = (t - (0, 0.3, 0.6, 0.85, 1.0)[i]) / ((0.3, 0.6, 0.85, 1.0)[i] - (0, 0.3, 0.6, 0.85, 1.0)[i])
-            at = pts[i] * (1 - u) + pts[i + 1] * u
-            w = 0.24 * long * math.sin(math.pi * min(1, 0.25 + 0.8 * t)) + 0.03
-            for s in (-1, 1):
-                p.leaf("leaf", at, at + side * s * w + way(a) * 0.09 + [0, -0.02, 0], 0.042, parts=1, vein=False, tone=0.45 + 0.05 * k)
+    # fronds one over another, and one that is still rolled up
+    for a, long, up in ((0.3, 0.85, 1.0), (1.35, 0.72, 0.8), (2.4, 0.85, 1.0), (3.5, 0.75, 0.8), (4.5, 0.85, 1.0), (5.5, 0.72, 0.8),
+                        (0.9, 0.62, 1.5), (3.0, 0.62, 1.45), (5.0, 0.6, 1.5)):
+        pts = [way(a) * long * t * (0.95 if up < 1.2 else 0.6) + [0, 0.62 * up * long * math.sin(2.1 * t), 0] for t in (0, 0.35, 0.7, 1.0)]
+        side = way(a + math.pi / 2) * 0.5 * (long / 0.8)
+        p.strip("leaf", pts, [side] * 4, as_frond, tone=p.rand(0.46, 0.64))
     roll = [vec([0, 0, 0]), vec([0.02, 0.35, 0.02])]
     for i in range(9):
         t = 0.5 - 0.72 * i
@@ -428,31 +489,26 @@ def fern(p):
     p.tube("leaf", roll, [0.028, 0.024] + [0.024 - 0.0018 * i for i in range(9)], 5, tone=0.68)
 
 
-@growth(seed=29)
+@growth(rate=COARSE, seed=29, deep=0.6)
 def lichen(p):
-    fans(p, 5, 0.62)
+    fans(p, 6, 0.56)
 
 
-@growth(seed=31)
+@growth(rate=COARSE, seed=31, deep=0.6)
 def lichen_b(p):
-    fans(p, 4, 0.46)
+    fans(p, 5, 0.46)
 
 
 def fans(p, outer, wide):
-    """A rosette of low ruffled fans, one over another, paler toward their edges."""
-    for ring, (count, out, up, tone) in enumerate(((outer, 0.46, -0.14, 0.0), (3, 0.22, -0.02, 0.06), (2, 0.04, 0.12, 0.1))):
+    """A rosette of low fans, one over another, paler toward their rims."""
+    for ring, (count, out, up, tone) in enumerate(((outer, 0.5, 0.02, 0.44), (4, 0.24, 0.12, 0.56), (3, 0.04, 0.24, 0.68))):
         for i in range(count):
             a = math.tau * (i + 0.5 * ring + p.rand(-0.12, 0.12)) / count
-            at = way(a) * wide * out * p.rand(0.85, 1.1) + [0, 0.1 + 0.05 * ring, 0]
-            r = wide * (0.72 - 0.08 * ring) * p.rand(0.9, 1.12)
-            n = 4
-            rim = [at + way(a + 1.3 * (2 * k / n - 1), up + 0.16 * (k % 2) + p.rand(-0.04, 0.04)) * r * p.rand(0.92, 1.06) for k in range(n + 1)]
-            mid = [at + (q - at) * 0.6 + [0, 0.02 + 0.02 * (k % 2), 0] for k, q in enumerate(rim)]
-            for k in range(n):
-                g = (rim[k] + rim[k + 1]) / 2 - at
-                p.face("lichen", [at, mid[k], mid[k + 1]], grain=g, tone=0.36 + tone)
-                p.face("lichen", [mid[k], rim[k], rim[k + 1], mid[k + 1]], grain=g, tone=0.58 + tone + 0.1 * (k % 2))
-                p.face("lichen", [at - [0, 0.02, 0], rim[k + 1], rim[k]], grain=g, tone=0.22)
+            at = way(a) * wide * out * p.rand(0.85, 1.1) + [0, 0.07 + 0.07 * ring, 0]
+            r = wide * (0.95 - 0.12 * ring) * p.rand(0.9, 1.12)
+            d = way(a, up + p.rand(-0.04, 0.06)) * r
+            side = way(a + math.pi / 2) * 2 * r + [0, p.rand(-0.08, 0.08), 0]
+            p.card("lichen", at - side / 2, at + side / 2, d, as_fan(i + 3 * ring, 2 + i % 2), tone=tone)
 
 
 @growth(seed=32)
@@ -468,30 +524,6 @@ def cup_lichen(p):
 
 
 # what others left ------------------------------------------------------------------------
-
-
-@growth(seed=33)
-def fruit(p):
-    r = 0.36
-    n = 9
-    rows = [(0.0, 0.5), (0.1, 0.86), (0.42, 1.03), (0.72, 0.9), (0.9, 0.56), (0.8, 0.2)]
-    rings = [[vec([r * k * math.sin(a) * (1 + 0.05 * math.cos(3 * a)), 2 * r * y * 0.95 - 0.04, r * k * math.cos(a) * (1 + 0.05 * math.cos(3 * a))])
-              for a in (math.tau * i / n for i in range(n))] for y, k in rows]
-
-    def split(q):  # the rind has split
-        a = np.arctan2(q[..., 0], q[..., 2])
-        off = np.abs(a - 0.45 - 0.22 * np.sin(q[..., 1] * 17))
-        return np.where((off < 0.13) & (q[..., 1] > 0.08) & (q[..., 1] < 0.6), 2.4, 0.0)
-
-    p.foot = (0.0, 0.3, 1.0)
-    p.skin("red", rings, caps=(True, False), tone=0.58, marks=split)
-    p.foot = None
-    p.face("red", rings[-1], tone=0.3)
-    p.tube("wood", [[0, 0.5, 0], [0.02, 0.7, 0.01], [0.09, 0.84, 0.02]], [0.045, 0.034, 0.03], 5, tone=0.5)
-    p.leaf("leaf", [0.04, 0.72, 0.01], [0.42, 0.82, -0.14], 0.12, tone=0.55)
-    for y, b in ((0.18, 0.5), (0.33, 0.36), (0.47, 0.6)):  # seeds shine through
-        o = way(b) * r * (1.04 if y < 0.4 else 0.98)
-        p.blob("sap", [o[0], y, o[2]], [0.04, 0.055, 0.03], 5, 2, turn=b, glow="FFC674")
 
 
 @growth(seed=34)
@@ -534,7 +566,7 @@ def silk_bundle(p):
         p.limb("silk", vec([0, p.rand(0.5, 0.9), 0.02]) + q * 0.14, q * p.rand(0.55, 0.85) - [0, 0.03, 0], 0.018, 0.012, 3, tone=0.85, caps=(False, False))
 
 
-@growth(seed=48, rate=16)
+@growth(seed=48, rate=COARSE, deep=0.6)
 def moss_far(p):
     # what a bank of moss is from afar
     for x, z, w, l, h in ((0, 0, 0.98, 0.9, 0.68), (0.8, 0.4, 0.75, 0.75, 0.46), (-0.75, -0.2, 0.78, 0.8, 0.5)):
@@ -547,51 +579,64 @@ def moss_far(p):
 # small things without a use ----------------------------------------------------------------
 
 
-@growth(seed=41, rate=31)
+@growth(seed=41)
 def d_splinters(p):
     for i in range(4):
         a = 1.7 * i
         splinter(p, way(a) * 0.12 * i + [0, 0.02, 0], way(a + 2, 0.2), p.rand(0.2, 0.36), 0.026)
 
 
-@growth(seed=42, rate=31)
+@growth(seed=42)
 def d_leaf(p):
-    p.leaf("sap", [-0.2, 0.03, 0], [0.22, 0.05, 0.06], 0.12, tone=0.34, bow=0.14, fold=0.4)
+    # three, one over another, their tips curled up
+    for a, x, z, long, mat, tone in ((0.3, -0.1, -0.12, 0.5, "sap", 0.36), (2.3, 0.12, -0.02, 0.44, "wood", 0.62), (4.2, 0.02, 0.12, 0.4, "leaf", 0.36)):
+        d = way(a) * long
+        side = way(a + math.pi / 2) * 0.27
+        q = vec([x, 0.05, z])
+        p.strip(mat, [q - d / 2, q + [0, 0.05, 0], q + d / 2 + [0, 0.13, 0]], [side] * 3, as_leaf, tone=tone)
 
 
-@growth(seed=43, rate=31)
+@growth(seed=43)
 def d_dirt(p):
     for x, z, r in ((0, 0, 0.13), (0.17, 0.08, 0.08), (-0.12, 0.13, 0.07)):
         p.blob("dirt", [x, r * 0.35, z], [r, r * 0.7, r], 6, 3, 0.15, tone=0.55)
 
 
-@growth(seed=44, rate=31)
+@growth(seed=44)
 def d_bark(p):
     for x, z, w, l in ((0, 0, 0.12, 0.2), (0.2, 0.14, 0.07, 0.12), (-0.17, 0.12, 0.08, 0.1)):
         p.chunk("bark", p.outline(w, l, 5, 0.25, (x, -0.01, z)), 0.05, 0.8, (0.2, 0), tone=0.62)
 
 
-@growth(seed=45, rate=31)
+@growth(seed=45)
 def d_roots(p):
     p.tube("wood", [[-0.35, 0.0, 0], [-0.1, 0.09, 0.06], [0.12, 0.03, -0.03], [0.38, 0.05, 0.08]], [0.025, 0.022, 0.018, 0.006], 4, tone=0.62)
     p.tube("wood", [[-0.05, 0.07, 0.05], [0.08, 0.14, 0.2], [0.2, 0.02, 0.32]], [0.016, 0.013, 0.005], 4, tone=0.55)
 
 
-@growth(seed=46, rate=31)
+@growth(seed=46)
 def d_leg(p):
     p.tube("limb", [[-0.24, 0.02, 0], [0.02, 0.15, 0.04]], [0.034, 0.026], 5, tone=0.75)
     p.tube("limb", [[0.02, 0.15, 0.04], [0.28, 0.0, 0.1]], [0.028, 0.006], 5, tone=0.62)
     p.blob("sap", [0.02, 0.15, 0.04], [0.036, 0.032, 0.036], 5, 2, tone=0.4)
 
 
-@growth(seed=47, rate=31)
+@growth(seed=47)
 def d_mushrooms(p):
     for x, z, h, r in ((0, 0, 0.16, 0.06), (0.1, 0.06, 0.1, 0.045), (-0.08, 0.07, 0.12, 0.04)):
         p.limb("mush", [x, -0.02, z], [x + 0.01, h, z], 0.016, 0.012, 4, tone=0.7, caps=(False, False))
         cap(p, "sap", [x + 0.01, h, z], r, r * 0.8, (0.2, 0), 6, tone=0.6)
 
 
+def made_by(i):
+    return MADE[i][1]()
+
+
 if __name__ == "__main__":
-    made = [(name, glb.write(f"models/growths/{name}.glb", make())) for name, make in MADE]
+    from multiprocessing import Pool
+
+    with Pool() as pool:
+        meshes = pool.map(made_by, range(len(MADE)))
+    made = [(name, glb.write(f"models/growths/{name}.glb", mesh)) for (name, _), mesh in zip(MADE, meshes)]
     if len(sys.argv) > 1:
         glb.sheet(sys.argv[1], made, 7, 260)

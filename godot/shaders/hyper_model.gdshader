@@ -137,7 +137,12 @@ void fragment() {
 		vec2 foot = fwidth(x);
 		// texels that got too small to see give way to the color of the whole face
 		float shown = 1.0 - smoothstep(0.8, 1.6, max(foot.x, foot.y));
-		vec3 near = textureLod(albedo_tex, UV, 0.0).rgb;
+		vec4 texel = textureLod(albedo_tex, UV, 0.0);
+		// leaves and fringes are cut out in whole texels
+		if (texel.a < 0.5) {
+			discard;
+		}
+		vec3 near = texel.rgb;
 #if CURRENT_RENDERER == RENDERER_COMPATIBILITY
 		base = mix(pow(max(COLOR.rgb, 0.0), vec3(1.0 / 2.2)), near, shown);
 #else

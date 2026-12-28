@@ -155,25 +155,45 @@ float bark_ridges(Bark b, float r, float d) {
 	return 0.45 + 0.85 * light;
 }
 
-// What grows on ridged bark: high where there is moss, low where there is lichen.
-const float PATCHES[7] = float[7](3.0, 11.0, 37.0, 129.0, 451.0, 1580.0, 5500.0);
-const float HIGH[7] = float[7](0.45, 0.4, 0.35, 0.35, 0.35, 0.25, 0.2);
+// What grows on ridged bark: high where there is moss, low where there is lichen. So many
+// waves go around the branch. Those as wide as a patch should be (m) make the patches, the
+// narrower ones fray their edges by pushing them to the side: added to the others, they
+// would sprinkle everything with specks. growths.rs has the same sums.
+const float PATCHES[8] = float[8](2.0, 5.0, 13.0, 34.0, 89.0, 233.0, 610.0, 1597.0);
+const vec4 PATCH_M = vec4(26.0, 60.0, 170.0, 420.0);
+const vec4 FRAY_M = vec4(1.5, 3.0, 16.0, 30.0);
+const float FRAY = 0.07;
 
-float bark_patches(Bark b, float r, float d) {
-	float sum = 0.0;
-	for (int i = 0; i < 7; i++) {
+float bark_patches(Bark b, float r) {
+	float around = 6.2831853 * r * hyp_r_meters;
+	vec2 at = b.at;
+	for (int i = 1; i < 8; i++) {
 		float n = PATCHES[i];
-		float wide = 6.2831853 * r / n;
-		float shown = clamp(wide * hyp_r_meters / (4.0 * b.size) - 1.0, 0.0, 1.0) * clamp(wide / max(d, 1e-6) * 100.0 - 0.6, 0.0, 1.0);
-		if (shown == 0.0) {
+		float wide = around / n;
+		float push = FRAY * smoothstep(FRAY_M.x, FRAY_M.y, wide) * (1.0 - smoothstep(FRAY_M.z, FRAY_M.w, wide));
+		// not finer than the texels
+		push *= 6.2831853 / n * clamp(wide / (2.0 * b.size) - 1.0, 0.0, 1.0);
+		if (push > 0.0) {
+			float l = n * at.x;
+			at += push * vec2(sin(n * at.y + 0.9 * sin(0.7 * l) + float(i)), sin(0.9 * l + 0.9 * sin(0.31 * l)));
+		}
+	}
+	float sum = 0.0;
+	float all = 0.0;
+	for (int i = 0; i < 8; i++) {
+		float n = PATCHES[i];
+		float wide = around / n;
+		float high = (i == 0 ? 1.0 : smoothstep(PATCH_M.x, PATCH_M.y, wide)) * (1.0 - 0.75 * smoothstep(PATCH_M.z, PATCH_M.w, wide));
+		if (high <= 0.0) {
 			break;
 		}
-		float l = b.at.x * n;
-		float one = sin(n * b.at.y + 1.9 * sin(0.35 * l + float(i)));
-		float two = sin(0.6 * l + 1.7 * sin(floor(0.5 * n) * b.at.y + 2.0 * float(i)));
-		sum += HIGH[i] * shown * one * two;
+		float l = n * at.x;
+		float one = sin(n * at.y + 1.9 * sin(0.35 * l + float(i)));
+		float two = sin(0.6 * l + 1.7 * sin(floor(0.5 * n) * at.y + 2.0 * float(i)));
+		sum += high * one * two;
+		all += high * high;
 	}
-	return sum;
+	return sum / sqrt(all);
 }
 
 // Ridged bark of the color `base`, with moss where little light falls on it, and lichen
@@ -181,7 +201,7 @@ float bark_patches(Bark b, float r, float d) {
 // side; `all` is how much there is.
 vec3 bark(Bark b, vec3 base, float r, float d, float to_light, float all, float open) {
 	float light = bark_ridges(b, r, d);
-	float patches = bark_patches(b, r, d);
+	float patches = bark_patches(b, r);
 	float rough = b.shown * (dice(b.texel, 1) - 0.5);
 	// short streaks along the grain, in every row at other places
 	int row = b.texel.y;
@@ -198,8 +218,8 @@ vec3 bark(Bark b, vec3 base, float r, float d, float to_light, float all, float 
 	vec3 col = base * pow(max(tone, 0.0), 2.2);
 	float dark = 0.5 - 0.5 * to_light;
 	float soft = mix(0.12, 0.02, b.shown);
-	float moss = smoothstep(0.0, soft, patches + 0.9 * dark - 0.75 + 0.40 * rough);
-	float lichen = smoothstep(0.0, soft, 0.7 * (1.0 - dark) - patches - 0.93 + 0.40 * rough) * smoothstep(0.03, 0.2, all);
+	float moss = smoothstep(0.0, soft, patches + 1.1 * (dark - 0.5) - 0.08 + 0.06 * rough);
+	float lichen = smoothstep(0.0, soft, 1.1 * (0.5 - dark) - patches - 0.55 + 0.06 * rough) * smoothstep(0.03, 0.2, all);
 	// cracks in the bark stay dark under both
 	float under = min(1.1 * pow(light, 2.2), 1.5);
 	float tuft = dice(b.texel >> 1, 4) + dice(b.texel, 5) - 1.0;

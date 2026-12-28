@@ -2,7 +2,7 @@
 
 A gravity-free survival world in hyperbolic 3-space (H³). Giant floating trees, with limbs kilometers wide, grow through a sparse sky. Every branch pulls you toward its own axis, so you can walk all the way around a limb; far from the branches gravity fades and you drift along a geodesic until you hit something, or until you use the jetpack or the grappling hook. The terrain is voxel-based, so you can dig into it and build it up.
 
-A new world is a **living tree**: you wake up on a limb as a small wizard with a wand that shines and cuts, and everything else comes from what grows and lives there. [The plan of the slice](docs/SLICE-PLAN.md) says what is in it. Worlds you already have stay as they are, without it: they are a sandbox where you dig, fly and grapple.
+A new world is a **living tree**: you wake up on a limb as a small wizard with a wand that shines and cuts, and everything else comes from what grows and lives there. [The plan of the slice](docs/SLICE-PLAN.md) says what is in it, and [the plan after it](docs/ESSENCE-PLAN.md) what comes next. Worlds you already have stay as they are, without it: they are a sandbox where you dig, fly and grapple.
 
 The game runs in **Godot 4.6+** (tested with 4.7.2), with the hyperbolic engine written in **Rust** as a GDExtension.
 

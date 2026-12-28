@@ -20,7 +20,7 @@ Use this guide when making terrain, models, materials, effects, icons and interf
 
 Use Valheim as a reference for coarse texels on angular surfaces, Deep Rock Galactic for strong functional shapes and Astroneer for readable equipment. Noita and YAPYAP inform the scale and mystery of the mage. The darker medieval interface takes cues from Diablo. Draw original silhouettes and surface marks.
 
-**Models are sharp and low-poly. Pixels belong to their textures.** Outlines, facets and corners are clean straight edges at the full resolution of the screen, at every distance. Never pixelate the whole picture, cut an outline in texels, or build shapes from cubes to look pixelated.
+**Models are sharp and low-poly. Pixels belong to their textures.** Outlines, facets and corners are clean straight edges at the full resolution of the screen, at every distance. Never pixelate the whole picture, cut an outline in texels, or build shapes from cubes to look pixelated. The one exception is [thin plants on the bark](#ground-cover-at-walking-height).
 
 1. Block out the silhouette. Give each subject one feature that explains its purpose at a distance. Spend triangles on the contour, moving joints and visible gaps.
 2. Apply the same high-contrast pixel treatment to the player, creatures and carryable items. Start with a broad midtone. Darken under overlapping plates, flaps, rims and cuffs. Place a lighter band on the exposed plane. Keep these changes readable with scene lighting switched off.
@@ -139,7 +139,14 @@ Start with a single living tree. Other structures include independent spider nes
 
 ### Ground cover at walking height
 
-Follow [the first-tree landscape plan](FIRST-TREE-PLAN.md). Moss is a walkable landscape of deep, overlapping cushions. Give it a low fringe, then stalks with bent seed heads that overtop Wick. Put small pools of mushroom light beneath the canopy. On exposed faces, lichen forms separate low, pale rosettes with lifted margins and dark undersides. Let separate lobes overlap. The bark colour is the distant layer. Close to the player these forms should show depth and parallax.
+Follow [the first-tree landscape plan](FIRST-TREE-PLAN.md) and [what was decided since](ESSENCE-PLAN.md).
+
+- **Large patches.** Moss and lichen cover 20–80 m at a time, with ragged edges and no small specks. The paint on the bark and the models on it have the same outlines, near and far.
+- **Two sizes of pixels.** 15 cm on moss cushions and lichen, as on bark. 6 cm on everything else that grows or lies there.
+- **Painted depth.** Undersides and edges that touch the ground are dark, upper rims are light, cracks are deep, and the contrast is strong. No large flat planes of one tone.
+- **Cut-out edges, only here.** Fern leaves, fallen leaves, the fringe of moss, the rims of lichen and petals may be flat pictures that overlap, with an edge in pixels. Each pixel is solid or fully clear. Every other outline stays sharp geometry.
+
+Moss is a walkable landscape of deep, overlapping cushions. Give it a low fringe, then stalks with bent seed heads that overtop Wick. Put small pools of mushroom light beneath the canopy. On exposed faces, lichen forms separate low, pale rosettes with lifted margins and dark undersides. Let separate lobes overlap. The bark colour is the distant layer. Close to the player these forms should show depth and parallax.
 
 Give nearby harvestables a single identifying contour and roughly 100 triangles where possible. Paint broad, coherent blocks on padded UV islands. Keep the quiet planes, the darker overlap and a single identifying light mark. Leave large areas of bare wood between concentrated groups.
 

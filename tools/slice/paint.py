@@ -64,10 +64,27 @@ def cells(p, seed):
     return _dice(q[..., 0], q[..., 1], q[..., 2], seed) - 0.5
 
 
+# How deep the paint makes a surface look: how much its grain stands out, and how strong the
+# cracks along it are.
+DEEP = {"wood": (1.0, 2.2), "bark": (1.1, 2.6), "limb": (0.9, 1.6), "pale": (0.8, 1.6), "moss": (1.3, 0), "lichen": (0.9, 0),
+        "leaf": (0.8, 0), "stone": (1.1, 0), "silk": (0.8, 1.0), "chitin": (0.8, 0), "dirt": (1.2, 0)}
+SUN = np.array([-0.38, 0.82, 0.42])
+
+
+def _rays(n=26):
+    """Directions all around, evenly."""
+    k = np.arange(n) + 0.5
+    y = 1 - 2 * k / n
+    a = math.pi * (1 + 5 ** 0.5) * k
+    r = np.sqrt(1 - y * y)
+    return np.stack([r * np.cos(a), y, r * np.sin(a)], 1)
+
+
 class Painter:
-    def __init__(self, rate, seed=1):
-        """`rate` is texels per metre."""
-        self.rate, self.seed = rate, seed
+    def __init__(self, rate, seed=1, deep=0.0):
+        """`rate` is texels per metre. With `deep` (m) shadows as far as that reach are
+        painted in, and few, strong tones."""
+        self.rate, self.seed, self.deep = rate, seed, deep
         self.rng = np.random.default_rng(seed)
         self.charts = []
         self.bone = 0
@@ -80,12 +97,38 @@ class Painter:
 
     # shapes ------------------------------------------------------------------------
 
-    def face(self, mat, points, grain=(0, 1, 0), tone=0.5, glow=None, marks=None):
+    def face(self, mat, points, grain=(0, 1, 0), tone=0.5, glow=None, marks=None, cut=None):
         """A face with its corners against the clock. `glow` is a colour like FFC674;
-        `marks(points)` adds to the tone of texels."""
+        `marks(points)` adds to the tone of texels, `cut` see `card`."""
         self.charts.append(dict(mat=mat, points=[vec(p) for p in points], grain=vec(grain), tone=tone, glow=glow,
-                                bone=self.bone, sway=[self.sway(vec(p)) for p in points], marks=marks,
+                                bone=self.bone, sway=[self.sway(vec(p)) for p in points], marks=marks, cut=cut,
                                 foot=self.foot))
+
+    def card(self, mat, a, b, up, shape, part=(0.0, 1.0), tone=0.5, both=True, top=None, marks=None):
+        """A flat piece from `a` to `b` along its foot, and as high as `up`, cut out in
+        texels: `shape(x, y, wide, high)` says where it is, with x and y from 0 to 1 and its
+        size in texels. `part` is which part of the height of the shape this one is, `top`
+        the vector along its upper edge, if that is another one."""
+        a, b, up = vec(a), vec(b), vec(up)
+        side = b - a
+        mid = (a + b) / 2 + up
+        top = side if top is None else vec(top)
+        ring = [a, b, mid + top / 2, mid - top / 2]
+        cut = (a, side, up, shape, part)
+        self.face(mat, ring, grain=up, tone=tone, cut=cut, marks=marks)
+        if both:
+            self.face(mat, ring[::-1], grain=up, tone=tone - 0.14, cut=cut, marks=marks)
+
+    def strip(self, mat, points, sides, shape, **how):
+        """Cards one after another along a line, across it `sides`, as one shape."""
+        points = [vec(p) for p in points]
+        long = [0.0]
+        for p, q in zip(points, points[1:]):
+            long.append(long[-1] + np.linalg.norm(q - p))
+        for i in range(len(points) - 1):
+            w0, w1 = vec(sides[i]), vec(sides[i + 1])
+            self.card(mat, points[i] - w0 / 2, points[i] + w0 / 2, points[i + 1] - points[i], shape, top=w1,
+                      part=(long[i] / long[-1], long[i + 1] / long[-1]), **how)
 
     def flat(self, mat, ring, both=False, **how):
         self.face(mat, ring, **how)
@@ -235,6 +278,8 @@ class Painter:
         gx, gy = np.meshgrid(np.arange(size[0]) + 0.5, np.arange(size[1]) + 0.5)
         s, t = (gx - 1 + lo[0]) / self.rate, (gy - 1 + lo[1]) / self.rate
         p = s[..., None] * u + t[..., None] * v + n * (pts.mean(0) @ n)
+        if self.deep:
+            return self._paint_deep(c, pts, n, u, v, s, t, p, gx, gy, corner)
         row = ROWS[c["mat"]]
         grain, patch, fine, long = FEEL.get(c["mat"], (0.8, 0.8, 0.5, 4))
         r = self.rate
@@ -268,14 +313,116 @@ class Painter:
         f = (level - i)[..., None]
         return np.round(row[i] * (1 - f) + row[i + 1] * f).astype(np.uint8), corner
 
+    def _paint_deep(self, c, pts, n, u, v, s, t, p, gx, gy, corner):
+        """The same, but as if the surface were not flat: with shadows where others are near,
+        cracks with a lit edge, and few tones."""
+        row = ROWS[c["mat"]]
+        steps = len(row) - 1
+        grain, patch, fine, long = FEEL.get(c["mat"], (0.8, 0.8, 0.5, 4))
+        relief, cracks = DEEP.get(c["mat"], (0.7, 0))
+        r = self.rate
+        level = c["tone"] * steps + 1.5 * (n @ SUN) - 0.35
+        # how high the surface is: its light side is toward the sun
+        look = round(float(n @ [3.1, 5.7, 9.3]), 1) * 10
+
+        def high(ds, dt):
+            a, b = s * r + ds, t * r + dt
+            shift = 3.7 * cells(np.stack([a, 0 * a, 0 * a], -1), self.seed + 3)
+            along = cells(np.stack([b / long + shift, a, np.full_like(a, look)], -1), self.seed)
+            q = p + (u * ds + v * dt) / r
+            broad = cells(q * r / 4 + 100, self.seed + 1) + cells(q * r / 2 + 50, self.seed + 2)
+            return grain * along + 0.7 * patch * broad
+
+        here = high(0, 0)
+        level = level + 0.7 * here + relief * (here - 0.5 * high(-1, 0) - 0.5 * high(0, 1))
+        if cracks:
+            def crack(ds):
+                a = s * r + ds
+                b = t * r / (1.6 * long) + 2.9 * cells(np.stack([a, 0 * a, 0 * a], -1), self.seed + 5)
+                return cells(np.stack([b, a, np.full_like(a, look)], -1), self.seed + 6) > 0.27
+            level = level - cracks * crack(0) + 0.45 * cracks * (crack(1) & ~crack(0))
+        level = level + 0.6 * fine * cells(np.stack([gx, gy, 0 * gx + look], -1), self.seed + 4)
+        if c["marks"] is not None:
+            level = level + c["marks"](p)
+        if c["foot"]:
+            y0, y1, much = c["foot"]
+            level = level - 0.6 * much * np.clip((y1 - p[..., 1]) / (y1 - y0), 0, 1)
+        on = np.ones(s.shape, bool)
+        if c["cut"]:
+            a, side, up, shape, part = c["cut"]
+            wide, tall = np.linalg.norm(side) * r, np.linalg.norm(up) * r / max(part[1] - part[0], 1e-6)
+
+            def there(ds, dt):
+                q = p + (u * ds + v * dt) / r - a
+                # by the two edges, which need not be at right angles
+                m = np.array([[side @ side, side @ up], [side @ up, up @ up]])
+                x, y = np.moveaxis(np.stack([q @ side, q @ up], -1) @ np.linalg.inv(m), -1, 0)
+                y = part[0] + y * (part[1] - part[0])
+                return shape(x, y, wide, tall), y
+            on, y = there(0, 0)
+            sign = 1 if v @ up > 0 else -1
+            # tips catch the light, and the foot lies in shade
+            level = level + 2.4 * (y - 0.45) + 1.3 * (on & ~there(0, sign)[0]) - 0.7 * (on & ~there(0, -sign)[0])
+        else:
+            k = len(pts)
+            for i in range(k):
+                a, b = corner[i], corner[(i + 1) % k]
+                e = b - a
+                size_e = np.hypot(*e)
+                if size_e < 1.5:
+                    continue
+                off = np.abs((gx - a[0]) * e[1] - (gy - a[1]) * e[0]) / size_e
+                up = (pts[i] + pts[(i + 1) % k])[1] / 2 - pts[:, 1].mean()
+                level = level + np.where(off < 0.8, np.clip(2.2 * up / max(np.ptp(pts[:, 1]), 0.25), -0.9, 1.2), 0)
+        level = level - 0.72 * steps * self._shade(p, n)
+        level = np.clip(np.round(level), 0, steps).astype(int)
+        return np.concatenate([row[level], np.where(on, 255.0, 0.0)[..., None]], -1).astype(np.uint8), corner
+
+    def _shade(self, p, n):
+        """How much of the sky is hidden from these points by the rest of the model and the
+        ground: 0 to 1."""
+        d = _rays()
+        w = np.maximum(d @ n, 0)
+        d, w = d[w > 0.08], w[w > 0.08]
+        at = p.reshape(-1, 3) + n * 0.02 * self.deep
+        hidden = np.zeros((len(at), len(d)))
+        # the ground
+        down = np.where(d[:, 1] < -1e-3, -d[:, 1], 1e-3)
+        reach = np.maximum(at[:, 1:2], 0) / down[None]
+        hidden = np.where((d[:, 1] < -1e-3)[None], np.clip(1 - reach / self.deep, 0, 1) * 0.8, 0)
+        a, e1, e2, much = self._tris
+        near = np.linalg.norm(a - at.mean(0), axis=1) < self.deep + np.ptp(at, 0).max() + 1.2
+        a, e1, e2, much = a[near], e1[near], e2[near], much[near]
+        for j, ray in enumerate(d):
+            h = np.cross(ray, e2)
+            det = (e1 * h).sum(1)
+            ok = np.abs(det) > 1e-9
+            f = np.where(ok, 1 / np.where(ok, det, 1), 0)
+            q = at[:, None] - a[None]
+            x = (q * h[None]).sum(-1) * f
+            c = np.cross(q, e1[None])
+            y = (c @ ray) * f
+            z = (c * e2[None]).sum(-1) * f
+            hit = ok & (x >= 0) & (y >= 0) & (x + y <= 1) & (z > 0.015 * self.deep) & (z < self.deep)
+            hidden[:, j] = np.maximum(hidden[:, j], (hit * (1 - z / self.deep) * much).max(1, initial=0))
+        return ((hidden * w).sum(1) / w.sum()).reshape(p.shape[:-1])
+
     def mesh(self):
         """All of it on one texture."""
-        done, glows = [], {}
+        if self.deep:
+            tris, much = [], []
+            for c in self.charts:
+                pts = c["points"]
+                for j in range(1, len(pts) - 1):
+                    tris.append((pts[0], pts[j] - pts[0], pts[j + 1] - pts[0]))
+                    much.append(0.5 if c["cut"] else 1.0)
+            self._tris = (*np.moveaxis(np.array(tris), 1, 0), np.array(much))
+        done, glows, deep = [], {}, 4 if self.deep else 3
         for c in self.charts:
             if c["glow"]:
                 rgb = [int(c["glow"][i:i + 2], 16) for i in (0, 2, 4)]
                 if c["glow"] not in glows:
-                    glows[c["glow"]] = [np.full((4, 4, 3), rgb, np.uint8), None]
+                    glows[c["glow"]] = [np.full((4, 4, deep), (rgb + [255])[:deep], np.uint8), None]
                 done.append((None, None))
             else:
                 done.append(self._paint(c))
@@ -295,7 +442,7 @@ class Painter:
         h = 16
         while h < y + shelf:
             h *= 2
-        image = np.zeros((h, w, 3), np.uint8)
+        image = np.zeros((h, w, deep), np.uint8)
         for bw, bh, im, key in boxes:
             x, y = spots[key]
             image[y:y + bh, x:x + bw] = im

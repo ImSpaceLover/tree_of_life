@@ -34,6 +34,8 @@ pub struct Spot {
 /// grows so near to it (m).
 pub(super) const START: u64 = u64::MAX;
 const FREE_M: f64 = 5.5;
+/// How much there is of what lies or grows alone; moss and lichen have their own measure.
+const LOOSE: f64 = 0.5;
 
 /// A thing that grows, and what you get for it.
 pub struct Prefab {
@@ -52,7 +54,7 @@ pub struct Prefab {
 }
 
 /// The models, in the order that `Prefab::models` counts them in.
-pub const MODELS: [&str; 34] = [
+pub const MODELS: [&str; 33] = [
     "twig",
     "twig_long",
     "bark_flake",
@@ -76,7 +78,6 @@ pub const MODELS: [&str; 34] = [
     "lichen",
     "lichen_b",
     "cup_lichen",
-    "fruit",
     "shell",
     "silk_bundle",
     "d_splinters",
@@ -89,7 +90,7 @@ pub const MODELS: [&str; 34] = [
     "moss_far",
 ];
 /// What stands for a bank of moss far away.
-pub const MOSS_FAR: u8 = 33;
+pub const MOSS_FAR: u8 = 32;
 
 macro_rules! prefabs {
     ($($name:ident: $id:literal, $label:literal, $models:expr, $gives:expr,
@@ -110,7 +111,7 @@ prefabs! {
     FLAKE: "bark_flake", "Bark flake", [2, 3], [("bark", 1)], 0.2, 0.8, 0.0, false;
     BAST: "bast", "Exposed bast", [4], [("fibre", 2)], 0.2, 0.9, 0.0, false;
     SPLINTER: "heartwood", "Heartwood splinter", [5], [("heartwood", 1)], 0.7, 0.8, 0.35, false;
-    SAPLING: "sapling", "Small sapling", [6], [("wood", 3)], 0.8, 0.9, 0.2, false;
+    SAPLING: "sapling", "Small sapling", [6], [("wood", 3), ("seed", 1)], 0.8, 0.9, 0.2, false;
     RESIN: "resin_drop", "Resin droplet", [7], [("resin", 1)], 0.3, 0.7, 0.0, false;
     AMBER: "amber", "Amber piece", [8], [("amber", 1)], 0.18, 0.4, 0.0, true;
     BLISTER: "sap_blister", "Sap blister", [9], [("sap", 1)], 0.25, 0.8, 0.0, false;
@@ -121,19 +122,18 @@ prefabs! {
     MUSHROOMS: "mushrooms", "Mushroom cluster", [17], [("mushroom", 2)], 0.4, 0.9, 0.0, false;
     GLOWCAP: "glowcap", "Glowing mushroom", [18], [("glowcap", 1)], 0.35, 0.8, 0.0, false;
     FERN: "fern", "Small fern", [19], [("leaf", 1)], 0.3, 1.0, 0.0, false;
-    LICHEN: "lichen", "Lichen cluster", [20, 21, 22], [("lichen", 1)], 0.12, 1.0, 0.0, false;
-    FRUIT: "fruit", "Fallen fruit", [23], [("fruit", 1), ("seed", 1)], 0.4, 0.7, 0.3, false;
-    SHELL: "shell", "Shed beetle shell", [24], [("chitin", 2)], 0.3, 1.3, 0.5, false;
-    COCOON: "silk_bundle", "Silk bundle", [25], [("silk", 2)], 0.5, 1.2, 0.4, false;
+    LICHEN: "lichen", "Lichen cluster", [20, 21, 22], [("lichen", 1)], 0.12, 1.5, 0.0, false;
+    SHELL: "shell", "Shed beetle shell", [23], [("chitin", 2)], 0.3, 1.3, 0.5, false;
+    COCOON: "silk_bundle", "Silk bundle", [24], [("silk", 2)], 0.5, 1.2, 0.4, false;
     BED: "moss_bed", "", [12, 13], [], 0.4, 3.0, 0.0, false;
     PAD: "moss_pad", "", [14], [], 0.15, 1.6, 0.0, false;
-    SPLINTERS: "d_splinters", "", [26], [], 0.1, 0.6, 0.0, true;
-    LEAF: "d_leaf", "", [27], [], 0.1, 0.4, 0.0, true;
-    DIRT: "d_dirt", "", [28], [], 0.1, 0.4, 0.0, true;
-    CRUMBS: "d_bark", "", [29], [], 0.1, 0.5, 0.0, true;
-    ROOTS: "d_roots", "", [30], [], 0.1, 0.6, 0.0, true;
-    LEG: "d_leg", "", [31], [], 0.1, 0.5, 0.0, true;
-    CAPS: "d_mushrooms", "", [32], [], 0.1, 0.3, 0.0, true;
+    SPLINTERS: "d_splinters", "", [25], [], 0.1, 0.6, 0.0, true;
+    LEAF: "d_leaf", "", [26], [], 0.1, 0.4, 0.0, true;
+    DIRT: "d_dirt", "", [27], [], 0.1, 0.4, 0.0, true;
+    CRUMBS: "d_bark", "", [28], [], 0.1, 0.5, 0.0, true;
+    ROOTS: "d_roots", "", [29], [], 0.1, 0.6, 0.0, true;
+    LEG: "d_leg", "", [30], [], 0.1, 0.5, 0.0, true;
+    CAPS: "d_mushrooms", "", [31], [], 0.1, 0.3, 0.0, true;
 }
 
 /// One thing that grows.
@@ -181,28 +181,50 @@ pub struct Zone {
     pub crack: f64,
 }
 
-/// See `bark_patches` in `hyper.gdshader`: the shader draws moss and lichen by the same
-/// sums, and what grows here has to stand in them.
-const PATCHES: [f64; 7] = [3.0, 11.0, 37.0, 129.0, 451.0, 1580.0, 5500.0];
-const HIGH: [f64; 7] = [0.45, 0.4, 0.35, 0.35, 0.35, 0.25, 0.2];
-/// Narrower ones than this (m) don't matter to anything that grows.
-const NARROW_M: f64 = 1.2;
+/// Moss and lichen are drawn by the same sums, see `bark_patches` in `hyper.gdshader`: what
+/// grows here has to stand in them. So many waves go around a branch. Those as wide as a
+/// patch should be (m) make the patches, the narrower ones fray their edges.
+const PATCHES: [f64; 8] = [2.0, 5.0, 13.0, 34.0, 89.0, 233.0, 610.0, 1597.0];
+const WIDE_M: [f64; 4] = [26.0, 60.0, 170.0, 420.0];
+const FRAY_M: [f64; 4] = [1.5, 3.0, 16.0, 30.0];
+const FRAY: f64 = 0.07;
 
+fn smoothstep(a: f64, b: f64, x: f64) -> f64 {
+    let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// High where there is moss, low where there is lichen, `r_m` (m) from the middle.
 fn patches(run: f64, th: f64, r_m: f64) -> f64 {
-    let mut sum = 0.0;
-    for (i, (n, high)) in PATCHES.into_iter().zip(HIGH).enumerate() {
-        let wide = TAU * r_m / n;
-        let shown = (wide / NARROW_M - 1.0).clamp(0.0, 1.0);
-        if shown == 0.0 {
+    let wide = |n: f64| TAU * r_m / n;
+    let [mut x, mut y] = [run, th];
+    for (i, n) in PATCHES.into_iter().enumerate().skip(1) {
+        let w = wide(n);
+        let [a, b, c, d] = FRAY_M;
+        let push = FRAY * smoothstep(a, b, w) * (1.0 - smoothstep(c, d, w)) * TAU / n;
+        if push > 0.0 {
+            let l = n * x;
+            x += push * (n * y + 0.9 * (0.7 * l).sin() + i as f64).sin();
+            y += push * (0.9 * l + 0.9 * (0.31 * l).sin()).sin();
+        }
+    }
+    let (mut sum, mut all) = (0.0, 0.0);
+    for (i, n) in PATCHES.into_iter().enumerate() {
+        let w = wide(n);
+        let [a, b, c, d] = WIDE_M;
+        let some = if i == 0 { 1.0 } else { smoothstep(a, b, w) };
+        let high = some * (1.0 - 0.75 * smoothstep(c, d, w));
+        if high <= 0.0 {
             break;
         }
         let i = i as f64;
-        let l = run * n;
-        let one = (n * th + 1.9 * (0.35 * l + i).sin()).sin();
-        let two = (0.6 * l + 1.7 * ((0.5 * n).floor() * th + 2.0 * i).sin()).sin();
-        sum += high * shown * one * two;
+        let l = n * x;
+        let one = (n * y + 1.9 * (0.35 * l + i).sin()).sin();
+        let two = (0.6 * l + 1.7 * ((0.5 * n).floor() * y + 2.0 * i).sin()).sin();
+        sum += high * one * two;
+        all += high * high;
     }
-    sum
+    sum / all.sqrt()
 }
 
 /// How far (m) a place `x` along a branch and `turn` around it is from the nearest path.
@@ -248,8 +270,8 @@ impl OnBranch<'_> {
         let dark = 0.5 - 0.5 * (mdot(&up, from) / (light + 0.05)).clamp(-1.0, 1.0);
         let x = (c.s0 + self.t) * r_m;
         Zone {
-            moss: p + 0.9 * dark - 0.75,
-            lichen: (0.7 * (1.0 - dark) - p - 0.93) + (light - 0.1).min(0.0) * 9.0,
+            moss: p + 1.1 * (dark - 0.5) - 0.08,
+            lichen: 1.1 * (0.5 - dark) - p - 0.55 + (light - 0.1).min(0.0) * 9.0,
             light: *light,
             path: off_path(x, self.th / TAU, TAU * c.rref * r_m),
             crack: 0.0,
@@ -714,7 +736,7 @@ impl Maker<'_> {
                 ];
                 hash_n(self.world.params.seed ^ 0x0b5e_55ed, &xs) as f64 / u32::MAX as f64
             };
-            (0.6 * at(3) + 0.4 * at(1) - 0.12).max(0.0) * 2.4
+            (0.6 * at(3) + 0.4 * at(1) - 0.12).max(0.0) * 2.4 * LOOSE
         };
         self.moss();
         let mossy = mid.moss > 0.05;
@@ -728,23 +750,19 @@ impl Maker<'_> {
                 spot.side.div_euclid(2) as i64,
             ],
         )
-        .is_multiple_of(11);
+        .is_multiple_of(22);
         let lit = ((mid.light - 0.12) / 0.6).clamp(0.0, 1.0);
         if mossy {
             for _ in 0..self.some(0.5 * busy) {
                 let at = self.anywhere();
                 self.put(MUSHROOMS, at, (0.7, 1.1), Up);
             }
-            for _ in 0..self.some(0.25) {
+            for _ in 0..self.some(0.25 * LOOSE) {
                 let at = self.anywhere();
                 self.put(SHELF, at, (0.8, 1.2), Up);
             }
         } else if mid.lichen > 0.0 {
-            for _ in 0..self.some(1.6 + busy) {
-                let at = self.anywhere();
-                self.put(LICHEN, at, (0.7, 1.35), Flat);
-            }
-            for _ in 0..self.some(0.25) {
+            for _ in 0..self.some(0.25 * LOOSE) {
                 let at = self.anywhere();
                 self.put(MINERAL, at, (0.8, 1.3), Flat);
             }
@@ -761,7 +779,7 @@ impl Maker<'_> {
             for (what, p, size, lean) in [
                 (TWIG, 0.32, (0.8, 1.25), Flat),
                 (BAST, 0.2, (0.8, 1.15), Flat),
-                (SAPLING, 0.05, (0.8, 1.3), Up),
+                (SAPLING, 0.08, (0.8, 1.3), Up),
                 (SPLINTER, 0.1, (0.7, 1.15), Up),
                 (SHELL, if weaver { 0.12 } else { 0.03 }, (0.8, 1.1), Flat),
             ] {
@@ -773,7 +791,7 @@ impl Maker<'_> {
         }
         // the edge of the moss
         if (-0.25..0.12).contains(&mid.moss) {
-            for _ in 0..self.some(0.55) {
+            for _ in 0..self.some(0.55 * LOOSE) {
                 let at = self.anywhere();
                 self.put(FERN, at, (0.8, 1.5), Up);
             }
@@ -787,16 +805,11 @@ impl Maker<'_> {
                 }
             }
         }
-        for (what, p, size) in [
-            (FRUIT, 0.03 + 0.14 * lit, (0.8, 1.2)),
-            (BLISTER, 0.04 + 0.12 * lit, (0.8, 1.2)),
-        ] {
-            for _ in 0..self.some(p) {
-                let at = self.anywhere();
-                self.put(what, at, size, Flat);
-            }
+        for _ in 0..self.some(LOOSE * (0.04 + 0.12 * lit)) {
+            let at = self.anywhere();
+            self.put(BLISTER, at, (0.8, 1.2), Flat);
         }
-        for _ in 0..self.some(if weaver { 0.4 } else { 0.008 }) {
+        for _ in 0..self.some(LOOSE * if weaver { 0.4 } else { 0.008 }) {
             let at = self.anywhere();
             self.put(COCOON, at, (0.8, 1.2), Flat);
         }
@@ -804,7 +817,7 @@ impl Maker<'_> {
     }
 
     /// The moss itself: banks that run into each other, stalks above your head, tufts at
-    /// their feet, and glowing mushrooms along a path that nothing covers.
+    /// their feet, and glowing mushrooms along a path that nothing covers. And the lichen.
     fn moss(&mut self) {
         for i in 0..4 {
             let jitter = self.anywhere();
@@ -813,7 +826,7 @@ impl Maker<'_> {
                 0.25 + 0.5 * (i / 2) as f64 + 0.22 * (jitter[1] - 0.5),
             ];
             let z = self.zone_at(at);
-            let skip = self.next.saturating_add(4);
+            let skip = self.next.saturating_add(5);
             if z.moss > 0.0 && z.path > 2.0 {
                 let deep = (0.7 + 1.1 * z.moss).min(1.35);
                 if z.moss > 0.12 && z.path > 2.6 {
@@ -835,6 +848,15 @@ impl Maker<'_> {
                 let at = self.beside(at, 0.5);
                 self.put(GLOWCAP, at, (0.7, 1.15), Lean::Up);
             }
+            // fans that overlap, right up to where the lichen ends
+            if z.lichen > 0.0 && self.dice.next() < 0.85 {
+                let wide = if z.lichen > 0.15 {
+                    (0.9, 1.3)
+                } else {
+                    (0.6, 0.9)
+                };
+                self.put(LICHEN, at, wide, Lean::Flat);
+            }
             self.next = self.next.max(skip);
         }
     }
@@ -853,7 +875,11 @@ impl Maker<'_> {
                 (LEG, 0.04),
             ]
         };
-        let many = if mossy { 1.6 } else { 2.2 + 4.0 * busy };
+        let many = if mossy {
+            1.6 * LOOSE
+        } else {
+            2.2 * LOOSE + 4.0 * busy
+        };
         let mut at = self.anywhere();
         for i in 0..self.some(many) {
             // two or three together, then somewhere else
@@ -873,6 +899,57 @@ impl Maker<'_> {
                 kind.map_or(kinds[0].0, |k| k.0)
             };
             self.put(kind, at, (0.7, 1.3), Lean::Flat);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The numbers in the brackets after `name`.
+    fn in_shader(name: &str) -> Vec<f64> {
+        let all = include_str!("../../../../godot/shaders/hyper.gdshader");
+        let from = all.find(&format!("{name} = ")).expect(name);
+        let line = all[from..].lines().next().unwrap();
+        let line = &line[line.rfind('(').map_or(line.find('=').unwrap(), |i| i) + 1..];
+        let one = |x: &str| x.trim_matches([' ', ')', ';']).parse().ok();
+        line.split(',').filter_map(one).collect()
+    }
+
+    #[test]
+    fn the_shader_draws_the_same_patches() {
+        assert_eq!(in_shader("PATCHES[8]"), PATCHES);
+        assert_eq!(in_shader("vec4 PATCH_M"), WIDE_M);
+        assert_eq!(in_shader("vec4 FRAY_M"), FRAY_M);
+        assert_eq!(in_shader("float FRAY"), [FRAY]);
+    }
+
+    /// Patches are some ten metres wide, on limbs of any size, and there are no specks.
+    #[test]
+    fn patches_are_large() {
+        for r_m in [40.0, 110.0, 286.0] {
+            let (step, n) = (1.0, 260usize);
+            let dark = [1.0, 0.5, 0.0];
+            let mut moss = 0.0;
+            for d in dark {
+                let on = |i: usize, k: usize| {
+                    let (x, y) = (i as f64 * step / r_m, k as f64 * step / r_m);
+                    patches(x, y, r_m) + 1.1 * (d - 0.5) - 0.08 > 0.0
+                };
+                let grid: Vec<bool> = (0..n * n).map(|i| on(i % n, i / n)).collect();
+                moss += grid.iter().filter(|x| **x).count() as f64 / (n * n * 3) as f64;
+                // a place with moss has it on both sides, or it is an edge: count the runs
+                let mut runs = vec![];
+                for row in grid.chunks(n) {
+                    let same = row.chunk_by(|a, b| a == b).filter(|r| r[0]);
+                    runs.extend(same.map(|r| r.len()));
+                }
+                let all: usize = runs.iter().sum();
+                let small: usize = runs.iter().filter(|r| **r < 5).sum();
+                assert!(small * 20 < all, "{small} of {all} at {r_m} m");
+            }
+            assert!((0.35..0.58).contains(&moss), "{moss} at {r_m} m");
         }
     }
 }

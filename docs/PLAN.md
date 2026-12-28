@@ -53,7 +53,7 @@
   `docs/M2-PLAN.md` (models + culling), `docs/M3-PLAN.md` (one spider),
   `docs/M4-PLAN.md` (a fight), `docs/CREATURES-PLAN.md` and
   `docs/M5-PLAN.md` (terrain and materials). Now: `docs/M6-PLAN.md`
-  (inventory).
+  (inventory), then `docs/ESSENCE-PLAN.md` (ground, trees, currents, wands).
 - **Generation is frozen until M5:** the golden fingerprints may not change
   before old generator versions can be kept.
 
