@@ -283,31 +283,45 @@ Round round_at(vec3 at, float r, float d, float size, float from) {
 	return t;
 }
 
-// The skin of a fruit: an orange ring around a brown circle at the stem, then its own color
-// in a few calm tones, and one large highlight on one side. `at` is the direction from its
+// The skin of a fruit, painted like leaves: clear steps between a few tones, whose edges the
+// dabs make ragged. It is deep on the side away from its one large highlight and light around
+// that, with a brown circle and an orange ring at the stem. `at` is the direction from its
 // middle in its own axes, whose x runs from the stem to the other end.
-vec3 fruit_skin(Round t, vec3 base, float ripe) {
+vec3 fruit_skin(Round t, vec3 base, bool ripe, float which) {
 	float rough = t.shown * (dice(t.texel, 20 + t.side) - 0.5);
-	// how far from the stem, in turns of half a circle, with a slightly ragged edge
-	float down = acos(clamp(-t.at.x, -1.0, 1.0)) / 3.1415927 + 0.014 * rough;
-	// deeper on the side away from the highlight and toward both ends
+	vec3 side = pow(abs(t.at), vec3(8.0));
+	side /= side.x + side.y + side.z;
+	// no two have the same dabs
+	vec3 on = t.at + fract(which * vec3(91.7, 57.3, 33.1)) * 4.0;
+	float mid = dab(on, side, 1.1, t.px);
+	float fine = dab(on, side, 3.4, t.px);
+	float small = dab(on, side, 11.0, t.px);
+	float dabs_ = 0.55 * mid + 0.45 * fine + 0.25 * small;
+
 	const vec3 SHINY = vec3(-0.38, 0.80, 0.46);
-	float light = dot(t.at, SHINY);
-	float tone = tones(0.70 + 0.34 * light + 0.05 * rough, 5.0);
-	vec3 deep = ripe > 0.5 ? vec3(1.0, 0.42, 0.07) : vec3(0.13, 0.24, 0.05);
-	vec3 col = mix(deep, base, clamp(tone, 0.0, 1.0));
-	float soft = 0.004 + 0.02 * (1.0 - t.shown);
-	// the highlight is longer than wide, with a paler rim of a texel or two
+	float l = dot(t.at, SHINY) + dabs_ + 0.12 * rough;
+	float soft = 0.02 + 0.7 * (1.0 - t.shown) * fwidth(l);
+	vec3 deep = ripe ? vec3(0.74, 0.17, 0.012) : vec3(0.035, 0.10, 0.035);
+	vec3 warm = ripe ? vec3(1.0, 0.40, 0.022) : vec3(0.10, 0.22, 0.045);
+	vec3 pale = ripe ? vec3(1.0, 0.97, 0.80) : vec3(0.66, 0.82, 0.38);
+	vec3 col = mix(deep, warm, smoothstep(-soft, soft, l + 0.62));
+	vec3 light = ripe ? mix(base, vec3(1.0, 0.82, 0.22), 0.75) : base;
+	col = mix(col, light, smoothstep(-soft, soft, l + 0.9 * fine + 0.4 * small + 0.12));
+	// single strokes show within a tone, too
+	col *= 1.0 + 0.30 * fine + 0.35 * small + 0.12 * rough;
+	// the highlight is longer than wide, with a paler rim
 	vec3 off = t.at - SHINY;
 	off.x *= 0.62;
-	float spot = length(off) + 0.035 * rough;
-	vec3 pale = ripe > 0.5 ? vec3(1.0, 0.96, 0.82) : vec3(0.62, 0.78, 0.40);
-	col = mix(col, pale, 0.45 * (1.0 - smoothstep(-soft, soft, spot - 0.34)));
-	col = mix(col, pale, 0.90 * (1.0 - smoothstep(-soft, soft, spot - 0.25)));
-	vec3 ring = ripe > 0.5 ? vec3(0.95, 0.27, 0.02) : vec3(0.30, 0.20, 0.03);
-	col = mix(ring, col, smoothstep(-soft, soft, down - 0.19));
-	vec3 brown = ripe > 0.5 ? vec3(0.36, 0.145, 0.048) : vec3(0.19, 0.095, 0.032);
-	return mix(brown, col, smoothstep(-soft, soft, down - 0.14));
+	float spot = length(off) - 0.16 * fine - 0.10 * small + 0.03 * rough;
+	col = mix(col, pale, 0.45 * (1.0 - smoothstep(-soft, soft, spot - 0.40)));
+	col = mix(col, pale, 0.95 * (1.0 - smoothstep(-soft, soft, spot - 0.27)));
+
+	// how far from the stem, in turns of half a circle
+	float down = acos(clamp(-t.at.x, -1.0, 1.0)) / 3.1415927 + 0.014 * rough + 0.03 * fine;
+	vec3 ring = ripe ? vec3(0.90, 0.22, 0.012) : vec3(0.24, 0.17, 0.025);
+	vec3 brown = ripe ? vec3(0.235, 0.085, 0.026) : vec3(0.125, 0.062, 0.022);
+	col = mix(ring, col, smoothstep(-soft, soft, 4.0 * (down - 0.19)));
+	return mix(brown * (1.0 + 0.3 * rough), col, smoothstep(-soft, soft, 4.0 * (down - 0.14)));
 }
 
 // A flower: dark red in the middle, with pink petals, paler at the tips. `at` is how far out on
@@ -442,7 +456,7 @@ void fragment() {
 		base = petals(vex.xy, vex.w, d, vrun, base);
 	} else if (fruit) {
 		Round t = round_at(vec3(vex.x, vex.y, vex.w), vsize, d, texel_m, coarse_m);
-		base = fruit_skin(t, base, ripe ? 1.0 : 0.0);
+		base = fruit_skin(t, base, ripe, vsize * 977.0);
 		// hotter in the middle, in steps of whole texels
 		glow = max(hyp_facing(h, n), 0.0);
 		glow = clamp(glow + dot(vec2(dFdx(glow), dFdy(glow)), t.off), 0.0, 1.0);
@@ -452,7 +466,7 @@ void fragment() {
 	float e = hyp_shine(n, vshine, vall);
 	vec3 col;
 	if (ripe) {
-		col = base * (1.0 + 0.75 * pow(max(glow, 0.0), 1.5));
+		col = base * (1.0 + 0.35 * pow(max(glow, 0.0), 1.5));
 	} else if (fruit) {
 		// a quarter of a ripe one's light is its own
 		col = 0.45 * base + hyp_lit(h, d, n, base, 0.0, open, e);

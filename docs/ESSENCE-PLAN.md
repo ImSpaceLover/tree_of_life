@@ -41,10 +41,12 @@ Where this plan and an older one disagree, this one holds. The look is in the
   the stem, a little bent, with a blunt tip. They hang by the thick end, in
   bunches of 3–9 that almost touch. Large and small ones hang together, 15 to
   135 m long.
-- **Their texture:** calm, without dark spots. A narrow ring of orange a
-  tenth of the way down, a brown circle inside it at the stem, never nearly
-  black, and light yellow below. One large pale highlight on one side, which
-  stays where it is on the fruit. Pixels as on bark, larger with distance.
+- **Their texture:** as much contrast as the leaves, without dark spots: a few
+  flat tones with ragged edges. A narrow ring of orange a tenth of the way
+  down, a dark brown circle inside it at the stem, never nearly black, and
+  light yellow below, orange on the shaded side. One large pale highlight on
+  one side, which stays where it is on the fruit. Pixels as on bark, larger
+  with distance.
 - **A quarter is unripe:** smaller, greenish, a quarter as bright.
 - **Flowers:** one branch in six blooms, with flowers instead of ripe fruits
   and a few unripe ones. Dark red in the middle, pink petals, 5–20 m,
