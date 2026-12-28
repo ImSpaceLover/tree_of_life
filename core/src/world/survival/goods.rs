@@ -157,6 +157,12 @@ pub static GOODS: &[Good] = &[
         "Raw. Gravity, or refine it",
     ),
     one(
+        "organ_sail",
+        "Sail organ",
+        "organ_sail",
+        "Raw. A station can draw Sail from it",
+    ),
+    one(
         "refined_stone",
         "Refined stone",
         "refined_stone",
@@ -234,6 +240,12 @@ pub static GOODS: &[Good] = &[
         "Gravity",
         "graft_gravity",
         "Graft. Lets a place pull you",
+    ),
+    one(
+        "graft_sail",
+        "Sail",
+        "graft_sail",
+        "Graft. Wings that catch whatever flows",
     ),
 ];
 
@@ -332,6 +344,12 @@ pub static RECIPES: &[Recipe] = &[
         makes: "graft_gravity",
         label: "Gravity",
         needs: &[("organ_gravity", 1), ("sap", 1), ("glowcap", 1)],
+        at: At::Grafting,
+    },
+    Recipe {
+        makes: "graft_sail",
+        label: "Sail",
+        needs: &[("organ_sail", 1), ("sap", 1), ("glowcap", 1)],
         at: At::Grafting,
     },
     Recipe {
@@ -493,6 +511,16 @@ mod tests {
 
     #[test]
     fn the_tables_agree() {
+        let shown = concat!(env!("CARGO_MANIFEST_DIR"), "/../godot");
+        for g in GOODS {
+            for file in [
+                format!("models/items/{}.glb", g.model),
+                format!("ui/art/items/{}.png", g.model),
+            ] {
+                let path = std::path::Path::new(shown).join(&file);
+                assert!(path.exists(), "{} has no {file}", g.id);
+            }
+        }
         for r in RECIPES {
             let known =
                 ["ash_wand", "grafting", "loom"].contains(&r.makes) || good(r.makes).is_some();

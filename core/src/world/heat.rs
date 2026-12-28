@@ -31,9 +31,7 @@ impl World {
     pub(super) fn tick_heat(&mut self) {
         let mut burnt = vec![];
         let you = self.engine.body;
-        // the currents of old trees lead from fruit to fruit: they carry you past unharmed
-        let carried = self.survival.as_ref().is_some_and(|s| s.is_carried());
-        if !self.is_dead() && !carried {
+        if !self.is_dead() {
             burnt.push((you, self.heat(&self.body_pos())));
         }
         self.engine.store.each_active(|e, at| {

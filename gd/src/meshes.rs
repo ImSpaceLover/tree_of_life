@@ -440,6 +440,11 @@ impl HyperWorld {
             rs.global_shader_parameter_set(&format!("hyp_lc{i}"), &c.to_variant());
         }
         rs.global_shader_parameter_set("hyp_light_count", &(lights.len() as i32).to_variant());
+        // the current near you: the bark is greener where it goes through
+        let four = |p: V4| Vector4::new(p[0] as f32, p[1] as f32, p[2] as f32, p[3] as f32);
+        let (at, way) = self.world.stream_camera().unwrap_or_default();
+        rs.global_shader_parameter_set("hyp_flow", &four(at).to_variant());
+        rs.global_shader_parameter_set("hyp_flow_way", &four(way).to_variant());
         // brush outline: what the next scoop takes
         let (bp, br) = match self.world.brush_camera(self.brush_scale) {
             Some((c, r)) => (

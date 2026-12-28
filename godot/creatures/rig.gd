@@ -33,6 +33,8 @@ var _bend := PackedVector3Array()
 ## Wing cases and wings, left and right; empty for creatures without.
 var _cases := PackedInt32Array()
 var _wings := PackedInt32Array()
+## Wings that stand up like sails when it sits.
+var _sails := PackedInt32Array()
 var _open := 0.0
 var _beat := 0.0
 
@@ -71,6 +73,8 @@ func _build(model: Node3D) -> void:
 		_cases = [skeleton.find_bone("elytron_l"), skeleton.find_bone("elytron_r")]
 		_wings = [skeleton.find_bone("wing_l"), skeleton.find_bone("wing_r")]
 		beat_wings(false, 0.0)
+	elif skeleton.find_bone("sail_l") >= 0:
+		_sails = [skeleton.find_bone("sail_l"), skeleton.find_bone("sail_r")]
 
 	ik = TwoBoneIK3D.new()
 	skeleton.add_child(ik)
@@ -128,11 +132,16 @@ func set_parts(at: Array) -> void:
 
 ## `delta` seconds later: wings are out while it flies.
 func beat_wings(flies: bool, delta: float) -> void:
-	if _wings.is_empty():
-		return
 	_open = move_toward(_open, 1.0 if flies else 0.0, delta / OPEN_S)
 	_beat = fmod(_beat + delta * BEATS, 1.0) if _open > 0.0 else 0.0
 	var stroke := sin(TAU * _beat)
+	for i in _sails.size():
+		# down to the side and up again, twisting a little
+		var side := -1.0 if i == 0 else 1.0
+		var down := Quaternion(Vector3.BACK, -side * (0.95 + 0.6 * stroke) * _open)
+		skeleton.set_bone_pose_rotation(_sails[i], down * Quaternion(Vector3.UP, side * 0.25 * cos(TAU * _beat) * _open))
+	if _wings.is_empty():
+		return
 	for i in 2:
 		var side := -1.0 if i == 0 else 1.0
 		# the cases swing up and out, the wings from pointing back to pointing sideways

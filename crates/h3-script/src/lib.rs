@@ -37,6 +37,17 @@ pub struct Senses {
     pub health: f64,
     /// Everything in sight but itself.
     pub near: Vec<Seen>,
+    /// The current near it, if there is one.
+    pub current: Option<Stream>,
+}
+
+/// A current near a creature, in its own frame.
+#[derive(Clone, Copy, Debug)]
+pub struct Stream {
+    /// The place in the middle of it that is nearest.
+    pub at: [f64; 3],
+    /// Which way what grows where the creature is leans, and how much: 1 is much.
+    pub flow: [f64; 3],
 }
 
 /// What it decided: where to go (m/s ahead, rad/s to the left, and if it is to fly, m/s
@@ -411,6 +422,25 @@ fn offer(lua: &Lua, me: &Table, world: &Table, now: &Shared) -> mlua::Result<()>
     };
     world.set("nearby", lua.create_function(nearby)?)?;
     let n = now.clone();
+    // the middle of the current near it, and `flow`: which way things lean in it
+    let current = move |lua: &Lua, ()| {
+        let table = |[x, y, z]: [f64; 3]| {
+            let t = lua.create_table()?;
+            t.set("x", x)?;
+            t.set("y", y)?;
+            t.set("z", z)?;
+            t.set("distance", (x * x + y * y + z * z).sqrt())?;
+            Ok::<Table, mlua::Error>(t)
+        };
+        let Some(c) = n.get().senses.current else {
+            return Ok(None);
+        };
+        let t = table(c.at)?;
+        t.set("flow", table(c.flow)?)?;
+        Ok(Some(t))
+    };
+    world.set("current", lua.create_function(current)?)?;
+    let n = now.clone();
     let random = move |_: &Lua, ()| {
         // splitmix64
         let mut n = n.get();
@@ -452,6 +482,7 @@ mod tests {
                     at: [0.0, 1.0, 0.0],
                 },
             ],
+            current: None,
         }
     }
 
@@ -487,6 +518,27 @@ mod tests {
         let d = think("self:fly(5) self:walk(1)");
         assert_eq!(d.unwrap().climb, None, "the last word counts");
         assert!(think("self:fly(1, 0, 0/0)").is_err());
+    }
+
+    #[test]
+    fn it_feels_a_current() {
+        let source = "return { think = function(self, world)
+            local c = world.current()
+            if not c then return end
+            assert(c.x == 3 and c.z == -4 and c.distance == 5)
+            assert(c.flow.y == 0.5 and c.flow.distance == 0.5)
+            self:walk(1)
+        end }";
+        let mut script = Script::load("test.luau", source).unwrap();
+        assert_eq!(script.think(1, senses()).unwrap().ahead, 0.0);
+        let near = Senses {
+            current: Some(Stream {
+                at: [3.0, 0.0, -4.0],
+                flow: [0.0, 0.5, 0.0],
+            }),
+            ..senses()
+        };
+        assert_eq!(script.think(1, near).unwrap().ahead, 1.0);
     }
 
     #[test]

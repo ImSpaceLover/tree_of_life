@@ -6,7 +6,7 @@ Where this plan and an older one disagree, this one holds. The look is in the
 
 1. **Ground** (done): large patches of moss and lichen, deeper textures.
 2. **Trees** (done): generator 3, half the size, with new fruits and flowers.
-3. **Currents:** straight lines through all of space, and who lives in them.
+3. **Currents** (done): straight lines through all of space, and who lives in them.
 4. **Wand:** a web of knots instead of sockets.
 
 ---
@@ -56,7 +56,7 @@ Where this plan and an older one disagree, this one holds. The look is in the
 
 ---
 
-## 3. Currents
+## 3. Currents (done)
 
 A current is an essence that gives life. It came first: trees grow from seeds
 that were caught in it.
@@ -71,15 +71,16 @@ that were caught in it.
 - **They move nothing.** Only the spell Sail lets you ride: a rail while it
   lasts, 110 m/s with the flow and half of that against it. Wood blocks you:
   you land, and walk around it.
-- **Where one goes through the bark**, a nursery of seedlings grows between
-  seeds that got stuck, and ferns, stalks and saplings within 60 m lean with
-  the flow. From afar it is only a little greener.
+- **Where one goes through the bark**, seeds that drifted in it got stuck and
+  sprouted: many seedlings within 34 m. Ferns, stalks and saplings within 60 m
+  lean with the flow. From afar it is only a little greener.
 - **The mayfly** lives there: 1.5 m long, wings like tall sails, long threads
   for a tail. It sits facing the current, is shy, and flees into the stream
   when hurt. Its organ gives Sail.
 - **Filter feeders** live there too, with their combs turned into the flow,
   as well as near fruits.
-- **You wake up** 500–1,000 m from where the current leaves the trunk.
+- **You wake up** 500–1,000 m from where the current leaves the trunk, and at
+  least 150 m from any current: the place is for you to find.
 
 ---
 
@@ -149,7 +150,8 @@ you find on the bark.
 
 1. Ground (done).
 2. Several worlds and their saves (done).
-3. Generator 3: size, distance, fruits, flowers, heat (done). Until step 4 there
-   are no currents in new trees, so no way to leave them.
-4. Currents, the place they go through, the mayfly.
-5. The web, and Sail with it.
+3. Generator 3: size, distance, fruits, flowers, heat (done).
+4. Currents, the place they go through, the mayfly, Sail (done). Until step 5
+   Sail sits in a socket like the other spells, and Perception costs 3 mana a
+   second.
+5. The web.

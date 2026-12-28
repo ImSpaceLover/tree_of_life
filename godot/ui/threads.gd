@@ -1,7 +1,7 @@
 class_name Threads
 extends MeshInstance3D
-## Everything in the living tree that is only light: silk strands, the currents between
-## fruits, bursts, and the creatures that Perception shows. Rebuilt every frame in the
+## Everything in the living tree that is only light: silk strands, bursts, and what
+## Perception shows: currents and creatures. Rebuilt every frame in the
 ## camera's own space (`HyperWorld.threads`), where straight lines stay straight.
 
 const SHADER := """
@@ -13,17 +13,13 @@ void fragment() {
 }
 """
 const SILK := Color(0.9, 0.95, 1.0, 0.9)
-const CURRENT := Color(0.35, 0.85, 0.75, 0.5)
-const AWAY := Color(1.0, 0.7, 0.35, 0.6)
 const LIFE := Color(1.0, 0.55, 0.3, 0.9)
-## Motes in each current, and how far one goes in a second (share of the way).
-const MOTES := 14
-const FLOW := 0.12
 
 var world: Node
 var _mesh := ImmediateMesh.new()
 var _seen: MeshInstance3D
 var _seen_mesh := ImmediateMesh.new()
+var _flows := Flows.new()
 
 
 func _ready() -> void:
@@ -42,12 +38,14 @@ func _ready() -> void:
 	through.shader.code = SHADER.replace("depth_draw_never", "depth_draw_never, depth_test_disabled")
 	_seen.material_override = through
 	add_child(_seen)
+	add_child(_flows)
 
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
 	_mesh.clear_surfaces()
 	_seen_mesh.clear_surfaces()
 	var t: Dictionary = world.threads()
+	_flows.show_all(t, delta)
 	if t.is_empty():
 		return
 	var unit: float = t["unit"]
@@ -55,24 +53,6 @@ func _process(_delta: float) -> void:
 	var strands: PackedVector3Array = t["strands"]
 	for i in range(0, strands.size(), 2):
 		_ribbon(quads, strands[i], strands[i + 1], 0.035 * unit, SILK)
-	var currents: PackedVector3Array = t["currents"]
-	var time: float = t["tick"] / 60.0
-	var clear: float = 1.0 if t["perceives"] else 0.35
-	for i in t["away"].size():
-		var a := currents[2 * i]
-		var b := currents[2 * i + 1]
-		var col := AWAY if t["away"][i] else CURRENT
-		col.a *= clear
-		if t["perceives"]:
-			_ribbon(quads, a, b, 0.05 * unit, Color(col, col.a * 0.4))
-		for k in MOTES:
-			var s := fmod((k + 0.37 * (i % 3)) / MOTES + time * FLOW, 1.0)
-			var fade := clampf(minf(s, 1.0 - s) * 8.0, 0.0, 1.0)
-			var at := a.lerp(b, s)
-			var along := a.lerp(b, minf(s + 0.02, 1.0))
-			# a slow swirl round the line
-			var side := at.cross(b - a).normalized() * sin(time * 1.7 + k * 2.4) * 0.8 * unit
-			_ribbon(quads, at + side, along + side, 0.12 * unit, Color(col, col.a * fade))
 	for b: Vector4 in t["bursts"]:
 		var at := Vector3(b.x, b.y, b.z)
 		var s := b.w / 0.66

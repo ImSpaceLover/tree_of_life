@@ -11,6 +11,7 @@
 //!
 //! [`LIGHT`]: crate::lorentz::LIGHT
 
+use crate::frame::Position;
 use crate::lorentz::*;
 use crate::params::Rules;
 use crate::rng::{hash_n, Rng};
@@ -152,10 +153,46 @@ pub fn root_point(seed: u32, slot: Cell) -> V4 {
     to_h(x, y, z)
 }
 
+/// The same in the whole world. None past its edge.
+pub fn root_at(seed: u32, slot: Cell) -> Option<Position> {
+    Position::from_half(slot, root(seed, slot))
+}
+
+/// The stretches of lines that come within `far` (R, not much more than 1) of `at`, each
+/// from one tree to the next, away from the light. Lines are everywhere, also where older
+/// trees stand that know nothing of them.
+pub fn stretches(seed: u32, rules: &Rules, at: &Position, far: f64) -> Vec<(Cell, Cell)> {
+    // the slot that `at` is in: what begins or ends in those around it is all there is, for
+    // a stretch is as long as a slot is high, and roots are in the middle of theirs
+    let up = at.cell.k.rem_euclid(ORDER);
+    let up = (ORDER - up) % ORDER;
+    let mid = Cell::new(at.cell.i >> up, at.cell.j >> up, at.cell.k + up);
+    let [x, y, z] = half_in(to_half(&at.p), at.cell, mid);
+    let wide = far.sinh();
+    let around = (wide * z).ceil().max(1.0) as i64;
+    let mut out = vec![];
+    for a in -around..=around {
+        for b in -around..=around {
+            let slot = mid.offset(a, b);
+            let [u, v] = line(seed, slot);
+            let off = (u + a as f64 - x).hypot(v + b as f64 - y);
+            if off > wide * z {
+                continue;
+            }
+            if goes_on(seed, rules, slot) {
+                out.push((above(slot), slot));
+            }
+            if lives(seed, rules, slot) {
+                out.push((slot, below(seed, slot)));
+            }
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::frame::Position;
     use crate::params::WorldParams;
     use crate::visibility::rooted_within;
     use std::collections::HashSet;
@@ -247,6 +284,53 @@ mod tests {
             assert_eq!(found, all, "seed {seed}");
             assert!(all.len() > 8);
         }
+    }
+
+    /// The stretches near a place are those that asking every tree around finds.
+    #[test]
+    fn a_search_misses_no_stretch() {
+        let mut dice = Rng::new(5);
+        let (mut some, far) = (0, 0.5);
+        for seed in [7, 12345] {
+            let p = params(seed);
+            let trees = rooted_within(&p, spawn_slot(), &root_point(seed, spawn_slot()), 7.0);
+            for c in trees.iter().take(12) {
+                let from = Position::new(c.slot, root_point(seed, c.slot));
+                for _ in 0..40 {
+                    // somewhere along the line below a tree, and beside it
+                    let to = root_at(seed, below(seed, c.slot)).unwrap();
+                    let way = toward(&from.p, &to.in_chart(c.slot));
+                    let q = exp_map(&from.p, &snorm(&way), dice.range(0.05, 4.1));
+                    let side = complete_basis(&q, &[])[(dice.next() * 3.0) as usize];
+                    let mut at = Position::new(c.slot, exp_map(&q, &side, dice.range(0.0, 0.8)));
+                    at.rechart();
+                    let found: HashSet<_> =
+                        stretches(seed, &p.rules, &at, far).into_iter().collect();
+                    let near = rooted_within(&p, at.cell, &at.p, 5.5);
+                    let mut all = HashSet::new();
+                    for t in near {
+                        let next = below(seed, t.slot);
+                        let (a, b) = (root_at(seed, t.slot).unwrap(), root_at(seed, next).unwrap());
+                        let (a, b) = (a.in_chart(at.cell), b.in_chart(at.cell));
+                        let long = hdist(&a, &b);
+                        let way = snorm(&toward(&a, &b));
+                        let s = (mdot(&at.p, &way) / -mdot(&at.p, &a)).atanh();
+                        let on = exp_map(&a, &way, s.clamp(0.0, long));
+                        if hdist(&on, &at.p) < far {
+                            assert!(
+                                found.contains(&(t.slot, next)),
+                                "{at:?} misses {:?}",
+                                t.slot
+                            );
+                            all.insert(t.slot);
+                        }
+                    }
+                    some += all.len();
+                    assert!(found.len() < all.len() + 3);
+                }
+            }
+        }
+        assert!(some > 400, "{some}");
     }
 
     /// Each coordinate is the same far out, where whole numbers wrap around.

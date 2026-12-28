@@ -123,13 +123,13 @@ fills all four.** Taking a graft out gives it back.
 | Bolt | Threadling | Flies and hurts, and sets off the socket "on hit" | 12 |
 | Silk | Weaver | A strand between you and what you aim at, to glide along. Holds a creature for 5 s | 15 |
 | Impulse | Centipede | Throws everything near the point you aim at away from it, you too | 20 |
-| Perception | Filter feeder | Shows the currents between fruits, and living things in the dark | 3 a second |
+| Perception | Filter feeder | Shows currents, and living things in the dark | 3 a second |
 | Gravity | Cradle beetle | What you aim at pulls you until you land there. Lifts creatures | 30 |
+| Sail | Mayfly | For 10 s you fall slowly, and a current carries you | 4 |
 
-**Currents** flow from fruit to fruit, also to the next tree, and carry
-whoever is in them. You can only see them with Perception. Riding one out is
-how you leave the tree. A current starts anywhere on a fruit, goes round wood
-in its way, and lets you go when you jump.
+**Currents** lead to other trees, and riding one out with Sail is how you leave
+yours. You can only see them with Perception. How they run is in
+[the plan for trees and currents](ESSENCE-PLAN.md).
 
 ---
 

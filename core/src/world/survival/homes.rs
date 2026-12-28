@@ -3,6 +3,7 @@
 //! remembered.
 
 use super::super::*;
+use super::currents::Streams;
 use super::growths::{Spot, PATCH_M, REGION, REGROWS};
 use crate::rng::hash_n;
 use crate::solid::{Capsule, CapsuleKind};
@@ -75,6 +76,7 @@ pub(super) struct Limbs<'a> {
     pub caps: &'a [Capsule],
     /// See `World::light_at`.
     pub light: &'a (dyn Fn(&V4) -> (V4, f64) + 'a),
+    pub streams: &'a Streams,
     pub seed: u32,
     pub r_m: f64,
 }
@@ -131,9 +133,16 @@ impl Limbs<'_> {
         let (p, up) = self.at(c, &home);
         let (from, light) = (self.light)(&p);
         let faces = mdot(&up, &from) / (light + 0.05);
+        // the mayfly sits where a current comes out or goes in
+        let flow = self.streams.near(&p).map_or(f64::MAX, |f| f.off);
+        if flow < 75.0 && dice(20) < 0.5 {
+            home.kind = KIND_MAYFLY;
+            return Some(home);
+        }
         // whoever fits here, one after the other
+        let sifts = light > 0.3 || flow < 120.0;
         let kinds = [
-            (KIND_FEEDER, if light > 0.3 { 0.45 } else { 0.06 }),
+            (KIND_FEEDER, if sifts { 0.45 } else { 0.06 }),
             (KIND_WEAVER, if r < 90.0 { 0.4 } else { 0.05 }),
             (KIND_CENTIPEDE, if faces < -0.2 { 0.4 } else { 0.08 }),
             (KIND_BEETLE, if faces.abs() < 0.45 { 0.22 } else { 0.05 }),
@@ -188,7 +197,9 @@ impl World {
             let (v, all) = self.light_at(&at);
             (chart_map(at.cell, self.snap.center).apply(&v), all)
         };
+        let streams = self.streams();
         f(&Limbs {
+            streams: &streams,
             caps: &self.snap.gravity,
             light: &light,
             seed: self.params.seed,
@@ -238,7 +249,7 @@ impl World {
         let store = &self.engine.store;
         let like = |t: &Tenant| {
             let e = t.out?;
-            ((store.kind(e)? == KIND_FEEDER) == harmless).then_some(())?;
+            (Kind::of(store.kind(e)?)?.is_harmless() == harmless).then_some(())?;
             Some(store.pos(e)?.dist(&you) * r_m)
         };
         let out: Vec<(Region, f64)> = homes
@@ -307,7 +318,8 @@ impl World {
                 continue;
             };
             let at = f.anchor.pos();
-            if self.heat(&at) > 0.0 || !self.make_room(homes, h.kind == KIND_FEEDER) {
+            let harmless = Kind::of(h.kind).is_some_and(|k| k.is_harmless());
+            if self.heat(&at) > 0.0 || !self.make_room(homes, harmless) {
                 continue;
             }
             let e = self.engine.store.spawn(h.kind, at);

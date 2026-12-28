@@ -1,262 +1,445 @@
-//! Currents. In every tree they flow from fruit to fruit, toward the one nearest to where
-//! another tree stands, and from there across to that tree. They are worked out
-//! from the fruits. Trees of version 3 have none: theirs are still to come, and don't lead
-//! to fruits, which burn.
+//! Currents: the lines that trees stand on (see `tree/v3/lines.rs`). They come from the
+//! pale side of the sky, lead straight from tree to tree and go right through the trunks.
+//! Nobody sees them, and they move nothing by themselves. Only a sail catches them.
 
 use super::super::*;
 use super::{Ride, Survival, Way};
-use crate::tree::{v3, version_of};
+use crate::tree::v3::lines;
+use h3_engine::query::{dir_of, Probe};
 
-/// So wide (m) is a current.
-const WIDE_M: f64 = 8.0;
-/// It takes you from anywhere this near (m) to the fruit it leaves.
-const TOUCH_M: f64 = 5.0;
-/// How fast it flows (m/s) in a tree and from one to the next.
-const FLOW_MS: f64 = 45.0;
-const AWAY_MS: f64 = 110.0;
-/// It ends so far (m) from the fruit.
-const OUT_M: f64 = 9.0;
-/// After you let go, no current takes you for so many ticks.
-const FREE: u64 = 300;
-/// How often they are looked for (ticks), and how far (m) those are kept that you see.
-const LOOK_EVERY: u64 = 60;
-const NEAR_M: f64 = 700.0;
+/// So far (m) from its middle a current can take you.
+pub const WIDE_M: f64 = 8.0;
+/// How fast it carries you (m/s): with the flow, and against it.
+pub const DOWN_MS: f64 = 110.0;
+pub const UP_MS: f64 = 55.0;
+/// So far (m) off you know of them, and how often (ticks) they are looked for.
+pub const KNOWN_M: f64 = 1000.0;
+const LOOK_EVERY: u64 = 20;
+/// You steer for a place so far (m) ahead on its middle.
+const LEAD_M: f64 = 14.0;
+/// You see wood ahead from so far (m): enough to slow down. This near you land on it.
+const SIGHT_M: f64 = 220.0;
+const LAND_M: f64 = 2.2;
+/// Wood this near (m) ahead keeps you from setting out.
+const ROOM_M: f64 = 6.0;
+/// Whoever is slower than this (m/s) for so many ticks is stuck.
+const STUCK_MS: f64 = 2.0;
+const STUCK: u32 = 45;
 
+/// So fast (m/s) you go on when nobody knows yet what is ahead.
+const BLIND_MS: f64 = 10.0;
+
+/// Where a current goes through bark, plants within this (m) lean with it.
+pub(in crate::world) const LEANS_M: f64 = 60.0;
+/// As much as they can within this (m).
+pub(super) const FULL_M: f64 = 8.0;
+/// And so much more moss grows there: see `bark_flow` in `hyper.gdshader`.
+pub(super) const GREENER: f64 = 0.35;
+/// Where the currents are is remembered around you: as far (m) as this, until you are so far
+/// from there.
+const LISTED_M: f64 = 1400.0;
+const ANEW_M: f64 = 300.0;
+
+/// The currents within `far` (m) of a place in a world, the nearest first.
+pub(super) fn currents_in(p: &WorldParams, at: &Position, far: f64) -> Vec<Current> {
+    if p.test != TestWorld::Default {
+        return vec![];
+    }
+    let all = lines::stretches(p.seed, &p.rules, at, far / p.r_meters);
+    let current = |(from, to): (Cell, Cell)| {
+        Some(Current {
+            slots: [from, to],
+            from: lines::root_at(p.seed, from)?,
+            to: lines::root_at(p.seed, to)?,
+        })
+    };
+    let off = |c: Current| (c.near(at).2, c);
+    let mut all: Vec<_> = all.into_iter().filter_map(current).map(off).collect();
+    all.retain(|c| c.0 * p.r_meters < far);
+    all.sort_by(|a, b| a.0.total_cmp(&b.0));
+    all.into_iter().map(|c| c.1).collect()
+}
+
+/// What is ahead: wood so far (m) away, nothing, or ground that isn't loaded yet.
+#[derive(Clone, Copy, PartialEq)]
+enum Ahead {
+    Wood(f64),
+    Free,
+    Unknown,
+}
+
+/// A stretch of one, from a tree to the next, the way it flows.
 #[derive(Clone, Copy, Debug)]
 pub struct Current {
-    /// The middles of two fruits and how big they are (R).
+    pub slots: [Cell; 2],
     pub from: Position,
     pub to: Position,
-    pub sizes: [f64; 2],
-    /// To another tree.
-    pub away: bool,
 }
 
-/// The currents of one tree. `known` says which trees were known then.
-pub(super) struct Flow {
-    known: usize,
-    pub all: Vec<Current>,
+/// The currents around a place where you were.
+#[derive(Default)]
+pub(in crate::world) struct Listed {
+    at: Option<(Position, u32)>,
+    all: Vec<Current>,
 }
 
-/// A fruit: its middle and how big it is (R), in the chart of its tree.
-type Fruit = (V4, f64);
+/// The currents around you in one chart, to be asked often.
+#[derive(Default)]
+pub(in crate::world) struct Streams {
+    /// Where each begins, its way there and how long it is (R).
+    lines: Vec<(V4, V4, f64)>,
+    r_m: f64,
+}
+
+/// The current nearest to a place.
+pub(in crate::world) struct Flow {
+    /// How far off (m) its middle is, and where.
+    pub off: f64,
+    pub mid: V4,
+    /// Which way it flows, as seen from the place (a tangent there).
+    way: V4,
+}
+
+impl Streams {
+    pub fn new(all: &[Current], chart: Cell, r_m: f64) -> Streams {
+        let lines = all.iter().map(|c| c.line(chart)).collect();
+        Streams { lines, r_m }
+    }
+
+    pub fn near(&self, p: &V4) -> Option<Flow> {
+        let one = |(a, way, long): &(V4, V4, f64)| {
+            let s = (mdot(p, way) / -mdot(p, a)).clamp(-0.999_999_999, 0.999_999_999);
+            let mid = exp_map(a, way, s.atanh().clamp(0.0, *long));
+            let off = hdist(p, &mid) * self.r_m;
+            Flow {
+                off,
+                mid,
+                way: *way,
+            }
+        };
+        let mut f = (self.lines.iter().map(one)).min_by(|a, b| a.off.total_cmp(&b.off))?;
+        f.way = snorm(&tangent_at(p, &f.way));
+        Some(f)
+    }
+
+    /// 1 in the middle of a current, 0 where nothing leans any more.
+    pub fn strong(&self, p: &V4) -> f64 {
+        self.near(p).map_or(0.0, |f| strong(f.off))
+    }
+
+    /// Which way what grows at `p`, where `up` is up, leans, and how much: with the flow
+    /// along the bark, away from where it goes in, and toward where it comes out.
+    pub fn lean(&self, p: &V4, up: &V4) -> V4 {
+        let Some(f) = self.near(p).filter(|f| f.off < LEANS_M) else {
+            return [0.0; 4];
+        };
+        let up = snorm(up);
+        let along = |v: &V4| lin(v, 1.0, &up, -mdot(v, &up));
+        let mut to = along(&toward(p, &f.mid));
+        // right at its middle there is no way to it
+        let edge = (f.off / 2.0).min(1.0);
+        to = scale(&to, edge / mdot(&to, &to).max(1e-18).sqrt());
+        let flow = lin(&along(&f.way), 1.0, &to, 0.9 * mdot(&f.way, &up));
+        scale(&flow, strong(f.off))
+    }
+}
+
+fn strong(off_m: f64) -> f64 {
+    let t = ((LEANS_M - off_m) / (LEANS_M - FULL_M)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// You in a current.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Rider {
+    on: Current,
+    /// With the flow.
+    down: bool,
+    slow: u32,
+}
 
 impl Current {
     /// The place on it nearest to `p`: how far along (R), out of how much, and how far off.
-    pub(super) fn near(&self, p: &Position) -> (f64, f64, f64) {
-        let a = self.from.in_chart(p.cell);
-        let b = self.to.in_chart(p.cell);
-        let long = hdist(&a, &b);
-        let way = snorm(&toward(&a, &b));
+    pub fn near(&self, p: &Position) -> (f64, f64, f64) {
+        let (a, way, long) = self.line(p.cell);
         let s = (mdot(&p.p, &way) / -mdot(&p.p, &a))
-            .clamp(-0.999_999, 0.999_999)
+            .clamp(-0.999_999_999, 0.999_999_999)
             .atanh();
         let s = s.clamp(0.0, long);
         (s, long, hdist(&p.p, &exp_map(&a, &way, s)))
     }
+    /// Where it begins, which way it goes from there and how far (R), in a chart.
+    fn line(&self, chart: Cell) -> (V4, V4, f64) {
+        let a = self.from.in_chart(chart);
+        let b = self.to.in_chart(chart);
+        (a, snorm(&toward(&a, &b)), hdist(&a, &b))
+    }
+    /// The place so far (R) along it, in a chart, and which way it flows there.
+    pub fn at(&self, s: f64, chart: Cell) -> (V4, V4) {
+        let (a, way, _) = self.line(chart);
+        let p = exp_map(&a, &way, s);
+        (p, snorm(&toward(&p, &exp_map(&a, &way, s + 0.05))))
+    }
 }
 
 impl World {
-    /// The currents of the tree in `slot`.
-    fn flow(&self, slot: Cell, fruits: &[Fruit]) -> Vec<Current> {
-        if version_of(&self.built(), slot) >= v3::VERSION {
-            return vec![];
-        }
-        let nearest = |of: &[Fruit], to: &V4| {
-            let far = |f: &Fruit| -mdot(&f.0, to);
-            let best = of.iter().min_by(|a, b| far(a).total_cmp(&far(b)));
-            best.copied()
-        };
-        // from the fruit nearest to where another tree stands. That is always the same:
-        // chosen from the trees that are known, it would change on the way, and the
-        // currents would take you back
-        let roots = self.roots_around(slot);
-        let far = |(other, r): &(Cell, V4)| nearest(fruits, r).map(|f| (hdist(&f.0, r), f, *other));
-        let best = roots.iter().filter_map(far);
-        let Some((_, exit, other)) = best.min_by(|a, b| a.0.total_cmp(&b.0)) else {
-            return vec![];
-        };
-        let there = self.snap.shine.iter().find(|s| s.0 == other);
-        let goal = there.and_then(|(_, shine)| {
-            let theirs: Vec<Fruit> = shine.fruits().collect();
-            nearest(&theirs, &chart_map(slot, other).apply(&exit.0))
-        });
-        let mut all: Vec<(f64, Fruit)> =
-            fruits.iter().map(|f| (-mdot(&f.0, &exit.0), *f)).collect();
-        all.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let mut currents: Vec<Current> = (1..all.len())
-            .filter_map(|i| {
-                let (_, f) = all[i];
-                let closer = all[..i].iter().map(|a| (-mdot(&a.1 .0, &f.0), a.1));
-                let (_, to) = closer.min_by(|a, b| a.0.total_cmp(&b.0))?;
-                Some(Current {
-                    from: Position::new(slot, f.0),
-                    to: Position::new(slot, to.0),
-                    sizes: [f.1, to.1],
-                    away: false,
-                })
-            })
-            .collect();
-        if let Some(goal) = goal {
-            currents.push(Current {
-                from: Position::new(slot, exit.0),
-                to: Position::new(other, goal.0),
-                sizes: [exit.1, goal.1],
-                away: true,
-            });
-        }
-        for c in &mut currents {
-            c.from.rechart();
-            c.to.rechart();
-        }
-        currents
+    /// The currents within `far` (m) of a place, the nearest first.
+    pub fn currents_near(&self, at: &Position, far: f64) -> Vec<Current> {
+        currents_in(&self.params, at, far)
     }
 
-    /// Where the trees around the one in `slot` stand, in its chart.
-    fn roots_around(&self, slot: Cell) -> Vec<(Cell, V4)> {
-        /// Every tree has another one so near (R).
-        const FAR: f64 = 9.0;
-        let root = crate::tree::seed_of(&self.params, slot).0;
-        let all = crate::visibility::rooted_within(&self.params, slot, &root, FAR);
-        let others = all.into_iter().filter(|c| c.slot != slot);
-        others
-            .map(|c| {
-                let root = crate::tree::seed_of(&self.params, c.slot).0;
-                (c.slot, chart_map(c.slot, slot).apply(&root))
-            })
-            .collect()
-    }
-
-    /// Where a current drags you, and how fast (m/s): along its middle, but around what is
-    /// in the way. There it keeps its direction until the way is free: always turning back
-    /// to the middle, it would stay in the first hollow.
-    fn drift(&self, c: &Current) -> (Position, f64) {
-        let r_m = self.params.r_meters;
+    /// Those around you, without looking for them each time.
+    fn listed(&self) -> std::cell::Ref<'_, Listed> {
         let you = self.body_pos();
-        let (s, long, _) = c.near(&you);
-        let lead = 14.0 / r_m;
-        let way = snorm(&toward(&c.from.p, &c.to.in_chart(c.from.cell)));
-        let ahead = Position::new(c.from.cell, exp_map(&c.from.p, &way, (s + lead).min(long)));
-        let mut way = snorm(&toward(&you.p, &ahead.in_chart(you.cell)));
+        let seed = self.params.seed;
+        let good =
+            |(at, of): (Position, u32)| of == seed && at.dist(&you) * self.params.r_meters < ANEW_M;
+        if !self.listed.borrow().at.is_some_and(good) {
+            let all = self.currents_near(&you, LISTED_M);
+            *self.listed.borrow_mut() = Listed {
+                at: Some((you, seed)),
+                all,
+            };
+        }
+        self.listed.borrow()
+    }
+
+    /// The same, in the chart of `snap.center`.
+    pub(in crate::world) fn streams(&self) -> Streams {
+        let all = &self.listed().all;
+        Streams::new(all, self.snap.center, self.params.r_meters)
+    }
+
+    /// For the shader: the point of the nearest current that is nearest to your eyes, and
+    /// its way there, as the camera has them.
+    pub fn stream_camera(&self) -> Option<(V4, V4)> {
+        let (view, eye) = (self.view(), self.camera.frame.pos());
+        let all = &self.listed().all;
+        let near = all.iter().map(|c| (c, c.near(&eye)));
+        let (c, (s, _, _)) = near.min_by(|a, b| a.1 .2.total_cmp(&b.1 .2))?;
+        let (p, way) = c.at(s, self.render_cell());
+        Some((view.apply(&p), view.apply(&way)))
+    }
+
+    /// Where the current through the trunk of the tree in `slot` comes out of the bark, on
+    /// the side it flows to, or where it goes in. None if nothing grows there, or it isn't
+    /// known yet.
+    pub fn mouth(&self, slot: Cell, out: bool) -> Option<Position> {
+        let p = &self.params;
+        let root = lines::root_at(p.seed, slot)?;
+        let flow = scale(
+            &snorm(&toward(&root.p, &LIGHT)),
+            if out { -1.0 } else { 1.0 },
+        );
         let q = Ground(self.field());
-        if let Some(room) = q.sample(&you).map(|f| f * r_m).filter(|f| *f < 9.0) {
-            if let Some(n) = self.normal_at(&you.in_chart(self.player.cell)) {
-                let n = chart_map(self.player.cell, you.cell).apply(&n);
-                let least = 0.35 * (1.0 - room / 6.0);
-                if mdot(&way, &n) < least {
-                    let v = self.player.vel;
-                    let v = self.player.frame.apply(&[v[0], v[1], v[2], 0.0]);
-                    let v = chart_map(self.player.cell, you.cell).apply(&v);
-                    let fast = mdot(&v, &v).max(0.0).sqrt() * r_m;
-                    let on = if fast > 3.0 {
-                        lin(&way, 0.12, &v, r_m / fast)
-                    } else {
-                        way
-                    };
-                    let along = lin(&on, 1.0, &n, -mdot(&on, &n));
-                    let along = if mdot(&along, &along) > 1e-6 {
-                        snorm(&along)
-                    } else {
-                        complete_basis(&you.p, &[n])[1]
-                    };
-                    way = snorm(&lin(&along, 1.0, &n, least));
-                }
+        let at = |s: f64| {
+            let mut at = Position::new(root.cell, exp_map(&root.p, &flow, s));
+            at.rechart();
+            at
+        };
+        let (mut s, mut step) = (0.0, 0.5 / p.r_meters);
+        if q.sample(&root)? > 0.0 {
+            return None;
+        }
+        // out of the wood, then back to its face
+        while s < 1.0 {
+            let deep = q.sample(&at(s))?;
+            if deep > 0.0 {
+                break;
+            }
+            step = (-deep).max(0.5 / p.r_meters);
+            s += step;
+        }
+        let (mut low, mut high) = (s - step, s);
+        for _ in 0..24 {
+            let mid = 0.5 * (low + high);
+            if q.sample(&at(mid))? > 0.0 {
+                high = mid;
+            } else {
+                low = mid;
             }
         }
-        let mut at = Position::new(you.cell, exp_map(&you.p, &way, lead));
+        (s < 1.0).then(|| at(high))
+    }
+
+    /// On the current some 400 m from the middle of a trunk: nearly always outside of it.
+    pub fn beside_root(&self, slot: Cell, out: bool) -> Option<Position> {
+        let root = lines::root_at(self.params.seed, slot)?;
+        let way = snorm(&toward(&root.p, &LIGHT));
+        let far = if out { -400.0 } else { 400.0 } / self.params.r_meters;
+        let mut at = Position::new(
+            root.cell,
+            exp_map(&root.p, &scale(&way, far.signum()), far.abs()),
+        );
         at.rechart();
-        // it gathers speed, and loses it again where it ends for you
-        let from = (s - c.sizes[0]).max(0.0) * r_m;
-        let to = (long - s - c.sizes[1]).max(0.0) * r_m;
-        let speed = if c.away {
-            AWAY_MS.min(20.0 + 0.5 * from).min(12.0 + 0.5 * to)
-        } else {
-            FLOW_MS.min(16.0 + 0.8 * from)
+        Some(at)
+    }
+
+    /// What is ahead of your body in a direction, as far as `far` (m).
+    fn ahead(&self, way: &V4, far: f64) -> Ahead {
+        let you = self.body_pos();
+        let r_m = self.params.r_meters;
+        match Ground(self.field()).probe(you, dir_of(&you.p, way), far / r_m) {
+            Probe::Hit { dist, .. } => Ahead::Wood(dist * r_m),
+            Probe::Miss => Ahead::Free,
+            Probe::NotLoaded => Ahead::Unknown,
+        }
+    }
+}
+
+/// A current as Perception shows it, in the render cell's chart.
+pub struct Shown {
+    /// The place on it nearest to you, which way it flows there, and what is square to it.
+    pub at: V4,
+    pub way: V4,
+    pub aside: [V4; 2],
+    /// How far along it that is (m), and how long it is.
+    pub mid: f64,
+    pub long: f64,
+    /// How far it is seen each way from there (m), and how bright.
+    pub far: f64,
+    pub bright: f64,
+}
+
+impl World {
+    /// The currents around you, for who perceives them.
+    pub fn shown_currents(&self) -> Vec<Shown> {
+        let r_m = self.params.r_meters;
+        let you = self.body_pos();
+        let all = self.survival.iter().flat_map(|s| &s.currents);
+        let show = |c: &Current| {
+            let (mid, long, off) = c.near(&you);
+            let (at, way) = c.at(mid, self.render_cell());
+            let way = snorm(&tangent_at(&at, &way));
+            // what is square to a straight line somewhere is so everywhere on it
+            let [_, x, y] = complete_basis(&at, &[way]);
+            let off = off * r_m / KNOWN_M;
+            Shown {
+                at,
+                way,
+                aside: [x, y],
+                mid: mid * r_m,
+                long: long * r_m,
+                far: KNOWN_M * (1.0 - off * off).max(0.0).sqrt(),
+                bright: 1.0 - 0.5 * off,
+            }
         };
-        (at, speed)
+        all.map(show).collect()
     }
 }
 
 impl Survival {
-    /// Know the currents around you, and let one take you.
+    pub fn sails(&self, now: u64) -> bool {
+        now < self.sail
+    }
+
+    /// Know the currents around you, and let one take you if you have just spread your
+    /// sail in it, or come into it with your sail spread.
     pub(super) fn currents(&mut self, w: &World) {
         let now = w.engine.now;
-        let r_m = w.params.r_meters;
+        let unfurled = std::mem::take(&mut self.unfurled);
+        if unfurled || now.is_multiple_of(LOOK_EVERY) {
+            self.currents = w.currents_near(&w.body_pos(), KNOWN_M);
+        }
         let you = w.body_pos();
-        if w.snap.complete && (self.flows.is_empty() || now >= self.charted + LOOK_EVERY) {
-            self.charted = now;
-            let known = w.snap.shine.len();
-            let near = (2.0 * NEAR_M / r_m).cosh();
-            for (slot, shine) in &w.snap.shine {
-                let here = you.in_chart(*slot);
-                if self.flows.get(slot).is_some_and(|f| f.known == known)
-                    || !shine.fruits().any(|f| -mdot(&f.0, &here) < near)
-                {
-                    continue;
-                }
-                let fruits: Vec<Fruit> = shine.fruits().collect();
-                let all = w.flow(*slot, &fruits);
-                self.flows.insert(*slot, Flow { known, all });
-                // one tree at a time: it takes a few milliseconds
-                break;
-            }
-            let there = |slot: &Cell| w.snap.shine.iter().any(|s| s.0 == *slot);
-            self.flows.retain(|slot, _| there(slot));
-            let near = |c: &&Current| c.near(&you).2 * r_m < NEAR_M;
-            let all = self.flows.values().flat_map(|f| &f.all);
-            self.currents = all.filter(near).copied().collect();
-        }
-        if self.ride.is_some() || now < self.free_until || !now.is_multiple_of(4) {
-            return;
-        }
-        let taken = self.currents.iter().find(|c| {
-            let (s, long, off) = c.near(&you);
-            let ends = (long - s - c.sizes[1]) * r_m;
-            let fruit = (c.from.dist(&you) - c.sizes[0]) * r_m;
-            ends > 3.0 * OUT_M && (fruit < TOUCH_M || (off * r_m < WIDE_M && s > 0.0))
-        });
-        if let Some(c) = taken.copied() {
-            self.carry_along(w, c);
-            self.notice(w, "A current takes you. Jump to let go");
+        let near = self.currents.first().copied();
+        let near = near.filter(|c| c.near(&you).2 * w.params.r_meters < WIDE_M);
+        let came = !std::mem::replace(&mut self.in_stream, near.is_some());
+        let Some(c) = near else { return };
+        if self.sails(now) && self.ride.is_none() && (unfurled || came) {
+            self.board(w, c);
         }
     }
 
-    fn carry_along(&mut self, w: &World, c: Current) {
+    /// Set out, whichever way you look.
+    fn board(&mut self, w: &World, c: Current) {
+        let you = w.body_pos();
+        let (_, flow) = c.at(c.near(&you).0, you.cell);
+        let flow = snorm(&tangent_at(&you.p, &flow));
+        let look = w.body_frame().dir_to_h(w.player.cam_forward());
+        let along = mdot(&snorm(&look), &flow);
+        let free = |down: bool| {
+            let way = scale(&flow, if down { 1.0 } else { -1.0 });
+            !matches!(w.ahead(&way, ROOM_M), Ahead::Wood(_))
+        };
+        let mut down = along >= 0.0;
+        if !free(down) {
+            // on the bark where it comes out you hardly look along it
+            if along.abs() > 0.6 || !free(!down) {
+                self.notice(w, "Wood is in the way. Walk around it");
+                return;
+            }
+            down = !down;
+        }
+        self.riding = Some(Rider {
+            on: c,
+            down,
+            slow: 0,
+        });
         self.ride = Some(Ride {
             way: Way::Current,
-            from: c.from,
-            to: c.to,
-            until: w.engine.now + 60 * 120,
+            from: you,
+            to: if down { c.to } else { c.from },
+            until: self.sail,
         });
-        self.riding = Some(c);
+        self.notice(w, "The current takes you. Jump to let go");
     }
 
     /// One tick in a current. False if it has let you go.
     pub(super) fn drift(&mut self, w: &mut World) -> bool {
-        let Some(c) = self.riding else { return false };
+        let (Some(mut r), Some(ride)) = (self.riding, self.ride) else {
+            return false;
+        };
         let r_m = w.params.r_meters;
-        let left = c.to.dist(&w.body_pos()) - c.sizes[1];
-        if left * r_m < OUT_M {
-            let next = self.flows.values().flat_map(|f| &f.all);
-            let next = next.copied().find(|n| n.from.dist(&c.to) * r_m < 1.0);
-            // it leaves you at another tree, and where nothing leads on
-            let Some(next) = next.filter(|_| !c.away) else {
-                return false;
-            };
-            self.carry_along(w, next);
+        let you = w.body_pos();
+        let (mut s, long, _) = r.on.near(&you);
+        let left = if r.down { long - s } else { s };
+        if left * r_m < LEAD_M {
+            // past the middle of a tree the next stretch begins
+            let here = r.on.slots[r.down as usize];
+            let next = w.currents_near(&you, 4.0 * WIDE_M);
+            let next = next.into_iter().find(|c| c.slots[!r.down as usize] == here);
+            // it springs up here: there is nothing above
+            let Some(next) = next else { return false };
+            r.on = next;
+            s = next.near(&you).0;
         }
-        let c = self.riding.unwrap_or(c);
+        let way = if r.down { 1.0 } else { -1.0 };
+        let (_, flow) = r.on.at(s, you.cell);
+        let ahead = w.ahead(&scale(&flow, way), SIGHT_M);
+        if matches!(ahead, Ahead::Wood(m) if m < LAND_M) {
+            self.notice(w, "Wood is in the way. Walk around it");
+            return false;
+        }
+        let set_out = ride.from.dist(&you) * r_m;
+        let fast = w.player.speed_m_s(r_m);
+        r.slow = if fast < STUCK_MS { r.slow + 1 } else { 0 };
+        if r.slow > STUCK {
+            return false;
+        }
+        // it gathers speed, and loses it again before wood
+        let most = if r.down { DOWN_MS } else { UP_MS };
+        let speed = most.min(12.0 + 0.5 * set_out).min(match ahead {
+            Ahead::Wood(m) => 4.0 + 0.5 * m,
+            Ahead::Free => most,
+            Ahead::Unknown => BLIND_MS,
+        });
+        let (to, _) = r.on.at(s + way * LEAD_M / r_m, you.cell);
+        let mut to = Position::new(you.cell, to);
+        to.rechart();
         w.moved.bent = Some(field::Bent::Nothing);
-        w.moved.drag = Some(w.drift(&c));
+        w.moved.drag = Some((to, speed));
+        self.riding = Some(r);
+        // as long as the sail is spread
+        if let Some(ride) = &mut self.ride {
+            ride.until = self.sail;
+        }
         true
     }
 
-    pub(in crate::world) fn is_carried(&self) -> bool {
-        self.riding.is_some()
-    }
-
-    pub(super) fn let_go_of_current(&mut self, now: u64) {
+    pub(super) fn let_go_of_current(&mut self) {
         self.riding = None;
-        self.free_until = now + FREE;
+        // it takes you again when you come back or spread your sail anew
+        self.in_stream = true;
     }
 }

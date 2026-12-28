@@ -1,4 +1,4 @@
-//! The wand and its eight spells. A wand has four sockets that never move: what the first
+//! The wand and its nine spells. A wand has four sockets that never move: what the first
 //! button does, what the second does, what goes on all the time, and what happens where a
 //! bolt lands. Mana is the only limit.
 
@@ -23,6 +23,7 @@ pub enum Spell {
     Impulse,
     Perception,
     Gravity,
+    Sail,
 }
 
 pub struct About {
@@ -36,7 +37,7 @@ pub struct About {
 }
 
 impl Spell {
-    pub const ALL: [Spell; 8] = [
+    pub const ALL: [Spell; 9] = [
         Spell::Light,
         Spell::Sever,
         Spell::Bind,
@@ -45,6 +46,7 @@ impl Spell {
         Spell::Impulse,
         Spell::Perception,
         Spell::Gravity,
+        Spell::Sail,
     ];
 
     pub fn about(self) -> &'static About {
@@ -56,7 +58,7 @@ impl Spell {
                 every,
             }
         }
-        static ALL: [About; 8] = [
+        static ALL: [About; 9] = [
             a("graft_light", "Light", 0.6, 1),
             a("graft_sever", "Sever", 4.0, 22),
             a("graft_bind", "Bind", 15.0, 40),
@@ -65,6 +67,7 @@ impl Spell {
             a("graft_impulse", "Impulse", 20.0, 45),
             a("graft_perception", "Perception", 3.0, 1),
             a("graft_gravity", "Gravity", 30.0, 60),
+            a("graft_sail", "Sail", 4.0, 20),
         ];
         &ALL[self as usize]
     }
@@ -82,7 +85,7 @@ impl Spell {
         match socket {
             STEADY => self.steady(),
             // a bolt that casts a bolt would never end
-            ON_HIT => !matches!(self, Spell::Bolt | Spell::Perception),
+            ON_HIT => !matches!(self, Spell::Bolt | Spell::Perception | Spell::Sail),
             _ => !self.steady(),
         }
     }
@@ -106,6 +109,9 @@ const BLAST_HURTS: f64 = 15.0;
 /// Creatures hang in the air for so long (ticks) and are hurt when they fall.
 const LIFTED: u64 = 240;
 const FALL_HURTS: f64 = 30.0;
+/// How long (ticks) a sail stays spread, and how long before its end you can renew it.
+pub const SAILS: u64 = 600;
+const SAIL_AGAIN: u64 = 60;
 /// A light left where a bolt landed.
 const LEFT_LIGHT: u64 = 90 * 60;
 /// Wood for a Bind.
@@ -267,6 +273,7 @@ impl Survival {
                     None => false,
                 },
             },
+            Spell::Sail => self.spread(now),
             Spell::Light | Spell::Perception => false,
         };
         if done {
@@ -306,11 +313,22 @@ impl Survival {
                 Some(e) => self.lift(w, e),
                 None => self.fall_to(w, at),
             },
-            Spell::Bolt | Spell::Perception => false,
+            Spell::Bolt | Spell::Perception | Spell::Sail => false,
         };
         if done {
             self.mana -= mana;
         }
+    }
+
+    /// Spread your sail. While it is, only its last second can be made longer: hold the
+    /// button and it stays.
+    fn spread(&mut self, now: u64) -> bool {
+        if self.sail > now + SAIL_AGAIN {
+            return false;
+        }
+        self.unfurled = !self.sails(now) || self.ride.is_none();
+        self.sail = now.max(self.sail) + SAILS;
+        true
     }
 
     fn sever(&mut self, w: &mut World) -> bool {

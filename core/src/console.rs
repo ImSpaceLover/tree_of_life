@@ -23,6 +23,8 @@
 //! learn <spell>          know one more digging spell
 //! give <material> <m³>   put some of a material into your satchel
 //! throw <slot> [m³]      throw what is in a slot of the satchel on the ground
+//! current [in]           to where the current leaves the first trunk, or goes in: once to
+//!                        get near, and again when the ground there is loaded
 //! events                 how many engine events are pending
 //! preset <pc | low>      view distance and detail for a machine
 //! sun <here | back>      put the sun where the camera looks, or back in its place
@@ -50,7 +52,7 @@ const USAGE: &str =
     "usage: teleport <u> <v> <w> | spawn <kind | spider | centipede | beetle> [u v w] \
      | order <ahead> <turn> [climb] | order off | damage <amount> \
      | kill | param <name> <value> | fly | walk | respawn | spectator | time <scale> \
-     | entities | gathered | spell [name] | learn <spell> | give <material> <m³> | throw <slot> [m³] | events | world <default|cylinder|sphere|hyperplane|new|kept> [radius or number] \
+     | entities | gathered | spell [name] | learn <spell> | give <material> <m³> | throw <slot> [m³] | current [in] | events | world <default|cylinder|sphere|hyperplane|new|kept> [radius or number] \
      | preset <pc|low> | sun <here|back>";
 
 /// Run one console line against `world`; the answer is exactly one line.
@@ -120,6 +122,11 @@ pub fn run(world: &mut World, line: &str) -> String {
         "learn" => learn(world, &args),
         "give" => give(world, &args),
         "throw" => throw(world, &args),
+        "current" => match args.as_slice() {
+            [] => to_current(world, true),
+            ["in"] => to_current(world, false),
+            _ => usage("current takes nothing or `in`"),
+        },
         "world" => enter_world(world, &args),
         "sun" => match args.as_slice() {
             ["here"] => {
@@ -272,6 +279,21 @@ fn parse3(args: &[&str]) -> Result<[f64; 3], String> {
 }
 
 const PAST_THE_EDGE: &str = "error: that is past the edge of the world";
+
+fn to_current(world: &mut World, out: bool) -> String {
+    let slot = crate::solid::spawn_slot();
+    if let Some(at) = world.mouth(slot, out) {
+        world.teleport_to(at);
+        return "where the current goes through the bark".to_string();
+    }
+    match world.beside_root(slot, out) {
+        Some(at) => {
+            world.teleport_to(at);
+            "near the current: again when the ground is loaded".to_string()
+        }
+        None => "error: no current here".to_string(),
+    }
+}
 
 fn teleport(world: &mut World, args: &[&str]) -> String {
     if args.len() != 3 {

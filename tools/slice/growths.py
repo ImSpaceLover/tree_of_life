@@ -287,6 +287,51 @@ def sapling(p):
             p.strip("leaf", [q, *droop], [side, side, side], as_spray, tone=p.rand(0.45, 0.68))
 
 
+def sprout(p, at, lean, high, pairs, tone):
+    """A little stem with leaves in pairs, each larger than the one above."""
+    at = vec(at)
+    top = at + lean + [0, high, 0]
+    mid = (at + top) / 2 + vec(lean) * -0.25
+    p.tube("leaf", [at - [0, 0.05, 0], mid, top], [0.028, 0.022, 0.014], 4, tone=0.4, caps=(False, False))
+    for k in range(pairs):
+        t = 1 - 0.42 * k / max(pairs - 1, 1)
+        q = mid + (top - mid) * (2 * t - 1) if t > 0.5 else mid
+        for s in (0, math.pi):
+            a = 1.1 * k + s + 0.3
+            long = 0.19 + 0.05 * k
+            p.leaf("leaf", q, q + way(a, 0.55 - 0.2 * k) * long, 0.075 + 0.012 * k, bow=0.2, parts=2, vein=False, tone=tone + 0.08 * (k == 0))
+
+
+@growth(seed=51)
+def seedling(p):
+    p.sway = lambda q: 0.04 * max(q[1], 0)
+    sprout(p, [0, 0, 0], vec([0.06, 0, 0.02]), 0.5, 3, 0.62)
+    sprout(p, [0.22, 0, 0.12], vec([0.03, 0, 0.05]), 0.26, 1, 0.78)
+
+
+@growth(seed=52)
+def seedling_b(p):
+    p.sway = lambda q: 0.04 * max(q[1], 0)
+    sprout(p, [0, 0, 0], vec([0.02, 0, 0.05]), 0.32, 2, 0.74)
+    sprout(p, [-0.2, 0, 0.1], vec([-0.04, 0, 0.02]), 0.2, 1, 0.82)
+    sprout(p, [0.12, 0, -0.2], vec([0.05, 0, -0.03]), 0.42, 2, 0.6)
+
+
+@growth(seed=53)
+def stuck_seed(p):
+    # it hit the bark point first; its husk has split, and it still has its tuft of hair
+    d = unit(vec([0.22, 1, 0.1]))
+    p.tube("wood", [d * -0.08, d * 0.06, d * 0.2, d * 0.34, d * 0.42], [0.03, 0.105, 0.125, 0.075, 0.03], 6, tone=0.5)
+    p.tube("sap", [d * 0.1, d * 0.14], [0.127, 0.13], 6, tone=0.55, caps=(False, False))
+    p.sway = lambda q: 0.07 * max(q[1] - 0.4, 0)
+    for i in range(6):
+        a = math.tau * i / 6
+        p.tube("silk", [d * 0.41, d * 0.56 + way(a) * 0.09, d * 0.66 + way(a, 0.1) * 0.24], [0.014, 0.011, 0.003], 3, tone=0.72, caps=(False, False))
+    p.sway = lambda q: 0.0
+    for a, w in ((0.6, 0.2), (2.6, 0.26), (4.4, 0.17)):  # bark it threw up
+        splinter(p, way(a) * 0.14, way(a, 0.5), w, 0.05, mats=("bark", "pale"))
+
+
 @growth(seed=7)
 def resin_drop(p):
     # it ran down over itself and set

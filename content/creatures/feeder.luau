@@ -22,6 +22,13 @@ function feeder.think(self, world)
 			end
 		end
 	end
+	-- its combs across the flow, where there is any
+	local current = world.current()
+	if current and current.flow.distance > 0.05 then
+		local off = math.atan2(current.flow.x, current.flow.z)
+		self:walk(0, if math.abs(off) > 0.12 then math.max(-0.5, math.min(0.5, off)) else 0)
+		return
+	end
 	if m.change == nil or world.tick >= m.change then
 		m.turn = if world.random() < 0.7 then 0 else (world.random() - 0.5) * 0.4
 		m.change = world.tick + 60 * (3 + 6 * world.random())

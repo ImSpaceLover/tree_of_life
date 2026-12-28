@@ -66,7 +66,8 @@ Start with a familiar organism and one adaptation. Let the player see the action
 | B3 Cradle beetle | Local gravity: gives the Gravity spell | Broad steel-blue wing cases, one rust seam and an open horn. The amber mass is a balance weight. A shift in the weight and loose bark can signal a change in pull. |
 | C3 Retort centipede | Impulse: gives the spell that throws things away from a point | A travelling contraction makes its segments readable. |
 | Threadling | Small bolts: gives the Bolt spell | A little spider with a raised, glowing needle. It backs away, stops for breath and shoots. |
-| Filter feeder | Perception: gives the spell that shows currents | A stalk with a fan of combs and one calm eye. It turns away and folds up. |
+| Filter feeder | Perception: gives the spell that shows currents | A stalk with a fan of combs and one calm eye. It turns away and folds up. Near a current its combs stand across the flow. |
+| Mayfly | Currents: gives the Sail spell | 1.5 m long, with two tall pale wings like sails and long threads for a tail. It sits with its head toward the current, and flees into it when hurt. |
 | Ants | Farming | Tend shoots in sheltered galleries. |
 | Bees | Alchemy | Gather and refine sap. A station can communicate its function without resembling a honeycomb. |
 
@@ -149,6 +150,7 @@ Start with a single living tree. Other structures include independent spider nes
 - **Fruits hang on twigs** that stick out of the branches, in bunches of large and small ones that almost touch. They never grow out of a branch directly. They have the shape of a mango and hang by the thick end.
 - **The skin of a fruit has as much contrast as the leaves:** a few flat tones with clear, ragged edges. Light yellow, orange on the side away from the light, an orange ring near the stem, a dark brown circle inside it that is never nearly black, and one large pale highlight on one side. No dark spots and no speckles. A quarter of the fruits is unripe: smaller, green and dim, painted like the leaves in broad patches, without a highlight.
 - **Some branches bloom** instead: flowers with a dark red middle and pink petals, paler at the tips, without a glow.
+- **A current is never seen, only what it does.** Where one goes through the bark, seedlings grow between seeds that got stuck, and ferns, stalks and saplings lean with the flow. From afar the bark there is only a little greener. Perception shows the current itself for a while: thousands of small square specks in teal and pale mint that all drift the same way, close together in the middle, so that from afar they are one bright line. The Petrova line of *Project Hail Mary* is the model.
 - **The surface is never empty.** Moss, lichen, knots, knotholes, burls, drips of resin and glowing mushrooms grow on it, anchored in the ground.
 
 ### Ground cover at walking height

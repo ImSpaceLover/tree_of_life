@@ -285,6 +285,7 @@ pub mod probes {
             (KIND_THREADLING, 1.5),
             (KIND_WEAVER, 1.8),
             (KIND_FEEDER, 0.45),
+            (KIND_MAYFLY, 0.9),
         ];
         let mut all = vec![];
         for (kind, speed) in kinds {

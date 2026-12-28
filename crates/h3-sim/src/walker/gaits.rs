@@ -119,6 +119,41 @@ impl Gait {
         }
     }
 
+    /// The mayfly of `tools/slice/creatures.py`: six thin legs, and wings like sails.
+    pub fn mayfly() -> Gait {
+        let legs = (0..6)
+            .map(|n| {
+                let (row, side) = (n % 3, if n < 3 { -1.0 } else { 1.0 });
+                let (hip_z, rest_x, rest_z) = [
+                    (-0.34, 0.32, -0.56),
+                    (-0.2, 0.42, -0.16),
+                    (-0.08, 0.38, 0.2),
+                ][row];
+                Leg {
+                    hip: [0.09 * side, 0.36, hip_z],
+                    rest: [rest_x * side, 0.0, rest_z],
+                    length: 0.77,
+                    group: n % 2,
+                    segment: 0,
+                }
+            })
+            .collect();
+        Gait {
+            legs,
+            drift: 0.08,
+            reach: 0.14,
+            step_time: (0.07, 0.2),
+            lift: 0.08,
+            accel: 5.0,
+            turn_accel: 8.0,
+            wings: Some(Wings {
+                accel: 9.0,
+                clear: 0.7,
+            }),
+            ..Gait::spider()
+        }
+    }
+
     /// The centipede of `tools/slice/supplied.py`: a heavy body of twelve segments, low on
     /// short legs that take quick small steps, a pair on each segment.
     pub fn centipede() -> Gait {

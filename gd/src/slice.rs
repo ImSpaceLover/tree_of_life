@@ -354,16 +354,29 @@ pub(crate) fn threads(w: &World) -> VarDictionary {
         strands.push(at(&r.to));
     }
     d.set("strands", &strands);
-    let mut currents = PackedVector3Array::new();
-    let mut away = PackedByteArray::new();
-    for c in &s.currents {
-        currents.push(at(&c.from));
-        currents.push(at(&c.to));
-        away.push(c.away as u8);
+    let now = w.now();
+    // each current in the camera's own hyperboloid: a place, its way, two directions aside,
+    // and how far along that place is, its length, how far it is seen and how bright
+    let mut currents = PackedVector4Array::new();
+    if s.perceives() {
+        let view = w.view();
+        let v4 = |v: &h3core::lorentz::V4| {
+            let v = view.apply(v);
+            Vector4::new(v[0] as f32, v[1] as f32, v[2] as f32, v[3] as f32)
+        };
+        for c in w.shown_currents() {
+            currents.push(v4(&c.at));
+            currents.push(v4(&c.way));
+            currents.push(v4(&c.aside[0]));
+            currents.push(v4(&c.aside[1]));
+            let [mid, long, far, bright] = [c.mid, c.long, c.far, c.bright].map(|x| x as f32);
+            currents.push(Vector4::new(mid, long, far, bright));
+        }
     }
     d.set("currents", &currents);
-    d.set("away", &away);
-    let now = w.now();
+    d.set("r_m", eye.r_meters);
+    d.set("riding", s.ride.is_some_and(|r| r.way == Way::Current));
+    d.set("sails", s.sails(now));
     let mut bursts = PackedVector4Array::new();
     for (p, t) in &s.bursts {
         let v = at(p);

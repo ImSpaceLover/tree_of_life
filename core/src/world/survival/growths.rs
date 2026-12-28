@@ -3,6 +3,7 @@
 //! remembered, until it has grown back.
 
 use super::super::*;
+use super::currents::{Streams, GREENER};
 use crate::bark;
 use crate::rng::{hash_n, Rng};
 use crate::solid::{Capsule, CapsuleKind};
@@ -54,7 +55,7 @@ pub struct Prefab {
 }
 
 /// The models, in the order that `Prefab::models` counts them in.
-pub const MODELS: [&str; 33] = [
+pub const MODELS: [&str; 36] = [
     "twig",
     "twig_long",
     "bark_flake",
@@ -88,6 +89,9 @@ pub const MODELS: [&str; 33] = [
     "d_leg",
     "d_mushrooms",
     "moss_far",
+    "seedling",
+    "seedling_b",
+    "stuck_seed",
 ];
 /// What stands for a bank of moss far away.
 pub const MOSS_FAR: u8 = 32;
@@ -125,6 +129,8 @@ prefabs! {
     LICHEN: "lichen", "Lichen cluster", [20, 21, 22], [("lichen", 1)], 0.12, 1.5, 0.0, false;
     SHELL: "shell", "Shed beetle shell", [23], [("chitin", 2)], 0.3, 1.3, 0.5, false;
     COCOON: "silk_bundle", "Silk bundle", [24], [("silk", 2)], 0.5, 1.2, 0.4, false;
+    SEEDLING: "seedling", "Seedling", [33, 34], [("leaf", 1)], 0.3, 0.7, 0.0, false;
+    STUCK: "stuck_seed", "Stuck seed", [35], [("seed", 1)], 0.3, 0.6, 0.0, false;
     BED: "moss_bed", "", [12, 13], [], 0.4, 3.0, 0.0, false;
     PAD: "moss_pad", "", [14], [], 0.15, 1.6, 0.0, false;
     SPLINTERS: "d_splinters", "", [25], [], 0.1, 0.6, 0.0, true;
@@ -267,15 +273,16 @@ impl OnBranch<'_> {
         let q = exp_map(&c.a, &c.t0, self.t);
         (q, lin(&c.n0, self.th.cos(), &c.m0, self.th.sin()))
     }
-    /// The moss, lichen and path there, in the light `light` that comes from `from`.
-    pub(super) fn zone(&self, r_m: f64, (from, light): &(V4, f64)) -> Zone {
+    /// The moss, lichen and path there, in the light `light` that comes from `from`, among
+    /// these currents.
+    pub(super) fn zone(&self, r_m: f64, (from, light): &(V4, f64), flow: &Streams) -> Zone {
         let c = self.cap;
         let (q, out) = self.out();
         let r = self.radius();
         let run = c.run_at((c.s0 + self.t) / c.rref);
-        let p = patches(run, self.th, r * r_m);
         // which way its side of the branch faces
         let there = exp_map(&q, &out, r);
+        let p = patches(run, self.th, r * r_m) + GREENER * flow.strong(&there);
         let up = scale(&toward(&there, &q), -1.0);
         let dark = 0.5 - 0.5 * (mdot(&up, from) / (light + 0.05)).clamp(-1.0, 1.0);
         let x = (c.s0 + self.t) * r_m;
@@ -527,8 +534,10 @@ impl World {
         let light = self.light_at(&at);
         let to = chart_map(at.cell, self.snap.center);
         let shines = (to.apply(&light.0), light.1);
+        let flow = self.streams();
         let mut maker = Maker {
             world: self,
+            flow: &flow,
             ground: &ground,
             ring: &ring,
             side: spot.side,
@@ -541,7 +550,7 @@ impl World {
             next: 0,
             out: vec![],
         };
-        maker.grow(self.home_of(spot), &mid.zone(r_m, &shines), spot);
+        maker.grow(self.home_of(spot), &mid.zone(r_m, &shines, &flow), spot);
         Some(Patch {
             at,
             light,
@@ -642,6 +651,7 @@ fn mid_of<'a>(ring: &Ring<'a>) -> OnBranch<'a> {
 /// Puts things on one patch.
 struct Maker<'a> {
     world: &'a World,
+    flow: &'a Streams,
     ground: &'a Ground<'a>,
     ring: &'a Ring<'a>,
     side: i32,
@@ -658,7 +668,7 @@ struct Maker<'a> {
 enum Lean {
     /// Flat on the ground.
     Flat,
-    /// Halfway to where gravity says.
+    /// Halfway to where gravity says, and with the current.
     Up,
 }
 
@@ -701,7 +711,7 @@ impl Maker<'_> {
         let Touch::Ground(at, up) = self.world.touch(self.ground, &on) else {
             return None;
         };
-        let mut zone = on.zone(r_m, &self.shines);
+        let mut zone = on.zone(r_m, &self.shines, self.flow);
         let g = snorm(&scale(&self.ground.gravity(&at), -1.0));
         let level = mdot(&up, &g);
         // a wall belongs to the shelf fungus
@@ -710,7 +720,13 @@ impl Maker<'_> {
         }
         let up = match lean {
             Lean::Flat => up,
-            Lean::Up => lin(&up, 0.35, &g, 0.65),
+            Lean::Up => {
+                let up = lin(&up, 0.35, &g, 0.65);
+                let center = self.world.snap.center;
+                let to = chart_map(at.cell, center);
+                let flow = self.flow.lean(&to.apply(&at.p), &to.apply(&up));
+                lin(&up, 1.0, &chart_map(center, at.cell).apply(&flow), 0.8)
+            }
         };
         let r = on.radius();
         let low = r - hdist(&at.in_chart(self.world.snap.center), &on.out().0);
@@ -730,7 +746,7 @@ impl Maker<'_> {
 
     fn zone_at(&self, [x, y]: [f64; 2]) -> Zone {
         self.place(x, y)
-            .zone(self.world.params.r_meters, &self.shines)
+            .zone(self.world.params.r_meters, &self.shines, self.flow)
     }
 
     fn grow(&mut self, home: Option<super::homes::Home>, mid: &Zone, spot: &Spot) {
@@ -825,6 +841,37 @@ impl Maker<'_> {
             self.put(COCOON, at, (0.8, 1.2), Flat);
         }
         self.litter(busy, mossy, weaver);
+        self.nursery();
+    }
+
+    /// Where a current goes through the bark seeds get stuck, and some of them sprout.
+    fn nursery(&mut self) {
+        let mid = self.place(0.5, 0.5);
+        let (q, out) = mid.out();
+        let there = exp_map(&q, &out, mid.radius());
+        let Some(off) = self.flow.near(&there).map(|f| f.off) else {
+            return;
+        };
+        let full = (1.0 - off / 34.0).max(0.0);
+        if full == 0.0 {
+            return;
+        }
+        for (what, p, size, lean) in [
+            (SEEDLING, 3.5 * full, (0.7, 1.4), Lean::Up),
+            (STUCK, 1.8 * full * full, (0.8, 1.3), Lean::Up),
+            (SAPLING, 0.5 * full, (0.6, 1.1), Lean::Up),
+            (FERN, 0.6 * full, (0.8, 1.4), Lean::Up),
+        ] {
+            let mut at = self.anywhere();
+            for i in 0..self.some(p) {
+                at = if i % 3 == 0 {
+                    self.anywhere()
+                } else {
+                    self.beside(at, 1.1)
+                };
+                self.put(what, at, size, lean);
+            }
+        }
     }
 
     /// The moss itself: banks that run into each other, stalks above your head, tufts at
@@ -916,6 +963,7 @@ impl Maker<'_> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::currents::{FULL_M, LEANS_M};
     use super::*;
 
     /// The numbers in the brackets after `name`.
@@ -936,6 +984,8 @@ mod tests {
         assert_eq!(in_shader("float FRAY"), [FRAY]);
         assert_eq!(in_shader("vec2 THIN_M"), THIN_M);
         assert_eq!(in_shader("float THIN"), [THIN]);
+        assert_eq!(in_shader("vec2 FLOW_M"), [LEANS_M, FULL_M]);
+        assert_eq!(in_shader("float GREENER"), [GREENER]);
     }
 
     /// The thinner a branch, the less moss and lichen it has.

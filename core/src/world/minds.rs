@@ -3,7 +3,7 @@
 
 use super::creatures::{MAX_AHEAD, MAX_CLIMB, MAX_FLY, MAX_TURN};
 use super::*;
-use h3_script::{Script, Seen, Senses};
+use h3_script::{Script, Seen, Senses, Stream};
 use h3_sim::walker::{Order, Walker};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -187,7 +187,20 @@ impl World {
                 })
             })
             .collect();
+        let center = self.snap.center;
+        let at = here.in_chart(center);
+        let current = self.streams().near(&at).filter(|f| f.off < SIGHT).map(|f| {
+            let place = |p: V4| w.frame.to_m(&Position::new(center, p));
+            let up = w.frame.dir_to_h([0.0, 1.0, 0.0]);
+            let up = chart_map(here.cell, center).apply(&up);
+            let lean = self.streams().lean(&at, &up);
+            Stream {
+                at: place(f.mid),
+                flow: place(exp_map(&at, &lean, 1.0 / w.frame.r_meters)),
+            }
+        });
         Senses {
+            current,
             tick: self.engine.now,
             speed: w.speed(),
             height: Ground(self.field()).height(&here).unwrap_or(0.0) * w.frame.r_meters,

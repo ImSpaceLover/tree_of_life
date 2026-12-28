@@ -164,6 +164,7 @@ pub(crate) fn inject_input(hw: &mut HyperWorld, input: VarDictionary) {
             toggle_fly: b("toggle_fly"),
             forward: f("forward"),
             up: f("up"),
+            jump: b("jump"),
             pitch: f("pitch"),
             yaw: f("yaw"),
             ..Default::default()

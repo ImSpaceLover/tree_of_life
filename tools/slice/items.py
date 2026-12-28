@@ -257,6 +257,22 @@ def organ_gravity(p):
     p.blob("chitin", [0, 0.04, 0], [0.09, 0.05, 0.09], 7, 3, tone=0.55)
 
 
+@item(seed=25)
+def organ_sail(p):
+    # the mayfly's: a bulb that two folded wings grow out of
+    p.tube("moss", [[0, 0, 0], [0, 0.05, 0], [0, 0.13, 0], [0, 0.19, 0]], [0.04, 0.09, 0.085, 0.04], 7, tone=0.55)
+    p.tube("pale", [[0, 0.085, 0], [0, 0.105, 0]], [0.1, 0.1], 7, tone=0.6)
+    for s, lean in ((-1, 0.02), (1, 0.0)):
+        root = vec([0.02 * s, 0.17, 0])
+        edge = [root + [x * s, y, lean + z] for x, y, z in ((0.01, 0.1, -0.02), (0.07, 0.27, -0.03), (0.17, 0.33, 0.0), (0.22, 0.24, 0.03), (0.16, 0.1, 0.03), (0.06, 0.02, 0.02))]
+        for k in range(5):
+            p.flat("sap" if k == 1 else "wing", [root, edge[k], edge[k + 1]], both=True, grain=edge[k] - root, tone=0.62 + 0.08 * (k % 2))
+        for k in (0, 2, 4):
+            p.tube("limb", [root, edge[k]], [0.011, 0.003], 4, tone=0.6)
+        p.tube("limb", [root, edge[0], edge[1], edge[2]], [0.014, 0.012, 0.009, 0.003], 4, tone=0.6)
+    p.blob("sap", [0, 0.12, 0.085], [0.035, 0.04, 0.025], 6, 3, glow="FFC674")
+
+
 # charms: imbued, for the pouch ------------------------------------------------------------------
 
 
@@ -422,6 +438,26 @@ def graft_gravity(p):
     for a, y, r in ((1.6, 0.42, 0.022), (3.6, 0.36, 0.026), (5.6, 0.46, 0.018)):  # crumbs that fall toward it
         o = way(a) * 0.13
         p.blob("stone", [o[0], y, o[2]], [r, r, r], 5, 2, tone=0.8)
+
+
+@item(seed=47)
+def graft_sail(p):
+    # a shoot whose leaf has filled like a sail
+    p.tube("leaf", [[0, 0, 0], [0.03, 0.1, 0], [0.0, 0.24, 0], [-0.06, 0.38, 0], [-0.05, 0.5, 0.0]], [0.045, 0.034, 0.026, 0.017, 0.004], 6, tone=0.5)
+    foot, top = vec([0.02, 0.14, 0]), vec([-0.05, 0.49, 0])
+    rows = []
+    for k in range(5):
+        t = k / 4
+        wide = 0.27 * math.sin(math.pi * (0.16 + 0.8 * t)) ** 0.8
+        at = foot + (top - foot) * t
+        rows.append([at, at + [wide * 0.5, 0.0, 0.09 * math.sin(math.pi * t) + 0.03], at + [wide, -0.03, 0.02]])
+    for a, b in zip(rows, rows[1:]):
+        for i in range(2):
+            p.flat("wing", [a[i], a[i + 1], b[i + 1], b[i]], both=True, grain=[1, 0, 0], tone=0.72 - 0.16 * i)
+    for r in rows[1:4]:
+        p.tube("coral", [r[0], r[1], r[2]], [0.013, 0.01, 0.004], 4, tone=0.55)
+    p.leaf("leaf", [0.02, 0.08, 0], [-0.16, 0.2, 0.05], 0.045)
+    p.blob("sap", [0.0, 0.17, 0.035], [0.034, 0.034, 0.025], 6, 3, glow="FFC674")
 
 
 # stations ---------------------------------------------------------------------------------------

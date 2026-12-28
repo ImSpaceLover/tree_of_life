@@ -11,6 +11,7 @@ pub const KIND_BEETLE: u32 = 4;
 pub const KIND_THREADLING: u32 = 6;
 pub const KIND_WEAVER: u32 = 7;
 pub const KIND_FEEDER: u32 = 8;
+pub const KIND_MAYFLY: u32 = 9;
 
 /// What it does to you when it gets close: health, how far (m) from its middle it reaches,
 /// ticks between two, and how fast (m/s) it throws you.
@@ -53,7 +54,7 @@ pub struct Kind {
     pub(super) wild: f64,
 }
 
-pub static KINDS: [Kind; 6] = [
+pub static KINDS: [Kind; 7] = [
     Kind {
         id: KIND_SPIDER,
         name: "spider",
@@ -194,12 +195,38 @@ pub static KINDS: [Kind; 6] = [
         hit: 0.8,
         wild: 0.0,
     },
+    Kind {
+        id: KIND_MAYFLY,
+        name: "mayfly",
+        gait: Gait::mayfly,
+        script: (
+            "mayfly.luau",
+            include_str!("../../../content/creatures/mayfly.luau"),
+        ),
+        tough: 0.4,
+        bite: Bite {
+            damage: 0.0,
+            reach: 0.0,
+            every: 60,
+            push: 0.0,
+        },
+        shot: None,
+        leaves: "organ_sail",
+        middle: 0.6,
+        hit: 0.9,
+        wild: 0.0,
+    },
 ];
 
 impl Kind {
     /// The kind of creature with this number, if it is one.
     pub fn of(id: u32) -> Option<&'static Kind> {
         KINDS.iter().find(|k| k.id == id)
+    }
+
+    /// It never hurts you.
+    pub(super) fn is_harmless(&self) -> bool {
+        self.bite.damage == 0.0 && self.shot.is_none()
     }
 
     /// The gaits of all kinds, in the table's order.
@@ -251,7 +278,7 @@ mod tests {
     fn the_table_is_sound() {
         let mut ids: Vec<u32> = KINDS.iter().map(|k| k.id).collect();
         ids.dedup();
-        assert_eq!(ids, [2, 3, 4, 6, 7, 8]);
+        assert_eq!(ids, [2, 3, 4, 6, 7, 8, 9]);
         let share: f64 = KINDS.iter().map(|k| k.wild).sum();
         assert!((share - 1.0).abs() < 1e-9);
         for k in &KINDS {

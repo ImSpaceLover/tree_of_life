@@ -114,7 +114,7 @@ fn nearest(w: &World, id: &str) -> (Spot, u8, Position) {
 }
 
 /// Stand next to a place and look at it.
-fn go_to(w: &mut World, at: &Position) {
+pub(super) fn go_to(w: &mut World, at: &Position) {
     let up = scale(&Ground(w.field()).gravity(at), -1.0);
     let ahead = complete_basis(&at.p, &[snorm(&up)])[1];
     let mut f = LocalFrame::upright(*at, &up, &ahead, w.params.r_meters);
@@ -150,8 +150,11 @@ fn the_start_has_what_you_need() {
     ] {
         assert!(many(id) >= n, "{id}: {at_feet:?}");
     }
-    // everything grows somewhere near
-    for p in PREFABS {
+    // everything grows somewhere near, but for what only a current brings
+    for p in PREFABS
+        .iter()
+        .filter(|p| !["seedling", "stuck_seed"].contains(&p.id))
+    {
         let there = s.growths.standing().any(|(_, _, g)| g.prefab().id == p.id);
         assert!(there, "no {}", p.id);
     }
@@ -621,25 +624,155 @@ fn starts() {
                 near.fold(f64::MAX, f64::min)
             );
         }
-        println!("  complete {}, flows {}", w.snap.complete, s.flows.len());
-        s.flows.clear();
         let t = Instant::now();
-        s.currents(&w);
+        let c = w.currents_near(&w.body_pos(), 1500.0);
         println!("  currents in {:?}", t.elapsed());
-        let mut c: Vec<_> = s
-            .flows
-            .values()
-            .flat_map(|f| &f.all)
-            .map(|c| {
-                (
-                    c.near(&w.body_pos()).2 * 2000.0,
-                    c.from.dist(&c.to) * 2000.0,
-                    c.away,
-                )
-            })
-            .collect();
-        c.sort_by(|a, b| a.0.total_cmp(&b.0));
-        println!("  currents {} {:?}", c.len(), &c[..c.len().min(3)]);
-        println!("  away {:?}", c.iter().filter(|c| c.2).collect::<Vec<_>>());
+        let off: Vec<_> = c.iter().map(|c| c.near(&w.body_pos()).2 * 2000.0).collect();
+        println!("  {} currents, {off:.0?} m off", c.len());
     }
+}
+
+/// Under a sail you fall slowly, and it closes by itself.
+#[test]
+fn a_sail_lets_you_fall_slowly() {
+    let falls = |sails: bool| {
+        let mut w = branch();
+        alone(&mut w);
+        hold(&mut w, SECOND, Spell::Sail);
+        let mut f = w.body_frame();
+        f.step([0.0, 40.0, 0.0]);
+        w.teleport_to(f.anchor.pos());
+        let (mut ticks, mut most) = (0, 0.0f64);
+        while ticks < 5 || !w.player.grounded && ticks < 3000 {
+            let input = FrameInput {
+                fill: sails,
+                ..Default::default()
+            };
+            w.update(TICK_S, &input);
+            most = most.max(w.player.speed_m_s(w.params.r_meters));
+            ticks += 1;
+        }
+        let sails = state(&w).sails(w.engine.now);
+        run(&mut w, wand::SAILS as usize + 1);
+        assert!(!state(&w).sails(w.engine.now));
+        (ticks, most, sails)
+    };
+    let (soon, fast, _) = falls(false);
+    let (late, slow, sailed) = falls(true);
+    assert!(sailed && slow < 7.0 && fast > 12.0, "{slow} and {fast} m/s");
+    assert!(late > 2 * soon, "{late} and {soon} ticks");
+}
+
+/// Where the current goes through the trunk seeds are stuck and sprout, tall things lean
+/// with it, and the mayfly lives there, and feeders.
+#[test]
+fn a_current_leaves_its_mark_on_the_bark() {
+    for out in [true, false] {
+        let mut w = tree(2);
+        let slot = crate::solid::spawn_slot();
+        w.teleport_to(w.beside_root(slot, out).unwrap());
+        w.wait_for_ground(Duration::from_secs(60));
+        let at = w.mouth(slot, out).expect("a way through");
+        w.teleport_to(at);
+        w.wait_for_ground(Duration::from_secs(60));
+        run(&mut w, 60);
+        know_all(&mut w);
+        let r_m = w.params.r_meters;
+        let all: Vec<_> = state(&w).growths.standing().map(|g| *g.2).collect();
+        let near = |g: &&Growth, m: f64| g.frame.pos().dist(&at) * r_m < m;
+        let many = |id: &str, m: f64| {
+            let all = all.iter().filter(|g| g.prefab().id == id && near(g, m));
+            all.count()
+        };
+        let (young, stuck) = (many("seedling", 40.0), many("stuck_seed", 40.0));
+        println!("out {out}: {young} seedlings, {stuck} stuck seeds");
+        assert!(young > 40 && stuck > 8, "{young} and {stuck}");
+        assert_eq!(many("seedling", 60.0), young, "none farther off");
+        // toward it where it comes out, away from it where it goes in
+        let (mut to, mut n) = (0.0, 0.0);
+        for g in all.iter().filter(|g| g.prefab().id == "moss_stalk") {
+            let f = LocalFrame::new(g.frame, r_m);
+            let far = f.to_m(&at);
+            let flat = far[0].hypot(far[2]);
+            if !(8.0..35.0).contains(&flat) {
+                continue;
+            }
+            let g_up = Ground(w.field()).gravity(&g.frame.pos());
+            let g_up = f.dir_to_m(&g.frame.pos(), &scale(&snorm(&g_up), -1.0));
+            // how gravity's up leans from the stalk's: the other way round
+            to -= (g_up[0] * far[0] + g_up[2] * far[2]) / flat;
+            n += 1.0;
+        }
+        println!("  {n} stalks lean {:.2} toward it", to / n);
+        let to = if out { to / n } else { -to / n };
+        assert!(n > 10.0 && to > 0.15, "{to} of {n}");
+        let homes = w.homes_near(&at, 90.0);
+        let live = |k: u32| homes.iter().filter(|h| h.0.kind == k).count();
+        println!(
+            "  {} mayflies, {} feeders",
+            live(KIND_MAYFLY),
+            live(KIND_FEEDER)
+        );
+        assert!(live(KIND_MAYFLY) > 0);
+    }
+}
+
+/// The mayfly turns its head to the flow, flits away when you come close, and flees into
+/// the current when it is hurt.
+#[test]
+fn the_mayfly_sits_in_the_flow_and_is_shy() {
+    let mut w = tree(2);
+    let slot = crate::solid::spawn_slot();
+    w.teleport_to(w.beside_root(slot, true).unwrap());
+    w.wait_for_ground(Duration::from_secs(60));
+    let at = w.mouth(slot, true).expect("a way through");
+    let r_m = w.params.r_meters;
+    // some way off, and you farther
+    let up = snorm(&scale(&Ground(w.field()).gravity(&at), -1.0));
+    let side = complete_basis(&at.p, &[up])[1];
+    let there = |m: f64| {
+        let mut p = Position::new(at.cell, exp_map(&at.p, &side, m / r_m));
+        p.p = exp_map(&p.p, &snorm(&tangent_at(&p.p, &up)), 4.0 / r_m);
+        p.rechart();
+        p
+    };
+    w.teleport_to(there(45.0));
+    w.wait_for_ground(Duration::from_secs(60));
+    run(&mut w, 60);
+    alone(&mut w);
+    let e = w.engine.store.spawn(KIND_MAYFLY, there(22.0));
+    w.engine.spatial.insert(e, there(22.0));
+    run(&mut w, 900);
+    let you = |w: &World| {
+        let s = w.engine.store.pos(e).unwrap();
+        s.dist(&w.body_pos()) * r_m
+    };
+    let current = |w: &World| {
+        let s = w.engine.store.pos(e).unwrap();
+        w.currents_near(&s, 500.0)[0].near(&s).2 * r_m
+    };
+    let body = w.creatures().find(|c| c.entity == e).expect("it lives");
+    assert!(!body.flies);
+    let walker = &w.creatures.walkers[&e];
+    let c = w.senses(e, walker).current.expect("a current near");
+    let off = (-c.flow[0]).atan2(c.flow[2]).abs();
+    println!("{off:.2} rad off the flow, {:.0} m from you", you(&w));
+    assert!(off < 0.4, "it looks {off} rad past the flow");
+    // you come close
+    let pos = w.engine.store.pos(e).unwrap();
+    w.teleport_to(pos);
+    run(&mut w, 150);
+    println!("{:.0} m after you came", you(&w));
+    assert!(you(&w) > 7.0, "{} m", you(&w));
+    // and hurt it
+    w.hurt(e, 10.0);
+    run(&mut w, 390);
+    println!("{:.0} m from the current when hurt", current(&w));
+    assert!(w.creatures().any(|c| c.entity == e && c.flies));
+    assert!(current(&w) < 15.0, "{} m", current(&w));
+    run(&mut w, 1200);
+    assert!(
+        w.creatures().any(|c| c.entity == e && !c.flies),
+        "it never lands"
+    );
 }

@@ -1,6 +1,6 @@
 extends SceneTree
 ## Pictures of what lives and moves in the living tree: every creature, a strand of silk,
-## a bridge, the currents, and what Perception shows, and what they cost to draw:
+## a bridge, and what Perception shows, and what they cost to draw:
 ## tools/screenshots.sh <out dir> tests/life_shot.gd
 var main
 
@@ -89,16 +89,9 @@ func _run() -> void:
 	await _frames(3)
 	Input.action_release("steady")
 	var t: Dictionary = w.threads()
-	print("currents ", t["away"].size(), " strands ", t["strands"].size(), " life ", t["life"].size(), " perceives ", t["perceives"])
-	# at the nearest current
-	var best := Vector3.ZERO
-	for at: Vector3 in t["currents"]:
-		if best == Vector3.ZERO or at.length() < best.length():
-			best = at
-	print("a current ends ", best.length() / t["unit"], " m off")
-	w.inject_input({"yaw": atan2(-best.x, -best.z), "pitch": atan2(best.y, Vector2(best.x, best.z).length())})
+	print("strands ", t["strands"].size(), " life ", t["life"].size(), " perceives ", t["perceives"])
 	await _frames(30)
-	await _shot("currents")
+	await _shot("perceived")
 	print("SMOKE OK")
 	quit()
 

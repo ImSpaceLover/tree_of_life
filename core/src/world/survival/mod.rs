@@ -41,6 +41,9 @@ const EMBERS_M: f64 = 4.0;
 pub const STATION_M: f64 = 3.4;
 /// Ticks between two bites or sips.
 const EAT_EVERY: u64 = 30;
+/// Under a sail you weigh so much of what you do without, and fall no faster than this (m/s).
+const SAIL_WEIGHT: f64 = 0.3;
+const SAIL_FALL_MS: f64 = 5.0;
 /// How long a notice stays (ticks).
 const NOTICE: u64 = 150;
 
@@ -51,7 +54,7 @@ pub enum Way {
     Strand,
     /// Toward something that pulls you instead of the ground.
     Fall,
-    /// In a current between fruits.
+    /// In a current, with a sail.
     Current,
 }
 
@@ -99,6 +102,8 @@ pub(super) struct Moved {
     pub pace: f64,
     pub weight: f64,
     pub bound: bool,
+    /// You fall no faster than this (m/s).
+    pub floats: Option<f64>,
 }
 
 impl Default for Moved {
@@ -109,6 +114,7 @@ impl Default for Moved {
             pace: 1.0,
             weight: 1.0,
             bound: false,
+            floats: None,
         }
     }
 }
@@ -140,13 +146,13 @@ pub struct Survival {
     pub bursts: Vec<(Position, u64)>,
     pub(super) tied: BTreeMap<Entity, u64>,
     pub(super) shoved: BTreeMap<Entity, Shove>,
-    /// The currents that you can see.
+    /// Until when your sail is spread, and whether you have just spread it.
+    pub sail: u64,
+    unfurled: bool,
+    /// The currents around you, the nearest first. Perception shows them.
     pub currents: Vec<Current>,
-    flows: BTreeMap<Cell, currents::Flow>,
-    riding: Option<Current>,
-    /// No current takes you before this tick.
-    free_until: u64,
-    charted: u64,
+    riding: Option<currents::Rider>,
+    in_stream: bool,
     ate: u64,
     notice: String,
     notice_until: u64,
@@ -178,11 +184,11 @@ impl Default for Survival {
             bursts: vec![],
             tied: BTreeMap::new(),
             shoved: BTreeMap::new(),
+            sail: 0,
+            unfurled: false,
             currents: vec![],
-            flows: BTreeMap::new(),
             riding: None,
-            free_until: 0,
-            charted: 0,
+            in_stream: false,
             ate: 0,
             notice: String::new(),
             notice_until: 0,
@@ -269,6 +275,8 @@ impl Survival {
         if w.is_dead() {
             self.fell = true;
             self.ride = None;
+            self.riding = None;
+            self.sail = 0;
             self.mana = self.most_mana();
             return;
         }
@@ -300,6 +308,10 @@ impl Survival {
         }
         if w.fights.casting {
             self.cast(w, SECOND);
+        }
+        if self.sails(now) && !w.player.grounded {
+            w.moved.weight *= SAIL_WEIGHT;
+            w.moved.floats = Some(SAIL_FALL_MS);
         }
         self.currents(w);
         self.go_along(w);
@@ -364,7 +376,7 @@ impl Survival {
             };
             self.ride = None;
             if ride.way == Way::Current {
-                self.let_go_of_current(now);
+                self.let_go_of_current();
             }
             let fast = w.player.speed_m_s(r_m);
             if fast > 9.0 {

@@ -67,6 +67,14 @@ hyp_light_count={
 "type": "int",
 "value": 0
 }
+hyp_flow={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
+hyp_flow_way={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
 hyp_brush={
 "type": "vec4",
 "value": Vector4(0, 0, 0, 1)

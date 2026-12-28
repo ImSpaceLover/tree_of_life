@@ -5,6 +5,7 @@ use super::growths::*;
 use super::tests::*;
 use super::wand::*;
 use super::*;
+use crate::solid::spawn_slot;
 use std::collections::BTreeSet;
 
 struct Bot {
@@ -44,32 +45,8 @@ struct Act {
 
 impl Bot {
     fn new(seed: u32) -> Bot {
-        Bot::within(tree(seed))
-    }
-
-    /// In a world somebody was in when trees were of version 2.
-    fn among_old_trees(seed: u32) -> Bot {
-        let mut w = World::new(WorldParams {
-            seed,
-            ..Default::default()
-        });
-        w.been.visit(crate::tree::anchor(seed, spawn_slot()), 2);
-        w.params.older = w.been.older(GEN_VERSION);
-        w.sent_params = w.params.clone();
-        let _ = w.tx.send(Cmd::SetParams(w.params.clone()));
-        let _ = w.tx.send(Cmd::Regenerate);
-        w.forget_ground();
-        w.start_survival();
-        w.wait_for_ground(std::time::Duration::from_secs(60));
-        let mut b = Bot::within(w);
-        b.rest(60);
-        know_all(&mut b.w);
-        b
-    }
-
-    fn within(w: World) -> Bot {
         Bot {
-            w,
+            w: tree(seed),
             ticks: 0,
             deaths: 0,
             tell: std::env::var("TELL").is_ok(),
@@ -614,111 +591,131 @@ impl Bot {
         }
         false
     }
-
-    /// Go to a fruit, get into the current there, and let it carry you to another tree.
-    fn leave(&mut self) {
-        let end = self.ticks + 60 * 1800;
-        let home = self.w.nearest_tree().unwrap();
-        let mut told = 0;
-        while self.w.nearest_tree() == Some(home) || !self.w.player.grounded {
-            assert!(self.ticks < end, "still on the first tree");
-            if self.w.is_dead() {
-                self.rest(60);
-                continue;
-            }
-            let s = state(&self.w);
-            if let Some(ride) = &s.ride {
-                if self.tell && self.ticks > told + 300 {
-                    told = self.ticks;
-                    let (way, to) = (ride.way, self.far(&ride.to));
-                    self.say(&format!("rides {way:?}, {to:.0} m to go"));
-                }
-                self.rest(1);
-                continue;
-            }
-            let all = s.currents.iter();
-            let near = all.min_by(|a, b| self.far(&a.from).total_cmp(&self.far(&b.from)));
-            let Some(c) = near.copied() else {
-                self.rest(30);
-                continue;
-            };
-            let off = self.far(&c.from) - c.sizes[0] * self.w.params.r_meters;
-            if off > 40.0 {
-                self.say(&format!("a fruit is {off:.0} m off"));
-                let big = c.sizes[0] * self.w.params.r_meters;
-                self.follow(&c.from, big + 35.0);
-                continue;
-            }
-            if self.tell && self.ticks > told + 600 {
-                told = self.ticks;
-                self.say(&format!("the fruit is {off:.0} m off"));
-                let (s, long, side) = c.near(&self.w.body_pos());
-                let r_m = self.w.params.r_meters;
-                let f = self.w.body_frame().to_m(&c.from);
-                let t = self.w.body_frame().to_m(&c.to);
-                println!(
-                    "   {:.0} of {:.0} m along, {:.1} m beside, big {:.0}; fruit at {f:.1?}, next {t:.0?}, on ground {}",
-                    s * r_m, long * r_m, side * r_m, c.sizes[0] * r_m, self.w.player.grounded
-                );
-            }
-            // fall onto it, then walk to where the current leaves it
-            let on = off < 4.0;
-            let fall = !on && self.w.player.grounded && s.mana > 31.0;
-            let to = if on { c.to } else { c.from };
-            let act = Act {
-                forward: on as u8 as f64,
-                sprint: true,
-                second: fall,
-                ..Default::default()
-            };
-            self.step(Some(&to), act);
-        }
-        self.say("is on another tree");
-    }
 }
 
-/// Leave the tree from where you wake up, with Bolt and Gravity in the wand. The bot often
-/// dies on the way, so no test counts on it.
-fn leave(seed: u32) {
+/// You stand where the current leaves the trunk, or where it goes in, with Sail in hand.
+fn at_mouth(seed: u32, out: bool) -> (Bot, currents::Current) {
     let mut b = Bot::new(seed);
-    hold(&mut b.w, FIRST, Spell::Bolt);
-    hold(&mut b.w, SECOND, Spell::Gravity);
-    b.leave();
-    let minutes = b.ticks as f64 / 3600.0;
-    println!(
-        "seed {seed}: left in {minutes:.0} minutes, {} deaths",
-        b.deaths
-    );
+    hold(&mut b.w, SECOND, Spell::Sail);
+    let at = b.w.mouth(spawn_slot(), out).expect("a way out");
+    let near = b.w.currents_near(&at, 50.0);
+    let c = near
+        .iter()
+        .copied()
+        .find(|c| c.slots[!out as usize] == spawn_slot());
+    (b, c.unwrap())
 }
 
-#[test]
-fn a_current_takes_you_to_another_tree() {
-    let mut b = Bot::among_old_trees(2);
-    let home = b.w.nearest_tree().unwrap();
-    b.rest(120);
-    // at the nearest fruit, on the side its current leaves it
-    let s = state(&b.w);
-    let near = s.currents.iter();
-    let near = near.min_by(|x, y| b.far(&x.from).total_cmp(&b.far(&y.from)));
-    let c = *near.expect("a current");
-    let way = toward(&c.from.p, &c.to.in_chart(c.from.cell));
-    let out = c.sizes[0] + 3.0 / b.w.params.r_meters;
-    let mut at = Position::new(c.from.cell, exp_map(&c.from.p, &way, out));
-    at.rechart();
-    b.w.teleport_to(at);
-    let mut rode = false;
-    while b.w.nearest_tree() == Some(home) || state(&b.w).ride.is_some() {
-        assert!(b.ticks < 60 * 900, "still on the first tree");
-        rode |= state(&b.w).ride.is_some();
-        b.rest(10);
+/// Hold the second button until you stand on something again, and say how fast (m/s) you went
+/// at most. You look at `to`.
+fn sail(b: &mut Bot, to: &Position) -> f64 {
+    let (from, mut most) = (b.ticks, 0.0f64);
+    let act = Act {
+        second: true,
+        ..Default::default()
+    };
+    loop {
+        if b.ticks.is_multiple_of(30) {
+            // it is played faster than the ground can follow
+            b.w.wait_for_ground(std::time::Duration::from_secs(20));
+        }
+        b.step(Some(to), act);
+        most = most.max(b.w.player.speed_m_s(b.w.params.r_meters));
+        let rides = state(&b.w).ride.is_some();
+        if (b.ticks - from).is_multiple_of(300) {
+            b.say(&format!(
+                "{:.0} m to go, rides {rides}, {most:.0} m/s",
+                b.far(to)
+            ));
+        }
+        if !rides && b.ticks > from + 120 && b.w.player.grounded {
+            return most;
+        }
+        assert!(b.ticks < from + 60 * 240, "never landed: {}", notice(&b.w));
     }
-    assert!(rode);
 }
 
+/// With Sail the current that goes through the tree takes you to the next one, and back
+/// against the flow half as fast. Wood ends the ride: you land on it.
 #[test]
-#[ignore = "more seeds: SEED=2 cargo test ... -- --ignored"]
-fn another_current_takes_you() {
-    leave(std::env::var("SEED").unwrap().parse().unwrap());
+fn a_sail_takes_you_along_the_current() {
+    let (mut b, c) = at_mouth(2, true);
+    let r_m = b.w.params.r_meters;
+    let at = b.w.mouth(spawn_slot(), true).unwrap();
+    go_to(&mut b.w, &at);
+    b.rest(60);
+    assert!(state(&b.w).ride.is_none(), "it took you without a sail");
+    let home = b.w.nearest_tree();
+    let mut most = 0.0f64;
+    for _ in 0..4 {
+        if b.far(&c.to) < 800.0 {
+            break;
+        }
+        // a branch may be in the way: go on beyond it
+        most = most.max(sail(&mut b, &c.to));
+        b.say(&notice(&b.w));
+        let (s, _, _) = c.near(&b.w.body_pos());
+        let (p, _) = c.at(s + 60.0 / r_m, b.w.player.cell);
+        let mut on = Position::new(b.w.player.cell, p);
+        on.rechart();
+        if b.far(&c.to) > 800.0 {
+            b.w.teleport_to(on);
+        }
+    }
+    assert!((100.0..115.0).contains(&most), "{most} m/s with the flow");
+    assert!(b.far(&c.to) < 800.0 && b.w.nearest_tree() != home);
+    assert!(b.deaths == 0 && b.w.player.grounded);
+    // spreading it again before the wood, with your eyes on it, takes you nowhere
+    for _ in 0..300 {
+        b.step(Some(&c.to), Act::default());
+    }
+    let act = Act {
+        second: true,
+        ..Default::default()
+    };
+    b.step(Some(&c.to), act);
+    assert!(state(&b.w).ride.is_none(), "{}", notice(&b.w));
+    b.rest(SAILS as u32);
+    // and back
+    for _ in 0..120 {
+        b.step(Some(&c.from), Act::default());
+    }
+    let up = sail(&mut b, &c.from);
+    assert!((45.0..60.0).contains(&up), "{up} m/s against it");
+}
+
+/// A jump lets go of the current for good: your sail is still spread, and you fall slowly.
+#[test]
+fn a_jump_lets_go_of_the_current() {
+    let (mut b, c) = at_mouth(2, true);
+    let spread = Act {
+        second: true,
+        ..Default::default()
+    };
+    // far from any wood
+    let mut on = Position::new(
+        b.w.player.cell,
+        c.at(0.5 * c.near(&c.to).1, b.w.player.cell).0,
+    );
+    on.rechart();
+    b.w.teleport_to(on);
+    b.w.wait_for_ground(std::time::Duration::from_secs(60));
+    b.step(Some(&c.to), spread);
+    for _ in 0..60 {
+        b.step(Some(&c.to), Act::default());
+    }
+    assert!(state(&b.w).ride.is_some(), "{}", notice(&b.w));
+    let jump = Act {
+        jump: true,
+        ..Default::default()
+    };
+    b.step(Some(&c.to), jump);
+    for _ in 0..150 {
+        b.step(Some(&c.to), Act::default());
+        assert!(state(&b.w).ride.is_none(), "it took you again");
+    }
+    let fast = b.w.player.speed_m_s(b.w.params.r_meters);
+    assert!(state(&b.w).sails(b.w.now()) && fast < 12.0, "{fast} m/s");
 }
 
 /// Everything from waking up to spells of movement and perception.

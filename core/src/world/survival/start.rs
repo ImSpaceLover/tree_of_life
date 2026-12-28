@@ -4,6 +4,7 @@
 //! way from where the current leaves the trunk.
 
 use super::super::*;
+use super::currents::{currents_in, Streams};
 use super::growths::{
     Growth, OnBranch, Patch, AMBER, BAST, FERN, KNOWN_M, LEAF, PREFABS, RESIN, SHELL, SPLINTER,
     SPLINTERS, TWIG,
@@ -26,6 +27,8 @@ const FROM_GAP_M: (f64, f64) = (28.0, 75.0);
 /// How far it is from the middle of the trunk (m), and at least from what burns.
 const FROM_ROOT_M: (f64, f64) = (500.0, 1000.0);
 const FROM_HEAT_M: f64 = 45.0;
+/// And from a current: its place is for you to find.
+const FROM_FLOW_M: f64 = 150.0;
 /// So many gaps are looked at closely.
 const GAPS: usize = 220;
 
@@ -104,8 +107,11 @@ fn judge(s: &Solid, limbs: &Limbs<'_>, on: &OnBranch<'_>, gap: &Gap<'_>) -> Opti
     let r_m = limbs.r_m;
     let (q, out) = on.out();
     let at = exp_map(&q, &out, on.radius());
+    if limbs.streams.near(&at).is_some_and(|f| f.off < FROM_FLOW_M) {
+        return None;
+    }
     let light = (limbs.light)(&at);
-    let here = on.zone(r_m, &light);
+    let here = on.zone(r_m, &light, limbs.streams);
     if here.moss > -0.12 || !(0.12..1.2).contains(&here.light) || here.lichen > 0.25 {
         return None;
     }
@@ -141,7 +147,7 @@ fn judge(s: &Solid, limbs: &Limbs<'_>, on: &OnBranch<'_>, gap: &Gap<'_>) -> Opti
             };
             let (q, out) = to.out();
             let p = exp_map(&q, &out, to.radius());
-            let z = to.zone(r_m, &(limbs.light)(&p));
+            let z = to.zone(r_m, &(limbs.light)(&p), limbs.streams);
             if m < 8.0 {
                 bare = z.moss;
             } else {
@@ -181,7 +187,7 @@ fn judge(s: &Solid, limbs: &Limbs<'_>, on: &OnBranch<'_>, gap: &Gap<'_>) -> Opti
         front * (1.0 - high * 0.5) * (1.0 - d * r_m / 420.0).max(0.2)
     };
     let shown = s.balls.iter().map(fruit).fold(0.0, f64::max);
-    // and one near enough to get to: the currents start there
+    // and one near enough to get to
     let fruits = s.balls.iter().filter(|b| is_ripe(b.kind));
     let near = fruits.map(|b| -mdot(&b.c, &at)).fold(f64::MAX, f64::min);
     let near = near.max(1.0).acosh() * r_m;
@@ -218,6 +224,8 @@ fn judge(s: &Solid, limbs: &Limbs<'_>, on: &OnBranch<'_>, gap: &Gap<'_>) -> Opti
 fn search(params: &WorldParams, slot: Cell) -> Option<Found> {
     let r_m = params.r_meters;
     let s = generate(params, slot);
+    let root = Position::new(slot, s.root);
+    let streams = &Streams::new(&currents_in(params, &root, 2.0 * FROM_ROOT_M.1), slot, r_m);
     let mut gaps = gaps(&s, r_m);
     if version_of(params, slot) == v3::VERSION {
         let away = |g: &Gap<'_>| hdist(&g.over, &s.root) * r_m;
@@ -236,6 +244,7 @@ fn search(params: &WorldParams, slot: Cell) -> Option<Found> {
         let limbs = Limbs {
             caps: &s.caps,
             light: &light,
+            streams,
             seed: params.seed,
             r_m,
         };

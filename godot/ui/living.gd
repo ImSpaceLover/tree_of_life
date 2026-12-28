@@ -613,11 +613,11 @@ func _draw_grafting(c: Control) -> void:
 	Pixels.rule(c, 20, 31, 132)
 	for i in all.size():
 		var r: Dictionary = all[i]
-		var at := Rect2(16, 35 + 20 * i, 140, 19)
+		var at := Rect2(16, 34 + 19 * i, 140, 18)
 		if i == _recipe:
 			Pixels.box(c, at, true)
 		var col := Pixels.GOLD if i == _recipe else Pixels.BONE if _can(r) else Pixels.DIM.darkened(0.25)
-		_icon(_item(r["makes"]), 30, at.position.y + 9.5, 17, Color.WHITE if _can(r) or i == _recipe else Color(0.55, 0.5, 0.55))
+		_icon(_item(r["makes"]), 30, at.position.y + 9, 17, Color.WHITE if _can(r) or i == _recipe else Color(0.55, 0.5, 0.55))
 		Pixels.text_from(c, 45, at.position.y + 6, r["label"], col)
 		_hot.append([at, func(): _recipe = i])
 	c.draw_texture_rect(_picture("grafting"), Rect2(174, 0, 300, 300), false)

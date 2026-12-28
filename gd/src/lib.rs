@@ -214,6 +214,7 @@ impl INode3D for HyperWorld {
         frame.cast |= inj.cast;
         frame.set_home |= inj.set_home;
         frame.player.hook |= inj.player.hook;
+        frame.player.jump |= inj.player.jump;
         frame.player.toggle_fly |= inj.player.toggle_fly;
         frame.player.forward += inj.player.forward;
         frame.player.up += inj.player.up;

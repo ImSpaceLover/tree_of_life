@@ -48,7 +48,7 @@ use h3_engine::tick::{Clock, MAX_TICKS, TICK_S};
 pub use h3_sim::walker::FootState;
 use h3_space::local::LocalFrame;
 pub use kinds::{
-    kind_named, Kind, KINDS, KIND_BEETLE, KIND_CENTIPEDE, KIND_FEEDER, KIND_SPIDER,
+    kind_named, Kind, KINDS, KIND_BEETLE, KIND_CENTIPEDE, KIND_FEEDER, KIND_MAYFLY, KIND_SPIDER,
     KIND_THREADLING, KIND_WEAVER,
 };
 pub use lights::{Glow, Light, LAMP_COLOR, LAMP_RANGE_M};
@@ -304,6 +304,8 @@ pub struct World {
     stream_draws: Vec<Draw>,
     stream_stats: StreamStats,
     grid: RefCell<GridCache>,
+    /// The currents around you, looked up once in a while.
+    listed: RefCell<survival::currents::Listed>,
     /// Draw the surface physics collides with as a wireframe (debug).
     pub debug_collision: bool,
     debug: DebugView,
@@ -434,6 +436,7 @@ impl World {
             stream_draws: vec![],
             stream_stats: StreamStats::default(),
             grid: RefCell::new(GridCache::default()),
+            listed: Default::default(),
             debug_collision: false,
             debug: DebugView::default(),
             events: vec![],
@@ -1698,6 +1701,20 @@ impl World {
             let ease = 1.0 - (-6.0 * dt).exp();
             for (v, to) in self.player.vel.iter_mut().zip(to) {
                 *v += (to - *v) * ease;
+            }
+        }
+        if let Some(most) = self.moved.floats {
+            let g = FieldQuery::gravity(&mut f, self.player.cell, &self.player.pos());
+            let down = self.player.to_local(&g);
+            let long = down.iter().map(|x| x * x).sum::<f64>().sqrt();
+            if long > 0.0 {
+                let down = down.map(|x| x / long);
+                let v = &mut self.player.vel;
+                let falls = v[0] * down[0] + v[1] * down[1] + v[2] * down[2];
+                let over = (falls - most / r_m).max(0.0) * (1.0 - (-5.0 * dt).exp());
+                for (v, d) in v.iter_mut().zip(down) {
+                    *v -= over * d;
+                }
             }
         }
         self.player

@@ -1,18 +1,22 @@
-"""The two creatures without a supplied model, in the family of those that have one: a
+"""The three creatures without a supplied model, in the family of those that have one: a
 painted shell, dark legs, bone, glowing eyes and one orange thing that hints at their
-magic. Run it to write godot/models/creatures/{threadling,feeder}.glb.
+magic. Run it to write godot/models/creatures/{threadling,feeder,mayfly}.glb.
 """
 import math
 import sys
+
+import numpy as np
 
 import glb
 from creature_model import Rig, add, knee_of, mul, quat
 from growths import way
 from paint import Painter, unit, vec
 
-# the measures of `Gait::threadling` and `Gait::feeder` in crates/h3-sim
+# the measures of `Gait::threadling`, `Gait::feeder` and `Gait::mayfly` in crates/h3-sim
 THREAD = dict(hip_y=0.2, hip=0.08, foot=0.4, leg=(0.27, 0.36), azimuth=(34.0, 70.0, 110.0, 150.0))
 FEED = dict(hip_y=0.26, hip=0.16, foot=0.4, leg=(0.24, 0.32))
+# for each pair of legs: where the hips are along the body, and where the feet rest
+MAY = dict(hip_y=0.36, hip=0.09, rows=((-0.34, 0.3, -0.72), (-0.2, 0.5, -0.12), (-0.08, 0.46, 0.34)), leg=(0.36, 0.42))
 
 
 def threadling():
@@ -143,7 +147,119 @@ def feeder():
     return p.mesh(), rig, clips
 
 
+def mayfly():
+    """It sits facing the current on thin legs, its wings up like sails, and three long
+    threads trail behind it."""
+    t = MAY
+    y = t["hip_y"]
+    rig = Rig()
+    rig.bone("root", None, [0, 0, 0])
+    body = rig.bone("body", "root", [0, y + 0.06, -0.2])
+    head = rig.bone("head", "body", [0, y + 0.1, -0.42])
+    back = rig.bone("abdomen", "body", [0, y + 0.08, 0.02])
+    tip = rig.bone("abdomen_tip", "abdomen", [0, y + 0.2, 0.46])
+    p = Painter(46, 73)
+    # the hump that carries the wings
+    p.bone = body
+    p.tube("moss", [[0, y + 0.07, -0.44], [0, y + 0.08, -0.36], [0, y + 0.13, -0.2], [0, y + 0.1, -0.03], [0, y + 0.08, 0.05]],
+           [0.075, 0.125, 0.165, 0.125, 0.085], 8, tone=0.5)
+    p.tube("chitin", [[0, y - 0.01, -0.4], [0, y - 0.035, -0.2], [0, y - 0.0, -0.0]], [0.06, 0.11, 0.06], 7, tone=0.45)
+    p.tube("sap", [[0, y + 0.078, -0.385], [0, y + 0.085, -0.35]], [0.125, 0.136], 8, tone=0.6, caps=(False, False))
+    p.bone = head
+    p.blob("chitin", [0, y + 0.1, -0.5], [0.085, 0.08, 0.085], 7, 4, 0.04, tone=0.5)
+    for s in (-1, 1):  # eyes as large as the head has room for
+        p.blob("sap", [0.07 * s, y + 0.135, -0.525], [0.05, 0.055, 0.05], 7, 4, glow="FFC674")
+        p.tube("limb", [[0.03 * s, y + 0.14, -0.57], [0.05 * s, y + 0.2, -0.64], [0.075 * s, y + 0.21, -0.72]], [0.012, 0.008, 0.002], 4, tone=0.6)
+    # a long slender back that curves up, ringed with pale
+    line = [vec([0, y + 0.08, 0.02]), vec([0, y + 0.09, 0.17]), vec([0, y + 0.13, 0.32]), vec([0, y + 0.2, 0.46]),
+            vec([0, y + 0.3, 0.6]), vec([0, y + 0.42, 0.71])]
+    wide = [0.092, 0.088, 0.078, 0.066, 0.054, 0.034]
+    p.bone = back
+    p.tube("moss", line[:4], wide[:4], 7, tone=0.45, caps=(False, False))
+    p.bone = tip
+    p.tube("moss", line[3:], wide[3:], 7, tone=0.52, caps=(False, True))
+    for k in range(1, 6):
+        p.bone = back if k < 3 else tip
+        d = unit(line[k] - line[k - 1])
+        p.tube("pale", [line[k] - d * 0.016, line[k] + d * 0.016], [wide[k] + 0.011] * 2, 7, tone=0.62)
+    # wings: a tall one and a small one behind it, on each side
+    for s, name in ((-1, "l"), (1, "r")):
+        p.bone = rig.bone(f"sail_{name}", "body", [0.055 * s, y + 0.24, -0.18])
+        x0, y0, z0 = rig.at[p.bone]
+
+        def on(u, v):
+            # u back along the body, v up; the two sails lean apart a little
+            return vec([x0 + s * (0.05 * v + 0.03 * math.sin(3 * v)), y0 + v, z0 + u])
+
+        tall = [(-0.03, 0.0), (0.05, 0.0), (0.24, 0.24), (0.4, 0.52), (0.47, 0.8), (0.42, 1.02), (0.27, 1.16), (0.13, 1.1), (0.02, 0.8), (-0.04, 0.42)]
+        root = (0.0, 0.0)
+        ribs = [(0.44, 0.66), (0.45, 0.93), (0.27, 1.16)]
+
+        def veins(q, z0=z0, y0=y0):
+            # dark cells between the long veins
+            u, v = q[..., 2] - z0, q[..., 1] - y0
+            a = np.arctan2(u + 0.12, v + 0.05)
+            along = np.abs(np.sin(a * 21)) < 0.17
+            cross = np.abs(np.sin(np.hypot(u + 0.12, v + 0.05) * 21 + 2.5 * np.floor(a * 6.7))) < 0.14
+            return np.where(along, -2.2, np.where(cross, -1.4, 0.0))
+
+        for a, b in zip(range(2, 9), range(3, 10)):  # a fan from the root
+            ring = [on(*root), on(*tall[a]), on(*tall[b])]
+            p.flat("wing", ring, both=True, grain=on(*tall[a]) - on(*root), tone=0.56 + 0.05 * (a % 3), marks=veins)
+        p.flat("wing", [on(*tall[1]), on(*tall[2]), on(*root)], both=True, tone=0.54, marks=veins)
+        # a bright tip, a strong front edge and a few ribs
+        lift = vec([0.006 * s, 0, 0])
+        p.flat("sap", [on(0.42, 1.02) + lift, on(0.27, 1.16) + lift, on(0.13, 1.1) + lift, on(0.24, 1.0) + lift], both=True, tone=0.62)
+        p.flat("sap", [on(0.42, 1.02) - lift, on(0.27, 1.16) - lift, on(0.13, 1.1) - lift, on(0.24, 1.0) - lift], both=True, tone=0.62)
+        p.tube("limb", [on(-0.02, -0.03), on(-0.04, 0.42), on(0.02, 0.8), on(0.13, 1.1), on(0.27, 1.17)], [0.022, 0.018, 0.013, 0.01, 0.004], 5, tone=0.6)
+        for u, v in ribs[:2]:
+            p.tube("limb", [on(0, 0), on(u * 0.42, v * 0.52), on(u, v)], [0.013, 0.009, 0.003], 4, tone=0.55)
+        small = [(0.06, 0.02), (0.3, 0.1), (0.42, 0.27), (0.36, 0.42), (0.2, 0.36)]
+        out = vec([0.035 * s, 0, 0])
+        for a in range(1, 4):
+            p.flat("wing", [on(*small[0]) + out, on(*small[a]) + out, on(*small[a + 1]) + out], both=True, tone=0.48, marks=veins)
+        p.tube("limb", [on(*small[0]) + out, on(*small[4]) + out, on(*small[3]) + out], [0.012, 0.009, 0.003], 4, tone=0.55)
+    # three threads, longer than the body, in two parts each
+    end = line[-1]
+    for k in range(3):
+        a = 0.42 * (k - 1)
+        d = vec([math.sin(a), 0.42 - 0.1 * abs(k - 1), math.cos(a)])
+        mid = end + d * 0.5
+        far = mid + vec([math.sin(a * 1.5) * 0.62, 0.02, math.cos(a) * 0.62])
+        p.bone = rig.bone(f"thread_{k}", "abdomen_tip", list(end))
+        p.tube("pale", [end, end + d * 0.26, mid], [0.015, 0.011, 0.009], 4, tone=0.62, caps=(True, False))
+        p.bone = rig.bone(f"thread_{k}_tip", f"thread_{k}", list(mid))
+        p.tube("pale", [mid, (mid + far) / 2 + [0, 0.03, 0], far], [0.009, 0.007, 0.002], 4, tone=0.75, caps=(False, True))
+        for u in (0.3, 0.75):
+            q = mid + (far - mid) * u + [0, 0.04 * u * (1 - u) * 4, 0]
+            p.blob("sap", q, [0.014, 0.014, 0.02], 5, 2, tone=0.6)
+    for n in range(6):
+        hz, fx, fz = t["rows"][n % 3]
+        side = -1 if n < 3 else 1
+        hip, foot = [side * t["hip"], y, hz], [side * fx, 0.0, fz]
+        knee = knee_of(hip, foot, *t["leg"])
+        femur = rig.bone(f"femur_{n}", "body", hip)
+        tibia = rig.bone(f"tibia_{n}", f"femur_{n}", knee)
+        rig.bone(f"foot_{n}", f"tibia_{n}", foot)
+        p.bone = femur
+        p.limb("limb", hip, knee, 0.026, 0.018, 5, tone=0.6)
+        p.bone = tibia
+        p.limb("limb", knee, foot, 0.018, 0.005, 5, tone=0.7)
+        p.blob("chitin", knee, [0.023, 0.023, 0.023], 5, 2, tone=0.5)
+    at = {n: i for i, n in enumerate(rig.names)}
+    beat = [math.tau * i / 16 for i in range(17)]
+    clips = {}
+    for name, seconds, much in (("idle", 3.6, 1.0), ("walk", 0.7, 1.5)):
+        clips[name] = ([seconds * i / 16 for i in range(17)], {
+            (at["body"], "translation"): [[0, y + 0.06 + 0.008 * math.sin(a), -0.2] for a in beat],
+            (at["abdomen"], "rotation"): [quat([1, 0, 0], 0.05 * much * math.sin(a)) for a in beat],
+            (at["abdomen_tip"], "rotation"): [quat([1, 0, 0], 0.07 * much * math.sin(a - 0.8)) for a in beat],
+            **{(at[f"thread_{k}"], "rotation"): [quat([1, 0.6 * (k - 1), 0], 0.1 * much * math.sin(a - 1.4 - 0.5 * k)) for a in beat] for k in range(3)},
+            **{(at[f"thread_{k}_tip"], "rotation"): [quat([1, 0.6 * (k - 1), 0], 0.18 * much * math.sin(a - 2.3 - 0.5 * k)) for a in beat] for k in range(3)}})
+    return p.mesh(), rig, clips
+
+
 if __name__ == "__main__":
-    made = [(f.__name__, glb.write(f"models/creatures/{f.__name__}.glb", *f())) for f in (threadling, feeder)]
+    made = [(f.__name__, glb.write(f"models/creatures/{f.__name__}.glb", *f())) for f in (threadling, feeder, mayfly)]
     if len(sys.argv) > 1:
-        glb.sheet(sys.argv[1], made, 2, 420)
+        glb.sheet(sys.argv[1], made, 3, 420)

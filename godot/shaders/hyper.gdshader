@@ -20,6 +20,9 @@ uniform vec4 c3;
 global uniform float hyp_tube_hide;
 // Nearer than this (R) you see through resin.
 global uniform float hyp_clear_dist;
+// The nearest current: its point nearest to the eye, and its way there. No current: 0.
+global uniform vec4 hyp_flow;
+global uniform vec4 hyp_flow_way;
 // Voxel level of detail keeps the voxel size at d below about d / 40, so a branch
 // thicker than 2.5 voxels (radius > d * tube_res) is drawn faithfully by voxels.
 uniform float tube_res = 0.0625;
@@ -205,12 +208,28 @@ float bark_thin(float r) {
 	return THIN * (1.0 - clamp(log(r * hyp_r_meters / THIN_M.x) / log(THIN_M.y / THIN_M.x), 0.0, 1.0));
 }
 
+// Where a current goes through the bark it is greener: from 0 as far (m) from its middle as
+// the first to 1 as near as the second. currents.rs has the same numbers.
+const vec2 FLOW_M = vec2(60.0, 8.0);
+const float GREENER = 0.35;
+
+float bark_flow(vec4 h) {
+	if (hyp_flow.w < 0.5) {
+		return 0.0;
+	}
+	float a = md(h, hyp_flow);
+	float b = md(h, hyp_flow_way);
+	// too far away these numbers are too large to tell a few metres
+	float off = sqrt(max(a * a - b * b - 1.0, 0.0)) * hyp_r_meters;
+	return GREENER * (1.0 - smoothstep(FLOW_M.y, FLOW_M.x, off)) * (1.0 - smoothstep(3.0, 6.0, h.w));
+}
+
 // Ridged bark of the color `base`, with moss where little light falls on it, and lichen
 // where a fruit shines on it. `to_light` is 1 where it faces the light and -1 on the far
 // side; `all` is how much there is.
-vec3 bark(Bark b, vec3 base, float r, float d, float to_light, float all, float open) {
+vec3 bark(Bark b, vec3 base, float r, float d, float to_light, float all, float open, float flow) {
 	float light = bark_ridges(b, r, d);
-	float patches = bark_patches(b, r);
+	float patches = bark_patches(b, r) + flow;
 	float rough = b.shown * (dice(b.texel, 1) - 0.5);
 	// short streaks along the grain, in every row at other places
 	int row = b.texel.y;
@@ -454,7 +473,7 @@ void fragment() {
 		float to_light = md(smooth_n, vshine) / (all + 0.05);
 		// one amount of light for each texel, too
 		to_light += dot(vec2(dFdx(to_light), dFdy(to_light)), b.off);
-		base = mix(base, bark(b, base, vex.w, d, clamp(to_light, -1.0, 1.0), all, open), ridged);
+		base = mix(base, bark(b, base, vex.w, d, clamp(to_light, -1.0, 1.0), all, open, bark_flow(h)), ridged);
 	} else if (mat <= 0.02) { // plates and cracks in the branch's own coordinates
 		float a = vex.x;
 		float t = vex.y * 6.2831853;

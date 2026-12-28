@@ -677,7 +677,7 @@ fn queued_commands_apply_at_tick_boundaries_in_order() {
         value: 12.0,
     });
     w.enqueue(Command::Dig { at, radius: 0.01 });
-    w.enqueue(Command::Spawn { kind: 9, at });
+    w.enqueue(Command::Spawn { kind: 99, at });
     // one slow frame: two ticks due, the queue flushes on the first
     w.update(2.0 / 60.0, &f);
     // the dig went through the same edit path as the dig button
@@ -690,11 +690,11 @@ fn queued_commands_apply_at_tick_boundaries_in_order() {
     // the spawn made an entity of its kind, and reported it
     let mut spawned = None;
     w.engine.store.each(&mut |e| {
-        if w.engine.store.kind(e) == Some(9) {
+        if w.engine.store.kind(e) == Some(99) {
             spawned = Some(e);
         }
     });
-    let e = spawned.expect("no entity of kind 9");
+    let e = spawned.expect("no entity of kind 99");
     assert!(
         ev.contains(&Event::Spawned { e }),
         "spawn not reported: {ev:?}"
@@ -1015,7 +1015,7 @@ fn scenario_fingerprint_is_frame_rate_independent() {
             let t = w.engine_tick();
             if t >= base + 30 && !spawned {
                 let at = Position::new(w.player.cell, w.player.pos());
-                w.enqueue(Command::Spawn { kind: 9, at });
+                w.enqueue(Command::Spawn { kind: 99, at });
                 spawned = true;
             }
             if t >= base + 60 && !damaged {
