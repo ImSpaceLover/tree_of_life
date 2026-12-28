@@ -5,6 +5,3 @@
 /build
 screenshots/
 __pycache__/
-
-# Godot extracts these images on import. The source PNGs live inside the GLBs.
-/godot/opening/grove/*.png
