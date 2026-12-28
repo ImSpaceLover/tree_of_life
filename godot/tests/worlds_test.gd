@@ -63,6 +63,17 @@ func _tap(code: int, letter := "") -> void:
 	await process_frame
 
 
+## Press the mouse at a place on the sheet.
+func _click(at: Vector2) -> void:
+	await process_frame
+	var b := InputEventMouseButton.new()
+	b.button_index = MOUSE_BUTTON_LEFT
+	b.pressed = true
+	b.position = menu._corner() + at * menu._scale()
+	menu._gui_input(b)
+	await process_frame
+
+
 func _idle() -> void:
 	for i in 1200:
 		await process_frame
@@ -135,7 +146,8 @@ func _run() -> void:
 	await _shot("menu")
 
 	# back to what you saved, and back again
-	await _tap(KEY_ESCAPE)
+	await _click(Vector2(320, 196 - 14 * 5 + 10))
+	_check(not menu.is_open(), "the first tag plays on")
 	var t0 := Time.get_ticks_usec()
 	menu.save()
 	print("a save took %.1f ms" % ((Time.get_ticks_usec() - t0) / 1000.0))
@@ -162,9 +174,14 @@ func _run() -> void:
 	_check(menu.here == "2" and _wood() == 0 and w.get_setting("seed") == 12.0, "a second world")
 	menu.go(Menu.Page.WORLDS)
 	_check(menu._worlds.size() == 2 and menu._worlds[menu._picked]["name"] == "Second", "the one you are in is picked")
-	_pick("Home!")
 	await _shot("worlds")
-	menu._open_picked()
+	# the fruits hang in the order you played them; a click picks one, another opens it
+	await _click(Menu.TWIGS[1] + Vector2(0, 40))
+	_check(menu._worlds[menu._picked]["name"] == "Home!", "the second fruit is " + menu._worlds[menu._picked]["name"])
+	await _tap(KEY_LEFT)
+	_check(menu._picked == 0, "the arrows go along the branch")
+	await _tap(KEY_RIGHT)
+	await _click(Menu.TWIGS[1] + Vector2(0, 40))
 	await _idle()
 	await _frames(3)
 	_check(menu.here == "1" and _wood() == 8 and w.get_setting("seed") == 7.0, "back in the first: %d" % _wood())
@@ -185,7 +202,13 @@ func _run() -> void:
 	_check(FileAccess.get_md5(Worlds.path("1")) == FileAccess.get_md5(Worlds.path("3")), "a copy is the same")
 	menu._of = Worlds.about("1")
 	menu.go(Menu.Page.SAVES)
-	menu._picked = 1
+	# the newest save is the outermost ring, the oldest the heart
+	await _click(Menu.SLICE + Vector2(2, 1))
+	_check(menu._picked == menu._saves.size() - 1, "the heart is save %d" % menu._picked)
+	await _click(Menu.SLICE + menu._ring_at(2.0) * 0.88)
+	_check(menu._picked == 0, "the rim is save %d" % menu._picked)
+	await _click(Vector2(400, 46 + 24 + 10))
+	_check(menu._picked == 1, "the second line is save %d" % menu._picked)
 	await _shot("saves")
 	menu.back()
 
