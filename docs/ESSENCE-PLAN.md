@@ -91,25 +91,39 @@ button sends a pulse along the threads, from knot to knot, and it sets off
 what it meets: spells one after another with a short pause between them. Then
 the wand recharges.
 
-**Seeds** begin a web. Each is bound to a button, and multiplies the numbers
-of everything after it, the same for every spell.
+**Cast types** begin a line. Each is bound to a button, and multiplies the
+numbers of everything after it. They have fixed places on a wand's grid, and
+their numbers depend on the kind of wand: one with a better Continuous suits
+Light and Glide. As an example:
 
-| Seed | Button | Damage | Mana | Duration | Range | Time between |
+| Cast type | Button | Power | Duration | Range | Mana | Time between |
 | --- | --- | --- | --- | --- | --- | --- |
-| Tap | Left | 1 | 1 | 1 | 1 | 1 |
-| Charge | Right | 2 | 2.5 | 2 | 1.5 | 4 |
-| Steady | F, stays on | 0.1 | 0.3 | 0.1 | 0.3 | 0.25 |
+| Left click | Left | 1 | 1 | 1 | 1 | 1 |
+| Right click | Right | 2 | 2 | 1.5 | 2.5 | 4 |
+| Continuous | F, stays on | 0.1 | 0.1 | 0.3 | 0.4 | 0.25 |
 
 **Spells** are Light, Sever, Bind, Bolt, Silk, Impulse, Gravity, Perception
-and Sail. Each is written once and does one thing, wherever it is.
+and Glide (in the game it is still called Sail). Each is written once and does
+one thing, wherever it is. Any spell can go anywhere.
 
-- Light costs 5 mana for 90 s and reaches 45 m, so 13 m in Steady.
+**Categories** say how spells work together. They never forbid anything.
+
+- **Projectiles:** Bolt, Sever and Impulse. It doesn't matter that one starts at
+  the caster.
+- **Effects:** Light, Perception, Glide, Silk and Gravity. An effect that
+  creatures have goes to every creature in a small region.
+  - **Cast range** is the size of that region.
+  - **Active range** is how far the effect itself reaches.
+  - Light has only an active range, Glide only a cast range. Perception has
+    both: how far you see, and who gets it.
+- **Structures:** Bind.
+- Modifiers, paths and cast types are the others.
+
+- Light costs 5 mana for 90 s and reaches 45 m, so 13 m in Continuous.
 - Perception costs 20 for 8 s: currents within 1 km, living things within 60 m.
-- Sail costs 4 for 10 s. Its wings catch whatever flows: a slow fall in still
+- Glide costs 4 for 10 s. Its wings catch whatever flows: a slow fall in still
   air, a longer flight from an Impulse, a ride in a current.
-- Spells that last are cast again in Steady when they run out.
-- Sail and Perception go to the closest creature within a small range of where
-  they are cast. From the wand, that is you.
+- Spells that last are cast again in Continuous when they run out.
 
 **Modifiers** multiply the numbers of the next spell. They are made from what
 you find on the bark.
@@ -124,10 +138,13 @@ you find on the bark.
 
 **Paths** lead the pulse.
 
-- **Fork** splits it.
-- **Echo:** the rest of the branch happens where the last spell hits, pointing
-  away from the surface.
-- **Timer:** the last spell sets off the rest after that time, where it is.
+- **Fork** splits it. A modifier before it goes to both arms, at full strength,
+  and each spell pays for it. One after it changes only its own arm.
+- **Payload** (working name, a thematic one is to be chosen, but not Echo): the
+  rest of the branch happens where the last spell hits, pointing away from the
+  surface.
+- **Timed payload** (working name): the rest happens where the projectile or
+  effect is once it has existed for that time.
 - Both can be chained, cost full mana and lose no strength.
 - **Loops** are allowed. Each time the pulse comes back to a spell, that costs
   twice as much as the last time: 1, 2, 4 and so on.
@@ -136,13 +153,14 @@ you find on the bark.
 **Wands**
 
 - Four in the hotbar, more in the pouch. Each has its own mana, and only those
-  in the hotbar refill, 3 a second.
-- Every kind of wand has a trait of its own, always the same: this is a
-  survival game, so nothing about it is random. For example, Charge is twice as
-  strong for the same mana. Later wands mostly hold more mana and more knots.
+  in the hotbar refill, about 3 a second with an ordinary wand.
+- Every kind of wand has its own recharge time (until a line is cast again while
+  you hold the button, or by itself in Continuous), mana, mana refill, number of
+  spells, and cast types with their places and numbers. They are always the same
+  for that kind: this is a survival game, so nothing about them is random.
 - The **grafting station** makes knots, and can swap one spell for another.
   Only the **loom** places, turns and connects them.
-- You start with Sever on Tap and Light on Steady.
+- You start with Sever on the left button and Light on Continuous.
 
 ---
 
