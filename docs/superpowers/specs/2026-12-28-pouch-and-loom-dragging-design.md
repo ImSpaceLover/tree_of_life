@@ -1,8 +1,7 @@
 # Dragging items, and the hotbar
 
-Status: dragging, splitting and dropping were approved on 2026-12-28. The hotbar was asked
-for after that and waits for approval. The
-[plan](../plans/2026-12-28-pouch-and-loom-dragging.md) doesn't have it yet.
+Status: approved on 2026-12-28, the hotbar included. See the
+[plan](../plans/2026-12-28-pouch-and-loom-dragging.md).
 
 ## Why
 

@@ -1,6 +1,7 @@
 # The wand web
 
-Status: checked by a reviewer, waiting for the user's approval. Nothing here is built yet.
+Status: approved on 2026-12-28. Nothing here is built yet. See the
+[plan](../plans/2026-12-28-wand-web.md).
 
 "Decided" marks what the user chose. "My call" marks what was filled in while writing and
 can be changed. Numbers are starting values unless they are decided.
@@ -245,6 +246,9 @@ Continuous, Light costs about 0.6 mana a second, Glide 2 and Perception 10. Perc
 | Fork | 2 wood, 1 fibre, 1 amber |
 | Hatch | 1 seed, 1 chitin, 1 sap |
 | Late Bloom | 2 seeds, 1 glowcap, 1 sap |
+
+A twig wand made by hand has two empty knots, on Left and on Continuous, so the grafting
+station can fill it without a loom (my call, added with the plan).
 
 Light and Sever are decided to have a recipe: nothing may be there only once. The other
 recipes stay. The materials all grow back.
