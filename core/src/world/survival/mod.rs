@@ -6,6 +6,8 @@ pub mod currents;
 pub mod goods;
 pub mod growths;
 pub mod homes;
+#[cfg(test)]
+mod play;
 mod start;
 #[cfg(test)]
 mod tests;
@@ -152,6 +154,8 @@ pub struct Survival {
     /// The tree you were on a moment ago.
     tree: Option<u64>,
     pub(super) toggle: bool,
+    /// You were dead in the last tick.
+    fell: bool,
 }
 
 impl Default for Survival {
@@ -185,6 +189,7 @@ impl Default for Survival {
             boons: Boons::default(),
             tree: None,
             toggle: false,
+            fell: false,
         }
     }
 }
@@ -262,9 +267,13 @@ impl Survival {
         w.moved = Moved::default();
         let landed = std::mem::take(&mut w.fights.landed);
         if w.is_dead() {
+            self.fell = true;
             self.ride = None;
             self.mana = self.most_mana();
             return;
+        }
+        if std::mem::take(&mut self.fell) {
+            w.send_home(&mut self.homes);
         }
         if now.is_multiple_of(10) || self.boons == Boons::default() {
             self.boons = w.boons();

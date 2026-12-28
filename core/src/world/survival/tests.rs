@@ -64,19 +64,19 @@ fn give(w: &mut World, id: &str, n: u64) {
     assert_eq!(w.give(kind, n), 0, "no room for {id}");
 }
 
-fn state(w: &World) -> &Survival {
+pub(super) fn state(w: &World) -> &Survival {
     w.survival.as_ref().unwrap()
 }
 
 /// Put a spell right into a socket, with all the mana there is.
-fn hold(w: &mut World, socket: usize, spell: Spell) {
+pub(super) fn hold(w: &mut World, socket: usize, spell: Spell) {
     let s = w.survival.as_mut().unwrap();
     (s.sockets[socket], s.ash) = (Some(spell), true);
     s.ready = [0; 4];
     s.mana = s.most_mana();
 }
 
-fn notice(w: &World) -> String {
+pub(super) fn notice(w: &World) -> String {
     state(w).notice_at(w.engine.now).to_string()
 }
 
@@ -419,6 +419,40 @@ fn spells_move_creatures() {
 }
 
 #[test]
+fn nobody_waits_where_you_wake_up() {
+    let mut w = branch();
+    alone(&mut w);
+    let e = super::super::creatures::tests::creature(&mut w, KIND_BEETLE);
+    super::super::creatures::tests::put(&mut w, e, 60.0, 9.0, 0.0);
+    let region = homes::Region {
+        chain: 0,
+        along: 0,
+        side: 0,
+    };
+    let there = homes::Tenant {
+        out: Some(e),
+        back: 0,
+    };
+    let s = w.survival.as_mut().unwrap();
+    s.homes.insert(region, there);
+    run(&mut w, 1);
+    let body = w.engine.body;
+    w.hurt(body, 1e4);
+    run(&mut w, 60);
+    assert!(w.is_dead());
+    assert!(state(&w).homes.contains_key(&region));
+    for _ in 0..600 {
+        run(&mut w, 1);
+        if !w.is_dead() {
+            break;
+        }
+    }
+    run(&mut w, 2);
+    assert!(!w.is_dead() && !state(&w).homes.contains_key(&region));
+    assert!(!w.engine.store.alive(e));
+}
+
+#[test]
 fn a_dead_creature_leaves_its_organ() {
     for kind in KINDS.iter().filter(|k| k.id != KIND_SPIDER) {
         let mut w = branch();
@@ -514,7 +548,8 @@ fn old_saves_stay_sandboxes() {
 #[test]
 #[ignore = "a look at the numbers"]
 fn starts() {
-    for seed in [WorldParams::default().seed, 2] {
+    let seeds = std::env::var("SEEDS").unwrap_or("7,2".into());
+    for seed in seeds.split(',').map(|s| s.parse().unwrap()) {
         let t = Instant::now();
         let params = WorldParams {
             seed,
@@ -552,6 +587,17 @@ fn starts() {
             w.light_at(&w.body_pos()).1,
             w.player.grounded
         );
+        for (slot, shine) in &w.snap.shine {
+            let you = w.body_pos().in_chart(*slot);
+            let near = shine.fruits().map(|f| hdist(&f.0, &you) * 2000.0);
+            println!(
+                "  tree {slot:?}: {} fruits, the nearest {:.0} m off",
+                shine.fruits().count(),
+                near.fold(f64::MAX, f64::min)
+            );
+        }
+        println!("  complete {}, flows {}", w.snap.complete, s.flows.len());
+        s.flows.clear();
         let t = Instant::now();
         s.currents(&w);
         println!("  currents in {:?}", t.elapsed());

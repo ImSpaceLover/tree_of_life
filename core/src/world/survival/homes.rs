@@ -14,9 +14,11 @@ use std::f64::consts::TAU;
 const WAKES_M: f64 = 42.0;
 const GONE_M: f64 = 140.0;
 /// None lives nearer than this to where you woke up (m).
-const PEACE_M: f64 = 16.0;
-/// So many are out at the same time at most.
-const MOST_OUT: usize = 6;
+const PEACE_M: f64 = 24.0;
+/// So many that hurt you are out at the same time at most, and as many that don't. Whoever
+/// is farther off than `LEFT_M` makes room for one nearer to you.
+const MOST_OUT: usize = 4;
+const LEFT_M: f64 = 55.0;
 /// The size of a region (m).
 const WIDE_M: f64 = PATCH_M * REGION as f64;
 
@@ -210,6 +212,52 @@ impl World {
         all.into_iter().map(|(h, p)| (h, place(p))).collect()
     }
 
+    /// You are back from the dead: nobody waits for you there.
+    pub(super) fn send_home(&mut self, homes: &mut BTreeMap<Region, Tenant>) {
+        const CLEAR_M: f64 = 45.0;
+        let you = self.body_pos();
+        let r_m = self.params.r_meters;
+        let store = &self.engine.store;
+        let here = |t: &Tenant| {
+            let at = t.out.and_then(|e| store.pos(e));
+            at.is_some_and(|p| p.dist(&you) * r_m < CLEAR_M)
+        };
+        let all = homes.iter().filter(|h| here(h.1));
+        let all: Vec<Region> = all.map(|h| *h.0).collect();
+        for r in all {
+            if let Some(e) = homes.remove(&r).and_then(|t| t.out) {
+                self.remove_creature(e);
+            }
+        }
+    }
+
+    /// Whether one more may come out, harmless or not.
+    fn make_room(&mut self, homes: &mut BTreeMap<Region, Tenant>, harmless: bool) -> bool {
+        let you = self.body_pos();
+        let r_m = self.params.r_meters;
+        let store = &self.engine.store;
+        let like = |t: &Tenant| {
+            let e = t.out?;
+            ((store.kind(e)? == KIND_FEEDER) == harmless).then_some(())?;
+            Some(store.pos(e)?.dist(&you) * r_m)
+        };
+        let out: Vec<(Region, f64)> = homes
+            .iter()
+            .filter_map(|(r, t)| Some((*r, like(t)?)))
+            .collect();
+        if out.len() < MOST_OUT {
+            return true;
+        }
+        let far = out.iter().max_by(|a, b| a.1.total_cmp(&b.1));
+        let Some(&(r, _)) = far.filter(|f| f.1 > LEFT_M) else {
+            return false;
+        };
+        if let Some(e) = homes.remove(&r).and_then(|t| t.out) {
+            self.remove_creature(e);
+        }
+        true
+    }
+
     /// Now and then: let out who lives near you, and take in who is far away.
     pub(super) fn tend_homes(&mut self, homes: &mut BTreeMap<Region, Tenant>) {
         let now = self.engine.now;
@@ -242,8 +290,7 @@ impl World {
         }
         let woke = Position::new(self.player.home.0, self.player.home.1);
         for (h, at) in self.homes_near(&you, WAKES_M) {
-            let out = homes.values().filter(|t| t.out.is_some()).count();
-            if out >= MOST_OUT || homes.contains_key(&h.region) {
+            if homes.contains_key(&h.region) {
                 continue;
             }
             // nobody appears before your eyes or where you woke up
@@ -259,6 +306,9 @@ impl World {
             let Some(f) = placing::stand_on(&Ground(self.field()), &f) else {
                 continue;
             };
+            if !self.make_room(homes, h.kind == KIND_FEEDER) {
+                continue;
+            }
             let at = f.anchor.pos();
             let e = self.engine.store.spawn(h.kind, at);
             self.engine.spatial.insert(e, at);

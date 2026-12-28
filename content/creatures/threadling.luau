@@ -1,6 +1,6 @@
 --!strict
--- The threadling keeps its distance. It backs away from you with its needle raised, stops,
--- and shoots. Come close and it runs. Corner it and it stings.
+-- The threadling keeps its distance. It backs away from you with its needle raised, stops
+-- for breath, and shoots: that is when you catch it. Corner it and it stings.
 --
 -- Everything is in metres in its own frame: x right, y up, -z ahead.
 
@@ -13,6 +13,9 @@ local FAR = 11 -- farther than this it comes after you
 local STING = 1.5
 local STROLL = 0.7 -- m/s
 local RUN = 1.7
+local BACK = 1.3
+local STEPS = 100 -- it backs away for so many ticks
+local BREATH = 130 -- and then stands for so many
 local TURN = 3.0 -- rad/s at most
 
 local threadling = {}
@@ -60,8 +63,15 @@ function threadling.think(self, world)
 		self:bite()
 	end
 	if at.distance < NEAR then
-		-- backwards, still looking at you
-		self:walk(-RUN * math.max(0.2, math.cos(left)), turn)
+		-- backwards, still looking at you, until it is out of breath
+		if m.stands == nil or world.tick >= m.stands + BREATH then
+			m.stands = world.tick + STEPS
+		end
+		if world.tick < m.stands then
+			self:walk(-BACK * math.max(0.2, math.cos(left)), turn)
+		else
+			self:walk(0, turn)
+		end
 	elseif at.distance > FAR then
 		self:walk(RUN * math.max(0.1, math.cos(left)), turn)
 	else
