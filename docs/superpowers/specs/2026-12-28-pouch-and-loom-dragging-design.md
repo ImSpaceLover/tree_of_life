@@ -38,6 +38,9 @@ one. Items should follow the mouse, in the pouch and at the loom.
 
 ### Loom
 
+Moved to the [wand web](2026-12-28-wand-web-design.md), which replaces the sockets. What
+follows is what was approved before that.
+
 - Drag a graft **from the list onto a knot** to put it in, **from knot to knot** to swap,
   and **off the web** to return it to the pouch. Nothing drops on the ground here.
 - While you carry a graft, the knots it fits light up.

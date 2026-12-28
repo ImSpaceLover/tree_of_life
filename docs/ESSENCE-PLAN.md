@@ -86,7 +86,10 @@ that were caught in it.
 
 ## 4. The wand is a web
 
-The picture is the [loom](visual/Loom.png). There are no sockets. A press of a
+The full design is [the wand web](superpowers/specs/2026-12-28-wand-web-design.md).
+The picture is the [loom](visual/Loom.png). There are no sockets. Every spell has
+a direction of its own. You turn spells by hand to chain them; nothing joins by
+itself. A press of a
 button sends a pulse along the threads, from knot to knot, and it sets off
 what it meets: spells one after another with a short pause between them. Then
 the wand recharges.
@@ -204,4 +207,6 @@ crafting stations that you place. There is no hammer or other item for it.
    Sail sits in a socket like the other spells, and Perception costs 3 mana a
    second.
 5. The web.
-6. Building.
+6. Several wands, splinters and twigs, health for what grows.
+7. Building.
+8. Base life: hiding, spawn points, creatures that attack walls, farming.
