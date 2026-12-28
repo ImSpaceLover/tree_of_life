@@ -162,6 +162,7 @@ you find on the bark.
 - The **grafting station** makes knots, and can swap one spell for another.
   Only the **loom** places, turns and connects them.
 - You start with Sever on the left button and Light on Continuous.
+- **You always keep your wands** when you die.
 
 ---
 
@@ -179,7 +180,8 @@ crafting stations that you place. There is no hammer or other item for it.
   one and picking it up is like the first tree in Minecraft, and unlocks the
   build menu.
 - **Nothing drops only the first time,** and nothing you can lose is needed to get
-  it back. With nothing left, a fallen twig does what Sever does.
+  it back. Should you ever be without Sever, a fallen twig does what it does. This
+  only prevents dead ends.
 - **What grows has health** and has to be broken. Only fallen twigs, stuck seeds
   and small glowing mushrooms are simply picked up.
 - **No piece is another one turned.** There is no single direction of gravity, so
