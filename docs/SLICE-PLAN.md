@@ -23,6 +23,8 @@ stations change.
 
 - **A new world starts in the slice.** No flying, grapple, jets, digging or
   lamps there. Old saves and the test worlds stay as they are: a sandbox.
+- **New living tree** in the settings leaves an old world for a new one. The
+  old one is kept in a file and can be picked again.
 - **Digging is not in the slice.** The three digging spells stay in the
   sandbox until they have a creature and a graft of their own.
 - **Lantern and scarf are gone,** as are clothing charms and the lantern item.
@@ -126,7 +128,8 @@ fills all four.** Taking a graft out gives it back.
 
 **Currents** flow from fruit to fruit, also to the next tree, and carry
 whoever is in them. You can only see them with Perception. Riding one out is
-how you leave the tree.
+how you leave the tree. A current starts anywhere on a fruit, goes round wood
+in its way, and lets you go when you jump.
 
 ---
 
@@ -185,6 +188,15 @@ Two charms of a kind count as the better one.
 
 Each leaves its organ when it dies. A home fills again after 20 minutes.
 
+Playing it through added these rules:
+
+- **The Threadling runs out of breath** and stands still for two seconds.
+  Without that nobody could catch it.
+- **At most four creatures that hurt are out at a time,** so that they don't
+  gang up.
+- **Nobody waits within 24 m of where you wake up.** Who followed you there
+  goes home when you die.
+
 ---
 
 ## Models and looks
@@ -198,6 +210,8 @@ Each leaves its organ when it dies. A home fills again after 20 minutes.
 - **Everything new** is made by scripts in the same style: flat facets,
   hand-painted looking pixels of 31–39 a metre, shadows toward plum, one warm
   accent.
+- **Nothing hides Wick:** what stands between the camera and Wick dissolves in
+  coarse dots.
 - **Interface:** the supplied bag, loom frame, compass, wells and letters, on
   a 640 × 360 grid with sharper item pictures on top.
 
@@ -205,17 +219,17 @@ Each leaves its organ when it dies. A home fills again after 20 minutes.
 
 ## Steps
 
-1. **Models.** Importer, Wick, items, grafts, creature bones, the maker of new
-   models, all growths.
-2. **Growths.** Patches, zones, drawing in batches, cutting, growing back,
-   saving, the search for the start.
-3. **Wand, health and mana.** Sockets, all eight spells, food and sap.
-4. **Stations and pouch.** Recipes, organs, charms and neighbours.
-5. **Creatures.** Five kinds, homes, organs.
-6. **Interface.** Wells, compass, pouch, grafting station, loom.
-7. **The way out.** Currents, the next tree.
-8. **Check.** The whole way from the first splinter to the next tree as a
-   test, cost on bare and dense bark, pictures against the references.
+1. (done) **Models.** Importer, Wick, items, grafts, creature bones, the maker
+   of new models, all growths.
+2. (done) **Growths.** Patches, zones, drawing in batches, cutting, growing
+   back, saving, the search for the start.
+3. (done) **Wand, health and mana.** Sockets, all eight spells, food and sap.
+4. (done) **Stations and pouch.** Recipes, organs, charms and neighbours.
+5. (done) **Creatures.** Five kinds, homes, organs.
+6. (done) **Interface.** Wells, compass, pouch, grafting station, loom.
+7. (done) **The way out.** Currents, the next tree.
+8. (done) **Check.** The whole way from the first splinter to the next tree as
+   a test, cost on bare and dense bark, pictures against the references.
 
 ---
 

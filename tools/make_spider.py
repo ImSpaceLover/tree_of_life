@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Build godot/models/proto_spider.glb, the prototype spider. Only needs Python.
-
+"""The bones and the walk of the spider, for the model `tools/slice/supplied.py` makes. Only
+needs Python. Run by itself it writes a draft, godot/models/proto_spider.glb:
     python3 tools/make_spider.py
 
 Metres, y up, facing -z, feet on y = 0. Bones, all with unrotated rest poses:

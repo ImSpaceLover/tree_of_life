@@ -429,6 +429,20 @@ impl World {
         }
     }
 
+    /// Another world: a living tree nobody has been in, from the seed of this one. What the
+    /// machine can take stays.
+    pub fn new_living_tree(&mut self) {
+        let new = WorldParams {
+            seed: self.params.seed,
+            ..Default::default()
+        };
+        self.params.set_scale(new.r_meters);
+        self.params.surface_g = new.surface_g;
+        self.params = self.params.with_generation_of(&new);
+        self.enter_world(new.test, None);
+        self.start_survival();
+    }
+
     /// How the camera and the pouch are in the living tree.
     pub(super) fn live_here(&mut self) {
         self.camera.shoulder = true;
@@ -482,15 +496,18 @@ impl World {
         self.moved.bound
     }
 
-    /// The station you can use from here.
+    /// The station you can use from here. Of two, rather the one you face.
     pub fn station_near(&self) -> Option<StationKind> {
         let s = self.survival.as_ref()?;
-        let you = self.body_pos();
-        let r_m = self.params.r_meters;
-        let far = |s: &Station| s.frame.pos().dist(&you) * r_m;
-        let near = s.stations.iter().filter(|s| far(s) < STATION_M);
-        near.min_by(|a, b| far(a).total_cmp(&far(b)))
-            .map(|s| s.kind)
+        let you = self.traveller_frame();
+        let near = s.stations.iter().filter_map(|s| {
+            let [x, y, z] = you.to_m(&s.frame.pos());
+            let far = (x * x + y * y + z * z).sqrt();
+            // behind you counts as three times as far
+            let ahead = -z / x.hypot(z).max(0.1);
+            (far < STATION_M).then_some((far * (2.0 - ahead), s.kind))
+        });
+        near.min_by(|a, b| a.0.total_cmp(&b.0)).map(|n| n.1)
     }
 
     /// Turn what goes on all the time on or off.

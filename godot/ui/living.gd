@@ -366,7 +366,7 @@ func _draw_field(c: Control) -> void:
 	var news := _news.slice(-5) if mode == Mode.FIELD else []
 	for i in news.size():
 		var n: Array = news[i]
-		var y := (296.0 if info["station"] == "" else 250.0) - 15.0 * i
+		var y := (296.0 if info["station"] == "" and info["ride"] != "current" else 250.0) - 15.0 * i
 		var col := Pixels.BONE
 		col.a = clampf(n[2] * 2.0, 0.0, 1.0)
 		_icon(_item(n[0]), 252, y + 3, 13, Color(1, 1, 1, col.a))
@@ -377,9 +377,11 @@ func _draw_field(c: Control) -> void:
 		_draw_pouch(c)
 		return
 	_draw_sight(c)
-	if info["station"] != "":
+	if info["station"] != "" or info["ride"] == "current":
 		var what := "Grafting station" if info["station"] == "grafting" else "Spider loom"
 		var label: String = "%s  %s" % [Controls.key("use"), what]
+		if info["ride"] == "current":
+			label = "%s  let go" % Controls.key("up")
 		var w := Pixels.wide(label) + 24
 		Pixels.box(c, Rect2(320 - w / 2, 258, w, 19))
 		Pixels.text(c, 320, 264, label)

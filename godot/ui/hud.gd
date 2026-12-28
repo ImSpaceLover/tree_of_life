@@ -95,6 +95,8 @@ const WORLDS := [
 	["sphere", "Test sphere", 3.0, 10000.0],
 	["hyperplane", "Test hyperplane", 0.0, 0.0],
 ]
+## Trees you left for new ones: trees-1, trees-2 and so on.
+const KEPT := "user://trees-%d.tol"
 const WORLD_RADIUS := ["radius", "Its radius", 1.0, 400.0, 1.0, true, "m"]
 
 const VIGNETTE_SHADER := """
@@ -181,6 +183,9 @@ func _ready() -> void:
 	add_child(_hint)
 
 	_toast = Label.new()
+	# readable over bright fruit too
+	_toast.add_theme_color_override("font_outline_color", Color("160F16"))
+	_toast.add_theme_constant_override("outline_size", 6)
 	_toast.set_anchors_and_offsets_preset(Control.PRESET_TOP_WIDE)
 	_toast.offset_top = 16
 	_toast.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -276,9 +281,8 @@ func _build_panel() -> void:
 	v.add_child(_preset_ui)
 	_world_ui = OptionButton.new()
 	_world_ui.focus_mode = Control.FOCUS_NONE
-	for w in WORLDS:
-		_world_ui.add_item("World: " + w[1])
-	_world_ui.item_selected.connect(func(i: int): _go_to_world(WORLDS[i][0]))
+	_world_ui.item_selected.connect(func(i: int): _go_to_world(_world_ui.get_item_metadata(i)))
+	_list_worlds()
 	v.add_child(_world_ui)
 	_world_radius = _add_slider(v, WORLD_RADIUS, 1.0, _show_value)
 	_world_radius[0].drag_ended.connect(func(changed: bool):
@@ -415,6 +419,65 @@ func _finish_binding(event: InputEvent) -> void:
 		say("That can't be bound. Press another key, or Esc to leave it.")
 		return
 	_show_keys()
+
+
+## What the picker offers: the trees and the test worlds, new trees, and those you left.
+func _list_worlds() -> void:
+	var there := WORLDS.map(func(w: Array): return [w[0], w[1]])
+	there.append(["new", "New living tree"])
+	for n in _kept():
+		there.append(["kept %d" % n, "Trees you left (%d)" % n])
+	_world_ui.clear()
+	for w in there:
+		_world_ui.add_item("World: " + w[1])
+		_world_ui.set_item_metadata(-1, w[0])
+
+
+func _kept() -> Array:
+	var all := []
+	for file in DirAccess.get_files_at("user://"):
+		var n := file.trim_prefix("trees-").trim_suffix(".tol")
+		if n.is_valid_int() and KEPT % n.to_int() == "user://" + file:
+			all.append(n.to_int())
+	all.sort()
+	return all
+
+
+## Put the trees you are in, or came from, in a file of their own. Its number, or 0.
+func _keep_trees() -> int:
+	var n: int = _kept().reduce(func(a: int, b: int): return maxi(a, b), 0) + 1
+	if _world_shown == "default":
+		return n if world.save_world(KEPT % n) else 0
+	return n if DirAccess.copy_absolute(AUTOSAVE, KEPT % n) == OK else 0
+
+
+## `world new` and `world kept <number>`: other trees. Those you leave are kept.
+func _change_trees(words: PackedStringArray) -> String:
+	var back := 0
+	if words[1] == "kept":
+		back = words[2].to_int() if words.size() == 3 else 0
+		if back not in _kept():
+			return "error: world kept takes the number of trees you left: %s" % [_kept()]
+	var n := _keep_trees()
+	if n == 0:
+		return "error: your trees could not be saved first"
+	var answer := "a new living tree"
+	if back == 0:
+		world.new_living_tree()
+	else:
+		var msg: String = world.load_world(KEPT % back)
+		if msg != "" and not msg.begins_with("Loaded."):
+			DirAccess.remove_absolute(KEPT % n)
+			return "error: " + msg
+		answer = "back in trees %d" % back
+		# they are the ones that quitting saves now
+		if world.save_world(AUTOSAVE):
+			DirAccess.remove_absolute(KEPT % back)
+	_hud = {}  # what differs from before has not just happened
+	_list_worlds()
+	_show_world("default")
+	_show_settings()
+	return answer + "; the trees you left are under World as number %d" % n
 
 
 func _go_to_world(name_and_radius: String) -> void:
@@ -610,6 +673,8 @@ func _console_line(text: String) -> String:
 	if words.size() > 0 and words[0] == "bench":
 		return await _bench("quick" in words)
 	if words.size() > 1 and words[0] == "world":
+		if words[1] in ["new", "kept"]:
+			return _change_trees(words)
 		var here: String = world.hud()["world"]
 		if here == "default" and words[1] != "default":
 			if not world.save_world(AUTOSAVE):

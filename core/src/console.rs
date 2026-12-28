@@ -50,7 +50,7 @@ const USAGE: &str =
     "usage: teleport <u> <v> <w> | spawn <kind | spider | centipede | beetle> [u v w] \
      | order <ahead> <turn> [climb] | order off | damage <amount> \
      | kill | param <name> <value> | fly | walk | respawn | spectator | time <scale> \
-     | entities | gathered | spell [name] | learn <spell> | give <material> <m³> | throw <slot> [m³] | events | world <default|cylinder|sphere|hyperplane> [radius] \
+     | entities | gathered | spell [name] | learn <spell> | give <material> <m³> | throw <slot> [m³] | events | world <default|cylinder|sphere|hyperplane|new|kept> [radius or number] \
      | preset <pc|low> | sun <here|back>";
 
 /// Run one console line against `world`; the answer is exactly one line.

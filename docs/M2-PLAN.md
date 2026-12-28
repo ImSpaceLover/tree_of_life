@@ -177,6 +177,8 @@ posed? Then show an animated spider standing on a branch.
    - made by a script (`tools/make_spider.py`), so it can be changed
      without Blender; < 300 KB;
    - record its source in `godot/models/README.md`.
+   - (The prototype is gone: the slice has models of its own. The script still
+     gives them their bones and their walk.)
 2. Load it under a `Node3D`, replace every surface material with
    `hyper_model`, and play `walk` with an `AnimationTree` (blend space 1D
    idle↔walk on a `speed` parameter).

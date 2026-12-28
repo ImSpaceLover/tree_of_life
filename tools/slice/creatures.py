@@ -11,8 +11,8 @@ from growths import way
 from paint import Painter, unit, vec
 
 # the measures of `Gait::threadling` and `Gait::feeder` in crates/h3-sim
-THREAD = dict(hip_y=0.2, hip=0.08, foot=0.47, leg=(0.27, 0.36), azimuth=(34.0, 70.0, 110.0, 150.0))
-FEED = dict(hip_y=0.26, hip=0.16, foot=0.5, leg=(0.24, 0.32))
+THREAD = dict(hip_y=0.2, hip=0.08, foot=0.4, leg=(0.27, 0.36), azimuth=(34.0, 70.0, 110.0, 150.0))
+FEED = dict(hip_y=0.26, hip=0.16, foot=0.4, leg=(0.24, 0.32))
 
 
 def threadling():

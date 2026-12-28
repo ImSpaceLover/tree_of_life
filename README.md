@@ -2,6 +2,8 @@
 
 A gravity-free survival world in hyperbolic 3-space (H³). Giant floating trees, with limbs kilometers wide, grow through a sparse sky. Every branch pulls you toward its own axis, so you can walk all the way around a limb; far from the branches gravity fades and you drift along a geodesic until you hit something, or until you use the jetpack or the grappling hook. The terrain is voxel-based, so you can dig into it and build it up.
 
+A new world is a **living tree**: you wake up on a limb as a small wizard with a wand that shines and cuts, and everything else comes from what grows and lives there. [The plan of the slice](docs/SLICE-PLAN.md) says what is in it. Worlds you already have stay as they are, without it: they are a sandbox where you dig, fly and grapple.
+
 The game runs in **Godot 4.6+** (tested with 4.7.2), with the hyperbolic engine written in **Rust** as a GDExtension.
 
 ## Download a Windows build
@@ -51,6 +53,22 @@ tools/screenshots.sh screenshots
 
 These are the defaults. **Controls** in the settings panel (Tab) binds the keys and mouse buttons anew (not Esc or the wheel; settings, console, save and load need a key); your choice is kept in `user://controls.cfg`.
 
+**In the living tree:**
+
+| Input | Action |
+|---|---|
+| W A S D, Shift, Space | Walk, sprint, a short jump. Space also lets go of a current. |
+| Left / right mouse | The first and second spell of your wand: Sever, and later what you graft onto it |
+| F | The spell that goes on all the time, off and on: Light at first |
+| E | Use the station you face |
+| I | Pouch: what you carry, what it does for you, and building a station |
+| 1 | The wand is always in your hand |
+| 2 / 3 / 4 | Eat or drink what you put there from the pouch |
+
+The keys for settings, saving, pausing and the console below work there too.
+
+**In the sandbox:**
+
 | Input | Action |
 |---|---|
 | Click | Capture the mouse (Esc releases it) |
@@ -77,6 +95,10 @@ These are the defaults. **Controls** in the settings panel (Tab) binds the keys 
 | F3 | Collision view: the surface physics feels, as a green wireframe (and your collision sphere in third person) |
 | F5 / F10 | Save / load (`user://world.tol`). The game also autosaves on quit. |
 | F9 | Console (Esc closes it): type a command, such as `teleport`, `param`, `time`, `preset`, `spawn spider` (or `centipede`, `beetle`), `order`, `gait`, `model`, `cull`, `sun` or `bench` |
+
+## Other trees
+
+**World** in the settings panel (Tab) also has **New living tree**. The trees you leave are kept in a file (`user://trees-1.tol` and so on) and are in the same list from then on; pick them to go back. On the console it is `world new` and `world kept <number>`. If you have played before, the game opens your old trees and this is the way into the living tree. It grows from the seed in the settings.
 
 ## Test worlds
 
@@ -160,9 +182,11 @@ web/                the original WebGL prototype, kept for reference
 
 **Engine** (`crates/h3-engine/`). The minimal game kernel under the world facade: no terrain, no Godot, no content. Entities live at hyperbolic positions and terrain is whatever a `TerrainQuery` says it is, so the same kernel can drive the game, the headless runner and, later, a server. It runs on a fixed tick: intents arrive as commands, are flushed at tick boundaries in a fixed order, and the results come back out as events. Entity handles carry generations, so a freed slot's stale references read dead instead of aliasing a new entity; a spatial hash answers "what is nearby" with exact hyperbolic bounds. Entity saves keep every handle valid, dead ones included, and replays record the commands of each tick.
 
-**Models** (`gd/src/models.rs`, `godot/shaders/hyper_model.gdshader`). Creatures and props are ordinary Godot scenes in metres: skeletons, animations and inverse kinematics run in a flat space of their own, which is exact enough for anything smaller than a few metres. A `LocalFrame` (`crates/h3-space/src/local.rs`) says where that flat space touches H³, and the shader bends each vertex, already skinned, into place. The rule is that Godot nodes never see a hyperbolic coordinate: what comes from the terrain, such as where a foot lands, is turned into the model's metres first. `model res://models/proto_spider.glb` in the console places one in front of you.
+**Models** (`gd/src/models.rs`, `godot/shaders/hyper_model.gdshader`). Creatures and props are ordinary Godot scenes in metres: skeletons, animations and inverse kinematics run in a flat space of their own, which is exact enough for anything smaller than a few metres. A `LocalFrame` (`crates/h3-space/src/local.rs`) says where that flat space touches H³, and the shader bends each vertex, already skinned, into place. The rule is that Godot nodes never see a hyperbolic coordinate: what comes from the terrain, such as where a foot lands, is turned into the model's metres first. `model res://models/creatures/spider.glb` in the console places one in front of you.
 
 **Creatures** (`crates/h3-sim/src/walker.rs`, `core/src/world/creatures.rs`). There are spiders, centipedes and rhinoceros beetles; a kind is an entry in `core/src/world/kinds.rs`, a gait, a script and a model. A creature's feet are points of the world: the body moves, and a leg that falls behind steps to a new foothold while the other groups stand. If the legs can't keep up, the body waits for them. "Up" is square to the ground around it, not against gravity, so it climbs in and out of what you dig and over what you build. The parts of a centipede follow the way its head went. A beetle can take off: in the air its "up" turns to the nearest ground, so it lands on whatever side of a branch it is over, and it keeps clear of the wood by itself. The walk is worked out on the tick, without Godot; the bridge only gives each creature a model, and Godot's inverse kinematics pulls the legs to the feet. `spawn spider` puts one ahead of you, `order <m/s> <rad/s>` sends them on, a third number (m/s up) makes those with wings fly, and `gait on` shows body axes and feet. `h3-cli probe gait` walks each kind round branches of 1, 3 and 220 m and the default trunk. Creatures, you and your place are part of the save.
+
+**Living tree** (`core/src/world/survival/`, `gd/src/slice.rs`, `godot/ui/living.gd`). A world has a `Survival` or is a sandbox. Growths and homes need no memory: every patch of bark, about 4 m wide, works out its own from its branch and the seed, and only what you cut or killed is saved until it is back, 20 minutes later. A patch or two grow per tick, and each kind is drawn as one batch, so what stands around you is about 35 draw calls. The start is searched for, so every seed has bare bark, moss, a fruit and another limb a bridge away. `play.rs` plays all of it with the inputs you have, from the first splinter to the next tree, as a test.
 
 **Fights** (`core/src/world/fights.rs`). A spider close enough bites, once a second at most and not through wood, for 12 of your 100 health; left alone for 5 s you heal. A centipede runs at you, takes 9 in passing and comes round again. A beetle flies up, aims and charges: its horn takes 25 and throws you, but it can hardly turn, so run aside; then it lands and rests. Three, four and five bolts kill them. A bolt takes 40, flies 90 m at 60 m/s and stops at the ground. A creature that was hurt comes for you from as far as it sees. Among the trees one appears (every other one a spider) 30–45 m away about every 20 s while fewer than two are within 150 m; **Wild creatures** in the settings turns that off and takes away those that are there. Test worlds have none.
 

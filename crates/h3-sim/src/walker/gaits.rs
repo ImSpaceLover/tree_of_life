@@ -72,7 +72,7 @@ impl Gait {
                 let (x, z) = (side * azimuth.sin(), -azimuth.cos());
                 Leg {
                     hip: [0.08 * x, 0.2, 0.08 * z],
-                    rest: [0.47 * x, 0.0, 0.47 * z],
+                    rest: [0.4 * x, 0.0, 0.4 * z],
                     length: 0.62,
                     group: (n + n / 4) % 2,
                     segment: 0,
@@ -98,7 +98,7 @@ impl Gait {
                 let (x, z) = (side * azimuth.sin(), -azimuth.cos());
                 Leg {
                     hip: [0.16 * x, 0.26, 0.16 * z],
-                    rest: [0.5 * x, 0.0, 0.5 * z],
+                    rest: [0.4 * x, 0.0, 0.4 * z],
                     length: 0.55,
                     group: (n + n / 3) % 2,
                     segment: 0,

@@ -31,14 +31,14 @@ Review without captions, objective markers, a change of lens or a cutscene. Keep
 2. Build reusable groups. Give each a dominant shape, one secondary detail and an irregular edge. Use broad facets, stable square texels, directional grain and darker contacts. Reuse the fern silhouette, the B3 shell language and the nearest-sampled Grove materials. See [visual direction](VISUAL-STYLE.md).
 3. Align the split with the groove. Place amber on the low side. Use sheltered ground for moss. Settle debris against a ridge. Follow surface normals for the base and let stems rise against gravity. Ground-check individual pieces, especially leaf edges.
 4. Carry light across scales. The wand reveals the nearest crack. Small caps reveal the next few steps. A fruit lights a whole branch. Use a shared pool of light per group. Preserve dark pockets.
-5. Give one wand cut to loose wood, fern fibre and hard resin. Leave the parent crack and stain. Keep the leaf, moult, moss and mushrooms as habitat. The first useful craft is a rooted work surface on a clear plate. A small spider should have its own habitat independent of crafting.
+5. Give one wand cut to loose wood, fern fibre and hard resin. Leave the parent crack and stain. Moss, mushrooms and the empty shell can be cut too and grow back; fallen leaves are only there to look at. The first useful craft is a rooted work surface on a clear plate. A small spider has its own habitat independent of crafting.
 6. Extend after the walk reads. Use seeded surface patches rooted to the tree with stable harvest identities. Batch stalks and cushions. At a distance remove small fragments first, then merge moss into the bark material. Keep the skyline, reflected light and landmarks.
 
 ## Playable scope
 
-The player starts with a lit wand and an empty pouch. Keep a walking route open. No compulsory grapple, jet, armour ladder, individual tools or quest tracker. Carrying a gland grants no spell. The rooted station extracts a fixed Bolt. A later simple spider loom permits socket swaps. Free spell ordering comes later still. Only looms edit existing programs.
+The player starts with a lit wand and an empty pouch. Keep a walking route open. No compulsory grapple, jet, armour ladder, individual tools or quest tracker. Carrying a gland grants no spell. The rooted station extracts it and grafts it onto the second socket of the wand. The spider loom fills all four. Free spell ordering comes later still. Only looms edit existing programs.
 
-The current tree is one structure among many. Keep ants for farming, bees for alchemy, beetles for local gravity and spiders for magic and the {7,3} tiling. Leave the centipede's role open. Introduce harder relatives over time. A visit to one structure should never unlock a whole technology branch. Test a future perception spell for invisible microbial currents separately from this landscape.
+The current tree is one structure among many. Keep ants for farming, bees for alchemy, beetles for local gravity and spiders for magic and the {7,3} tiling. Centipedes give Impulse, and filter feeders Perception, which shows the currents between fruits. Introduce harder relatives over time. A visit to one structure should never unlock a whole technology branch.
 
 ## Checks
 

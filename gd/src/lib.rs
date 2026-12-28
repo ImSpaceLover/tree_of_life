@@ -375,6 +375,12 @@ impl HyperWorld {
         self.world.start_survival();
     }
 
+    /// Leave this world for a living tree nobody has been in. Save this one first.
+    #[func]
+    fn new_living_tree(&mut self) {
+        self.world.new_living_tree();
+    }
+
     /// Whether this is a living tree and not a sandbox.
     #[func]
     fn is_living(&self) -> bool {

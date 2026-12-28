@@ -2,7 +2,7 @@
 
 A small wizard walks around the underside of an enormous branch. Light from his wand catches the bark. High above him, a cluster of fruit answers with the same warm colour. Keep the traveller easy to find and the scale of the tree a little unsettling.
 
-Use this guide when making terrain, models, materials, effects, icons and interfaces. The images are design studies. The procedural avatar and existing game screens can still differ from the target.
+Use this guide when making terrain, models, materials, effects, icons and interfaces. The images are design studies. In the living tree, the supplied models of Wick, the creatures, the items and the interface are in the game; the [slice plan](SLICE-PLAN.md) says which were polished and which are new.
 
 | Decision | Reference |
 | --- | --- |
@@ -38,7 +38,7 @@ Use these sRGB starting swatches before lighting. Reuse value relationships acro
 | --- | --- | --- |
 | Shadow | `#17172B` | Hood interior, deep shell breaks |
 | Felt | `#534593` and `#30275E` | Large coat planes, folded hat |
-| Wool | `#DF4E36` and `#AE2930` | Scarf and hat ribbon |
+| Wool | `#DF4E36` and `#AE2930` | Strip under the brim |
 | Leather and ash | `#633329`, `#C77034`, `#643329` | Belt, flap, crook and grips |
 | Brass | `#F7AC47` | Narrow bands, studs and clasps |
 | Ember | `#FF9231` and `#FFB738` | Eyes, wand tip and occasional warm cues |
@@ -62,9 +62,11 @@ Start with a familiar organism and one adaptation. Let the player see the action
 
 | Species | Mechanic | Readable feature and environmental clue |
 | --- | --- | --- |
-| S2 Spindle spider | Magic, storage and H² {7,3} patterns | Indigo abdomen, one rust band and two pale spinnerets. Tension passes along a strand between branch forks. |
-| B3 Cradle beetle | Local gravity | Broad steel-blue wing cases, one rust seam and an open horn. The amber mass is a balance weight. A shift in the weight and loose bark can signal a change in pull. |
-| C3 Retort centipede | Open | A travelling contraction makes its segments readable. Its role remains undecided. |
+| S2 Spindle spider | Magic, storage and H² {7,3} patterns. Half as large again it is the Weaver, which gives Silk | Indigo abdomen, one rust band and two pale spinnerets. Tension passes along a strand between branch forks. |
+| B3 Cradle beetle | Local gravity: gives the Gravity spell | Broad steel-blue wing cases, one rust seam and an open horn. The amber mass is a balance weight. A shift in the weight and loose bark can signal a change in pull. |
+| C3 Retort centipede | Impulse: gives the spell that throws things away from a point | A travelling contraction makes its segments readable. |
+| Threadling | Small bolts: gives the Bolt spell | A little spider with a raised, glowing needle. It backs away, stops for breath and shoots. |
+| Filter feeder | Perception: gives the spell that shows currents | A stalk with a fan of combs and one calm eye. It turns away and folds up. |
 | Ants | Farming | Tend shoots in sheltered galleries. |
 | Bees | Alchemy | Gather and refine sap. A station can communicate its function without resembling a honeycomb. |
 
@@ -190,6 +192,7 @@ Fruit clusters, fungal gills and cultivated sacs cast local light. Show what the
 
 - For terrain, compare pictures from 3 m, 30 m, 100 m and across to the next tree. Look for smooth patches, repeating lines, stretched pixels, shimmer and visible steps between levels of detail.
 - Compare front, profile and rear at full size and about 80 pixels tall. Check silhouettes against bark, bright leaves and the wand light. Compare options at matching scale and lighting.
+- What stands between the camera and Wick dissolves in coarse dots. Nothing may hide the player.
 - Test the smallest pouch and loom cells, panning, focus and a branched cast. Confirm that selection and flow remain legible without colour.
 - Export GLB in metres, Y up, forward −Z. Place character feet at zero. Preserve procedural creature rigs in `tools/make_*.py`, bone names, rest poses, wing hinges and animation names. Check `godot/creatures/rig.gd` and the species in `content/creatures` before changing articulation.
 - Preview locomotion, attacks and procedural poses. Check foot placement, wing clearance, segment gaps and collision. Verify nearest filtering in the actual game shader.

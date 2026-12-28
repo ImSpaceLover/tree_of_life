@@ -82,6 +82,8 @@ func _ready() -> void:
 	add_child(hud)
 	if msg != "":
 		hud.say(msg, 12.0)
+	elif not sandbox and not world.is_living():
+		hud.say("These are your old trees. A new living tree is under World in the settings (%s)." % Controls.key("settings"), 12.0)
 	get_tree().set_auto_accept_quit(false)
 
 

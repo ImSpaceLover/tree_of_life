@@ -36,6 +36,24 @@ pub(super) fn branch() -> World {
     w
 }
 
+#[test]
+fn a_sandbox_gives_way_to_a_new_living_tree() {
+    let mut w = small_branch(60.0);
+    w.params.seed = 2;
+    w.params.set_scale(1000.0);
+    w.params.surface_g = 3.0;
+    w.params.view = 1.5;
+    w.params.voxel_m = 4.0;
+    w.free_building = true;
+    w.new_living_tree();
+    let p = &w.params;
+    assert_eq!((p.seed, p.r_meters, p.surface_g), (2, 2000.0, 9.8));
+    assert_eq!((p.view, p.voxel_m), (1.5, 4.0), "what the machine can take");
+    assert!(p.test == TestWorld::Default && p.rules == WorldParams::default().rules);
+    assert!(w.survival.is_some() && w.in_tree && !w.free_building);
+    assert!(w.edits().ops.is_empty());
+}
+
 /// Turn so that the middle of your view is at `to`.
 fn look_at(w: &mut World, to: &Position) {
     for _ in 0..3 {
@@ -260,7 +278,15 @@ fn you_make_a_station_a_wand_and_a_graft() {
     });
     run(&mut w, 2);
     assert!(w.craft("loom"), "{}", notice(&w));
-    w.player.look(&Input::default());
+    for (yaw, kind) in [(0.0, StationKind::Loom), (-1.8, StationKind::Grafting)] {
+        let look = Input {
+            yaw,
+            ..Default::default()
+        };
+        w.player.look(&look);
+        run(&mut w, 2);
+        assert_eq!(w.station_near(), Some(kind), "the one you face");
+    }
     // stand by the loom
     let loom = state(&w)
         .station(StationKind::Loom)

@@ -135,6 +135,27 @@ func _run() -> void:
 	await _frames(3)
 	_check(w.hud()["world"] == "default" and w.hud()["edits"] == edits, "Load in a test world lost the newest digs")
 
+	# a new living tree, and back to these
+	for file in hud._kept():
+		DirAccess.remove_absolute(hud.KEPT % file)
+	hud._list_worlds()
+	edits = w.hud()["edits"]
+	_check(not w.is_living(), "these trees are a sandbox")
+	await _pick_world(4)
+	_check(w.is_living() and w.hud()["edits"] == 0, "a new living tree: " + hud._toast.text)
+	_check(hud._kept() == [1] and hud._world_ui.item_count == 6 and hud._world_ui.selected == 0, "the old trees are kept")
+	_check((await hud._console_line("world kept 7")).begins_with("error"), "there are no such trees")
+	await _pick_world(5)
+	_check(not w.is_living() and w.hud()["edits"] == edits, "back in the old trees: " + hud._toast.text)
+	_check(hud._kept() == [2], "now the living tree is kept: %s" % [hud._kept()])
+	await _pick_world(2)
+	await _pick_world(5)
+	_check(w.is_living(), "from a test world to the living tree: " + hud._toast.text)
+	await _pick_world(5)
+	_check(not w.is_living() and w.hud()["edits"] == edits, "and back once more: " + hud._toast.text)
+	DirAccess.remove_absolute(hud.KEPT % hud._kept()[0])
+	_check(await _land(), "landing on the old trees")
+
 	# the digging cursor
 	hud._comfort_ui["pace"][0].value = 1.5
 	_check(is_equal_approx(w.get_setting("pace"), 1.5), "the movement speed is passed on")
