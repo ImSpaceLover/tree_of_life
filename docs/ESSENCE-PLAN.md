@@ -46,7 +46,7 @@ Where this plan and an older one disagree, this one holds. The look is in the
   down, a dark brown circle inside it at the stem, never nearly black, and
   light yellow below, orange on the shaded side. One large pale highlight on
   one side, which stays where it is on the fruit. Pixels as on bark, larger
-  with distance.
+  with distance. Unripe ones are painted like leaves and have no highlight.
 - **A quarter is unripe:** smaller, greenish, a quarter as bright.
 - **Flowers:** one branch in six blooms, with flowers instead of ripe fruits
   and a few unripe ones. Dark red in the middle, pink petals, 5–20 m,
