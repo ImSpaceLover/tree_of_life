@@ -2,16 +2,17 @@
 //! world is kept as a module of its own and never changes again; [`version_of`] says
 //! which one a slot has, and nobody outside this file needs to know.
 //!
-//! What versions share is a promise to the rest of the game. A slot's tree is rooted at
-//! its [`anchor`] in every version: the version is chosen by that point, so ground you
-//! stood on can't get a version that puts the tree elsewhere. The anchor is within
-//! [`ROOT_BOX`] of the slot, and the tree stays within `SOLID_REACH` of it and
-//! `SLOT_MARGIN` of the slot. Whether there is a tree depends on one throw that all
-//! versions share. The general geometry (chains, capsules, [`Solid`], chunk pieces) lives in
-//! [`crate::solid`].
+//! What they share is a promise to the rest of the game: ground you stood on can't get a
+//! version that puts the tree elsewhere. Versions 1 and 2 have the same slots, and a tree
+//! of either is rooted at the slot's [`anchor`]; which one it is, is chosen by that point.
+//! Version 3 has slots of its own, and a tree of its there only if its own root is not near
+//! an old place. So no slot has two, though a few cells are slots of both. How far a tree
+//! reaches from its root says its [`Lattice`]. The general geometry (chains, capsules,
+//! [`Solid`], chunk pieces) lives in [`crate::solid`].
 
 use crate::features::Feature;
 use crate::frame::Position;
+use crate::fruits::hangs;
 use crate::lorentz::*;
 use crate::mushrooms::Cluster;
 use crate::params::*;
@@ -23,13 +24,113 @@ use std::sync::Arc;
 
 pub mod v1;
 pub mod v2;
-pub use v2::AROUND_LIMBS;
+pub mod v3;
 
-/// Where in its slot a root can be: the range of both horizontal half-space
-/// coordinates, and that of the height.
-pub const ROOT_BOX: ([f64; 2], [f64; 2]) = ([0.25, 0.75], [1.0 / 32.0, 6.0 / 32.0]);
+/// The slots of some versions: which cells they are, and what every tree in them keeps to.
+#[derive(Debug, PartialEq)]
+pub struct Lattice {
+    /// The order of the blocks of cells that the slots are, and the top layer of one.
+    pub order: i64,
+    pub top: i64,
+    /// Where in its slot a root can be: the range of both horizontal half-space
+    /// coordinates, and that of the height.
+    pub roots: ([f64; 2], [f64; 2]),
+    /// No tree is farther (R) than this from its root.
+    pub solid: f64,
+    /// How far from its root a tree is looked for when it is only drawn. This keeps the
+    /// cost down: 0.5 R more is three times as many trees. Limbs reach out farther, but
+    /// taper, so what is left out is a thousandth of what there is to see: thin limbs less
+    /// than 10 pixels wide near the edge of the view, in the haze. The clumps of leaves on
+    /// them are up to 40 pixels wide. They appear when you come closer.
+    pub visible: f64,
+}
 
-/// Where the tree of a slot is rooted, whatever its version.
+/// The slots of versions 1 and 2, and of the test worlds.
+pub static OLD: Lattice = Lattice {
+    order: SLOT,
+    top: SLOT - 1,
+    roots: ([0.25, 0.75], [1.0 / 32.0, 6.0 / 32.0]),
+    solid: SOLID_REACH,
+    visible: VISIBLE_REACH,
+};
+/// Those of version 3.
+pub static NEW: Lattice = Lattice {
+    order: v3::lines::ORDER,
+    top: 0,
+    roots: ([0.0, 1.0], v3::lines::HEIGHTS),
+    solid: v3::REACH,
+    visible: 0.5 * VISIBLE_REACH,
+};
+
+impl Lattice {
+    /// Those that a world has trees in.
+    pub fn of(params: &WorldParams) -> &'static [&'static Lattice] {
+        static ALL: [&Lattice; 2] = [&OLD, &NEW];
+        if params.test != TestWorld::Default {
+            &ALL[..1]
+        } else if params.older.is_empty() {
+            &ALL[1..]
+        } else {
+            &ALL
+        }
+    }
+
+    /// Whether one of its slots has its top layer at `k`.
+    pub fn on_layer(&self, k: i64) -> bool {
+        (k - self.top).rem_euclid(self.order) == 0
+    }
+
+    /// Whether `slot`, one of these, may have a tree of these versions: quicker to ask than
+    /// whether it has.
+    pub fn may_grow(&self, params: &WorldParams, slot: Cell) -> bool {
+        let (seed, rules) = (params.seed, &params.rules);
+        if *self == NEW {
+            return v3::may_grow(seed, rules, slot);
+        }
+        let first = v1::Seed::of(seed, slot);
+        // test worlds put a solid in every slot
+        params.test != TestWorld::Default || first.grows(rules)
+    }
+
+    /// Where the tree of these versions is rooted, if `slot` has one.
+    pub fn root(&self, params: &WorldParams, slot: Cell) -> V4 {
+        if *self == NEW {
+            v3::root(params.seed, slot)
+        } else {
+            v1::Seed::of(params.seed, slot).root()
+        }
+    }
+
+    /// Whether `slot` has a tree of these versions, rooted at `root`.
+    pub fn grows(&self, params: &WorldParams, slot: Cell, root: &V4) -> bool {
+        let rules = &params.rules;
+        if params.test != TestWorld::Default {
+            return true;
+        }
+        let old = params.older.at(&Position::new(slot, *root));
+        if *self == NEW {
+            // a cell that is a slot of both has the old tree
+            let free = old.is_none() && version_of(params, slot) == v3::VERSION;
+            return free && v3::grows(params.seed, rules, slot);
+        }
+        let first = v1::Seed::of(params.seed, slot);
+        match old {
+            None => false,
+            Some(v2::VERSION) => v2::grows(rules, &first),
+            Some(_) => first.grows(rules),
+        }
+    }
+}
+
+/// The slots that a tree's is one of.
+pub fn lattice_of(params: &WorldParams, slot: Cell) -> &'static Lattice {
+    match version_of(params, slot) {
+        v3::VERSION => &NEW,
+        _ => &OLD,
+    }
+}
+
+/// Where the tree of a slot is rooted in versions 1 and 2.
 pub fn anchor(seed: u32, slot: Cell) -> Position {
     Position::new(slot, v1::Seed::of(seed, slot).root())
 }
@@ -40,60 +141,18 @@ pub fn version_of(params: &WorldParams, slot: Cell) -> i64 {
     if params.test != TestWorld::Default {
         return v1::VERSION;
     }
-    if params.older.is_empty() {
+    if params.older.is_empty() || !OLD.on_layer(slot.k) {
         return GEN_VERSION;
     }
     let at = anchor(params.seed, slot);
     params.older.at(&at).unwrap_or(GEN_VERSION)
 }
 
-/// Where a slot's tree is rooted and whether it has one. Cheap: used to reject slots
-/// before generating them.
+/// Where a slot's tree is rooted and whether it has one.
 pub fn seed_of(params: &WorldParams, slot: Cell) -> (V4, bool) {
-    let seed = Seed::of(params, slot);
-    (seed.root(), seed.grows(params))
-}
-
-/// What there is to know about a slot before asking for its version.
-///
-/// A look around asks hundreds of thousands of slots: ask first whether there may be a
-/// tree, then whether its root is near enough to matter, and last whether there is one.
-pub struct Seed {
-    slot: Cell,
-    first: v1::Seed,
-}
-
-impl Seed {
-    pub fn of(params: &WorldParams, slot: Cell) -> Seed {
-        let first = v1::Seed::of(params.seed, slot);
-        Seed { slot, first }
-    }
-
-    pub fn root(&self) -> V4 {
-        self.first.root()
-    }
-
-    fn grows_by(&self, params: &WorldParams, version: i64) -> bool {
-        // test worlds put a solid in every slot
-        params.test != TestWorld::Default
-            || match version {
-                v1::VERSION => self.first.grows(&params.rules),
-                v2::VERSION => v2::grows(&params.rules, &self.first),
-                v => unreachable!("generator {v}"),
-            }
-    }
-
-    /// Whether the slot has a tree in one of the versions this world may have.
-    pub fn may_grow(&self, params: &WorldParams) -> bool {
-        self.grows_by(params, GEN_VERSION)
-            || !params.older.is_empty()
-                && (v1::VERSION..GEN_VERSION).any(|v| self.grows_by(params, v))
-    }
-
-    /// Whether the slot has a tree.
-    pub fn grows(&self, params: &WorldParams) -> bool {
-        self.grows_by(params, version_of(params, self.slot))
-    }
+    let lattice = lattice_of(params, slot);
+    let root = lattice.root(params, slot);
+    (root, lattice.grows(params, slot, &root))
 }
 
 /// The points and radii of a limb.
@@ -104,6 +163,8 @@ pub type Limb = (Vec<V4>, Vec<f64>);
 pub struct Growth {
     pub root: V4,
     pub grain: Grain,
+    /// See [`Solid::g_rel`].
+    pub pull: f64,
     /// The light from infinity on it (see [`Shine`]).
     pub moon: f64,
     /// The trunk first.
@@ -123,6 +184,9 @@ pub fn grow(params: &WorldParams, slot: Cell) -> Growth {
     match version_of(params, slot) {
         v1::VERSION => v1::grow(params.seed, &params.rules, slot),
         v2::VERSION => v2::grow(params.seed, &params.rules, slot),
+        // near an old place it may stand in the way of what is there
+        v3::VERSION if !seed_of(params, slot).1 => v3::nothing(params.seed, slot),
+        v3::VERSION => v3::grow(params.seed, &params.rules, slot),
         v => unreachable!("generator {v}"),
     }
 }
@@ -131,6 +195,7 @@ pub fn grow(params: &WorldParams, slot: Cell) -> Growth {
 pub fn grow_bare(params: &WorldParams, slot: Cell) -> Growth {
     match version_of(params, slot) {
         v2::VERSION => v2::grow_bare(params.seed, &params.rules, slot),
+        v3::VERSION if seed_of(params, slot).1 => v3::grow_bare(params.seed, &params.rules, slot),
         _ => grow(params, slot),
     }
 }
@@ -139,6 +204,7 @@ pub fn grow_bare(params: &WorldParams, slot: Cell) -> Growth {
 fn grow_limbs(params: &WorldParams, slot: Cell) -> Growth {
     match version_of(params, slot) {
         v2::VERSION => v2::grow_limbs(params.seed, &params.rules, slot),
+        v3::VERSION if seed_of(params, slot).1 => v3::grow_limbs(params.seed, &params.rules, slot),
         _ => grow(params, slot),
     }
 }
@@ -162,32 +228,46 @@ pub fn first_limb(params: &WorldParams, slot: Cell) -> Option<Chain> {
 pub fn largest_fruit(params: &WorldParams, slot: Cell) -> f64 {
     match version_of(params, slot) {
         v1::VERSION => 0.0,
-        _ => v2::LARGEST_FRUIT,
+        v2::VERSION => v2::LARGEST_FRUIT,
+        _ => v3::LARGEST_FRUIT,
     }
 }
 
-/// The fruits of a tree that is otherwise forgotten: `[x, y, w]` in the half-space of its
-/// slot, radius and hue.
-pub struct Fruits(Vec<[f32; 5]>);
+/// How far from the surface of what [`grow_bare`] grows the wood of twigs and stalks can be.
+pub fn around_limbs(params: &WorldParams, slot: Cell) -> f64 {
+    match version_of(params, slot) {
+        v1::VERSION => 0.0,
+        v2::VERSION => v2::AROUND_LIMBS,
+        _ => v3::AROUND_LIMBS,
+    }
+}
+
+/// What hangs in a tree that is otherwise forgotten, in few digits.
+pub struct Fruits(Vec<([f32; 8], BallKind)>);
 
 impl Fruits {
     pub fn of(params: &WorldParams, slot: Cell) -> Fruits {
         let balls = grow(params, slot).balls;
-        let fruits = balls.iter().filter(|b| b.kind == BallKind::Fruit);
+        let hang = balls.iter().filter(|b| hangs(b.kind));
+        // the last number of a point follows from the others, and so does that of `way`
         let small = |b: &Ball| {
-            let [x, y, w] = to_half(&b.c);
-            [x, y, w, b.r, b.hue].map(|x| x as f32)
+            let ([x, y, z, _], [u, v, w, _]) = (b.c, b.way);
+            ([x, y, z, u, v, w, b.r, b.hue].map(|x| x as f32), b.kind)
         };
-        Fruits(fruits.map(small).collect())
+        Fruits(hang.map(small).collect())
     }
     pub fn balls(&self) -> impl Iterator<Item = Ball> + '_ {
-        self.0.iter().map(|f| {
-            let [x, y, w, r, hue] = f.map(|x| x as f64);
+        self.0.iter().map(|(f, kind)| {
+            let [x, y, z, u, v, w, r, hue] = f.map(|x| x as f64);
+            let c = [x, y, z, (1.0 + x * x + y * y + z * z).sqrt()];
+            let way = [u, v, w, (u * x + v * y + w * z) / c[3]];
+            let (kind, way) = (*kind, snorm(&way));
             Ball {
-                c: to_h(x, y, w),
+                c,
                 r,
-                kind: BallKind::Fruit,
+                kind,
                 hue,
+                way,
             }
         })
     }
@@ -205,10 +285,7 @@ impl Outline {
     pub fn of(params: &WorldParams, slot: Cell) -> Outline {
         /// So many steps along a limb share a ball.
         const STEPS: usize = 6;
-        let around = match version_of(params, slot) {
-            v1::VERSION => 0.0,
-            _ => AROUND_LIMBS,
-        };
+        let around = around_limbs(params, slot);
         let mut balls = vec![];
         let limbs = match params.test {
             TestWorld::Default => grow_limbs(params, slot).limbs,
@@ -272,13 +349,30 @@ pub fn build(slot: Cell, g: Growth) -> Solid {
         by_cell: Default::default(),
         grain: g.grain,
         root: g.root,
-        g_rel: 1.0,
+        g_rel: g.pull,
     };
     if !tree.chains.is_empty() {
         build_caps(&mut tree);
         build_pieces(&mut tree);
     }
     tree
+}
+
+/// The trees of a world of version 2 near the start, nearest first: a new one has none.
+#[cfg(test)]
+pub(crate) fn old_slots(seed: u32, slot: Cell, by: f64) -> Vec<Cell> {
+    // a test world has something in each of their slots
+    let every = WorldParams {
+        seed,
+        test: TestWorld::Cylinder,
+        ..WorldParams::default()
+    };
+    let root = anchor(seed, slot).p;
+    let near = crate::visibility::rooted_within(&every, slot, &root, by);
+    let slots = near.into_iter().map(|c| c.slot);
+    let rules = WorldParams::default().rules;
+    let grows = |s: &Cell| v2::grows(&rules, &v1::Seed::of(seed, *s));
+    slots.filter(grows).collect()
 }
 
 #[cfg(test)]

@@ -21,10 +21,10 @@ use crate::shine::{Shine, GLOW_SIGHT};
 use crate::solid::{spawn_slot, Capsule, Solid};
 use crate::terrain::{Ctx, Forced, Terrain};
 use crate::tiling::*;
-use crate::tree::{generate, seed_of, Outline};
+use crate::tree::{generate, seed_of, Lattice, Outline};
 use crate::tubes::{self, Suspects, Tubes};
 use crate::uploads::Uploads;
-use crate::visibility::{candidate_slots, rooted_within, SlotCand, VISIBLE_REACH};
+use crate::visibility::{candidate_slots, coming_within, SlotCand};
 use crate::voxel::NodeKey;
 use rayon::prelude::*;
 use std::collections::{HashMap, HashSet};
@@ -50,7 +50,9 @@ const SNAP_OTHER_MOVE: f64 = 0.04;
 const SPARE_OUTLINES: usize = 500_000;
 /// Dug trees are loaded, and their holes drawn, when rooted this near (R). Those farther
 /// out are drawn whole: by then a hole is far under a pixel.
-const DUG_REACH: f64 = TERRAIN_SIGHT + VISIBLE_REACH;
+fn dug_reach(lattice: &Lattice) -> f64 {
+    TERRAIN_SIGHT + lattice.visible
+}
 /// Trees are chosen anew each time the player has moved this far (R), and this much
 /// farther out than they are needed: they can grow while the player gets there.
 const CHOOSE_AGAIN: f64 = 0.2;
@@ -792,24 +794,24 @@ impl Streamer {
         // move 0.2 R
         let (around, full) = self.reaches();
         let (around, full) = (around + AHEAD, full + AHEAD);
-        let seen = self.params.view + VISIBLE_REACH;
-        let mut slots = rooted_within(
-            &self.params,
-            cell,
-            &p,
-            (full + SOLID_REACH).max(seen).max(DUG_REACH),
-        );
+        let view = self.params.view;
+        let mut slots = coming_within(&self.params, cell, &p, |l| {
+            (full + l.solid).max(view + l.visible).max(dug_reach(l))
+        });
         let at = Position::new(cell, p);
         let mut asked: HashSet<Cell> = HashSet::new();
         asked.extend(
             slots
                 .iter()
-                .filter(|c| c.d < full + SOLID_REACH)
+                .filter(|c| c.d < full + c.lattice.solid)
                 .map(|c| c.slot),
         );
         outline(&self.params, &mut self.outlines, &asked);
         // in sight, those that edits may have touched
-        let some = slots.iter().filter(|c| c.d < DUG_REACH).map(|c| c.slot);
+        let some = slots
+            .iter()
+            .filter(|c| c.d < dug_reach(c.lattice))
+            .map(|c| c.slot);
         let some: Vec<Cell> = some.filter(|s| !self.solids.contains_key(s)).collect();
         let suspects = self.suspects.among(&self.params, &mut self.outlines, &some);
         asked.extend(some.iter().filter(|s| self.outlines.contains_key(s)));
@@ -817,13 +819,13 @@ impl Streamer {
             .iter()
             .filter(|c| {
                 let near = |o: &Outline| o.comes_within(full, &at);
-                (c.d < full + SOLID_REACH && near(&self.outlines[&c.slot]))
-                    || (c.d < DUG_REACH
+                (c.d < full + c.lattice.solid && near(&self.outlines[&c.slot]))
+                    || (c.d < dug_reach(c.lattice)
                         && (self.dug.contains(&c.slot) || suspects.contains(&c.slot)))
             })
             .cloned()
             .collect();
-        slots.truncate(slots.partition_point(|c| c.d < seen));
+        slots.retain(|c| c.d < view + c.lattice.visible);
         self.slots = slots;
         // a place of its own for each of `others`: one that held them all would grow like
         // e^2d, to tens of thousands of trees. Those close together share one.
@@ -835,8 +837,8 @@ impl Streamer {
                 continue;
             }
             places.push(*o);
-            let far = around + SOLID_REACH + SHARE;
-            let here = rooted_within(&self.params, o.cell, &o.p, far);
+            let far = |l: &Lattice| around + l.solid + SHARE;
+            let here = coming_within(&self.params, o.cell, &o.p, far);
             asked.extend(here.iter().map(|c| c.slot));
             outline(&self.params, &mut self.outlines, &asked);
             for c in here {
@@ -844,7 +846,7 @@ impl Streamer {
                 if near && known.insert(c.slot) {
                     let root = Position::new(c.slot, seed_of(&self.params, c.slot).0);
                     let d = at.dist(&root);
-                    self.cands.push(SlotCand { slot: c.slot, d });
+                    self.cands.push(SlotCand { d, ..c });
                 }
             }
         }
@@ -1208,6 +1210,9 @@ fn holes(s: &Streamer, front: &FakeFront) -> usize {
 mod tests {
     use super::*;
     use crate::edits::EditMode;
+    use crate::params::GEN_VERSION;
+    use crate::places::{Place, Places};
+    use crate::tree::anchor;
 
     /// The low preset leaves threads for the game: no more than it says mesh at once,
     /// and the terrain still gets finished.
@@ -1365,13 +1370,19 @@ mod tests {
             ..WorldParams::default()
         });
         let mut front = FakeFront::new(200);
-        let at = Position::new(spawn_slot(), seed_of(&s.params, spawn_slot()).0);
         // you leave the first three as soon as something grows there
         for (seed, stay) in [(7, false), (8, false), (9, false), (7, true)] {
+            // among trees of version 2, which reach into each other
+            let old = Place {
+                at: anchor(seed, spawn_slot()),
+                version: 2,
+            };
             let params = WorldParams {
                 seed,
+                older: Places::new(vec![old]).older(GEN_VERSION),
                 ..s.params.clone()
             };
+            let at = Position::new(spawn_slot(), seed_of(&params, spawn_slot()).0);
             s.handle(Cmd::SetParams(params));
             s.handle(Cmd::Regenerate);
             let mut acks = vec![];
@@ -1387,7 +1398,13 @@ mod tests {
                 if !stay && s.growing.busy() || stay && s.settled() && s.missing().is_empty() {
                     break;
                 }
-                assert!(f < 10_000, "{} trees never came", s.missing().len());
+                assert!(
+                    f < 10_000,
+                    "seed {seed}: {} of {} trees never came; settled: {}",
+                    s.missing().len(),
+                    s.cands.len(),
+                    s.settled()
+                );
                 std::thread::sleep(Duration::from_millis(2));
             }
         }

@@ -53,7 +53,13 @@ fn turn(d: &V4, b: &V4, by: f64) -> (V4, V4) {
 
 /// `N - 1` steps from `q` along `d`, bending toward `b` by `bend` in all, more and more.
 /// Returns the points and the way it goes on.
-fn arc<const N: usize>(q: V4, mut d: V4, mut b: V4, long: f64, bend: f64) -> ([V4; N], V4) {
+pub(in crate::tree) fn arc<const N: usize>(
+    q: V4,
+    mut d: V4,
+    mut b: V4,
+    long: f64,
+    bend: f64,
+) -> ([V4; N], V4) {
     let n = N - 1;
     let mut pts = [q; N];
     for i in 0..n {
@@ -64,24 +70,24 @@ fn arc<const N: usize>(q: V4, mut d: V4, mut b: V4, long: f64, bend: f64) -> ([V
 }
 
 /// A limb through `pts`, evenly from thick to thin.
-fn thin(pts: &[V4], (from, to): (f64, f64)) -> Limb {
+pub(in crate::tree) fn thin(pts: &[V4], (from, to): (f64, f64)) -> Limb {
     let n = pts.len() - 1;
     let at = |i: usize| from + (to - from) * i as f64 / n as f64;
     (pts.to_vec(), (0..=n).map(at).collect())
 }
 
 /// cosh of a short distance, by plain arithmetic: this is asked thousands of times.
-fn cosh(x: f64) -> f64 {
+pub(in crate::tree) fn cosh(x: f64) -> f64 {
     let x = x * x;
     1.0 + 0.5 * x * (1.0 + x / 12.0 * (1.0 + x / 30.0))
 }
 /// Whether `c` is farther than `gap` from `p`.
-fn clear(c: &V4, p: &V4, gap: f64) -> bool {
+pub(in crate::tree) fn clear(c: &V4, p: &V4, gap: f64) -> bool {
     -mdot(c, p) > cosh(gap)
 }
 
 /// Balls that fill a limb: its points and those between them.
-fn filled(limb: &Limb, between: usize) -> impl Iterator<Item = (V4, f64)> + '_ {
+pub(in crate::tree) fn filled(limb: &Limb, between: usize) -> impl Iterator<Item = (V4, f64)> + '_ {
     let (pts, rs) = limb;
     let end = pts.len() - 1;
     let inside = (0..end).flat_map(move |k| {
@@ -101,6 +107,8 @@ struct Bunch {
     base: f64,
     stalks: [[V4; STALK + 1]; MOST],
     fruits: [(V4, f64); MOST],
+    /// Which way they hang.
+    ways: [V4; MOST],
     /// How many there are.
     n: usize,
 }
@@ -138,6 +146,7 @@ fn bunch(p: &V4, r: f64, t: &V4, nearest: impl Fn(&V4) -> V4, dice: &mut Rng) ->
         base,
         stalks: [[*p; STALK + 1]; MOST],
         fruits: [(*p, 0.0); MOST],
+        ways: [*p; MOST],
         n,
     };
     let whole = TAU * dice.next();
@@ -176,6 +185,7 @@ fn bunch(p: &V4, r: f64, t: &V4, nearest: impl Fn(&V4) -> V4, dice: &mut Rng) ->
         let c = exact::exp_map(&stalk[STALK], &d, 0.93 * r);
         made.stalks[i] = stalk;
         made.fruits[i] = (c, r);
+        made.ways[i] = snorm(&tangent_at(&c, &d));
     }
     made
 }
@@ -183,14 +193,14 @@ fn bunch(p: &V4, r: f64, t: &V4, nearest: impl Fn(&V4) -> V4, dice: &mut Rng) ->
 /// Wood or leaves of a tree as balls, a few at a time with a ball around them: most are too
 /// far from any one twig to look at closely.
 #[derive(Default)]
-struct Balls {
-    all: Vec<(V4, f64)>,
+pub(in crate::tree) struct Balls {
+    pub all: Vec<(V4, f64)>,
     /// Middle, cosh and sinh of the radius, and where its part of `all` ends.
     around: Vec<(V4, f64, f64, usize)>,
 }
 
 impl Balls {
-    fn add(&mut self, balls: impl Iterator<Item = (V4, f64)>) {
+    pub fn add(&mut self, balls: impl Iterator<Item = (V4, f64)>) {
         const FEW: usize = 12;
         let mut from = self.all.len();
         self.all.extend(balls);
@@ -204,7 +214,7 @@ impl Balls {
         }
     }
     /// Put those with their middle within `d` of `p` into `near`.
-    fn within(&self, d: f64, p: &V4, near: &mut Vec<(V4, f64)>) {
+    pub fn within(&self, d: f64, p: &V4, near: &mut Vec<(V4, f64)>) {
         near.clear();
         let most = cosh(d);
         let s = (most * most - 1.0).sqrt();
@@ -237,6 +247,7 @@ pub fn hang(
     let mut leaves = Balls::default();
     leaves.add(balls.iter().map(|b| (b.c, b.r)));
     let mut fruits: Vec<(V4, f64)> = vec![];
+    let mut ways: Vec<V4> = vec![];
     let mut twigs = vec![];
     let far_from: Vec<f64> = taken.iter().map(|x| cosh(widest + FAR + x.1)).collect();
     let mut taken_here: Vec<(V4, f64)> = vec![];
@@ -293,6 +304,7 @@ pub fn hang(
                 {
                     wood.add(new());
                     fruits.extend(b.fruits());
+                    ways.extend(&b.ways[..b.n]);
                     twigs.extend(limbs);
                     break;
                 }
@@ -300,10 +312,11 @@ pub fn hang(
         }
     }
     limbs.append(&mut twigs);
-    balls.extend(fruits.iter().map(|&(c, r)| Ball {
+    balls.extend(fruits.iter().zip(ways).map(|(&(c, r), way)| Ball {
         c,
         r,
         kind: BallKind::Fruit,
         hue: dice.next(),
+        way,
     }));
 }

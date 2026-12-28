@@ -5,19 +5,23 @@ use crate::testworld::TestWorld;
 
 /// The newest generator version: what new places grow by. Older ones are kept for good
 /// (see [`crate::tree`]), and saves tell where they still hold (see [`crate::places`]).
-pub const GEN_VERSION: i64 = crate::tree::v2::VERSION;
+pub const GEN_VERSION: i64 = crate::tree::v3::VERSION;
 /// How far (R) you see on a fast computer. Trees that reach farther from their roots are
 /// looked for farther out, so the view is as much shorter.
 const VIEW: f64 = 5.0;
 
-/// One generated solid lives per order-`SLOT` block ("slot", about 7R across).
+/// One generated solid lives per order-`SLOT` block ("slot", about 7R across) in the test
+/// worlds and in the first versions of the generator; see `crate::tree::Lattice`.
 pub const SLOT: i64 = 7;
 /// Order of the blocks that tube pieces are split by (units of culling and float precision).
 pub const CHUNK: i64 = 4;
 /// How far outside its slot a solid may grow.
 pub const SLOT_MARGIN: f64 = 2.5;
-/// Solids stay within this distance of their root, so a root alone tells where a solid can be.
+/// Solids stay within this distance of their root, whatever their version, so a root alone
+/// tells where a solid can be.
 pub const SOLID_REACH: f64 = 5.0;
+/// And one that is only drawn is looked for this near to it (see `tree::Lattice::visible`).
+pub const VISIBLE_REACH: f64 = 3.0;
 /// Lowest `w` inside a slot, in the slot's top-cell chart.
 pub fn slot_bottom() -> f64 {
     (2.0f64).powi((1 - SLOT) as i32)

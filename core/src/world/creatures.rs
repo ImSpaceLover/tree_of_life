@@ -176,6 +176,7 @@ impl World {
                                 Order::walk(order.ahead.clamp(-MAX_AHEAD, MAX_AHEAD), order.turn)
                             }
                         };
+                        let order = self.shy_of_heat(w, kind, order);
                         w.tick(gait, &ground, order, TICK_S);
                     }
                     None => {

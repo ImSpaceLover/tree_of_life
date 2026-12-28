@@ -9,6 +9,7 @@
 //! * **Few fruits or none** have the trees of version 1 and the test worlds. There the light
 //!   from infinity they grow toward is worked in the same way, or they would be black.
 
+use crate::fruits::MANGO_AS_BALL;
 use crate::lorentz::*;
 use crate::mesh::MeshData;
 use crate::mushrooms::Cluster;
@@ -47,7 +48,12 @@ pub struct Shine {
 struct Lamp {
     at: V4,
     fade: f64,
+    /// How bright it is, next to a ripe fruit.
+    power: f64,
 }
+
+/// How bright fruits are that aren't ripe.
+const UNRIPE: f64 = 0.25;
 
 /// The direction times strength of all light at a point, and the sum of the strengths.
 pub type Light = (V4, f64);
@@ -55,14 +61,20 @@ pub type Light = (V4, f64);
 impl Shine {
     pub fn of<'a>(balls: impl IntoIterator<Item = &'a Ball>, moon: f64) -> Shine {
         let lamp = |b: &Ball| {
-            let r = match b.kind {
-                BallKind::Fruit => b.r,
+            let (r, power) = match b.kind {
+                BallKind::Fruit => (b.r, 1.0),
+                BallKind::Mango => (MANGO_AS_BALL * b.r, 1.0),
+                BallKind::Unripe => (MANGO_AS_BALL * b.r, UNRIPE),
                 // drawn at half its size
-                BallKind::Spore => 0.5 * b.r,
+                BallKind::Spore => (0.5 * b.r, 1.0),
                 _ => return None,
             };
             let fade = 1.0 / (9.0 * r * r);
-            Some(Lamp { at: b.c, fade })
+            Some(Lamp {
+                at: b.c,
+                fade,
+                power,
+            })
         };
         let fruits: Vec<Lamp> = balls.into_iter().filter_map(lamp).collect();
         let around = fruits.first().map(|first| {
@@ -91,10 +103,11 @@ impl Shine {
         }
     }
 
-    /// Where its fruits are and how large.
+    /// Where its ripe fruits are and how large.
     pub fn fruits(&self) -> impl Iterator<Item = (V4, f64)> + '_ {
         self.fruits
             .iter()
+            .filter(|f| f.power == 1.0)
             .map(|f| (f.at, 1.0 / (3.0 * f.fade.sqrt())))
     }
 
@@ -160,6 +173,7 @@ impl Shine {
             // a little above the ground, or that would get none
             at: exp_map(&c.at, &c.up, 2.0 * c.r),
             fade: 1.0 / (49.0 * c.r * c.r),
+            power: 1.0,
         };
         let (v, all) = shining(p, GLOW_SIGHT, 0.0, self.glow.iter().map(lamp));
         (scale(&v, GLOW), all * GLOW)
@@ -208,7 +222,7 @@ fn shining(p: &V4, sight: f64, even: f64, lamps: impl Iterator<Item = Lamp>) -> 
         let sh2 = (ch * ch - 1.0).max(0.0);
         let u = (ch - 1.0).max(0.0) / (farthest - 1.0);
         let fade = 1.0 - u * u;
-        let e = fade * fade / ((1.0 + f.fade * sh2) * ch.max(1.0).sqrt());
+        let e = f.power * fade * fade / ((1.0 + f.fade * sh2) * ch.max(1.0).sqrt());
         let k = e / sh2.max(1e-12).sqrt();
         for (v, f) in v.iter_mut().zip(&f.at) {
             *v += k * f;
@@ -239,6 +253,7 @@ mod tests {
             r,
             kind: BallKind::Fruit,
             hue: 0.5,
+            way: [0.0; 4],
         }
     }
 

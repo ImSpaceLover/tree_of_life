@@ -5,7 +5,7 @@ Where this plan and an older one disagree, this one holds. The look is in the
 [style guide](VISUAL-STYLE.md).
 
 1. **Ground** (done): large patches of moss and lichen, deeper textures.
-2. **Trees:** generator 3, half the size, with new fruits and flowers.
+2. **Trees** (done): generator 3, half the size, with new fruits and flowers.
 3. **Currents:** straight lines through all of space, and who lives in them.
 4. **Wand:** a web of knots instead of sockets.
 
@@ -28,7 +28,7 @@ Where this plan and an older one disagree, this one holds. The look is in the
 
 ---
 
-## 2. Trees: generator 3
+## 2. Trees: generator 3 (done)
 
 - **Half the size:** trunks about 570 m across, trees about 8 km long, and
   limbs, leaves, fruits and flowers to match. The curvature, the pixels, the
@@ -39,13 +39,13 @@ Where this plan and an older one disagree, this one holds. The look is in the
   the stem, a little bent, with a blunt tip. They hang by the thick end, in
   bunches of 3–9 that almost touch. Large and small ones hang together, 15 to
   135 m long.
-- **Their texture:** a dark brown circle at the stem, a tenth of the way down,
-  then a narrow ring of orange, then light yellow. Highlights are clusters of
-  pale pixels that stay where they are on the fruit. Pixels as on bark, larger
-  with distance.
+- **Their texture:** calm, without dark spots. A narrow ring of orange a
+  tenth of the way down, a brown circle inside it at the stem, never nearly
+  black, and light yellow below. One large pale highlight on one side, which
+  stays where it is on the fruit. Pixels as on bark, larger with distance.
 - **A quarter is unripe:** smaller, greenish, a quarter as bright.
 - **Flowers:** one branch in six blooms, with flowers instead of ripe fruits
-  and a few unripe ones. Dark red in the middle, white at the tips, 5–20 m,
+  and a few unripe ones. Dark red in the middle, pink petals, 5–20 m,
   no glow. They give nothing for now.
 - **All of these are solid.** Ripe fruits burn you and creatures from 15 m
   away: 3 health a second there, 25 at a touch. Unripe ones and flowers don't.
@@ -145,6 +145,7 @@ you find on the bark.
 
 1. Ground (done).
 2. Several worlds and their saves (done).
-3. Generator 3: size, distance, fruits, flowers, heat.
+3. Generator 3: size, distance, fruits, flowers, heat (done). Until step 4 there
+   are no currents in new trees, so no way to leave them.
 4. Currents, the place they go through, the mayfly.
 5. The web, and Sail with it.

@@ -447,6 +447,7 @@ fn mesh_sampled(job: &NodeJob, undug: Option<&Undug>, skip: bool) -> MeshData {
                     edits: f.edits.clone(),
                     makeup: f.makeup,
                     shine: f.shine.clone(),
+                    fruits: vec![],
                 },
             )
         })

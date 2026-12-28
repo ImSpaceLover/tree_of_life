@@ -273,6 +273,7 @@ impl IslandJob {
                         edits: f.edits.clone(),
                         makeup: f.makeup,
                         shine: vec![],
+                        fruits: vec![],
                     }),
                 )
             })

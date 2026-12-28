@@ -19,16 +19,16 @@ use h3_space::exact::{self, cos, pow, sin};
 use std::collections::VecDeque;
 use std::f64::consts::TAU;
 
-mod finds;
-mod kinds;
-mod twigs;
+pub(super) mod finds;
+pub(super) mod kinds;
+pub(super) mod twigs;
 pub use kinds::{kind_of, Kind};
 
 /// Mixed into every seed.
 pub const VERSION: i64 = 2;
 
 /// Step length of the turtle.
-const STEP: f64 = 0.2;
+pub(super) const STEP: f64 = 0.2;
 /// Turning rate range (radians per R).
 const CURVATURE: (f64, f64) = (0.2, 0.55);
 /// How much of that a trunk turns.
@@ -68,6 +68,21 @@ const REACH: f64 = 4.5;
 const SLOT_BOTTOM: f64 = 1.0 / 64.0;
 const _: () = assert!(MARGIN + AROUND_LIMBS <= SLOT_MARGIN && REACH + AROUND_LIMBS <= SOLID_REACH);
 
+/// What later versions change about the way a tree grows. All lengths of these rules are
+/// those of a tree of size 1.
+pub(super) struct Plan {
+    pub size: f64,
+    /// How far from its root limbs may grow, and how far outside its slot if that matters.
+    pub reach: f64,
+    pub margin: Option<f64>,
+}
+
+const PLAN: Plan = Plan {
+    size: 1.0,
+    reach: REACH,
+    margin: Some(MARGIN),
+};
+
 /// Whether a slot has a tree. Those that do had one in version 1 as well.
 pub fn grows(rules: &Rules, first: &Seed) -> bool {
     first.slot == spawn_slot() || first.roll < SPARSE * rules.density
@@ -85,26 +100,32 @@ fn rand_tan(p: &V4, r: &mut Rng) -> V4 {
 }
 
 /// Where a tree may grow: so far from its root, and so far outside its slot.
-struct Bounds {
+struct Bounds<'a> {
+    plan: &'a Plan,
     root: V4,
     /// cosh of the distances from the root and from the slot where its edge begins.
     soft: (f64, f64),
 }
 
-impl Bounds {
-    fn new(root: V4) -> Bounds {
-        let soft = |far: f64| exact::cosh(far - BOUNDARY_SOFT);
+impl Bounds<'_> {
+    fn new(plan: &Plan, root: V4) -> Bounds<'_> {
+        let soft = |far: f64| exact::cosh((far - BOUNDARY_SOFT) * plan.size);
         Bounds {
+            plan,
             root,
-            soft: (soft(REACH), soft(MARGIN)),
+            soft: (soft(plan.reach), plan.margin.map_or(f64::INFINITY, soft)),
         }
     }
-    /// Distance (R) a point may still go before it leaves, if it is near the edge.
+    /// How far a point may still go before it leaves, if it is near the edge.
     fn left(&self, p: &V4) -> Option<f64> {
+        let far = |cosh: f64| exact::acosh(cosh) / self.plan.size;
         let root = -mdot(&self.root, p);
+        let Some(margin) = self.plan.margin else {
+            return (root > self.soft.0).then(|| self.plan.reach - far(root));
+        };
         let slot = box_cosh(to_half(p), 0.0, 0.0, 1.0, SLOT_BOTTOM, 2.0);
         let near = root > self.soft.0 || slot > self.soft.1;
-        near.then(|| (REACH - exact::acosh(root)).min(MARGIN - exact::acosh(slot)))
+        near.then(|| (self.plan.reach - far(root)).min(margin - far(slot)))
     }
 }
 
@@ -131,7 +152,7 @@ struct Bud {
 struct Tree<'a> {
     kind: &'a Kind,
     rules: &'a Rules,
-    bounds: Bounds,
+    bounds: Bounds<'a>,
     girth: f64,
     nodes: usize,
     buds: VecDeque<Bud>,
@@ -141,6 +162,7 @@ struct Tree<'a> {
 
 impl Tree<'_> {
     fn clump(&mut self, p: &V4, size: f64, dice: &mut Rng) {
+        let size = size * self.bounds.plan.size;
         let n = 1 + self.rules.foliage.round() as usize;
         for _ in 0..n {
             let dir = rand_tan(p, dice);
@@ -150,6 +172,7 @@ impl Tree<'_> {
                 r: size * (0.45 + 0.55 * dice.next()),
                 kind: BallKind::Leaf,
                 hue: dice.next(),
+                way: [0.0; 4],
             });
         }
     }
@@ -166,9 +189,10 @@ impl Tree<'_> {
             id,
         } = bud;
         let k = self.kind;
+        let size = self.bounds.plan.size;
         let trunk = depth == 0;
         let mut dice = Rng::new(id);
-        let mut limb = (vec![p], vec![r * flare]);
+        let mut limb = (vec![p], vec![r * flare * size]);
         let [_, mut n1, mut n2] = complete_basis(&p, &[t]);
         let ph: [f64; 4] = std::array::from_fn(|_| dice.next() * TAU);
         let f: [f64; 4] = std::array::from_fn(|i| match i % 2 {
@@ -179,7 +203,8 @@ impl Tree<'_> {
         let curv = turns * dice.range(CURVATURE.0, CURVATURE.1);
         let spacing = k.spacing.0 + (k.spacing.1 - k.spacing.0) * self.rules.branching;
         let decay = pow(k.taper, STEP / len);
-        let (ch, sh) = (exact::cosh(STEP), exact::sinh(STEP));
+        let step = STEP * size;
+        let (ch, sh) = (exact::cosh(step), exact::sinh(step));
         let mut s = 0.0;
         let gap = spacing * dice.range(FORK_JITTER.0, FORK_JITTER.1);
         let mut next = if trunk {
@@ -209,7 +234,7 @@ impl Tree<'_> {
             s += STEP;
             self.nodes += 1;
             limb.0.push(p);
-            limb.1.push(r);
+            limb.1.push(r * size);
             // one more step after this one, or the tip that closes it, stays inside
             if left.is_some_and(|l| l <= 3.0 * STEP) {
                 cut = true;
@@ -251,10 +276,10 @@ impl Tree<'_> {
         // if the edge still cut a thick limb, close it with a short, fast taper
         if cut && r > MIN_RADIUS * 2.0 {
             for _ in 0..3 {
-                (p, t) = exact::step(&p, &t, STEP * 0.3);
+                (p, t) = exact::step(&p, &t, step * 0.3);
                 r *= 0.4;
                 limb.0.push(p);
-                limb.1.push(r);
+                limb.1.push(r * size);
             }
         }
         if r < 0.07 || depth >= 2 {
@@ -297,7 +322,7 @@ fn with_finds(seed: u32, rules: &Rules, slot: Cell) -> (Growth, Vec<Room>) {
         return (growth, vec![]);
     }
     let mut dice = Rng::new(hash_n(id_of(seed, slot), &[finds::TAG]));
-    let found = finds::place(kind_of(seed, slot), &growth.limbs, &mut dice);
+    let found = finds::place(kind_of(seed, slot), &growth.limbs, STEP, &mut dice);
     growth.balls.extend(found.balls);
     (growth.features, growth.taken) = (found.features, found.taken);
     growth.halls = found.halls;
@@ -314,15 +339,24 @@ pub fn grow_limbs(seed: u32, rules: &Rules, slot: Cell) -> Growth {
     let first = Seed::of(seed, slot);
     let root = root_of(&first);
     let kind = kind_of(seed, slot);
-    let id = id_of(seed, slot);
-    let mut dice = Rng::new(id);
-    let girth = rules.girth * kind.girth;
-    let mut growth = Growth {
+    let mut dice = Rng::new(id_of(seed, slot));
+    let growth = sprout(root, kind, &mut dice);
+    if !grows(rules, &first) {
+        return growth;
+    }
+    let axis = rand_tan(&root, &mut dice);
+    crown(&PLAN, rules, kind, growth, axis, id_of(seed, slot), dice)
+}
+
+/// A tree of a kind that has nothing yet.
+pub(super) fn sprout(root: V4, kind: &Kind, dice: &mut Rng) -> Growth {
+    Growth {
         root,
         grain: Grain {
             tint: dice.range(0.9, 1.1),
             ..kind.grain
         },
+        pull: 1.0,
         moon: 0.0,
         limbs: vec![],
         balls: vec![],
@@ -330,22 +364,31 @@ pub fn grow_limbs(seed: u32, rules: &Rules, slot: Cell) -> Growth {
         taken: vec![],
         glow: vec![],
         halls: vec![],
-    };
-    if !grows(rules, &first) {
-        return growth;
     }
+}
+
+/// Grow the trunk along `axis`, both ways from the root, and all limbs on it.
+pub(super) fn crown(
+    plan: &Plan,
+    rules: &Rules,
+    kind: &Kind,
+    mut growth: Growth,
+    axis: V4,
+    id: u32,
+    mut dice: Rng,
+) -> Growth {
+    let root = growth.root;
+    let girth = rules.girth * kind.girth;
     let mut tree = Tree {
         kind,
         rules,
-        bounds: Bounds::new(root),
+        bounds: Bounds::new(plan, root),
         girth,
         nodes: 0,
         buds: VecDeque::new(),
         limbs: vec![],
         balls: vec![],
     };
-    // the trunk grows both ways from the root
-    let axis = rand_tan(&root, &mut dice);
     let mut half = |t: V4, r: f64, n: i64| {
         let len = dice.range(kind.length.0, kind.length.1);
         let id = hash_n(id, &[-n]);

@@ -124,7 +124,13 @@ impl<'a> Grow<'a> {
             };
             let r = size * (0.45 + 0.55 * self.rng.next());
             let hue = self.rng.next();
-            self.balls.push(Ball { c, r, kind, hue });
+            self.balls.push(Ball {
+                c,
+                r,
+                kind,
+                hue,
+                way: [0.0; 4],
+            });
         }
     }
 
@@ -239,6 +245,7 @@ pub fn grow(seed: u32, rules: &Rules, slot: Cell) -> Growth {
     let mut tree = Growth {
         root,
         grain: Grain::plates(tint),
+        pull: 1.0,
         moon: MOON,
         limbs: vec![],
         balls: vec![],

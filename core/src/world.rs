@@ -6,6 +6,7 @@
 pub mod creatures;
 mod field;
 pub mod fights;
+mod heat;
 pub mod items;
 pub mod kinds;
 pub mod lights;
@@ -1568,6 +1569,7 @@ impl World {
         }
         self.tick_creatures();
         self.tick_fights();
+        self.tick_heat();
         self.tick_items();
         // the death timer (F3): after RESPAWN_DELAY_S of engine ticks the body
         // comes back on its own, at home

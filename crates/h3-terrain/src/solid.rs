@@ -76,7 +76,7 @@ impl Chain {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum BallKind {
     Leaf,
     /// What glows in trees of version 1. It is drawn half as large.
@@ -87,6 +87,10 @@ pub enum BallKind {
     Burl,
     /// The same for resin that ran.
     Resin,
+    /// A ripe fruit since version 3, and one that isn't yet. Those of version 2 are round.
+    Mango,
+    Unripe,
+    Flower,
 }
 
 #[derive(Clone, Debug)]
@@ -95,6 +99,9 @@ pub struct Ball {
     pub r: f64,
     pub kind: BallKind,
     pub hue: f64,
+    /// Which way what hangs in a tree points: from its stem to the other end. Nothing else
+    /// has one.
+    pub way: V4,
 }
 
 /// What a [`Capsule`] is.
@@ -497,6 +504,8 @@ impl Piece {
 pub struct Here {
     pub caps: Vec<u32>,
     pub features: Vec<u32>,
+    /// Of its balls, those that hang there.
+    pub fruits: Vec<u32>,
 }
 
 /// One slot's generated solid: the chains and balls its content is made of, the
@@ -574,6 +583,14 @@ impl Solid {
                 let (mid, rb) = x.bound();
                 for cell in crate::field::cells_near(self.slot, &mid, rb + FIELD_MARGIN) {
                     out.entry(cell).or_default().features.push(i as u32);
+                }
+            }
+            for (i, b) in self.balls.iter().enumerate() {
+                if !crate::fruits::hangs(b.kind) {
+                    continue;
+                }
+                for cell in crate::field::cells_near(self.slot, &b.c, b.r + FIELD_MARGIN) {
+                    out.entry(cell).or_default().fruits.push(i as u32);
                 }
             }
             out

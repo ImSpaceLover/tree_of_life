@@ -4,6 +4,8 @@
 //! renderer applies a per-mesh Lorentz matrix (chart → camera) and projects.
 
 use crate::cuts::Gap;
+use crate::fruit_mesh;
+use crate::fruits::hangs;
 use crate::lorentz::*;
 use crate::solid::{Ball, BallKind, Chain, Grain, Piece, Solid};
 use h3_space::cull::Ball as Around;
@@ -52,8 +54,8 @@ pub struct MeshData {
 
 /// Sides of a clump of leaves up close.
 pub(crate) const LEAF_SIDES: usize = 24;
-/// Segments around a fruit up close.
-pub(crate) const FRUIT_SIDES: usize = 24;
+/// Segments around a spore up close.
+pub(crate) const BALL_SIDES: usize = 24;
 
 /// Segments around a ball of radius `r` (R) in full detail.
 pub(crate) fn round_sides(r: f64, most: usize) -> usize {
@@ -199,6 +201,9 @@ impl MeshData {
     /// of its solid to that of the mesh. It is turned the same way in every mesh, or its
     /// lumps and the paint on it would jump as you come closer.
     pub(crate) fn clump(&mut self, map: &M4, b: &Ball, grain: &Grain, n_lon: usize, n_lat: usize) {
+        if hangs(b.kind) {
+            return self.hanging(map, b, n_lon);
+        }
         let (r, col, mat, lumps) = ball_look(b, grain);
         let frame = complete_basis(&b.c, &[]).map(|f| map.apply(&f));
         self.ball_in(frame, &map.apply(&b.c), r, col, mat, lumps, n_lon, n_lat);
@@ -214,8 +219,11 @@ impl MeshData {
         /// The same for a single triangle, which is as large as four are.
         const LEAN: f64 = 0.7;
         const WIDE: f64 = 1.25;
+        if hangs(b.kind) {
+            return self.hanging_far(map, b, from, sides);
+        }
         let (r, col, mat, lumps) = ball_look(b, grain);
-        // a fruit glows as brightly from afar, so it is as large as the round one
+        // a spore glows as brightly from afar, so it is as large as the round one
         let (widen, wide) = if mat == MAT_GLOW {
             let step = TAU / sides as f64;
             ((step / step.sin()).sqrt(), (step / step.sin()).sqrt())
@@ -403,7 +411,10 @@ pub(crate) fn ball_look(b: &Ball, grain: &Grain) -> (f64, [f32; 3], f32, Option<
             (b.r, col, MAT_LEAF, Some(b.hue * 20.0))
         }
         BallKind::Spore => (b.r * 0.5, SPORE, MAT_GLOW, None),
-        BallKind::Fruit => (b.r, SPORE, MAT_GLOW, None),
+        BallKind::Fruit | BallKind::Mango | BallKind::Unripe | BallKind::Flower => {
+            let (col, mat) = fruit_mesh::look(b);
+            (b.r, col, mat, None)
+        }
         // just inside the lump that the terrain has there, like a tube
         BallKind::Burl => (0.95 * b.r, bark_color(b.hue, grain), bark_look(grain), None),
         BallKind::Resin => {
@@ -573,7 +584,8 @@ pub fn mesh_piece(
             let (r, _, _, lumps) = ball_look(b, &solid.grain);
             let n = match lumps {
                 Some(_) => round_sides(r, LEAF_SIDES),
-                None => FRUIT_SIDES,
+                None if hangs(b.kind) => fruit_mesh::sides(r),
+                None => BALL_SIDES,
             };
             m.clump(map, b, &solid.grain, n, (n / 2).max(4));
         }

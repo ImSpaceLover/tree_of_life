@@ -1,9 +1,11 @@
 //! Currents. In every tree they flow from fruit to fruit, toward the one from which the
 //! way to another tree is shortest, and from there across to that tree. They are worked out
-//! from the fruits, so every world has them.
+//! from the fruits. Trees of version 3 have none: theirs are still to come, and don't lead
+//! to fruits, which burn.
 
 use super::super::*;
 use super::{Ride, Survival, Way};
+use crate::tree::{v3, version_of};
 
 /// So wide (m) is a current.
 const WIDE_M: f64 = 8.0;
@@ -57,6 +59,9 @@ impl Current {
 impl World {
     /// The currents of the tree in `slot`.
     fn flow(&self, slot: Cell, fruits: &[Fruit]) -> Vec<Current> {
+        if version_of(&self.built(), slot) >= v3::VERSION {
+            return vec![];
+        }
         let nearest = |of: &[Fruit], to: &V4| {
             let far = |f: &Fruit| -mdot(&f.0, to);
             let best = of.iter().min_by(|a, b| far(a).total_cmp(&far(b)));
@@ -130,26 +135,15 @@ impl World {
 
     /// Where the trees around the one in `slot` stand, in its chart.
     fn roots_around(&self, slot: Cell) -> Vec<V4> {
-        const SLOT: i64 = crate::params::SLOT;
-        let mut above = slot;
-        for _ in 0..SLOT {
-            above = above.parent();
-        }
-        let above = block_of(above, SLOT);
-        // all the slots right below it
-        let (mid, n) = (1i64 << (SLOT - 1), 1i64 << SLOT);
-        let below = Cell::new(slot.i * n + mid, slot.j * n + mid, slot.k - SLOT);
-        let around = |c: Cell, wide: i64| {
-            let all = (-wide..=wide).flat_map(move |i| (-wide..=wide).map(move |j| (i, j)));
-            all.map(move |(i, j)| c.offset(i, j))
-        };
-        around(slot, 12)
-            .chain(around(above, 4))
-            .chain(around(below, mid))
-            .filter(|c| *c != slot)
-            .filter_map(|c| {
-                let (root, grows) = crate::tree::seed_of(&self.params, c);
-                grows.then(|| chart_map(c, slot).apply(&root))
+        /// Every tree has another one so near (R).
+        const FAR: f64 = 9.0;
+        let root = crate::tree::seed_of(&self.params, slot).0;
+        let all = crate::visibility::rooted_within(&self.params, slot, &root, FAR);
+        let others = all.into_iter().filter(|c| c.slot != slot);
+        others
+            .map(|c| {
+                let root = crate::tree::seed_of(&self.params, c.slot).0;
+                chart_map(c.slot, slot).apply(&root)
             })
             .collect()
     }
@@ -276,6 +270,10 @@ impl Survival {
         w.moved.bent = Some(field::Bent::Nothing);
         w.moved.drag = Some(w.drift(&c));
         true
+    }
+
+    pub(in crate::world) fn is_carried(&self) -> bool {
+        self.riding.is_some()
     }
 
     pub(super) fn let_go_of_current(&mut self, now: u64) {

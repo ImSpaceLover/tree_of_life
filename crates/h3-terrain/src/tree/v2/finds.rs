@@ -5,7 +5,7 @@
 //! into limbs so thick that you see their terrain wherever there is terrain, not their
 //! tube, which has no holes.
 
-use super::{Kind, STEP};
+use super::Kind;
 use crate::features::{Feature, Stuff};
 use crate::lorentz::*;
 use crate::mushrooms::Room;
@@ -39,7 +39,7 @@ const TRIES: usize = 4;
 
 /// Of ten finds that aren't hollow, so many are knots, knotholes and burls; the others are
 /// resin. And how many of the pieces of a limb that could be hollow are.
-#[derive(Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Finds {
     pub knots: f64,
     pub holes: f64,
@@ -115,12 +115,12 @@ impl Len {
 struct Wood([V4; 4], Len);
 
 impl Wood {
-    fn new(p: &[V4], r: &[f64]) -> Wood {
+    fn new(p: &[V4], r: &[f64], step: f64) -> Wood {
         let at = |i: usize| {
             let f = (i as f64 + 0.5) / 4.0;
             hnorm(&lin(&p[0], 1.0 - f, &p[1], f))
         };
-        let size = 1.15 * r[0].max(r[1]) + 0.125 * STEP;
+        let size = 1.15 * r[0].max(r[1]) + 0.125 * step;
         Wood(std::array::from_fn(at), Len::new(size))
     }
 }
@@ -199,6 +199,7 @@ impl Found {
                 r,
                 kind: BallKind::Burl,
                 hue: at.r,
+                way: [0.0; 4],
             });
         }
     }
@@ -235,6 +236,7 @@ impl Found {
                     r,
                     kind: BallKind::Resin,
                     hue: 0.0,
+                    way: [0.0; 4],
                 });
             }
         }
@@ -309,20 +311,21 @@ struct Reach {
 }
 
 impl Reach {
-    fn new((pts, rs): &Limb) -> Reach {
+    fn new((pts, rs): &Limb, step: f64) -> Reach {
         let r = rs.iter().fold(0.0, |m: f64, r| m.max(*r));
         let middle = pts[pts.len() / 2];
         let far = pts.iter().fold(1.0, |m: f64, p| m.max(-mdot(p, &middle)));
         Reach {
             middle,
-            whole: Len::new(exact::acosh(far) + r + STEP + 0.1),
-            piece: Len::new(r + STEP),
+            whole: Len::new(exact::acosh(far) + r + step + 0.1),
+            piece: Len::new(r + step),
         }
     }
 }
 
-/// Finds for the limbs of a tree, the first of which is its trunk.
-pub fn place(kind: &Kind, limbs: &[Limb], dice: &mut Rng) -> Found {
+/// Finds for the limbs of a tree, the first of which is its trunk. Their points are `step`
+/// apart.
+pub fn place(kind: &Kind, limbs: &[Limb], step: f64, dice: &mut Rng) -> Found {
     let mut found = Found::default();
     let share = &kind.finds;
     // you start where the trunk is thickest, and not in the middle of a burl
@@ -330,7 +333,7 @@ pub fn place(kind: &Kind, limbs: &[Limb], dice: &mut Rng) -> Found {
     let k = (0..pts.len()).max_by(|&a, &b| rs[a].total_cmp(&rs[b]));
     let k = k.expect("a trunk has points");
     found.take(pts[k], rs[k] + START);
-    let all: Vec<Reach> = limbs.iter().map(Reach::new).collect();
+    let all: Vec<Reach> = limbs.iter().map(|l| Reach::new(l, step)).collect();
     for (me, (pts, rs)) in limbs.iter().enumerate() {
         let wide = |k: &usize| rs[*k].min(rs[*k + 1]) >= FROM;
         if !(1..pts.len().saturating_sub(2)).any(|k| wide(&k)) {
@@ -349,7 +352,7 @@ pub fn place(kind: &Kind, limbs: &[Limb], dice: &mut Rng) -> Found {
         for k in 1..pts.len().saturating_sub(2) {
             let (r0, r1) = (rs[k], rs[k + 1]);
             // the end of one that had to stop goes in short steps: no place for anything
-            if r0.min(r1) < FROM || exact::hdist(&pts[k], &pts[k + 1]) < 0.9 * STEP {
+            if r0.min(r1) < FROM || exact::hdist(&pts[k], &pts[k + 1]) < 0.9 * step {
                 continue;
             }
             let along = toward(&pts[k], &pts[k + 1]);
@@ -362,11 +365,11 @@ pub fn place(kind: &Kind, limbs: &[Limb], dice: &mut Rng) -> Found {
                 across,
             };
             let spot = |by: f64, around: f64| Spot {
-                r: r0 + (r1 - r0) * by / STEP,
+                r: r0 + (r1 - r0) * by / step,
                 ..start.moved(by, around)
             };
-            let mid = start.moved(0.5 * STEP, 0.0).axis;
-            let far = Len::new(STEP + r0.max(r1) + 0.1);
+            let mid = start.moved(0.5 * step, 0.0).axis;
+            let far = Len::new(step + r0.max(r1) + 0.1);
             let mut around = Around {
                 others: vec![],
                 taken: vec![],
@@ -378,7 +381,7 @@ pub fn place(kind: &Kind, limbs: &[Limb], dice: &mut Rng) -> Found {
                 let (pts, rs) = &limbs[n];
                 for (p, r) in pts.windows(2).zip(rs.windows(2)) {
                     if !far.parts(&all[n].piece, &mid, &p[0]) {
-                        around.others.push(Wood::new(p, r));
+                        around.others.push(Wood::new(p, r, step));
                     }
                 }
             }
@@ -389,14 +392,14 @@ pub fn place(kind: &Kind, limbs: &[Limb], dice: &mut Rng) -> Found {
             let mut known = found.taken.len();
             if r1 > HOLLOW.0 && r0 < HOLLOW.1 && dice.next() < share.hollow {
                 for _ in 0..TRIES {
-                    let long = dice.range(0.5, 0.75) * STEP;
-                    let at = spot(0.1 * STEP, TAU * dice.next());
+                    let long = dice.range(0.5, 0.75) * step;
+                    let at = spot(0.1 * step, TAU * dice.next());
                     if found.hollow(&at, long, &around, dice) {
                         break;
                     }
                 }
             }
-            let many = EACH * STEP * TAU * sinh(0.5 * (r0 + r1));
+            let many = EACH * step * TAU * sinh(0.5 * (r0 + r1));
             let many = (many + dice.next()) as usize;
             for _ in 0..many {
                 around.taken.extend(found.since(known));
@@ -405,7 +408,7 @@ pub fn place(kind: &Kind, limbs: &[Limb], dice: &mut Rng) -> Found {
                 let (knots, holes) = (share.knots, share.knots + share.holes);
                 let burls = holes + share.burls;
                 for _ in 0..TRIES {
-                    let at = spot(STEP * dice.next(), TAU * dice.next());
+                    let at = spot(step * dice.next(), TAU * dice.next());
                     let (p, _) = at.up(at.r);
                     let knot = (at.r * (0.10 + 0.12 * size)).clamp(0.003, 0.016);
                     let burl = (at.r * (0.3 + 0.3 * size)).clamp(0.008, 0.045);
@@ -442,7 +445,7 @@ pub fn place(kind: &Kind, limbs: &[Limb], dice: &mut Rng) -> Found {
 #[cfg(test)]
 mod tests {
     use super::super::tests::some_trees;
-    use super::super::{grow_bare, AROUND_LIMBS};
+    use super::super::{grow_bare, AROUND_LIMBS, STEP};
     use super::*;
     use crate::features::{near, shape};
     use crate::params::WorldParams;
@@ -548,7 +551,7 @@ mod tests {
             .map(|(s, c)| exp_map(&pts[k], &lin(&u, c, &v, s), rs[k] + 0.005))
             .collect();
         (0..80u32).into_par_iter().for_each(|n| {
-            let found = place(kind, &limbs, &mut Rng::new(n));
+            let found = place(kind, &limbs, STEP, &mut Rng::new(n));
             for f in &found.features {
                 let gap = bark.iter().map(|p| f.sdf(p)).fold(f64::MAX, f64::min);
                 assert!(gap > 0.005, "a {:?} {gap} R from the start", f.stuff);

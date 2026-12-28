@@ -5,7 +5,8 @@ use h3_terrain::lorentz::*;
 use h3_terrain::params::WorldParams;
 use h3_terrain::solid::{spawn_slot, BallKind, Solid};
 use h3_terrain::testworld::TestWorld;
-use h3_terrain::tree::{build, generate, v1, v2};
+use h3_terrain::tiling::Cell;
+use h3_terrain::tree::{build, generate, v1, v2, v3, Growth};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -134,55 +135,76 @@ fn generator_v1_roots_and_looks() {
     assert_eq!(got, want);
 }
 
-/// Trees of version 2 are the same to the last bit on every computer.
-#[test]
-fn generator_v2_is_exact() {
-    let rules = WorldParams::default().rules;
-    let exact = |h: &mut u64, x: f64| {
+/// Every number of a tree, to the last bit.
+fn exact(g: &Growth) -> u64 {
+    let mut h = START;
+    let mut add = |x: f64| {
         for b in x.to_bits().to_le_bytes() {
-            *h = (*h ^ b as u64).wrapping_mul(0x100000001b3);
+            h = (h ^ b as u64).wrapping_mul(0x100000001b3);
         }
     };
+    [g.grain.tint, g.grain.gold, g.grain.heart, g.grain.resin]
+        .into_iter()
+        .for_each(&mut add);
+    g.root.into_iter().for_each(&mut add);
+    for (pts, rs) in &g.limbs {
+        add(pts.len() as f64);
+        pts.iter().flatten().chain(rs).for_each(|x| add(*x));
+    }
+    for b in &g.balls {
+        b.c.into_iter().for_each(&mut add);
+        [b.r, b.hue, b.kind as u8 as f64]
+            .into_iter()
+            .for_each(&mut add);
+    }
+    for f in &g.features {
+        f.numbers().iter().for_each(|x| add(*x));
+    }
+    h
+}
+
+type Exact = (&'static str, usize, usize, usize, u64);
+
+/// The trees nearest to the start of every kind, with two seeds. `tree` says the kind of a
+/// slot's tree and grows it, if it has one.
+fn of_every_kind(
+    tree: impl Fn(u32, Cell) -> Option<(&'static str, Box<dyn Fn() -> Growth>)>,
+) -> Vec<Exact> {
     let mut got = vec![];
     for seed in [7, 12345] {
-        // the nearest trees of every kind
         let mut kinds: Vec<&str> = vec![];
         for i in 0..40_000 {
             let (a, b) = (i % 200, i / 200);
             // from the start outward: 0, 1, -1, 2, -2, ...
             let out = |n: i64| if n % 2 == 0 { -n / 2 } else { n / 2 + 1 };
             let slot = spawn_slot().offset(out(a), out(b));
-            let kind = v2::kind_of(seed, slot).name;
-            if kinds.contains(&kind) || !v2::grows(&rules, &v1::Seed::of(seed, slot)) {
+            let Some((kind, grow)) = tree(seed, slot).filter(|t| !kinds.contains(&t.0)) else {
                 continue;
-            }
+            };
             kinds.push(kind);
-            let g = v2::grow(seed, &rules, slot);
-            let mut h = START;
-            for x in [g.grain.tint, g.grain.gold, g.grain.heart, g.grain.resin] {
-                exact(&mut h, x);
-            }
-            g.root.iter().for_each(|x| exact(&mut h, *x));
-            for (pts, rs) in &g.limbs {
-                exact(&mut h, pts.len() as f64);
-                pts.iter()
-                    .flatten()
-                    .chain(rs)
-                    .for_each(|x| exact(&mut h, *x));
-            }
-            for b in &g.balls {
-                let kind = b.kind as u8 as f64;
-                b.c.iter()
-                    .chain(&[b.r, b.hue, kind])
-                    .for_each(|x| exact(&mut h, *x));
-            }
-            for f in &g.features {
-                f.numbers().iter().for_each(|x| exact(&mut h, *x));
-            }
-            got.push((kind, g.limbs.len(), g.balls.len(), g.features.len(), h));
+            let g = grow();
+            got.push((
+                kind,
+                g.limbs.len(),
+                g.balls.len(),
+                g.features.len(),
+                exact(&g),
+            ));
         }
         assert_eq!(kinds.len(), 4, "{kinds:?}");
     }
+    got
+}
+
+/// Trees of version 2 are the same to the last bit on every computer.
+#[test]
+fn generator_v2_is_exact() {
+    let rules = WorldParams::default().rules;
+    let got = of_every_kind(|seed, slot| {
+        let grows = v2::grows(&rules, &v1::Seed::of(seed, slot));
+        let grow = move || v2::grow(seed, &WorldParams::default().rules, slot);
+        grows.then(|| (v2::kind_of(seed, slot).name, Box::new(grow) as _))
+    });
     let want = [
         ("forest", 7153, 16792, 9616, 12492924378122735532),
         ("old growth", 2452, 6219, 5060, 17663008808640220944),
@@ -192,6 +214,32 @@ fn generator_v2_is_exact() {
         ("old growth", 2781, 7054, 6164, 16078190922435904285),
         ("amber wood", 5889, 16089, 11164, 18424016359827357428),
         ("thicket", 5127, 9445, 1020, 15983384237857724527),
+    ];
+    assert_eq!(got, want);
+}
+
+/// And so are those of version 3, which also say which way their fruits hang.
+#[test]
+fn generator_v3_is_exact() {
+    let rules = WorldParams::default().rules;
+    let got = of_every_kind(|seed, slot| {
+        let grow = move || {
+            let mut g = v3::grow(seed, &WorldParams::default().rules, slot);
+            g.root = g.balls.iter().fold(g.root, |a, b| add(&a, &b.way));
+            g
+        };
+        let grows = v3::grows(seed, &rules, slot);
+        grows.then(|| (v3::kind_of(seed, slot).name, Box::new(grow) as _))
+    });
+    let want = [
+        ("forest", 4127, 6150, 996, 4784437227918256369),
+        ("amber wood", 4269, 5738, 1148, 442442682911259490),
+        ("old growth", 1880, 3244, 1336, 5752687886186662400),
+        ("thicket", 5178, 6479, 148, 5111219798355198223),
+        ("forest", 3158, 5167, 927, 5586440414320743410),
+        ("old growth", 1746, 2649, 1002, 2935360095988765487),
+        ("thicket", 5656, 7566, 98, 6936448553559518477),
+        ("amber wood", 4310, 5777, 1108, 8838444320198753222),
     ];
     assert_eq!(got, want);
 }

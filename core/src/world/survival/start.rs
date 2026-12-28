@@ -1,6 +1,7 @@
 //! Where you wake up: a place on the first tree that has what the first hours need. It is
 //! searched for, so every seed has one: bare bark, dense moss a few steps ahead, the light
-//! of a fruit, and another branch across a gap that a bridge or two can cross.
+//! of a fruit, and another branch across a gap that a bridge or two can cross. It is a short
+//! way from where the current leaves the trunk.
 
 use super::super::*;
 use super::growths::{
@@ -9,9 +10,10 @@ use super::growths::{
 };
 use super::homes::Limbs;
 use super::Survival;
+use crate::fruits::is_ripe;
 use crate::rng::Rng;
-use crate::solid::{Capsule, CapsuleKind, Solid};
-use crate::tree::generate;
+use crate::solid::{Ball, Capsule, CapsuleKind, Solid};
+use crate::tree::{generate, v3, version_of};
 use rayon::prelude::*;
 use std::f64::consts::TAU;
 
@@ -21,6 +23,9 @@ const OTHER_M: (f64, f64) = (12.0, 90.0);
 /// The gap between them (m), and how far from it you wake up.
 const GAP_M: (f64, f64) = (7.0, 24.0);
 const FROM_GAP_M: (f64, f64) = (28.0, 75.0);
+/// How far it is from the middle of the trunk (m), and at least from what burns.
+const FROM_ROOT_M: (f64, f64) = (500.0, 1000.0);
+const FROM_HEAT_M: f64 = 45.0;
 /// So many gaps are looked at closely.
 const GAPS: usize = 220;
 
@@ -104,6 +109,10 @@ fn judge(s: &Solid, limbs: &Limbs<'_>, on: &OnBranch<'_>, gap: &Gap<'_>) -> Opti
     if here.moss > -0.12 || !(0.12..1.2).contains(&here.light) || here.lichen > 0.25 {
         return None;
     }
+    let burns = |b: &Ball| is_ripe(b.kind) && (hdist(&b.c, &at) - b.r) * r_m < FROM_HEAT_M;
+    if s.balls.iter().any(burns) {
+        return None;
+    }
     let up = scale(&toward(&at, &q), -1.0);
     // nothing else grows out of the bark here, and it isn't a hollow or a lump
     let eye = exp_map(&at, &up, 2.0 / r_m);
@@ -159,9 +168,9 @@ fn judge(s: &Solid, limbs: &Limbs<'_>, on: &OnBranch<'_>, gap: &Gap<'_>) -> Opti
     }
     let ahead = snorm(&orth_to(&toward(&at, &to), &up));
     // a fruit beyond the moss, above the horizon of the branch
-    let fruit = |b: &crate::solid::Ball| {
+    let fruit = |b: &Ball| {
         let d = hdist(&b.c, &at);
-        if b.kind != crate::solid::BallKind::Fruit || d * r_m > 420.0 {
+        if !is_ripe(b.kind) || d * r_m > 420.0 {
             return 0.0;
         }
         let way = toward(&at, &b.c);
@@ -173,10 +182,7 @@ fn judge(s: &Solid, limbs: &Limbs<'_>, on: &OnBranch<'_>, gap: &Gap<'_>) -> Opti
     };
     let shown = s.balls.iter().map(fruit).fold(0.0, f64::max);
     // and one near enough to get to: the currents start there
-    let fruits = s
-        .balls
-        .iter()
-        .filter(|b| b.kind == crate::solid::BallKind::Fruit);
+    let fruits = s.balls.iter().filter(|b| is_ripe(b.kind));
     let near = fruits.map(|b| -mdot(&b.c, &at)).fold(f64::MAX, f64::min);
     let near = near.max(1.0).acosh() * r_m;
     // dark, but not black
@@ -213,6 +219,10 @@ fn search(params: &WorldParams, slot: Cell) -> Option<Found> {
     let r_m = params.r_meters;
     let s = generate(params, slot);
     let mut gaps = gaps(&s, r_m);
+    if version_of(params, slot) == v3::VERSION {
+        let away = |g: &Gap<'_>| hdist(&g.over, &s.root) * r_m;
+        gaps.retain(|g| (FROM_ROOT_M.0..FROM_ROOT_M.1).contains(&away(g)));
+    }
     // not only those of the first branches
     let mut dice = Rng::new(params.seed ^ 0x57a2_70f0);
     let mut some = vec![];

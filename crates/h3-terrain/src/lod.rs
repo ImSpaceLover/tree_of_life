@@ -8,13 +8,15 @@
 
 use crate::cuts::Gap;
 use crate::features::Feature;
+use crate::fruit_mesh;
+use crate::fruits::hangs;
 use crate::lorentz::*;
 use crate::mesh::{self, *};
 use crate::params::WorldParams;
 use crate::shine::Shine;
 use crate::solid::{make_chain, Ball, BallKind, Chain, Grain, Piece, Solid};
 use crate::tiling::*;
-use crate::tree::{grow_bare, largest_fruit, Fruits, AROUND_LIMBS};
+use crate::tree::{around_limbs, grow_bare, largest_fruit, Fruits};
 use h3_space::cull::Ball as Around;
 use std::f64::consts::TAU;
 
@@ -378,7 +380,8 @@ fn add_ball(m: &mut MeshData, map: &M4, b: &Ball, grain: &Grain, d: f64, v: &Vie
     } else {
         let n = sides_for(r, round * tol).min(match b.kind {
             BallKind::Leaf => round_sides(r, mesh::LEAF_SIDES),
-            _ => mesh::FRUIT_SIDES,
+            _ if hangs(b.kind) => fruit_mesh::sides(r),
+            _ => mesh::BALL_SIDES,
         });
         m.clump(map, b, grain, n, (n / 2).max(2));
     }
@@ -487,7 +490,8 @@ pub fn far_growth(
     let g = grow_bare(params, slot);
     let fruit = largest_fruit(params, slot);
     if fruits.is_none() && fruit > 0.0 {
-        let near = |d: &f64| v.missing(d - AROUND_LIMBS, fruit) < v.margin;
+        let around = around_limbs(params, slot);
+        let near = |d: &f64| v.missing(d - around, fruit) < v.margin;
         let mut limbs = g.limbs.iter();
         if limbs.any(|(pts, _)| segments(pts, &v.at).iter().any(near)) {
             return Drawn {
@@ -545,6 +549,7 @@ fn far_mesh(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fruit_mesh::{MAT_FLOWER, MAT_FRUIT, MAT_UNRIPE};
     use crate::solid::spawn_slot;
     use crate::tree::generate;
 
@@ -624,7 +629,9 @@ mod tests {
                 let [a, b, c] = [0, 1, 2].map(|i| &pts[t[i] as usize]);
                 let what = match m.ex[t[0] as usize][2] {
                     MAT_LEAF => 2,
-                    MAT_GLOW => 3,
+                    MAT_GLOW | MAT_FRUIT | MAT_UNRIPE => 3,
+                    // they only stand in the way
+                    MAT_FLOWER => 4,
                     _ => 1,
                 };
                 if a[2].min(b[2]).min(c[2]) < 0.05 || !wanted(what) {
@@ -661,7 +668,7 @@ mod tests {
         let k = ch.pts.len() / 2;
         let fruits = Fruits::of(&params, t.slot);
         let (mut seen, mut glow) = ([0.0; 4], [0.0; 2]);
-        for away in [1.5, 2.5, 3.5] {
+        for away in [1.2, 2.0, 3.0] {
             let at = exp_map(&ch.pts[k], &ch.e1[k], away);
             let z = toward(&at, &ch.pts[k]);
             let [_, x, y] = complete_basis(&at, &[z]);

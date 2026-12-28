@@ -497,6 +497,8 @@ fn holding_dig_keeps_digging_deeper() {
         w.player.grounded && w.stats.voxel_nodes > 0
     });
     assert!(w.player.grounded);
+    // you still slide from the landing, and flying would keep that
+    run(&mut w, 60, f);
     // hover where you stand, looking straight down, and hold dig
     let mut fly = f;
     fly.player.toggle_fly = true;
@@ -1050,9 +1052,13 @@ fn scenario_fingerprint_is_frame_rate_independent() {
     }
     let (slow, slow_base, a) = scenario(1.0 / 30.0);
     let (fast, fast_base, b) = scenario(1.0 / 120.0);
-    assert_eq!((a.len(), b.len()), (1, 1), "the dig left an item");
-    let apart = a[0].dist(&b[0]) * params().r_meters;
-    assert!(apart < 0.01, "the item is {apart} m from where it was");
+    // one of bark, and one of what is under it
+    assert!(!a.is_empty(), "the dig left an item");
+    assert_eq!(a.len(), b.len());
+    for (a, b) in a.iter().zip(&b) {
+        let apart = a.dist(b) * params().r_meters;
+        assert!(apart < 0.01, "the item is {apart} m from where it was");
+    }
     assert_eq!(
         slow_base, fast_base,
         "the two runs settled on different ticks"
@@ -1783,11 +1789,11 @@ fn a_creature_beside_a_fruit_is_lit_from_there() {
     let fruits: Vec<_> = t
         .balls
         .iter()
-        .filter(|b| b.kind == BallKind::Fruit)
+        .filter(|b| b.kind == BallKind::Mango)
         .collect();
-    // one that doesn't hang in a bunch
+    // one that outshines the rest of its bunch
     let alone = |b: &&&crate::solid::Ball| {
-        let close = |o: &&&crate::solid::Ball| hdist(&o.c, &b.c) < 0.15;
+        let close = |o: &&&crate::solid::Ball| hdist(&o.c, &b.c) < 0.15 && o.r > 0.3 * b.r;
         fruits.iter().filter(close).count() == 1
     };
     let lone = fruits.iter().filter(alone);
@@ -1822,6 +1828,64 @@ fn a_creature_beside_a_fruit_is_lit_from_there() {
         let long = lit[0].hypot(lit[1]).hypot(lit[2]);
         assert!(lit[2] < -0.95 * long && long > 0.5 * lit[3], "{lit:?}");
         w.camera.frame = kept;
+    }
+}
+
+/// What hangs in a tree is solid. Ripe fruits burn, more the nearer you are, and creatures
+/// too; the others are harmless.
+#[test]
+fn ripe_fruits_burn_and_all_that_hangs_is_solid() {
+    use crate::solid::{spawn_slot, BallKind};
+    let mut w = settled();
+    let r_m = w.params.r_meters;
+    let t = generate(&w.params, spawn_slot());
+    let you = w.body_pos().in_chart(t.slot);
+    let place = |p: &V4| {
+        let mut at = Position::new(t.slot, *p);
+        at.rechart();
+        at
+    };
+    for kind in [BallKind::Flower, BallKind::Unripe, BallKind::Mango] {
+        let of_kind = t.balls.iter().filter(|b| b.kind == kind);
+        let near = |b: &&crate::solid::Ball| hdist(&b.c, &you);
+        let b = of_kind.min_by(|a, b| near(a).total_cmp(&near(b))).unwrap();
+        w.teleport_to(place(&exp_map(&b.c, &b.way, b.r + 60.0 / r_m)));
+        w.wait_for_ground(Duration::from_secs(60));
+        assert!(w.snap.complete);
+        // beyond its far end, where nothing else of the bunch is
+        let (far, _) = crate::fruits::skin(kind, [1.0, 0.0, 0.0]);
+        let end = if kind == BallKind::Flower { 0.3 } else { far };
+        let at = |m: f64| place(&exp_map(&b.c, &b.way, end * b.r + m / r_m));
+        let deep = |m: f64| w.query().sample(&at(m)).unwrap() * r_m;
+        assert!(deep(0.5).abs() < 0.8, "{kind:?}: {} at its skin", deep(0.5));
+        if kind != BallKind::Flower {
+            assert!(deep(-3.0) < -1.5, "{kind:?}: {} inside", deep(-3.0));
+        }
+        let heat = [40.0, 15.9, 8.0, 0.5].map(|m| w.heat(&at(m)));
+        if kind != BallKind::Mango {
+            // the ripe ones of its bunch are felt here as well
+            let field = w.snap.fields.get(&at(0.5).cell).unwrap();
+            assert!(field.to_ripe(&at(0.5).p) * r_m > 0.0);
+            continue;
+        }
+        assert_eq!(heat[0], 0.0, "{heat:?}");
+        assert!((3.0..4.0).contains(&heat[1]) && heat[3] == 25.0, "{heat:?}");
+        assert!(heat[1] < heat[2] && heat[2] < heat[3], "{heat:?}");
+        // a second at a touch, for you and for a spider
+        let hot = at(0.5);
+        w.teleport_to(hot);
+        let e = w.engine.store.spawn(KIND_SPIDER, hot);
+        w.engine.spatial.insert(e, hot);
+        w.apply_commands();
+        let health = |w: &World, e| w.engine.store.health(e).unwrap();
+        let before = [health(&w, w.engine.body), health(&w, e)];
+        for _ in 0..60 {
+            w.tick_heat();
+        }
+        let after = [health(&w, w.engine.body), health(&w, e)];
+        let lost = before[0] - after[0];
+        assert!((24.0..26.0).contains(&lost), "{before:?} {after:?}");
+        assert!(after[1] < before[1], "{before:?} {after:?}");
     }
 }
 

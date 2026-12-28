@@ -228,36 +228,118 @@ vec3 bark(Bark b, vec3 base, float r, float d, float to_light, float all, float 
 	return mix(col, vec3(0.30, 0.36, 0.22) * under * mix(1.0, tuft, 0.6), 0.8 * lichen * open);
 }
 
-// A clump of leaves, painted: the light on it falls in four tones, cool in the shade and
-// warm by a fruit, and the dabs move the edges between them. No light has a gradient.
-// `at` is the direction from its middle, `r` its radius.
-vec3 painted(vec4 h, float d, vec4 n, vec3 base, vec3 at, float r, float open, float e) {
+// Where a pixel is on something round: its texel, on the side of the cube around it that it
+// lies on.
+struct Round {
+	// the direction from the middle of the shape to that of the texel
+	vec3 at;
+	ivec2 texel;
+	// tells the six sides apart
+	int side;
+	float shown;
+	vec2 off;
+	// how far apart two texels are, or two pixels where those are farther
+	float px;
+};
+
+// `at` is the direction from the middle, `r` how far that is, `size` (m) that of the smallest
+// texels and `from` how far away (m) they start to grow.
+Round round_at(vec3 at, float r, float d, float size, float from) {
 	at = normalize(at);
 	vec3 ax = dFdx(at);
 	vec3 ay = dFdy(at);
-	float px = length(abs(ax) + abs(ay));
-	float head = hyp_facing(h, n);
-	// Its texels, on the side of the cube that it lies on. Angles instead of lengths make
-	// those at the corners as large as those in the middle.
+	Round t;
+	// Angles instead of lengths make texels at the corners as large as those in the middle.
 	vec3 big = abs(at);
 	int axis = big.x > big.y ? (big.x > big.z ? 0 : 2) : (big.y > big.z ? 1 : 2);
 	float m = at[axis];
 	vec2 q = across(at, axis) / m;
 	float half_side = 0.7853982;
-	float many = texels_in(half_side * r, leaf_texel_m);
+	float many = texels_in(half_side * r, size);
 	vec2 unit = many / half_side / (1.0 + q * q);
 	vec2 x = atan(q) / half_side * many;
 	vec2 dx = unit * (across(ax, axis) - q * ax[axis]) / m;
 	vec2 dy = unit * (across(ay, axis) - q * ay[axis]) / m;
-	float twice = exp2(float(level_at(x, dx, dy, d, 2.0 * coarse_m * leaf_texel_m / texel_m, int(log2(many) - 1.5))));
+	float twice = exp2(float(level_at(x, dx, dy, d, from, int(log2(many) - 1.5))));
+	x /= twice;
+	many /= twice;
+	Texel one = texel_at(x, dx / twice, dy / twice);
+	t.at = normalize(on_side(tan((x + one.to_mid) / many * half_side), 1.0, axis)) * sign(m);
+	t.texel = ivec2(floor(x)) + 4096;
+	t.side = axis + (m > 0.0 ? 3 : 0);
+	t.shown = one.shown;
+	t.off = one.off;
+	t.px = max(length(abs(ax) + abs(ay)), half_side / many * one.shown);
+	return t;
+}
+
+// The skin of a fruit: an orange ring around a brown circle at the stem, then its own color
+// in a few calm tones, and one large highlight on one side. `at` is the direction from its
+// middle in its own axes, whose x runs from the stem to the other end.
+vec3 fruit_skin(Round t, vec3 base, float ripe) {
+	float rough = t.shown * (dice(t.texel, 20 + t.side) - 0.5);
+	// how far from the stem, in turns of half a circle, with a slightly ragged edge
+	float down = acos(clamp(-t.at.x, -1.0, 1.0)) / 3.1415927 + 0.014 * rough;
+	// deeper on the side away from the highlight and toward both ends
+	const vec3 SHINY = vec3(-0.38, 0.80, 0.46);
+	float light = dot(t.at, SHINY);
+	float tone = tones(0.70 + 0.34 * light + 0.05 * rough, 5.0);
+	vec3 deep = ripe > 0.5 ? vec3(1.0, 0.42, 0.07) : vec3(0.13, 0.24, 0.05);
+	vec3 col = mix(deep, base, clamp(tone, 0.0, 1.0));
+	float soft = 0.004 + 0.02 * (1.0 - t.shown);
+	// the highlight is longer than wide, with a paler rim of a texel or two
+	vec3 off = t.at - SHINY;
+	off.x *= 0.62;
+	float spot = length(off) + 0.035 * rough;
+	vec3 pale = ripe > 0.5 ? vec3(1.0, 0.96, 0.82) : vec3(0.62, 0.78, 0.40);
+	col = mix(col, pale, 0.45 * (1.0 - smoothstep(-soft, soft, spot - 0.34)));
+	col = mix(col, pale, 0.90 * (1.0 - smoothstep(-soft, soft, spot - 0.25)));
+	vec3 ring = ripe > 0.5 ? vec3(0.95, 0.27, 0.02) : vec3(0.30, 0.20, 0.03);
+	col = mix(ring, col, smoothstep(-soft, soft, down - 0.19));
+	vec3 brown = ripe > 0.5 ? vec3(0.36, 0.145, 0.048) : vec3(0.19, 0.095, 0.032);
+	return mix(brown, col, smoothstep(-soft, soft, down - 0.14));
+}
+
+// A flower: dark red in the middle, with pink petals, paler at the tips. `at` is how far out on
+// a petal and how far from its middle line, in radii `r`; `which` petal.
+vec3 petals(vec2 at, float r, float d, float which, vec3 base) {
+	float many = texels_in(r, texel_m);
+	vec2 x = at * many;
+	vec2 dx = dFdx(at) * many;
+	vec2 dy = dFdy(at) * many;
+	float twice = exp2(float(level_at(x, dx, dy, d, coarse_m, int(max(log2(many) - 2.5, 0.0)))));
 	x /= twice;
 	many /= twice;
 	Texel t = texel_at(x, dx / twice, dy / twice);
-	at = normalize(on_side(tan((x + t.to_mid) / many * half_side), 1.0, axis)) * sign(m);
+	ivec2 i = ivec2(floor(x)) + 4096;
+	int side = 70 + int(which + 0.5);
+	vec2 mid = (x + t.to_mid) / many;
+	float rough = t.shown * (dice(i, side) - 0.5);
+	if (which > 4.5) { // the heart, with a few yellow stamens
+		return mix(vec3(0.10, 0.004, 0.010) * (1.0 + rough), vec3(0.95, 0.60, 0.10), t.shown * step(0.8, dice(i, side + 1)));
+	}
+	// streaks run out along the petal
+	float streak = t.shown * (dice(ivec2(i.x >> 2, i.y), side + 10) - 0.5);
+	float out_ = tones(1.18 * mid.x + 0.16 * streak + 0.10 * rough - 0.25 * abs(mid.y), 7.0);
+	vec3 col = mix(vec3(0.14, 0.004, 0.012), vec3(0.72, 0.07, 0.28), smoothstep(0.08, 0.24, out_));
+	col = mix(col, vec3(0.96, 0.30, 0.60), smoothstep(0.24, 0.42, out_));
+	col = mix(col, base, smoothstep(0.48, 0.80, out_));
+	// a darker fold down the middle
+	float fold = (1.0 - smoothstep(0.02, 0.05, abs(mid.y))) * (1.0 - smoothstep(0.5, 0.85, mid.x));
+	return col * (1.0 - 0.35 * fold) * (1.0 + 0.25 * rough);
+}
+
+// A clump of leaves, painted: the light on it falls in four tones, cool in the shade and
+// warm by a fruit, and the dabs move the edges between them. No light has a gradient.
+// `at` is the direction from its middle, `r` its radius.
+vec3 painted(vec4 h, float d, vec4 n, vec3 base, vec3 at, float r, float open, float e) {
+	float head = hyp_facing(h, n);
+	Round t = round_at(at, r, d, leaf_texel_m, 2.0 * coarse_m * leaf_texel_m / texel_m);
+	at = t.at;
+	float px = t.px;
 	// a texel is all of one tone
 	e = max(e + dot(vec2(dFdx(e), dFdy(e)), t.off), 0.0);
-	px = max(px, half_side / many * t.shown);
-	float leaf = t.shown * (dice(ivec2(floor(x)) + 4096, 6 + axis + (m > 0.0 ? 3 : 0)) - 0.5);
+	float leaf = t.shown * (dice(t.texel, 6 + t.side) - 0.5);
 
 	vec3 side = pow(abs(at), vec3(8.0));
 	side /= side.x + side.y + side.z;
@@ -339,9 +421,36 @@ void fragment() {
 		float plates = sin(a * 2.1 + 2.4 * sin(t * 7.0 + a * 0.6)) * sin(t * 13.0 + 1.7 * sin(a * 1.3));
 		base *= 0.8 + 0.2 * smoothstep(-0.6, 0.6, plates);
 	}
+	float glow = 0.0;
+	bool flower = mat > 0.6 && mat < 0.67;
+	bool ripe = mat > 1.1;
+	bool fruit = ripe || (mat >= 0.67 && mat < 0.75);
+	if (flower) {
+		// petals are thin: light comes through
+		float facing = md(n, vshine);
+		n = facing < 0.0 ? -n : n;
+		base = petals(vex.xy, vex.w, d, vrun, base);
+	} else if (fruit) {
+		Round t = round_at(vec3(vex.x, vex.y, vex.w), vsize, d, texel_m, coarse_m);
+		base = fruit_skin(t, base, ripe ? 1.0 : 0.0);
+		// hotter in the middle, in steps of whole texels
+		glow = max(hyp_facing(h, n), 0.0);
+		glow = clamp(glow + dot(vec2(dFdx(glow), dFdy(glow)), t.off), 0.0, 1.0);
+		glow += 0.05 * t.shown * (dice(t.texel, 60 + t.side) - 0.5);
+		glow = mix(glow, tones(glow, 4.0), t.shown);
+	}
 	float e = hyp_shine(n, vshine, vall);
-	vec3 col = mat > 0.4 && mat < 0.75 ? painted(h, d, n, base, vec3(vex.x, vex.y, vex.w), vsize, open, e)
-		: hyp_lit(h, d, n, base, mat, open, e);
+	vec3 col;
+	if (ripe) {
+		col = base * (1.0 + 0.75 * pow(max(glow, 0.0), 1.5));
+	} else if (fruit) {
+		// a quarter of a ripe one's light is its own
+		col = 0.45 * base + hyp_lit(h, d, n, base, 0.0, open, e);
+	} else if (mat > 0.4 && mat < 0.6) {
+		col = painted(h, d, n, base, vec3(vex.x, vex.y, vex.w), vsize, open, e);
+	} else {
+		col = hyp_lit(h, d, n, base, flower ? 0.0 : mat, open, e);
+	}
 	if (mat < 0.75) {
 		col = hyp_ring(col, h);
 	}

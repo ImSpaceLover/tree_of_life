@@ -59,7 +59,9 @@ impl Gait {
     /// The weaver: the spider, half as large again.
     pub fn weaver() -> Gait {
         let mut g = Gait::spider().larger(1.5);
-        g.step_time = (0.12, 0.36);
+        g.step_time = (0.1, 0.3);
+        // it steps early: on rough bark its body would wait for the last feet
+        g.drift *= 0.8;
         g
     }
 

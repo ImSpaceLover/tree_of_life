@@ -146,7 +146,9 @@ Start with a single living tree. Other structures include independent spider nes
 
 - **Few and giant.** At most three or four trees are in view, and about two once there are landmarks. Each is wide, with many branches and many fruits: the same amount of wood and leaves, in fewer trees.
 - **Trunks look like trunks.** They are thick and long. Their ridges run along the trunk, never around it.
-- **Fruits hang on twigs** that stick out of the branches, sometimes several together. They never grow out of a branch directly.
+- **Fruits hang on twigs** that stick out of the branches, in bunches of large and small ones that almost touch. They never grow out of a branch directly. They have the shape of a mango and hang by the thick end.
+- **The skin of a fruit is calm:** light yellow in a few soft tones, an orange ring near the stem, a brown circle inside it that is never nearly black, and one large pale highlight on one side. No dark spots and no speckles. A quarter of the fruits is unripe: smaller, green and dim.
+- **Some branches bloom** instead: flowers with a dark red middle and pink petals, paler at the tips, without a glow.
 - **The surface is never empty.** Moss, lichen, knots, knotholes, burls, drips of resin and glowing mushrooms grow on it, anchored in the ground.
 
 ### Ground cover at walking height

@@ -215,12 +215,15 @@ pub(super) fn refresh_grid(grid: &RefCell<GridCache>, key: (usize, usize, u64)) 
 }
 
 impl SnapField<'_> {
-    /// The field at `p` in the chart of `cell`, blended between the grid's corners, and
-    /// no greater than a step you can trust.
+    /// The field at `p` in the chart of `cell`, blended between the grid's corners, with
+    /// what hangs there, and no greater than a step you can trust.
     fn blended(&self, cell: Cell, p: &V4) -> f64 {
         let (c, m) = locate(cell, p);
         let q = if c == cell { *p } else { m.apply(p) };
-        self.capped(c, &q, self.uncapped(c, &q))
+        let ground = self.capped(c, &q, self.uncapped(c, &q));
+        // what hangs in a tree is as solid, but nobody digs it
+        let fruits = self.snap.fields.get(&c).map_or(FAR, |f| f.to_fruit(&q));
+        ground.min(fruits)
     }
     /// The same at `q` in its own cell `c`, however far the ground is.
     fn uncapped(&self, c: Cell, q: &V4) -> f64 {

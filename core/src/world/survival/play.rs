@@ -44,8 +44,32 @@ struct Act {
 
 impl Bot {
     fn new(seed: u32) -> Bot {
+        Bot::within(tree(seed))
+    }
+
+    /// In a world somebody was in when trees were of version 2.
+    fn among_old_trees(seed: u32) -> Bot {
+        let mut w = World::new(WorldParams {
+            seed,
+            ..Default::default()
+        });
+        w.been.visit(crate::tree::anchor(seed, spawn_slot()), 2);
+        w.params.older = w.been.older(GEN_VERSION);
+        w.sent_params = w.params.clone();
+        let _ = w.tx.send(Cmd::SetParams(w.params.clone()));
+        let _ = w.tx.send(Cmd::Regenerate);
+        w.forget_ground();
+        w.start_survival();
+        w.wait_for_ground(std::time::Duration::from_secs(60));
+        let mut b = Bot::within(w);
+        b.rest(60);
+        know_all(&mut b.w);
+        b
+    }
+
+    fn within(w: World) -> Bot {
         Bot {
-            w: tree(seed),
+            w,
             ticks: 0,
             deaths: 0,
             tell: std::env::var("TELL").is_ok(),
@@ -669,7 +693,7 @@ fn leave(seed: u32) {
 
 #[test]
 fn a_current_takes_you_to_another_tree() {
-    let mut b = Bot::new(2);
+    let mut b = Bot::among_old_trees(2);
     let home = b.w.nearest_tree().unwrap();
     b.rest(120);
     // at the nearest fruit, on the side its current leaves it

@@ -306,10 +306,10 @@ impl World {
             let Some(f) = placing::stand_on(&Ground(self.field()), &f) else {
                 continue;
             };
-            if !self.make_room(homes, h.kind == KIND_FEEDER) {
+            let at = f.anchor.pos();
+            if self.heat(&at) > 0.0 || !self.make_room(homes, h.kind == KIND_FEEDER) {
                 continue;
             }
-            let at = f.anchor.pos();
             let e = self.engine.store.spawn(h.kind, at);
             self.engine.spatial.insert(e, at);
             self.engine.bus.push(Event::Spawned { e });

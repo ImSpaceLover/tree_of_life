@@ -5,7 +5,7 @@
 use crate::lorentz::*;
 use crate::params::*;
 use crate::tiling::*;
-use crate::tree::{seed_of, Seed, ROOT_BOX};
+use crate::tree::{seed_of, Lattice, OLD};
 use std::cmp::Ordering;
 use std::collections::{BinaryHeap, HashSet};
 
@@ -14,6 +14,8 @@ pub struct SlotCand {
     pub slot: Cell,
     /// Distance from the viewer to the solid's root (or to the slot, if unknown).
     pub d: f64,
+    /// Which slots it is one of: this says how far from its root it reaches.
+    pub lattice: &'static Lattice,
 }
 
 struct Item(f64, Cell);
@@ -34,74 +36,88 @@ impl Ord for Item {
     }
 }
 
-/// How far from its root a tree is looked for when it is only drawn. This keeps the cost
-/// down: 0.5 R more is three times as many trees. Limbs reach out to 4 R, and 4.5 R in
-/// version 2, but taper, so what is left out is a thousandth of what there is to see: thin
-/// limbs less than 10 pixels wide near the edge of the view, in the haze. In version 2 the
-/// clumps of leaves on them are up to 40 pixels wide. They appear when you come closer.
-pub const VISIBLE_REACH: f64 = 3.0;
-
 /// Slots whose solid's root lies within `lim` of the viewer at chart point `p` of
 /// `cell`, sorted by that distance.
-///
-/// Roots lie in a small box of their slot (`tree::ROOT_BOX`), so per layer of slots
-/// the ones in question form a disc, and only those are asked for their root.
 pub fn rooted_within(params: &WorldParams, cell: Cell, p: &V4, lim: f64) -> Vec<SlotCand> {
-    let [x, y, z] = to_half(p);
-    let ([lo, hi], [low, high]) = ROOT_BOX;
-    let cosh = lim.cosh();
+    coming_within(params, cell, p, |_| lim)
+}
+
+/// The same, where how far a root may be depends on how far its tree reaches.
+///
+/// Roots lie in a small box of their slot (`Lattice::roots`), so per layer of slots
+/// the ones in question form a disc, and only those are asked for their root.
+pub fn coming_within(
+    params: &WorldParams,
+    cell: Cell,
+    p: &V4,
+    lim: impl Fn(&Lattice) -> f64,
+) -> Vec<SlotCand> {
     let mut out = vec![];
-    // layers whose boxes reach between the lowest and the highest point in range
-    let first = ((z * (-lim).exp() / high).log2().floor()) as i64 + cell.k;
-    let last = ((z * lim.exp() / low).log2().ceil()) as i64 + cell.k;
-    let top = |k: i64| block_of(Cell::new(0, 0, k), SLOT).k;
-    let mut k = top(first);
-    while k <= top(last) {
-        let sig = pow2(k - cell.k);
-        // cosh d = 1 + (h² + (z − w)²) / (2 z w): the widest reach h over the box's w
-        let w = (z * cosh).clamp(low * sig, high * sig);
-        let h2 = 2.0 * z * w * (cosh - 1.0) - (z - w) * (z - w);
-        if h2 >= 0.0 {
-            let h = h2.sqrt() / sig;
-            // the viewer in units of slots, from the slot over the cell's corner; whole
-            // numbers and fractions apart, so nothing is lost far from the origin
-            let split = |i: i64, x: f64| {
-                let n = k - cell.k;
-                if n >= 0 {
-                    let base = i >> n;
-                    (base, (i - (base << n)) as f64 / sig + x / sig)
-                } else {
-                    (i << -n, x / sig)
-                }
-            };
-            let ((i, u), (j, v)) = (split(cell.i, x), split(cell.j, y));
-            for a in (u - h - hi).ceil() as i64..=(u + h - lo).floor() as i64 {
-                let da = (a as f64 + lo - u).max(u - a as f64 - hi).max(0.0);
-                let hb = (h * h - da * da).max(0.0).sqrt();
-                for b in (v - hb - hi).ceil() as i64..=(v + hb - lo).floor() as i64 {
-                    let slot = Cell::new(i + a, j + b, k);
-                    let seed = Seed::of(params, slot);
-                    if !seed.may_grow(params) {
-                        continue;
-                    }
-                    let r = to_half(&seed.root());
-                    let at = [r[0] + a as f64, r[1] + b as f64, r[2]];
-                    let d = half_dist([u, v, z / sig], at);
-                    if d < lim && seed.grows(params) {
-                        out.push(SlotCand { slot, d });
-                    }
-                }
-            }
-        }
-        k += SLOT;
+    for lattice in Lattice::of(params) {
+        discs(params, lattice, cell, p, lim(lattice), &mut out);
     }
     out.sort_by(|a, b| a.d.total_cmp(&b.d));
     out
 }
 
-/// Slots whose boxes (or, in a world of trees, roots) lie within `root_lim` of the viewer
-/// at chart point `p` of `cell`, nearest first: a search from slot to slot. It is for
-/// worlds of one whole shape, which fills its slot; trees have [`rooted_within`].
+fn discs(
+    params: &WorldParams,
+    lattice: &'static Lattice,
+    cell: Cell,
+    p: &V4,
+    lim: f64,
+    out: &mut Vec<SlotCand>,
+) {
+    let [x, y, z] = to_half(p);
+    let ([lo, hi], [low, high]) = lattice.roots;
+    let cosh = lim.cosh();
+    // layers whose boxes reach between the lowest and the highest point in range
+    let first = ((z * (-lim).exp() / high).log2().floor()) as i64 + cell.k;
+    let last = ((z * lim.exp() / low).log2().ceil()) as i64 + cell.k;
+    for k in (first..=last).filter(|k| lattice.on_layer(*k)) {
+        let sig = pow2(k - cell.k);
+        // cosh d = 1 + (h² + (z − w)²) / (2 z w): the widest reach h over the box's w
+        let w = (z * cosh).clamp(low * sig, high * sig);
+        let h2 = 2.0 * z * w * (cosh - 1.0) - (z - w) * (z - w);
+        if h2 < 0.0 {
+            continue;
+        }
+        let h = h2.sqrt() / sig;
+        // the viewer in units of slots, from the slot over the cell's corner; whole
+        // numbers and fractions apart, so nothing is lost far from the origin
+        let split = |i: i64, x: f64| {
+            let n = k - cell.k;
+            if n >= 0 {
+                let base = i >> n;
+                (base, (i - (base << n)) as f64 / sig + x / sig)
+            } else {
+                (i << -n, x / sig)
+            }
+        };
+        let ((i, u), (j, v)) = (split(cell.i, x), split(cell.j, y));
+        for a in (u - h - hi).ceil() as i64..=(u + h - lo).floor() as i64 {
+            let da = (a as f64 + lo - u).max(u - a as f64 - hi).max(0.0);
+            let hb = (h * h - da * da).max(0.0).sqrt();
+            for b in (v - hb - hi).ceil() as i64..=(v + hb - lo).floor() as i64 {
+                let slot = Cell::new(i + a, j + b, k);
+                if !lattice.may_grow(params, slot) {
+                    continue;
+                }
+                let root = lattice.root(params, slot);
+                let r = to_half(&root);
+                let at = [r[0] + a as f64, r[1] + b as f64, r[2]];
+                let d = half_dist([u, v, z / sig], at);
+                if d < lim && lattice.grows(params, slot, &root) {
+                    out.push(SlotCand { slot, d, lattice });
+                }
+            }
+        }
+    }
+}
+
+/// Slots of a test world whose boxes (or, where a shape doesn't fill its slot, roots) lie
+/// within `root_lim` of the viewer at chart point `p` of `cell`, nearest first: a search
+/// from slot to slot. It is for worlds of one whole shape; trees have [`rooted_within`].
 pub fn candidate_slots(
     params: &WorldParams,
     cell: Cell,
@@ -136,7 +152,11 @@ pub fn candidate_slots(
                 hdist(p, &chart_map(s, cell).apply(&root))
             };
             if dr < root_lim {
-                out.push(SlotCand { slot: s, d: dr });
+                out.push(SlotCand {
+                    slot: s,
+                    d: dr,
+                    lattice: &OLD,
+                });
             }
         }
         let mut visit = |c: Cell, heap: &mut BinaryHeap<Item>| {
@@ -192,12 +212,16 @@ pub fn candidate_slots(
 mod tests {
     use super::*;
     use crate::solid::spawn_slot;
+    use crate::tree::NEW;
 
     /// Counting discs layer by layer finds what the search from slot to slot finds, near
     /// the origin and at the world's edge.
     #[test]
     fn both_searches_agree() {
-        let params = WorldParams::default();
+        let params = WorldParams {
+            test: crate::testworld::TestWorld::Cylinder,
+            ..WorldParams::default()
+        };
         for (cell, p) in [
             (Cell::new(55, 58, 0), to_h(0.6, 0.45, 1.03)),
             (Cell::new(-3, 7, 4), to_h(0.01, 0.99, 1.99)),
@@ -232,7 +256,7 @@ mod tests {
         let _ = spawn_slot();
         let mut prev: Vec<Cell> = vec![];
         for range in [2.9, 3.5, 4.2, 5.0, 5.5] {
-            let c = rooted_within(&params, cell, &p, range + VISIBLE_REACH);
+            let c = rooted_within(&params, cell, &p, range + NEW.visible);
             let set: HashSet<Cell> = c.iter().map(|x| x.slot).collect();
             for s in &prev {
                 assert!(set.contains(s), "range {range} lost slot {s:?}");
@@ -246,6 +270,7 @@ mod tests {
 /// gather takes.
 pub mod probes {
     use super::*;
+    use crate::tree::NEW;
 
     pub fn counts() -> Vec<(String, f64)> {
         let params = WorldParams::default();
@@ -254,7 +279,7 @@ pub mod probes {
         let mut out = vec![];
         for range in [2.9, 4.0, 5.5] {
             let t = std::time::Instant::now();
-            let c = rooted_within(&params, cell, &p, range + VISIBLE_REACH);
+            let c = rooted_within(&params, cell, &p, range + NEW.visible);
             let us = t.elapsed().as_secs_f64() * 1e6;
             eprintln!("range {range}: {} cands in {:?}", c.len(), t.elapsed());
             out.push((format!("cands_{range}"), c.len() as f64));

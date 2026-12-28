@@ -166,22 +166,13 @@ pub fn kind_of(seed: u32, slot: Cell) -> &'static Kind {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::params::WorldParams;
 
     /// You start in a forest, most neighbours are alike, and no kind is far away.
     #[test]
     fn forests_are_large_and_all_kinds_near() {
         let (mut alike, mut all) = (0, 0);
         for seed in [7, 1, 12345, 99] {
-            let p = WorldParams {
-                seed,
-                ..WorldParams::default()
-            };
-            let around = |slot: Cell, by: f64| -> Vec<Cell> {
-                let root = crate::tree::anchor(seed, slot).p;
-                let near = crate::visibility::rooted_within(&p, slot, &root, by);
-                near.iter().map(|c| c.slot).collect()
-            };
+            let around = |slot: Cell, by: f64| crate::tree::old_slots(seed, slot, by);
             let near = around(spawn_slot(), 9.0);
             assert_eq!(kind_of(seed, near[0]), &FOREST);
             for kind in KINDS {

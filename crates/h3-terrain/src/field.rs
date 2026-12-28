@@ -10,6 +10,7 @@ use crate::bake::{Baker, CellEdits};
 use crate::bark;
 use crate::edits::EditOp;
 use crate::features::{self, smin, Feature, Shaped, Stuff};
+use crate::fruits::{is_ripe, Body};
 use crate::lorentz::*;
 use crate::materials::{self, Makeup, Tally};
 use crate::params::SLOT;
@@ -44,6 +45,8 @@ pub struct CellField {
     pub makeup: Makeup,
     /// What shines on each tree in here.
     pub shine: Vec<(Cell, Arc<Shine>)>,
+    /// What hangs here. It is not ground: only who moves about asks for it.
+    pub fruits: Vec<Body>,
 }
 
 /// So much ground under a mushroom has to be left, and so much room above it (R).
@@ -127,6 +130,16 @@ impl CellField {
     #[inline]
     pub fn edited_at(&self, i: u32, j: u32, k: u32) -> Option<f64> {
         self.edits.as_ref()?.get(i, j, k)
+    }
+    /// How far (R) the nearest fruit or flower is.
+    pub fn to_fruit(&self, p: &V4) -> f64 {
+        let far = self.fruits.iter().map(|f| f.sdf(p));
+        far.fold(FAR, f64::min)
+    }
+    /// How far the nearest ripe fruit is.
+    pub fn to_ripe(&self, p: &V4) -> f64 {
+        let ripe = self.fruits.iter().filter(|f| is_ripe(f.kind));
+        ripe.map(|f| f.sdf(p)).fold(FAR, f64::min)
     }
     /// The generated terrain at `p`, before any edits.
     pub fn eval_base(&self, p: &V4) -> f64 {
@@ -489,6 +502,8 @@ fn grown_in(
         f.shine.push((*slot, t.shine.clone()));
         let feature = |i: &u32| t.features[*i as usize].transformed(&m);
         f.features.extend(here.features.iter().map(feature));
+        let fruit = |i: &u32| Body::of(&t.balls[*i as usize]).transformed(&m);
+        f.fruits.extend(here.fruits.iter().map(fruit));
     }
     f
 }
@@ -639,7 +654,7 @@ mod tests {
     use super::*;
     use crate::params::WorldParams;
     use crate::solid::spawn_slot;
-    use crate::tree::{generate, v2};
+    use crate::tree::{build, generate, v2};
     use std::f64::consts::TAU;
 
     /// The ground is the same whichever tree was loaded first, or what you dug where two
@@ -647,11 +662,10 @@ mod tests {
     #[test]
     fn the_order_of_loading_does_not_show() {
         let params = WorldParams::default();
-        let root = crate::tree::seed_of(&params, spawn_slot()).0;
-        let near = crate::visibility::rooted_within(&params, spawn_slot(), &root, 7.0);
-        let trees: Vec<_> = (near.iter())
-            .map(|c| Arc::new(generate(&params, c.slot)))
-            .collect();
+        // of version 2: later ones rarely touch
+        let near = crate::tree::old_slots(params.seed, spawn_slot(), 7.0);
+        let tree = |s: Cell| build(s, v2::grow(params.seed, &params.rules, s));
+        let trees: Vec<_> = near.into_iter().map(|s| Arc::new(tree(s))).collect();
         let solids: HashMap<Cell, _> = trees.iter().map(|t| (t.slot, t.clone())).collect();
         let index = |order: &mut dyn Iterator<Item = &Arc<Solid>>| {
             let mut index = FieldIndex::new();

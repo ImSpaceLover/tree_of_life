@@ -8,6 +8,8 @@ pub mod cuts;
 pub mod edits;
 pub mod features;
 pub mod field;
+mod fruit_mesh;
+pub mod fruits;
 pub mod gravity;
 pub mod growing;
 pub mod helpers;

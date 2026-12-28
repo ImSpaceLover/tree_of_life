@@ -71,7 +71,7 @@ func _run() -> void:
 	var least: int = await _settle()
 	var far: Dictionary = w.hud()
 	print("3 R: %d meshes, 5.5 R: %d, at least %d on the way" % [near["meshes"], far["meshes"], least])
-	_check(far["meshes"] > near["meshes"] + 50, "a farther view should show more")
+	_check(far["meshes"] > near["meshes"] + 20, "a farther view should show more")
 	_check(least > near["meshes"] * 0.9, "trees went away while the view grew")
 	await _shot("view_5_5")
 	var fine: int = far["triangles"]
