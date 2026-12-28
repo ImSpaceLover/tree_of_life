@@ -3,7 +3,8 @@
 
 use super::*;
 use crate::field::FAR;
-use crate::gravity::{apply_mod, axis_gravity};
+use crate::gravity::{apply_mod, gravity_of};
+use crate::solid::Capsule;
 use crate::stream::FIELD_MARGIN;
 use h3_engine::query::TerrainQuery;
 use std::collections::HashMap;
@@ -16,6 +17,14 @@ pub struct GridCache {
     pub(super) values: HashMap<(Cell, u32, u32, u32), f64>,
 }
 
+/// What pulls you instead of the branches.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Bent {
+    Nothing,
+    /// A place, so hard (R/s²).
+    Toward(Position, f64),
+}
+
 /// Physics' view of the world: the streamer's snapshot plus edits it has not seen yet.
 ///
 /// Like games that collide against the mesh they draw, physics feels the terrain as
@@ -25,6 +34,9 @@ pub struct GridCache {
 /// you would stand in visible wood (or float over a visible hole).
 pub(crate) struct SnapField<'a> {
     pub(super) snap: &'a Snapshot,
+    /// What you have grown: it pulls like a branch (see `bridges.rs`).
+    pub(super) bridges: &'a [Capsule],
+    pub(super) bent: Option<Bent>,
     pub(super) overlay: &'a [EditOp],
     /// Global scale on terrain gravity (spells, console).
     pub(super) grav: GravityModifier,
@@ -105,6 +117,7 @@ impl SnapField<'_> {
 /// for [`TerrainQuery`] probes.
 pub struct OwnedField {
     pub(super) snap: Arc<Snapshot>,
+    pub(super) bridges: Vec<Capsule>,
     pub(super) overlay: Vec<EditOp>,
     /// Global scale on terrain gravity (spells, console).
     pub(super) grav: GravityModifier,
@@ -122,6 +135,8 @@ impl OwnedField {
     fn snap_field(&self) -> SnapField<'_> {
         SnapField {
             snap: &self.snap,
+            bridges: &self.bridges,
+            bent: None,
             overlay: &self.overlay,
             grav: self.grav,
             girth: self.girth,
@@ -236,11 +251,21 @@ impl SnapField<'_> {
     }
     /// Gravity at `p` in the chart of `cell` (R/s²).
     fn pull(&self, cell: Cell, p: &V4) -> V4 {
+        match self.bent {
+            Some(Bent::Nothing) => return [0.0; 4],
+            Some(Bent::Toward(at, g)) => return scale(&toward(p, &at.in_chart(cell)), g),
+            None => {}
+        }
         if self.snap.gravity.is_empty() {
             return [0.0; 4];
         }
         let to = chart_map(cell, self.snap.center);
-        let g = axis_gravity(&self.snap.gravity, &to.apply(p), self.girth, self.g_main);
+        let g = gravity_of(
+            &[&self.snap.gravity, self.bridges],
+            &to.apply(p),
+            self.girth,
+            self.g_main,
+        );
         apply_mod(&to.linv().apply(&g), self.grav)
     }
 }

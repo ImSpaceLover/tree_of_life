@@ -76,6 +76,12 @@ impl Shaped {
 }
 
 impl Feature {
+    /// Whether any of it may be within `far` (R) of `p`.
+    pub fn near(&self, p: &V4, far: f64) -> bool {
+        let (middle, ch, sh) = self.around;
+        -mdot(p, &middle) < ch * far.cosh() + sh * far.sinh()
+    }
+
     fn new(stuff: Stuff, shape: Shape, at: V4, along: V4, r: [f64; 2], melt: f64) -> Feature {
         let mut x = Feature {
             stuff,

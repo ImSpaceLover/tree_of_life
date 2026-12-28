@@ -19,6 +19,7 @@ func _initialize() -> void:
 		f.store_32(999)
 		f.close()
 	main = load("res://main.tscn").instantiate()
+	main.sandbox = true
 	root.add_child(main)
 	_run.call_deferred()
 

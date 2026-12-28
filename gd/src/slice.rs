@@ -1,0 +1,411 @@
+//! The living tree on screen: all that grows, in one mesh with many instances for each
+//! model, the stations, strands and currents, you with your wand, and what the interface
+//! shows of it.
+
+use crate::HyperWorld;
+use godot::classes::geometry_instance_3d::ShadowCastingSetting;
+use godot::classes::multi_mesh::TransformFormat;
+use godot::classes::{
+    Mesh, MeshInstance3D, MultiMesh, MultiMeshInstance3D, Node, Node3D, PackedScene,
+};
+use godot::prelude::*;
+use h3core::local::LocalFrame;
+use h3core::world::items::SATCHEL;
+use h3core::world::survival::growths::{Growth, Patch, Spot, KNOWN_M, MODELS, MOSS_FAR, NEAR_M};
+use h3core::world::survival::{goods, wand, StationKind, Way};
+use h3core::world::World;
+use std::collections::HashMap;
+
+/// Floats for each instance: where it is, its color, and its own light.
+const EACH: usize = 20;
+/// What grows is laid out around an anchor that is never farther from you than this (m).
+const ANCHOR_M: f64 = 30.0;
+/// It is laid out again when you have gone so far (m), or at most every so many frames.
+const STEP_M: f64 = 2.0;
+const EVERY: u32 = 12;
+
+/// All instances of one model.
+struct Many {
+    id: i64,
+    mesh: Gd<MultiMesh>,
+}
+
+/// One patch, as it goes into the buffers: the model, whether it is small, and the floats.
+type Laid = Vec<(u8, u8, bool, [f32; EACH])>;
+
+#[derive(Default)]
+pub(crate) struct Slice {
+    many: Vec<Option<Many>>,
+    anchor: Option<LocalFrame>,
+    laid: HashMap<Spot, Laid>,
+    seen: u64,
+    at: Option<LocalFrame>,
+    waited: u32,
+    /// Instances and triangles as of the last layout, for the readout.
+    pub(crate) shown: (usize, usize),
+    /// The model of you.
+    pub(crate) wick: Option<i64>,
+    stations: Vec<i64>,
+}
+
+fn instance(anchor: &LocalFrame, p: &Patch, g: &Growth) -> [f32; EACH] {
+    let f = LocalFrame::new(g.frame, anchor.r_meters);
+    let at = anchor.to_m(&g.frame.pos());
+    let axis = |v: [f64; 3]| {
+        let to = anchor.dir_to_m(&g.frame.pos(), &f.dir_to_h(v));
+        to.map(|x| x as f32 * g.size)
+    };
+    let (x, y, z) = (
+        axis([1.0, 0.0, 0.0]),
+        axis([0.0, 1.0, 0.0]),
+        axis([0.0, 0.0, 1.0]),
+    );
+    let from = anchor.dir_to_m(&p.at, &p.light.0);
+    let mut out = [0.0; EACH];
+    for i in 0..3 {
+        out[4 * i] = x[i];
+        out[4 * i + 1] = y[i];
+        out[4 * i + 2] = z[i];
+        out[4 * i + 3] = at[i] as f32;
+        out[8 + 4 + i] = 1.0;
+        out[16 + i] = from[i] as f32;
+    }
+    out[15] = 0.5 + 0.5 * p.open as f32;
+    out[19] = p.light.1 as f32;
+    out
+}
+
+/// The only mesh of a scene file.
+fn mesh_in(node: &Gd<Node>) -> Option<Gd<Mesh>> {
+    if let Ok(mi) = node.clone().try_cast::<MeshInstance3D>() {
+        return mi.get_mesh();
+    }
+    node.get_children().iter_shared().find_map(|c| mesh_in(&c))
+}
+
+/// A scene from `res://models`.
+pub(crate) fn scene(path: &str) -> Option<Gd<Node3D>> {
+    let scene = try_load::<PackedScene>(&format!("res://models/{path}.glb")).ok()?;
+    scene.instantiate()?.try_cast::<Node3D>().ok()
+}
+
+impl HyperWorld {
+    fn many(&mut self, model: usize) -> Option<&mut Many> {
+        self.slice.many.resize_with(MODELS.len(), || None);
+        if self.slice.many[model].is_none() {
+            let mut scene = scene(&format!("growths/{}", MODELS[model]))?;
+            let mesh = mesh_in(&scene.clone().upcast());
+            scene.queue_free();
+            let mesh = mesh?;
+            let own = mesh.surface_get_material(0);
+            let mut mm = MultiMesh::new_gd();
+            mm.set_transform_format(TransformFormat::TRANSFORM_3D);
+            mm.set_use_colors(true);
+            mm.set_use_custom_data(true);
+            mm.set_mesh(&mesh);
+            let mut mi = MultiMeshInstance3D::new_alloc();
+            mi.set_multimesh(&mm);
+            let material = self.models.material(own);
+            let mut ours = material.duplicate_resource();
+            ours.set_shader_parameter("many", &true.to_variant());
+            mi.set_material_override(&ours);
+            // Godot's own culling knows nothing of H³
+            let big = 1.0e7;
+            mi.set_custom_aabb(Aabb::new(Vector3::splat(-big), Vector3::splat(2.0 * big)));
+            mi.set_cast_shadows_setting(ShadowCastingSetting::OFF);
+            let mut root = Node3D::new_alloc();
+            root.add_child(&mi);
+            let frame = self.slice.anchor?;
+            let id = self.add_root(root, frame);
+            let m = self.models.all.get_mut(&id)?;
+            m.meshes = vec![mi.upcast()];
+            // around you: never out of sight
+            m.reach = 1.0e4;
+            self.slice.many[model] = Some(Many { id, mesh: mm });
+        }
+        self.slice.many[model].as_mut()
+    }
+
+    /// Lay out what grows near you, if it has changed or you have gone on.
+    pub(crate) fn update_growths(&mut self) {
+        let Some(s) = &self.world.survival else {
+            for m in std::mem::take(&mut self.slice.many).into_iter().flatten() {
+                self.remove_model(m.id);
+            }
+            self.slice.laid.clear();
+            self.slice.anchor = None;
+            return;
+        };
+        let you = self.world.body_frame();
+        let r_m = you.r_meters;
+        let off = |a: &Option<LocalFrame>| {
+            let far = |a: &LocalFrame| a.anchor.pos().dist(&you.anchor.pos()) * r_m;
+            a.as_ref().map_or(f64::MAX, far)
+        };
+        self.slice.waited += 1;
+        let changed = s.growths.version != self.slice.seen && self.slice.waited >= EVERY;
+        if !changed && off(&self.slice.at) < STEP_M {
+            return;
+        }
+        if off(&self.slice.anchor) > ANCHOR_M {
+            self.slice.anchor = Some(you);
+            self.slice.laid.clear();
+        }
+        let Some(anchor) = self.slice.anchor else {
+            return;
+        };
+        (self.slice.seen, self.slice.waited) = (s.growths.version, 0);
+        self.slice.at = Some(you);
+        let laid = &mut self.slice.laid;
+        laid.retain(|spot, _| s.growths.get(spot).is_some());
+        let mut buffers = vec![vec![]; MODELS.len()];
+        for (spot, p) in s.growths.patches() {
+            let far = p.at.dist(&you.anchor.pos()) * r_m;
+            if far > KNOWN_M {
+                continue;
+            }
+            let all = laid.entry(*spot).or_insert_with(|| {
+                let one =
+                    |g: &Growth| (g.index, g.model, g.prefab().small, instance(&anchor, p, g));
+                p.growths.iter().map(one).collect()
+            });
+            for (index, model, small, floats) in all.iter() {
+                if s.growths.is_cut(spot, *index) || (*small && far > NEAR_M) {
+                    continue;
+                }
+                let bank = far > NEAR_M && MODELS[*model as usize].starts_with("moss_bed");
+                let model = if bank { MOSS_FAR } else { *model } as usize;
+                buffers[model].extend_from_slice(floats);
+            }
+        }
+        let mut shown = (0, 0);
+        for (model, floats) in buffers.into_iter().enumerate() {
+            let n = floats.len() / EACH;
+            if n == 0 && self.slice.many.get(model).is_none_or(|m| m.is_none()) {
+                continue;
+            }
+            let Some(m) = self.many(model) else { continue };
+            if m.mesh.get_instance_count() != n as i32 {
+                m.mesh.set_instance_count(n as i32);
+            }
+            if n > 0 {
+                m.mesh.set_buffer(&PackedFloat32Array::from(floats));
+            }
+            let faces = m.mesh.get_mesh().map_or(0, |m| m.get_faces().len() / 3);
+            shown = (shown.0 + n, shown.1 + n * faces);
+            let id = m.id;
+            if let Some(m) = self.models.all.get_mut(&id) {
+                m.frame = anchor;
+            }
+        }
+        self.slice.shown = shown;
+    }
+
+    /// The model of you stands where your body is, and turns with it.
+    pub(crate) fn update_wick(&mut self) {
+        let seen = self.world.avatar().is_some();
+        let frame = self.world.traveller_frame();
+        let id = self.slice.wick;
+        let Some(m) = id.and_then(|id| self.models.all.get_mut(&id)) else {
+            return;
+        };
+        m.frame = frame;
+        m.root.set_visible(seen);
+    }
+
+    /// Stations where they have been built.
+    pub(crate) fn update_stations(&mut self) {
+        let r_m = self.world.params.r_meters;
+        let all = self.world.survival.as_ref();
+        let all: Vec<_> = all.map_or(vec![], |s| s.stations.clone());
+        let there = |id: &i64| self.models.all.contains_key(id);
+        if all.len() == self.slice.stations.len() && self.slice.stations.iter().all(there) {
+            for (s, id) in all.iter().zip(&self.slice.stations) {
+                if let Some(m) = self.models.all.get_mut(id) {
+                    m.frame = LocalFrame::new(s.frame, r_m);
+                }
+            }
+            return;
+        }
+        for id in std::mem::take(&mut self.slice.stations) {
+            self.remove_model(id);
+        }
+        for s in all {
+            let path = format!("stations/{}", s.kind.name());
+            if let Some(root) = scene(&path) {
+                let id = self.add_root(root, LocalFrame::new(s.frame, r_m));
+                self.slice.stations.push(id);
+            }
+        }
+    }
+}
+
+fn v2([x, y]: [f64; 2]) -> Vector2 {
+    Vector2::new(x as f32, y as f32)
+}
+
+fn v3([x, y, z]: [f64; 3]) -> Vector3 {
+    Vector3::new(x as f32, y as f32, z as f32)
+}
+
+fn strings<'a>(all: impl IntoIterator<Item = &'a str>) -> PackedStringArray {
+    all.into_iter().map(GString::from).collect()
+}
+
+/// What the interface shows. Empty in a sandbox.
+pub(crate) fn info(w: &World) -> VarDictionary {
+    let mut d = VarDictionary::new();
+    let Some(s) = &w.survival else {
+        return d;
+    };
+    let now = w.now();
+    d.set("health", w.body_health().unwrap_or(0.0));
+    d.set("mana", s.mana);
+    d.set("most_mana", s.most_mana());
+    d.set("shines", s.shines);
+    d.set("ash", s.ash);
+    let sockets = s.sockets.map(|x| x.map_or("", |x| x.about().graft));
+    d.set("sockets", &strings(sockets));
+    d.set("quick", &strings(s.quick.map(|q| q.unwrap_or(""))));
+    let counts = s.quick.map(|q| q.map_or(0, |q| w.have(q) as i32));
+    d.set("quick_n", &PackedInt32Array::from(counts.as_slice()));
+    d.set("notice", &GString::from(s.notice_at(now)));
+    let near = w.station_near().map_or("", |k| k.name());
+    d.set("station", &GString::from(near));
+    d.set("loom", s.station(StationKind::Loom).next().is_some());
+    d.set(
+        "grafting",
+        s.station(StationKind::Grafting).next().is_some(),
+    );
+    let (mut bag, mut many) = (PackedStringArray::new(), PackedInt32Array::new());
+    let (mut works, mut fed) = (PackedByteArray::new(), PackedInt32Array::new());
+    if let Some(c) = w.containers().get(SATCHEL) {
+        for (i, slot) in c.slots().iter().enumerate() {
+            let id = slot.map_or("", |s| w.item_kinds().get(s.kind).id.as_str());
+            bag.push(&GString::from(id));
+            many.push(slot.map_or(0, |s| s.n as i32));
+            let charm = w.charm(i);
+            works.push(charm.is_some() as u8);
+            for f in charm.map_or(vec![], |c| c.1) {
+                fed.push(i as i32);
+                fed.push(f as i32);
+            }
+        }
+    }
+    d.set("bag", &bag);
+    d.set("bag_n", &many);
+    d.set("works", &works);
+    d.set("fed", &fed);
+    d.set("sight", v2(w.wand_sight()));
+    let target = s.target(w);
+    d.set("target", target.is_some());
+    let what = match target {
+        Some(wand::Target::Growth(spot, i)) => {
+            let p = s.growths.get(&spot);
+            let g = p.and_then(|p| p.growths.iter().find(|g| g.index == i));
+            g.map_or("", |g| g.prefab().label)
+        }
+        _ => "",
+    };
+    d.set("target_name", &GString::from(what));
+    d.set("pace", w.player.speed_m_s(w.params.r_meters));
+    d.set("grounded", w.player.grounded);
+    d.set("swung", now.saturating_sub(s.swung) as i64);
+    d.set("bound", w.bound());
+    let ride = s.ride.map_or("", |r| match r.way {
+        Way::Strand => "strand",
+        Way::Fall => "fall",
+        Way::Current => "current",
+    });
+    d.set("ride", &GString::from(ride));
+    d.set("perceives", s.perceives());
+    let (down, _) = w.gravity_camera();
+    d.set("down", Vector2::new(down[0] as f32, -down[1] as f32));
+    // home, from where you stand: right, up and back (m)
+    let home = h3core::frame::Position::new(w.player.home.0, w.player.home.1);
+    d.set("home", v3(w.body_frame().to_m(&home)));
+    d.set("tick", now as i64);
+    d
+}
+
+/// Lines and points in the camera's metres: strands from hand to anchor, currents, bursts,
+/// and who is near when you perceive it.
+pub(crate) fn threads(w: &World) -> VarDictionary {
+    let mut d = VarDictionary::new();
+    let Some(s) = &w.survival else {
+        return d;
+    };
+    let eye = w.eye_frame();
+    let at = |p: &h3core::frame::Position| v3(eye.to_m(p));
+    let mut strands = PackedVector3Array::new();
+    for (from, to, _) in &s.strands {
+        strands.push(at(from));
+        strands.push(at(to));
+    }
+    if let Some(r) = s.ride.filter(|r| r.way == Way::Strand) {
+        strands.push(at(&w.wand_tip()));
+        strands.push(at(&r.to));
+    }
+    d.set("strands", &strands);
+    let mut currents = PackedVector3Array::new();
+    let mut away = PackedByteArray::new();
+    for c in &s.currents {
+        currents.push(at(&c.from));
+        currents.push(at(&c.to));
+        away.push(c.away as u8);
+    }
+    d.set("currents", &currents);
+    d.set("away", &away);
+    let now = w.now();
+    let mut bursts = PackedVector4Array::new();
+    for (p, t) in &s.bursts {
+        let v = at(p);
+        bursts.push(Vector4::new(
+            v.x,
+            v.y,
+            v.z,
+            now.saturating_sub(*t) as f32 / 60.0,
+        ));
+    }
+    d.set("bursts", &bursts);
+    let mut life = PackedVector3Array::new();
+    if s.perceives() {
+        life.extend(w.perceived(90.0).iter().map(|p| at(&p.0)));
+    }
+    d.set("life", &life);
+    d
+}
+
+/// Everything there is to carry: id → what the interface says and shows.
+pub(crate) fn all_goods() -> VarDictionary {
+    let mut d = VarDictionary::new();
+    for g in goods::GOODS {
+        let mut one = VarDictionary::new();
+        one.set("label", g.label);
+        one.set("model", g.model);
+        one.set("about", g.about);
+        one.set("health", g.feeds.0);
+        one.set("mana", g.feeds.1);
+        let spell = wand::Spell::of_graft(g.id);
+        let fits = |i| spell.is_some_and(|s| s.fits(i));
+        let fits: Vec<u8> = (0..4).map(|i| fits(i) as u8).collect();
+        one.set("fits", &PackedByteArray::from(fits));
+        one.set("cost", spell.map_or(0.0, |s| s.about().mana));
+        d.set(g.id, &one);
+    }
+    d
+}
+
+pub(crate) fn recipes() -> Array<VarDictionary> {
+    let one = |r: &goods::Recipe| {
+        let mut d = VarDictionary::new();
+        d.set("makes", r.makes);
+        d.set("label", r.label);
+        d.set("hand", r.at == goods::At::Hand);
+        d.set("needs", &strings(r.needs.iter().map(|n| n.0)));
+        let n: Vec<i32> = r.needs.iter().map(|n| n.1 as i32).collect();
+        d.set("n", &PackedInt32Array::from(n));
+        d
+    };
+    goods::RECIPES.iter().map(one).collect()
+}

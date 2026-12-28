@@ -3,7 +3,7 @@
 use super::*;
 
 impl Gait {
-    /// The spider of `tools/make_spider.py`.
+    /// The spider of `tools/slice/supplied.py`.
     pub fn spider() -> Gait {
         let legs = (0..8)
             .map(|n| {
@@ -37,7 +37,87 @@ impl Gait {
         }
     }
 
-    /// The centipede of `tools/make_centipede.py`: a heavy body of twelve segments, low on
+    /// The same creature `k` times as large.
+    fn larger(mut self, k: f64) -> Gait {
+        for leg in &mut self.legs {
+            leg.hip = leg.hip.map(|x| x * k);
+            leg.rest = leg.rest.map(|x| x * k);
+            leg.length *= k;
+        }
+        for x in [
+            &mut self.apart,
+            &mut self.tightest,
+            &mut self.drift,
+            &mut self.reach,
+            &mut self.lift,
+        ] {
+            *x *= k;
+        }
+        self
+    }
+
+    /// The weaver: the spider, half as large again.
+    pub fn weaver() -> Gait {
+        let mut g = Gait::spider().larger(1.5);
+        g.step_time = (0.12, 0.36);
+        g
+    }
+
+    /// The threadling of `tools/slice/creatures.py`: small, on eight quick legs.
+    pub fn threadling() -> Gait {
+        let legs = (0..8)
+            .map(|n| {
+                let azimuth = [34.0f64, 70.0, 110.0, 150.0][n % 4].to_radians();
+                let side = if n < 4 { -1.0 } else { 1.0 };
+                let (x, z) = (side * azimuth.sin(), -azimuth.cos());
+                Leg {
+                    hip: [0.08 * x, 0.2, 0.08 * z],
+                    rest: [0.47 * x, 0.0, 0.47 * z],
+                    length: 0.62,
+                    group: (n + n / 4) % 2,
+                    segment: 0,
+                }
+            })
+            .collect();
+        Gait {
+            legs,
+            drift: 0.13,
+            reach: 0.2,
+            step_time: (0.06, 0.2),
+            lift: 0.1,
+            ..Gait::spider()
+        }
+    }
+
+    /// The filter feeder of `tools/slice/creatures.py`: six short legs under a stalk.
+    pub fn feeder() -> Gait {
+        let legs = (0..6)
+            .map(|n| {
+                let azimuth = [35.0f64, 90.0, 145.0][n % 3].to_radians();
+                let side = if n < 3 { -1.0 } else { 1.0 };
+                let (x, z) = (side * azimuth.sin(), -azimuth.cos());
+                Leg {
+                    hip: [0.16 * x, 0.26, 0.16 * z],
+                    rest: [0.5 * x, 0.0, 0.5 * z],
+                    length: 0.55,
+                    group: (n + n / 3) % 2,
+                    segment: 0,
+                }
+            })
+            .collect();
+        Gait {
+            legs,
+            drift: 0.1,
+            reach: 0.17,
+            step_time: (0.15, 0.5),
+            lift: 0.06,
+            accel: 2.0,
+            turn_accel: 3.0,
+            ..Gait::spider()
+        }
+    }
+
+    /// The centipede of `tools/slice/supplied.py`: a heavy body of twelve segments, low on
     /// short legs that take quick small steps, a pair on each segment.
     pub fn centipede() -> Gait {
         const SEGMENTS: usize = 12;
@@ -72,7 +152,7 @@ impl Gait {
         }
     }
 
-    /// The rhinoceros beetle of `tools/make_beetle.py`: two tripods and wings.
+    /// The rhinoceros beetle of `tools/slice/supplied.py`: two tripods and wings.
     pub fn beetle() -> Gait {
         let legs = (0..6)
             .map(|n| {

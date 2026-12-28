@@ -20,7 +20,7 @@ mod hud_info;
 mod items;
 mod meshes;
 mod models;
-mod opening;
+mod slice;
 
 use crate::meshes::Inst;
 use godot::classes::input::MouseMode;
@@ -46,7 +46,7 @@ unsafe impl ExtensionLibrary for TreeOfLife {}
 pub(crate) const KLEIN_SCALE: f32 = 1000.0;
 
 /// The input actions `read_input` knows; `ui/controls.gd` makes and binds them.
-const ACTIONS: [&str; 28] = [
+const ACTIONS: [&str; 29] = [
     "forward",
     "back",
     "left",
@@ -67,6 +67,7 @@ const ACTIONS: [&str; 28] = [
     "hand_4",
     "cast",
     "headlamp",
+    "steady",
     "lamp",
     "carry_lamp",
     "sun",
@@ -105,7 +106,7 @@ pub struct HyperWorld {
     pub(crate) brush_scale: f64,
     /// Show on the terrain what the brush would take.
     pub(crate) dig_cursor: bool,
-    opening_actor: Option<i64>,
+    pub(crate) slice: crate::slice::Slice,
     /// New meshes waiting for upload, and the per-frame upload budget.
     pub(crate) uploads: h3core::uploads::Uploads,
     #[export]
@@ -145,7 +146,7 @@ impl INode3D for HyperWorld {
             sensitivity: 0.0024,
             brush_scale: 1.0,
             dig_cursor: true,
-            opening_actor: None,
+            slice: Default::default(),
             uploads: Default::default(),
             upload_budget_ms: 3.0,
             injected: Default::default(),
@@ -235,11 +236,12 @@ impl INode3D for HyperWorld {
         self.update_creatures();
         self.update_glows();
         self.update_items();
+        self.update_growths();
+        self.update_stations();
         self.cull();
-        if let Some(id) = self.opening_actor {
-            if let Some(actor) = self.models.all.get_mut(&id) {
-                actor.frame = self.world.traveller_frame();
-            }
+        if self.world.survival.is_some() && self.slice.wick.is_some() {
+            self.hide_avatar();
+            self.update_wick();
         } else {
             self.update_avatar();
         }
@@ -318,7 +320,10 @@ impl HyperWorld {
         f.toggle_lamp = self.key_edge("lamp");
         f.carry_lamp = self.key_edge("carry_lamp");
         f.move_sun = self.key_edge("sun");
-        if self.world.opening.is_some() {
+        if self.world.survival.is_some() {
+            if self.key_edge("steady") {
+                self.world.toggle_steady();
+            }
             f.dig = self.key_down("dig");
             f.fill = self.key_down("fill");
             self.mouse = Vector2::ZERO;
@@ -364,26 +369,89 @@ impl HyperWorld {
 
 #[godot_api]
 impl HyperWorld {
+    /// Begin a living tree: you wake up in it with nothing but your first wand.
     #[func]
-    fn start_opening(&mut self) {
-        self.world.start_opening();
-        self.dig_cursor = false;
+    fn start_survival(&mut self) {
+        self.world.start_survival();
+    }
+
+    /// Whether this is a living tree and not a sandbox.
+    #[func]
+    fn is_living(&self) -> bool {
+        self.world.survival.is_some()
+    }
+
+    /// Give the player this model. The caller animates it.
+    #[func]
+    fn set_traveller(&mut self, root: Gd<Node3D>) {
+        self.slice.wick = Some(self.add_root(root, self.world.traveller_frame()));
     }
 
     #[func]
-    fn opening_traveller(&mut self, root: Gd<Node3D>) {
-        self.world.third_person = true;
-        self.opening_actor = Some(self.add_root(root, self.world.traveller_frame()));
+    fn living_info(&self) -> VarDictionary {
+        slice::info(&self.world)
+    }
+
+    /// What grows around you as drawn: instances and triangles.
+    #[func]
+    fn growths_shown(&self) -> Vector2i {
+        let (n, faces) = self.slice.shown;
+        Vector2i::new(n as i32, faces as i32)
     }
 
     #[func]
-    fn opening_info(&self) -> VarDictionary {
-        opening::info(self)
+    fn threads(&self) -> VarDictionary {
+        slice::threads(&self.world)
     }
 
     #[func]
-    fn opening_action(&mut self, leap: bool) {
-        self.world.use_wand(leap);
+    fn goods(&self) -> VarDictionary {
+        slice::all_goods()
+    }
+
+    #[func]
+    fn recipes(&self) -> Array<VarDictionary> {
+        slice::recipes()
+    }
+
+    #[func]
+    fn craft(&mut self, makes: GString) -> bool {
+        self.world.craft(&makes.to_string())
+    }
+
+    /// Put the graft in a pocket into a socket of the wand.
+    #[func]
+    fn graft(&mut self, socket: i64, pocket: i64) -> bool {
+        self.world.graft(socket as usize, pocket as usize)
+    }
+
+    #[func]
+    fn ungraft(&mut self, socket: i64) -> bool {
+        self.world.ungraft(socket as usize)
+    }
+
+    #[func]
+    fn swap_sockets(&mut self, a: i64, b: i64) -> bool {
+        self.world.swap_sockets(a as usize, b as usize)
+    }
+
+    /// What one of the quick keys eats: what is in this pocket, or nothing for -1.
+    #[func]
+    fn set_quick(&mut self, place: i64, pocket: i64) {
+        let pocket = usize::try_from(pocket).ok();
+        self.world.set_quick(place as usize, pocket);
+    }
+
+    #[func]
+    fn eat(&mut self, place: i64) -> bool {
+        self.world.eat(place as usize)
+    }
+
+    /// Eat or drink what is in a pocket.
+    #[func]
+    fn eat_pocket(&mut self, pocket: i64) -> bool {
+        let id = self.world.pocket(pocket as usize).map(|p| p.0.to_string());
+        id.is_some_and(|id| self.world.eat_good(&id))
     }
 
     #[func]
@@ -391,46 +459,6 @@ impl HyperWorld {
         if let (Ok(from), Ok(to)) = (u16::try_from(from), u16::try_from(to)) {
             self.world.shift_pocket(from, to);
         }
-    }
-
-    #[func]
-    fn opening_pouch(&self) -> Array<PackedVector2Array> {
-        h3core::world::opening::pouch()
-            .into_iter()
-            .map(|corners| {
-                let points = corners.map(|[x, y]| Vector2::new(x, y));
-                PackedVector2Array::from(points.as_slice())
-            })
-            .collect()
-    }
-
-    /// Survey a growth in player-relative metres, including in smoke tests.
-    #[func]
-    fn opening_offset(&self, index: i64) -> Vector3 {
-        let Some(site) = self
-            .world
-            .opening
-            .as_ref()
-            .and_then(|o| o.sites.get(index as usize))
-        else {
-            return Vector3::ZERO;
-        };
-        let [x, y, z] = self.world.body_frame().to_m(&site.anchor.pos());
-        Vector3::new(x as f32, y as f32, z as f32)
-    }
-
-    #[func]
-    fn opening_model(&mut self, index: i64, root: Gd<Node3D>) -> i64 {
-        let Some(site) = self
-            .world
-            .opening
-            .as_ref()
-            .and_then(|o| o.sites.get(index as usize))
-        else {
-            return 0;
-        };
-        let frame = h3core::local::LocalFrame::new(site.anchor, self.world.params.r_meters);
-        self.add_root(root, frame)
     }
 
     /// Engine events of one frame, batched: one line per event (see

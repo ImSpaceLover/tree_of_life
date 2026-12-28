@@ -130,6 +130,9 @@ impl World {
             }
         });
         let r_m = self.params.r_meters;
+        let now = self.engine.now;
+        let mut survival = self.survival.take();
+        let mut fell = vec![];
         let mut moved = vec![];
         let mut errors = vec![];
         let mut bites = vec![];
@@ -140,6 +143,23 @@ impl World {
                 match all.walkers.get_mut(&e) {
                     Some(w) => {
                         w.set_scale(r_m);
+                        if let Some(s) = &mut survival {
+                            if let Some(shove) = s.shoved.get(&e).copied() {
+                                if now >= shove.until {
+                                    s.shoved.remove(&e);
+                                    fell.push((e, shove.hurts));
+                                } else {
+                                    shift(w, gait, &ground, shove.by);
+                                    moved.push((e, w.frame.anchor.pos()));
+                                    continue;
+                                }
+                            }
+                            if s.tied.contains_key(&e) {
+                                w.tick(gait, &ground, Order::default(), TICK_S);
+                                moved.push((e, w.frame.anchor.pos()));
+                                continue;
+                            }
+                        }
                         let order = all.order.unwrap_or_else(|| {
                             let sense = || self.senses(e, w);
                             let now = self.engine.now;
@@ -180,6 +200,12 @@ impl World {
         }
         self.creatures = all;
         self.minds = minds;
+        self.survival = survival;
+        for (e, hurts) in fell {
+            if hurts > 0.0 {
+                self.hurt(e, hurts);
+            }
+        }
         for e in bites {
             self.bite(e);
         }
@@ -206,6 +232,24 @@ impl World {
         for e in all {
             self.remove_creature(e);
         }
+    }
+}
+
+/// Something moves a creature `by` (m/s, in its own axes), but not into the wood.
+fn shift(w: &mut Walker, gait: &Gait, q: &Ground<'_>, by: [f64; 3]) {
+    let step = by.map(|x| x * TICK_S);
+    let r_m = w.frame.r_meters;
+    let clear = |step: [f64; 3]| {
+        let at = w.frame.to_h([step[0], step[1] + 0.5, step[2]]);
+        q.sample(&at).is_some_and(|d| d * r_m > 0.35)
+    };
+    let up = [0.0, step[1], 0.0];
+    if clear(step) {
+        w.carry(gait, step);
+    } else if clear(up) {
+        w.carry(gait, up);
+    } else {
+        w.hold_still();
     }
 }
 
@@ -237,6 +281,9 @@ pub mod probes {
             (KIND_SPIDER, 2.0),
             (KIND_CENTIPEDE, 3.0),
             (KIND_BEETLE, 1.4),
+            (KIND_THREADLING, 1.5),
+            (KIND_WEAVER, 1.8),
+            (KIND_FEEDER, 0.45),
         ];
         let mut all = vec![];
         for (kind, speed) in kinds {

@@ -378,6 +378,29 @@ impl Walker {
         }
     }
 
+    /// Something moves it by `by` (m, in its own axes), with its legs in the air.
+    pub fn carry(&mut self, gait: &Gait, by: V3) {
+        self.hold_still();
+        let from = self.frame.anchor.pos();
+        let way = self.frame.dir_to_h(by);
+        self.frame.step(by);
+        for f in &mut self.tail {
+            let there = f.anchor.pos();
+            let mut carried = self.last.anchor;
+            carried.move_to(&there);
+            let by = LocalFrame::new(carried, f.r_meters).dir_to_h(self.last.dir_to_m(&from, &way));
+            f.step(f.dir_to_m(&f.anchor.pos(), &by));
+        }
+        if gait.segments > 1 {
+            self.trail = Trail::through(&self.frame, self.tail.iter().copied());
+        }
+        for (foot, leg) in self.feet.iter_mut().zip(&gait.legs) {
+            foot.at = part_of(&self.frame, &self.tail, leg).to_h(hanging(leg));
+            (foot.holds, foot.swing, foot.wait) = (false, None, 0);
+        }
+        (self.ahead, self.turn, self.fall) = (0.0, 0.0, 0.0);
+    }
+
     /// The world's scale: metres in one R.
     pub fn set_scale(&mut self, r_meters: f64) {
         self.frame.r_meters = r_meters;

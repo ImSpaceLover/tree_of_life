@@ -157,6 +157,13 @@ impl World {
     /// directions to them times their strength, in camera coordinates and without its last
     /// number (it is tangent to where the thing is), and the sum of the strengths.
     pub fn shine_on(&self, at: &Position) -> [f32; 4] {
+        let (v, all) = self.light_at(at);
+        let map = chart_map(at.cell, self.render_cell());
+        crate::shine::packed(&(self.view().apply(&map.apply(&v)), all))
+    }
+
+    /// The same in the chart of `at`.
+    pub(super) fn light_at(&self, at: &Position) -> (V4, f64) {
         let (mut v, mut all, mut moon) = ([0.0; 4], 0.0, false);
         let open = self.openness(at);
         let stands = |c: &Position, up: &V4| {
@@ -182,11 +189,10 @@ impl World {
                 from = lin(&from, 1.0, &u, 1.0 - open);
                 sum += (1.0 - open) * more;
             }
-            let map = chart_map(*slot, self.render_cell());
-            v = add(&v, &map.apply(&from));
+            v = add(&v, &chart_map(*slot, at.cell).apply(&from));
             all += sum;
         }
-        crate::shine::packed(&(self.view().apply(&v), all))
+        (v, all)
     }
 
     pub fn lamps(&self) -> impl Iterator<Item = &Lamp> {
@@ -339,27 +345,9 @@ impl World {
             color: LAMP_COLOR,
             range: LAMP_RANGE_M,
         });
-        let wick = self
-            .opening
-            .as_ref()
-            .filter(|_| !self.is_dead())
-            .map(|_| Source {
-                at: self.traveller_frame().to_h([0.94, 0.13, -0.44]),
-                color: [0.72, 0.52, 0.28],
-                range: 8.0,
-            });
-        // The small mushrooms under each bank share a pool of light.
-        let caps = self
-            .opening
-            .iter()
-            .flat_map(|o| o.sites.iter())
-            .filter(|s| s.id == "caps")
-            .map(|s| Source {
-                at: LocalFrame::new(s.anchor, self.params.r_meters).to_h([0., 0.89, 0.]),
-                color: [0.26, 0.83, 0.76],
-                range: 6.5,
-            });
-        lamps.chain(wick).chain(caps).chain(self.fight_sources())
+        lamps
+            .chain(self.slice_sources())
+            .chain(self.fight_sources())
     }
 
     /// The nearest lights (up to `max`) in camera coordinates.
@@ -385,7 +373,7 @@ impl World {
 
     /// What glows and moves.
     pub fn glows(&self) -> Vec<Glow> {
-        let mut out: Vec<Glow> = self.fight_glows().collect();
+        let mut out: Vec<Glow> = self.fight_glows().chain(self.slice_glows()).collect();
         if self.lights.held {
             let mut frame = self.eyes();
             frame.step(HAND_M);

@@ -6,6 +6,7 @@ var shots := false
 
 func _initialize() -> void:
 	main = load("res://main.tscn").instantiate()
+	main.sandbox = true
 	root.add_child(main)
 	shots = "--shots" in OS.get_cmdline_user_args() and DisplayServer.get_name() != "headless"
 	_run.call_deferred()

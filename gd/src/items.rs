@@ -10,6 +10,7 @@ use godot::obj::EngineEnum;
 use godot::prelude::*;
 use h3core::materials;
 use h3core::rng::Rng;
+use h3core::world::survival::goods;
 use h3core::world::Entity;
 use std::collections::HashMap;
 
@@ -210,6 +211,15 @@ impl HyperWorld {
     /// A model for an item of this kind, `width` (m) wide.
     fn item_root(&mut self, kind: u16, width: f64) -> Gd<Node3D> {
         let k = self.world.item_kinds().get(kind).clone();
+        // what you carry in the living tree has models of its own
+        let good = goods::good(&k.id);
+        if let Some(mut own) = good.and_then(|g| crate::slice::scene(&format!("items/{}", g.model)))
+        {
+            own.set_scale(Vector3::splat(1.2 * width as f32));
+            let mut root = Node3D::new_alloc();
+            root.add_child(&own);
+            return root;
+        }
         let mesh = self.items.meshes.entry(kind).or_insert_with(|| {
             let mut mesh = mesh_of(&k.id);
             let mut mat = StandardMaterial3D::new_gd();

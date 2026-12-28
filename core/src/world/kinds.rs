@@ -7,6 +7,10 @@ use h3_sim::walker::Gait;
 pub const KIND_SPIDER: u32 = 2;
 pub const KIND_CENTIPEDE: u32 = 3;
 pub const KIND_BEETLE: u32 = 4;
+// 5 is an item
+pub const KIND_THREADLING: u32 = 6;
+pub const KIND_WEAVER: u32 = 7;
+pub const KIND_FEEDER: u32 = 8;
 
 /// What it does to you when it gets close: health, how far (m) from its middle it reaches,
 /// ticks between two, and how fast (m/s) it throws you.
@@ -15,6 +19,18 @@ pub(super) struct Bite {
     pub reach: f64,
     pub every: u64,
     pub push: f64,
+}
+
+/// What it throws at you from afar.
+pub(super) struct Shot {
+    pub damage: f64,
+    /// How far it aims (m) and how fast the thing flies (m/s).
+    pub reach: f64,
+    pub speed: f64,
+    pub every: u64,
+    /// For so many ticks you can hardly move.
+    pub binds: u64,
+    pub color: [f32; 3],
 }
 
 pub struct Kind {
@@ -26,6 +42,9 @@ pub struct Kind {
     /// Damage is divided by this: everything starts with 100 health.
     pub(super) tough: f64,
     pub(super) bite: Bite,
+    pub(super) shot: Option<Shot>,
+    /// The item it leaves when it dies in the living tree.
+    pub(super) leaves: &'static str,
     /// The middle of each part of its body, metres above the feet, and how close a bolt
     /// has to pass to hit it.
     pub(super) middle: f64,
@@ -34,7 +53,7 @@ pub struct Kind {
     pub(super) wild: f64,
 }
 
-pub static KINDS: [Kind; 3] = [
+pub static KINDS: [Kind; 6] = [
     Kind {
         id: KIND_SPIDER,
         name: "spider",
@@ -50,6 +69,8 @@ pub static KINDS: [Kind; 3] = [
             every: 60,
             push: 0.0,
         },
+        shot: None,
+        leaves: "organ_silk",
         middle: 0.5,
         hit: 0.9,
         wild: 0.5,
@@ -69,6 +90,8 @@ pub static KINDS: [Kind; 3] = [
             every: 45,
             push: 0.0,
         },
+        shot: None,
+        leaves: "organ_pulse",
         middle: 0.26,
         hit: 0.6,
         wild: 0.25,
@@ -88,9 +111,88 @@ pub static KINDS: [Kind; 3] = [
             every: 90,
             push: 9.0,
         },
+        shot: None,
+        leaves: "organ_gravity",
         middle: 0.55,
         hit: 1.0,
         wild: 0.25,
+    },
+    Kind {
+        id: KIND_THREADLING,
+        name: "threadling",
+        gait: Gait::threadling,
+        script: (
+            "threadling.luau",
+            include_str!("../../../content/creatures/threadling.luau"),
+        ),
+        tough: 0.6,
+        bite: Bite {
+            damage: 4.0,
+            reach: 1.6,
+            every: 60,
+            push: 0.0,
+        },
+        shot: Some(Shot {
+            damage: 6.0,
+            reach: 16.0,
+            speed: 15.0,
+            every: 100,
+            binds: 0,
+            color: [1.0, 0.62, 0.25],
+        }),
+        leaves: "organ_needle",
+        middle: 0.25,
+        hit: 0.6,
+        wild: 0.0,
+    },
+    Kind {
+        id: KIND_WEAVER,
+        name: "weaver",
+        gait: Gait::weaver,
+        script: (
+            "weaver.luau",
+            include_str!("../../../content/creatures/weaver.luau"),
+        ),
+        tough: 2.2,
+        bite: Bite {
+            damage: 14.0,
+            reach: 3.6,
+            every: 75,
+            push: 0.0,
+        },
+        shot: Some(Shot {
+            damage: 2.0,
+            reach: 14.0,
+            speed: 13.0,
+            every: 240,
+            binds: 110,
+            color: [0.85, 0.8, 0.7],
+        }),
+        leaves: "organ_silk",
+        middle: 0.75,
+        hit: 1.3,
+        wild: 0.0,
+    },
+    Kind {
+        id: KIND_FEEDER,
+        name: "feeder",
+        gait: Gait::feeder,
+        script: (
+            "feeder.luau",
+            include_str!("../../../content/creatures/feeder.luau"),
+        ),
+        tough: 0.5,
+        bite: Bite {
+            damage: 0.0,
+            reach: 0.0,
+            every: 60,
+            push: 0.0,
+        },
+        shot: None,
+        leaves: "organ_sieve",
+        middle: 0.6,
+        hit: 0.8,
+        wild: 0.0,
     },
 ];
 
@@ -149,7 +251,7 @@ mod tests {
     fn the_table_is_sound() {
         let mut ids: Vec<u32> = KINDS.iter().map(|k| k.id).collect();
         ids.dedup();
-        assert_eq!(ids, [KIND_SPIDER, KIND_CENTIPEDE, KIND_BEETLE]);
+        assert_eq!(ids, [2, 3, 4, 6, 7, 8]);
         let share: f64 = KINDS.iter().map(|k| k.wild).sum();
         assert!((share - 1.0).abs() < 1e-9);
         for k in &KINDS {
@@ -387,7 +489,7 @@ mod tests {
                 seen.insert(c.kind);
                 w.remove_creature(c.entity);
             }
-            if seen.len() == KINDS.len() {
+            if seen.len() == KINDS.iter().filter(|k| k.wild > 0.0).count() {
                 return;
             }
         }

@@ -1,0 +1,540 @@
+//! A living tree from waking up on.
+
+use super::super::creatures::tests::{run, small_branch};
+use super::growths::*;
+use super::wand::*;
+use super::*;
+
+/// A living tree of the usual generator, with the ground around you loaded.
+pub(super) fn tree(seed: u32) -> World {
+    let params = WorldParams {
+        seed,
+        ..Default::default()
+    };
+    let mut w = World::new(params);
+    w.start_survival();
+    w.wait_for_ground(Duration::from_secs(60));
+    run(&mut w, 60);
+    know_all(&mut w);
+    w
+}
+
+/// Look at every patch around you at once.
+pub(super) fn know_all(w: &mut World) {
+    let mut s = w.survival.take().unwrap();
+    w.set_out_start(&mut s);
+    w.tend_growths(&mut s.growths, true);
+    w.survival = Some(s);
+}
+
+/// Survival on a plain branch, to try single things.
+pub(super) fn branch() -> World {
+    let mut w = small_branch(60.0);
+    w.start_survival();
+    run(&mut w, 60);
+    know_all(&mut w);
+    w
+}
+
+/// Turn so that the middle of your view is at `to`.
+fn look_at(w: &mut World, to: &Position) {
+    for _ in 0..3 {
+        let d = w.eyes_now().to_m(to);
+        w.player.look(&Input {
+            yaw: -d[0].atan2(-d[2]),
+            ..Default::default()
+        });
+        let d = w.eyes_now().to_m(to);
+        w.player.pitch = (w.player.pitch + d[1].atan2(-d[2])).clamp(-1.5, 1.5);
+    }
+}
+
+/// Hold the first or second button for one tick.
+fn press(w: &mut World, first: bool) {
+    let input = FrameInput {
+        dig: first,
+        fill: !first,
+        ..Default::default()
+    };
+    w.update(TICK_S, &input);
+}
+
+fn give(w: &mut World, id: &str, n: u64) {
+    let kind = w.item_kinds().by_id(id).unwrap();
+    assert_eq!(w.give(kind, n), 0, "no room for {id}");
+}
+
+fn state(w: &World) -> &Survival {
+    w.survival.as_ref().unwrap()
+}
+
+/// Put a spell right into a socket, with all the mana there is.
+fn hold(w: &mut World, socket: usize, spell: Spell) {
+    let s = w.survival.as_mut().unwrap();
+    (s.sockets[socket], s.ash) = (Some(spell), true);
+    s.ready = [0; 4];
+    s.mana = s.most_mana();
+}
+
+fn notice(w: &World) -> String {
+    state(w).notice_at(w.engine.now).to_string()
+}
+
+/// Let everything that lives near be gone, and nothing come.
+fn alone(w: &mut World) {
+    w.drop_creatures();
+    w.survival.as_mut().unwrap().homes.clear();
+}
+
+/// Something that can be cut and what it is, nearest to you.
+fn nearest(w: &World, id: &str) -> (Spot, u8, Position) {
+    let you = w.body_pos();
+    let all = state(w).growths.standing();
+    let all = all.filter(|(_, _, g)| g.prefab().id == id);
+    let all = all.map(|(s, _, g)| (*s, g.index, g.frame.pos()));
+    all.min_by(|a, b| a.2.dist(&you).total_cmp(&b.2.dist(&you)))
+        .unwrap_or_else(|| panic!("no {id}"))
+}
+
+/// Stand next to a place and look at it.
+fn go_to(w: &mut World, at: &Position) {
+    let up = scale(&Ground(w.field()).gravity(at), -1.0);
+    let ahead = complete_basis(&at.p, &[snorm(&up)])[1];
+    let mut f = LocalFrame::upright(*at, &up, &ahead, w.params.r_meters);
+    f.step([0.0, 1.6, 1.9]);
+    w.player.cell = f.anchor.cell;
+    w.player.frame = f.anchor.m;
+    w.player.vel = [0.0; 3];
+    w.body_jumped();
+    w.wait_for_ground(Duration::from_secs(60));
+    run(w, 40);
+    look_at(w, at);
+}
+
+#[test]
+fn the_start_has_what_you_need() {
+    let w = tree(WorldParams::default().seed);
+    assert!(w.player.grounded);
+    let s = state(&w);
+    let at_feet: Vec<_> = s
+        .growths
+        .standing()
+        .filter(|(spot, _, _)| spot.chain == START)
+        .map(|(_, _, g)| g.prefab().id)
+        .collect();
+    let many = |id| at_feet.iter().filter(|x| **x == id).count();
+    assert_eq!(many("amber"), 3, "{at_feet:?}");
+    for (id, n) in [
+        ("heartwood", 2),
+        ("fern", 1),
+        ("shell", 1),
+        ("d_leaf", 1),
+        ("twig", 2),
+    ] {
+        assert!(many(id) >= n, "{id}: {at_feet:?}");
+    }
+    // everything grows somewhere near
+    for p in PREFABS {
+        let there = s.growths.standing().any(|(_, _, g)| g.prefab().id == p.id);
+        assert!(there, "no {}", p.id);
+    }
+    // everything stands on the ground
+    let r_m = w.params.r_meters;
+    let ground = Ground(w.field());
+    for (_, _, g) in s.growths.standing().filter(|g| g.0.chain != START) {
+        let off = ground.sample(&g.frame.pos()).unwrap() * r_m;
+        assert!(off.abs() < 0.2, "{} is {off} m off", g.prefab().id);
+    }
+    // everyone lives near, but nobody at your feet
+    let homes = w.homes_near(&w.body_pos(), 150.0);
+    for k in [
+        KIND_THREADLING,
+        KIND_WEAVER,
+        KIND_CENTIPEDE,
+        KIND_FEEDER,
+        KIND_BEETLE,
+    ] {
+        assert!(homes.iter().any(|h| h.0.kind == k), "nobody of kind {k}");
+    }
+    // the same world grows the same
+    let v = tree(WorldParams::default().seed);
+    let list = |w: &World| -> Vec<_> {
+        let s = state(w);
+        let near = s
+            .growths
+            .patches()
+            .filter(|p| p.1.at.dist(&w.body_pos()) * r_m < 30.0);
+        near.flat_map(|(s, p)| p.growths.iter().map(|g| (*s, g.index, g.what)))
+            .collect()
+    };
+    let (a, mut b) = (list(&w), list(&v));
+    b.sort();
+    let same = a
+        .iter()
+        .filter(|x| b.binary_search_by(|y| y.cmp(x)).is_ok())
+        .count();
+    assert!(
+        a.len() > 200 && same * 100 > a.len() * 95,
+        "{same} of {}",
+        a.len()
+    );
+}
+
+#[test]
+fn sever_takes_a_growth_once_and_a_save_keeps_it() {
+    let mut w = branch();
+    alone(&mut w);
+    let (spot, index, at) = nearest(&w, "twig");
+    go_to(&mut w, &at);
+    assert!(state(&w).target(&w).is_some());
+    let mana = state(&w).mana;
+    press(&mut w, true);
+    assert!(state(&w).mana < mana - 3.0);
+    let wood = w.have("piece_wood");
+    assert!(wood > 0, "{:?}", notice(&w));
+    assert!(state(&w).growths.is_cut(&spot, index));
+    let saved = w.save();
+    let mut v = branch();
+    v.load(&saved).unwrap();
+    v.wait_for_ground(Duration::from_secs(60));
+    run(&mut v, 60);
+    know_all(&mut v);
+    assert_eq!(v.have("piece_wood"), wood);
+    assert!(state(&v).growths.is_cut(&spot, index));
+    assert_eq!(v.save().len(), saved.len());
+    // it grows back
+    v.survival
+        .as_mut()
+        .unwrap()
+        .growths
+        .cut
+        .insert((spot, index), v.engine.now + 5);
+    run(&mut v, 10);
+    assert!(!state(&v).growths.is_cut(&spot, index));
+}
+
+#[test]
+fn you_make_a_station_a_wand_and_a_graft() {
+    let mut w = branch();
+    alone(&mut w);
+    let (_, _, at) = nearest(&w, "twig");
+    go_to(&mut w, &at);
+    assert!(!w.craft("grafting"), "for nothing");
+    give(&mut w, "piece_wood", 4);
+    give(&mut w, "fibre", 5);
+    give(&mut w, "piece_resin", 2);
+    assert!(w.craft("grafting"), "{}", notice(&w));
+    assert_eq!((w.have("piece_wood"), w.have("fibre")), (0, 2));
+    assert_eq!(w.station_near(), Some(StationKind::Grafting));
+    give(&mut w, "graft_bolt", 1);
+    let pocket = |w: &World, id: &str| (0..29).find(|&i| w.pocket(i).is_some_and(|p| p.0 == id));
+    let bolt = pocket(&w, "graft_bolt").unwrap();
+    assert!(!w.graft(SECOND, bolt), "the first wand never changes");
+    give(&mut w, "piece_heartwood", 3);
+    give(&mut w, "amber", 1);
+    assert!(w.craft("ash_wand"), "{}", notice(&w));
+    assert!(w.graft(SECOND, bolt), "{}", notice(&w));
+    assert_eq!(w.have("graft_bolt"), 0);
+    assert!(!w.ungraft(FIRST), "only a loom does that");
+    assert_eq!(
+        state(&w).sockets,
+        [
+            Some(Spell::Sever),
+            Some(Spell::Bolt),
+            Some(Spell::Light),
+            None
+        ]
+    );
+    // a loom changes all of it
+    for (id, n) in [
+        ("piece_wood", 6),
+        ("piece_heartwood", 2),
+        ("silk", 6),
+        ("organ_silk", 1),
+    ] {
+        give(&mut w, id, n);
+    }
+    w.player.look(&Input {
+        yaw: 1.8,
+        ..Default::default()
+    });
+    run(&mut w, 2);
+    assert!(w.craft("loom"), "{}", notice(&w));
+    w.player.look(&Input::default());
+    // stand by the loom
+    let loom = state(&w)
+        .station(StationKind::Loom)
+        .next()
+        .unwrap()
+        .frame
+        .pos();
+    go_to(&mut w, &loom);
+    assert_eq!(w.station_near(), Some(StationKind::Loom));
+    assert!(w.swap_sockets(FIRST, SECOND), "{}", notice(&w));
+    assert!(!w.swap_sockets(FIRST, ON_HIT), "no bolt out of a bolt");
+    assert!(w.swap_sockets(SECOND, ON_HIT));
+    assert!(w.ungraft(ON_HIT));
+    assert_eq!(w.have("graft_sever"), 1);
+    let saved = w.save();
+    let sockets = state(&w).sockets;
+    w.load(&saved).unwrap();
+    assert_eq!((state(&w).sockets, state(&w).stations.len()), (sockets, 2));
+}
+
+#[test]
+fn a_bridge_grows_and_holds_you() {
+    let mut w = branch();
+    alone(&mut w);
+    hold(&mut w, SECOND, Spell::Bind);
+    press(&mut w, false);
+    assert!(notice(&w).contains("wood"));
+    give(&mut w, "piece_wood", 2);
+    w.survival.as_mut().unwrap().ready = [0; 4];
+    w.player.pitch = 0.75;
+    press(&mut w, false);
+    assert_eq!((w.bridges.len(), w.have("piece_wood")), (1, 0));
+    for _ in 0..20 {
+        w.sync_streamer();
+        run(&mut w, 1);
+    }
+    let b = w.bridges[0];
+    let ground = Ground(w.field());
+    let r_m = w.params.r_meters;
+    // there is wood in the middle of it, and it pulls
+    let mut end = LocalFrame::new(w.frame_at(&b.from), r_m);
+    let to = end.to_m(&b.to);
+    end.step(to.map(|x| 0.7 * x));
+    let mid = end.anchor.pos();
+    assert!(ground.sample(&mid).unwrap() < 0.0);
+    let up = complete_basis(&mid.p, &[snorm(&toward(&mid.p, &b.to.in_chart(mid.cell)))])[1];
+    let beside = Position::new(mid.cell, exp_map(&mid.p, &up, 1.9 / r_m));
+    let g = snorm(&ground.gravity(&beside));
+    assert!(mdot(&g, &snorm(&toward(&beside.p, &mid.p))) > 0.8);
+    let saved = w.save();
+    w.load(&saved).unwrap();
+    assert_eq!((w.bridges.len(), w.bridge_caps.len()), (1, 1));
+}
+
+#[test]
+fn silk_and_gravity_carry_you() {
+    for spell in [Spell::Silk, Spell::Gravity] {
+        let mut w = branch();
+        alone(&mut w);
+        hold(&mut w, SECOND, spell);
+        // along the branch, up a little
+        w.player.pitch = -0.12;
+        let to = w.sight(30.0).expect("the ground ahead");
+        let far = |w: &World| w.body_pos().dist(&to) * w.params.r_meters;
+        assert!(far(&w) > 6.0, "{}", far(&w));
+        press(&mut w, false);
+        assert!(state(&w).ride.is_some(), "{spell:?}");
+        for _ in 0..500 {
+            run(&mut w, 1);
+            if state(&w).ride.is_none() {
+                break;
+            }
+        }
+        assert!(far(&w) < 6.5, "{spell:?} left you {} m away", far(&w));
+        run(&mut w, 120);
+        assert!(w.player.grounded, "{spell:?}");
+    }
+}
+
+#[test]
+fn spells_move_creatures() {
+    let mut w = branch();
+    alone(&mut w);
+    let e = super::super::creatures::tests::creature(&mut w, KIND_CENTIPEDE);
+    super::super::creatures::tests::put(&mut w, e, 60.0, 5.0, 0.0);
+    run(&mut w, 2);
+    let place = |w: &World| w.engine.store.pos(e).unwrap();
+    let health = |w: &World| w.engine.store.health(e).unwrap();
+    let r_m = w.params.r_meters;
+    // silk holds it where it is
+    hold(&mut w, SECOND, Spell::Silk);
+    let there = place(&w);
+    look_at(&mut w, &there);
+    press(&mut w, false);
+    assert!(state(&w).tied.contains_key(&e), "{}", notice(&w));
+    let at = place(&w);
+    run(&mut w, 120);
+    assert!(at.dist(&place(&w)) * r_m < 0.4);
+    // an impulse throws it away from you
+    hold(&mut w, SECOND, Spell::Impulse);
+    let there = place(&w);
+    look_at(&mut w, &there);
+    let (at, had) = (place(&w), health(&w));
+    press(&mut w, false);
+    run(&mut w, 26);
+    assert!(
+        at.dist(&place(&w)) * r_m > 0.8,
+        "{}",
+        at.dist(&place(&w)) * r_m
+    );
+    assert!(health(&w) < had);
+    // gravity lifts it and lets it fall
+    hold(&mut w, SECOND, Spell::Gravity);
+    let there = place(&w);
+    look_at(&mut w, &there);
+    let (at, had) = (place(&w), health(&w));
+    press(&mut w, false);
+    run(&mut w, 200);
+    assert!(at.dist(&place(&w)) * r_m > 1.5);
+    run(&mut w, 120);
+    assert!(health(&w) < had);
+}
+
+#[test]
+fn a_dead_creature_leaves_its_organ() {
+    for kind in KINDS.iter().filter(|k| k.id != KIND_SPIDER) {
+        let mut w = branch();
+        alone(&mut w);
+        let e = super::super::creatures::tests::creature(&mut w, kind.id);
+        super::super::creatures::tests::put(&mut w, e, 60.0, 1.5, 0.0);
+        run(&mut w, 1);
+        w.hurt(e, 1e4);
+        run(&mut w, 1);
+        assert!(w.creatures.walkers.is_empty(), "{}", kind.name);
+        for _ in 0..200 {
+            run(&mut w, 1);
+        }
+        assert_eq!(w.have(kind.leaves), 1, "{}", kind.name);
+    }
+}
+
+#[test]
+fn a_bolt_does_what_the_last_socket_says() {
+    let mut w = branch();
+    alone(&mut w);
+    hold(&mut w, FIRST, Spell::Bolt);
+    hold(&mut w, ON_HIT, Spell::Light);
+    w.player.pitch = -0.3;
+    press(&mut w, true);
+    run(&mut w, 60);
+    assert_eq!(state(&w).lit.len(), 1);
+    assert_eq!(w.slice_glows().count(), 1);
+}
+
+#[test]
+fn creatures_shoot_and_bind() {
+    let mut w = branch();
+    alone(&mut w);
+    let e = super::super::creatures::tests::creature(&mut w, KIND_WEAVER);
+    super::super::creatures::tests::put(&mut w, e, 60.0, 9.0, 0.0);
+    w.order_creatures(None);
+    let full = w.body_health().unwrap();
+    let mut bound = false;
+    for _ in 0..900 {
+        run(&mut w, 1);
+        bound |= w.moved.bound;
+        if bound && w.body_health().unwrap() < full {
+            return;
+        }
+    }
+    panic!("bound {bound}, health {:?}", w.body_health());
+}
+
+#[test]
+fn charms_work_from_the_pouch_and_food_from_the_keys() {
+    let mut w = branch();
+    alone(&mut w);
+    assert_eq!(w.boons(), Boons::default());
+    give(&mut w, "sap_heart", 1);
+    give(&mut w, "moss", 3);
+    run(&mut w, 11);
+    // they lie next to each other: it is fed
+    assert!(w.boons().mana > 1.0, "{:?}", w.boons());
+    assert!(state(&w).most_mana() > 100.0 + HEART);
+    // raw organs do nothing
+    let before = w.boons();
+    give(&mut w, "organ_gravity", 1);
+    assert_eq!(w.boons(), before);
+    let body = w.engine.body;
+    w.engine.store.damage(body, 40.0);
+    give(&mut w, "fruit", 2);
+    let pocket = (0..29).find(|&i| w.pocket(i).is_some_and(|p| p.0 == "fruit"));
+    w.set_quick(1, pocket);
+    let had = w.body_health().unwrap();
+    assert!(w.eat(1), "{}", notice(&w));
+    assert!(w.body_health().unwrap() > had + 20.0);
+    assert_eq!(w.have("fruit"), 1);
+    assert!(!w.eat(1), "not twice in one bite");
+}
+
+#[test]
+fn old_saves_stay_sandboxes() {
+    let mut w = small_branch(60.0);
+    let sandbox = w.save();
+    let mut v = branch();
+    v.load(&sandbox).unwrap();
+    assert!(v.survival.is_none() && !v.in_tree);
+    let living = branch().save();
+    w.load(&living).unwrap();
+    assert!(w.survival.is_some() && w.in_tree);
+    for n in 0..living.len() {
+        // any part of a save is an error, never a panic
+        assert!(w.load(&living[..n]).is_err() || n > living.len() - 1);
+    }
+}
+
+#[test]
+#[ignore = "a look at the numbers"]
+fn starts() {
+    for seed in [WorldParams::default().seed, 2] {
+        let t = Instant::now();
+        let params = WorldParams {
+            seed,
+            ..Default::default()
+        };
+        let mut w = World::new(params);
+        let made = t.elapsed();
+        let found = w.wake_place(&w.params.clone());
+        println!(
+            "seed {seed}: new {made:?}, with search {:?}, found {}",
+            t.elapsed(),
+            found.is_some()
+        );
+        w.start_survival();
+        run(&mut w, 60);
+        let mut s = w.survival.take().unwrap();
+        w.set_out_start(&mut s);
+        std::thread::sleep(Duration::from_secs(6));
+        run(&mut w, 1);
+        let t = Instant::now();
+        w.tend_growths(&mut s.growths, true);
+        let n = s.growths.patches().count();
+        println!("  {n} patches in {:?}", t.elapsed());
+        let mut count = BTreeMap::new();
+        for (_, _, g) in s.growths.standing() {
+            *count.entry(PREFABS[g.what as usize].id).or_insert(0) += 1;
+        }
+        println!("  {count:?}");
+        let mut near = BTreeMap::new();
+        for (h, _) in w.homes_near(&w.body_pos(), 130.0) {
+            *near.entry(Kind::of(h.kind).unwrap().name).or_insert(0) += 1;
+        }
+        println!(
+            "  homes {near:?}, light {:?} grounded {}",
+            w.light_at(&w.body_pos()).1,
+            w.player.grounded
+        );
+        let t = Instant::now();
+        s.currents(&w);
+        println!("  currents in {:?}", t.elapsed());
+        let mut c: Vec<_> = s
+            .flows
+            .values()
+            .flat_map(|f| &f.all)
+            .map(|c| {
+                (
+                    c.near(&w.body_pos()).2 * 2000.0,
+                    c.from.dist(&c.to) * 2000.0,
+                    c.away,
+                )
+            })
+            .collect();
+        c.sort_by(|a, b| a.0.total_cmp(&b.0));
+        println!("  currents {} {:?}", c.len(), &c[..c.len().min(3)]);
+        println!("  away {:?}", c.iter().filter(|c| c.2).collect::<Vec<_>>());
+    }
+}

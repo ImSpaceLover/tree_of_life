@@ -66,8 +66,8 @@ def broken(p, a, b, r, sides=6):
             p.face("pale", f, grain=d, tone=0.62)
 
 
-def cap(p, mat, at, r, high, lean=(0, 0), sides=8, tone=0.55, under="pale", dots=0, glow=None, gills=None):
-    """A mushroom's cap on a stalk that ends at `at`."""
+def cap(p, mat, at, r, high, lean=(0, 0), sides=8, tone=0.55, under="pale", dots=0, glow=None, gills=None, plain=False):
+    """A mushroom's cap on a stalk that ends at `at`; a plain one has fewer faces."""
     at = vec(at)
 
     def ring(k, y):
@@ -80,19 +80,28 @@ def cap(p, mat, at, r, high, lean=(0, 0), sides=8, tone=0.55, under="pale", dots
 
     rim = ring(1.0, 0.0)
     rows = [ring(0.92, -0.12 * high), rim, ring(0.78, 0.55 * high), ring(0.42, 0.9 * high), [at + [0, high, 0]]]
-    p.skin(mat, rows[1:], caps=(False, False), tone=tone)
-    p.skin(mat, rows[:2], caps=(False, False), tone=tone - 0.22)
+    if plain:
+        p.skin(mat, [rim, ring(0.66, 0.68 * high), rows[-1]], caps=(False, False), tone=tone)
+        rows[0] = rim
+    else:
+        p.skin(mat, rows[1:], caps=(False, False), tone=tone)
+        p.skin(mat, rows[:2], caps=(False, False), tone=tone - 0.22)
     inner = ring(0.2, 0.12 * high)
     n = sides
     for i in range(n):
         j = (i + 1) % n
-        f = [rows[0][j], rows[0][i], inner[i], inner[j]]
-        p.face(under, f, grain=f[3] - f[0], tone=0.36, glow=gills if gills and i % 2 else None)
+        f = [rows[0][j], rows[0][i], at + [0, 0.12 * high, 0]] if plain else [rows[0][j], rows[0][i], inner[i], inner[j]]
+        p.face(under, f, grain=f[-1] - f[0], tone=0.36, glow=gills if gills and i % 2 else None)
     for i in range(dots):
         a, t = p.rand(0, 6.28), p.rand(0.35, 0.72)
         q = vec([math.sin(a) * r * t, 0, math.cos(a) * r * t])
         y = high * (0.98 - 0.85 * t ** 2.2) + lean[0] * q[0] + lean[1] * q[2]
         s = r * p.rand(0.09, 0.15)
+        if plain:
+            y += high * ((1 - 0.485 * t if t < 0.66 else 2 * (1 - t)) - (0.98 - 0.85 * t ** 2.2))
+            q = at + q + [0, y + 0.012, 0]
+            p.face("mush", [q + way(-b) * s * 1.2 for b in (0, 1.57, 3.14, 4.71)][::-1], tone=0.95, glow=glow)
+            continue
         p.blob("mush", at + q + [0, y, 0], [s, s * 0.55, s], 5, 2, 0, tone=0.95, glow=glow)
 
 
@@ -102,8 +111,11 @@ def shroom(p, at, high, r, mat, lean, **how):
     top = at + [lean[0] * high, high, lean[1] * high]
     mid = at + [lean[0] * high * 0.25 + 0.04 * high, high * 0.5, lean[1] * high * 0.2]
     w = r * p.rand(0.22, 0.3)
-    p.tube("mush", [at - [0, 0.05, 0], mid, top + [0, 0.02, 0]], [w * 1.35, w * 0.9, w * 0.8], 6, caps=(False, False),
-           tone=0.62)
+    if how.get("plain"):
+        p.tube("mush", [at - [0, 0.05, 0], top + [0, 0.02, 0]], [w * 1.3, w * 0.8], 4, caps=(False, False), tone=0.62)
+    else:
+        p.tube("mush", [at - [0, 0.05, 0], mid, top + [0, 0.02, 0]], [w * 1.35, w * 0.9, w * 0.8], 6, caps=(False, False),
+               tone=0.62)
     cap(p, mat, top, r, r * p.rand(0.62, 0.8), (-lean[0] * 0.6, -lean[1] * 0.6), **how)
 
 
@@ -119,27 +131,25 @@ def frond(p, mat, at, a, long, up=0.9, wide=0.2, tone=0.5, parts=3, bow=0.18):
 def twig(p):
     broken(p, [-0.05, 0.05, 0.5], [0.03, 0.13, -0.32], 0.055)
     broken(p, [0.0, 0.1, 0.1], [0.34, 0.2, -0.24], 0.036, 5)
-    p.limb("wood", [0.02, 0.1, -0.1], [-0.2, 0.3, -0.3], 0.028, 0.012, 5, tone=0.45)
-    p.leaf("leaf", [-0.2, 0.29, -0.3], [-0.42, 0.34, -0.42], 0.075, tone=0.55)
-    p.blob("wood", [-0.02, 0.08, 0.28], [0.075, 0.07, 0.08], 6, 3, tone=0.35)
+    p.limb("wood", [0.02, 0.1, -0.1], [-0.2, 0.3, -0.3], 0.03, 0.012, 4, tone=0.45)
+    p.leaf("leaf", [-0.2, 0.29, -0.3], [-0.42, 0.34, -0.42], 0.085, tone=0.55, parts=2)
 
 
 @growth(seed=9)
 def twig_long(p):
-    p.tube("wood", [[-0.75, 0.02, 0.1], [-0.3, 0.13, 0.02], [0.2, 0.1, -0.06], [0.62, 0.2, 0.02]], [0.06, 0.07, 0.06, 0.05], 6,
-           tone=0.42, caps=(True, False))
-    broken(p, [0.6, 0.195, 0.015], [0.78, 0.24, 0.05], 0.05)
-    p.tube("wood", [[-0.25, 0.13, 0.02], [-0.05, 0.36, 0.16], [0.12, 0.44, 0.36]], [0.038, 0.03, 0.016], 5, tone=0.45)
-    p.tube("wood", [[0.25, 0.1, -0.05], [0.42, 0.25, -0.3]], [0.034, 0.014], 5, tone=0.45)
-    p.leaf("leaf", [0.12, 0.43, 0.36], [0.2, 0.5, 0.6], 0.08, tone=0.5)
-    p.leaf("leaf", [0.42, 0.24, -0.3], [0.6, 0.28, -0.46], 0.07, tone=0.6)
+    p.tube("wood", [[-0.75, 0.02, 0.1], [-0.2, 0.14, 0.01], [0.62, 0.2, 0.02]], [0.06, 0.072, 0.05], 5, tone=0.42, caps=(True, False))
+    broken(p, [0.6, 0.195, 0.015], [0.78, 0.24, 0.05], 0.05, 5)
+    p.tube("wood", [[-0.25, 0.13, 0.02], [-0.05, 0.36, 0.16], [0.12, 0.44, 0.36]], [0.038, 0.03, 0.012], 4, tone=0.45, caps=(False, False))
+    p.tube("wood", [[0.25, 0.14, -0.02], [0.42, 0.25, -0.3]], [0.034, 0.012], 4, tone=0.45, caps=(False, False))
+    p.leaf("leaf", [0.12, 0.43, 0.36], [0.2, 0.5, 0.6], 0.09, tone=0.5, parts=1)
+    p.leaf("leaf", [0.42, 0.24, -0.3], [0.6, 0.28, -0.46], 0.08, tone=0.6, parts=1)
 
 
 def plate(p, at, wide, long, turn, lift, thick, mat="bark", tone=0.5):
     """A plate of bark that has come up along one side: grain along z."""
     at = vec(at)
     c, s = math.cos(turn), math.sin(turn)
-    rows = 4
+    rows = 3
     top, low = [], []
     for i in range(rows + 1):
         t = i / rows
@@ -178,16 +188,15 @@ def bast(p):
         ring = [[s * 0.1, -0.05, -0.55], [s * 0.36, -0.05, -0.3], [s * 0.4, -0.05, 0.2], [s * 0.14, -0.05, 0.55], [s * 0.22, -0.05, 0]]
         p.chunk("bark", ring if s < 0 else ring[::-1], 0.2, 0.7, (-s * 0.25, 0), tone=0.55)
     p.face("wood", [[-0.2, 0.03, -0.45], [-0.2, 0.03, 0.45], [0.2, 0.03, 0.45], [0.2, 0.03, -0.45]], grain=(0, 0, 1), tone=0.2)
-    for i in range(9):
-        x = -0.13 + 0.26 * i / 8
+    for i in range(7):
+        x = -0.13 + 0.26 * i / 6
         z = p.rand(-0.35, -0.1)
         out = (x * 2.2, p.rand(0.18, 0.42), p.rand(0.45, 0.75))
         a = vec([x, 0.02, z])
         m = vec([x * 1.2, 0.11 + 0.1 * p.rand(), z + 0.35])
         e = vec([x + out[0] * 0.5, out[1], z + out[2]])
-        w = p.rand(0.022, 0.036)
-        p.tube("pale", [a, m, e, e + [out[0] * 0.25, -0.05 + p.rand(-0.06, 0.1), 0.1]], [w, w, w * 0.8, w * 0.3], 4, flat=0.6,
-               caps=(False, True), tone=p.rand(0.42, 0.7))
+        w = p.rand(0.034, 0.05)
+        p.tube("pale", [a, m, e], [w, w * 0.9, 0], 3, tip=True, caps=(False, False), tone=p.rand(0.42, 0.7))
 
 
 @growth(seed=8)
@@ -203,29 +212,28 @@ def heartwood(p):
 
 @growth(seed=5)
 def sapling(p):
-    top = [[0, -0.08, 0], [0.07, 0.38, 0.03], [-0.03, 0.82, 0.05], [0.06, 1.2, -0.02], [0.02, 1.55, 0.02]]
-    p.tube("wood", top, [0.1, 0.065, 0.055, 0.042, 0.02], 6, tone=0.45)
-    for a in (0.4, 1.9, 3.3, 4.9):
-        p.tube("wood", [[0, 0.1, 0], way(a) * 0.17 + [0, 0.05, 0], way(a + 0.3) * 0.36 - [0, 0.05, 0]], [0.055, 0.045, 0.018], 5, tone=0.35)
-    for y, a, long in ((0.7, 0.6, 0.45), (0.9, 3.4, 0.5), (1.18, 1.9, 0.4), (1.25, 5.0, 0.36), (1.5, 0.4, 0.12)):
-        i = min(int(y / 0.4), 3)
+    top = [[0, -0.08, 0], [0.07, 0.45, 0.03], [-0.03, 1.0, 0.05], [0.03, 1.55, 0.02]]
+    p.tube("wood", top, [0.105, 0.066, 0.048, 0.018], 5, tone=0.45, caps=(False, False))
+    for a in (0.4, 2.5, 4.6):
+        p.tube("wood", [[0, 0.12, 0], way(a) * 0.36 - [0, 0.05, 0]], [0.06, 0], 4, tip=True, tone=0.35, caps=(False, False))
+    for y, a, long, many in ((0.62, 0.6, 0.45, 4), (0.86, 3.4, 0.5, 4), (1.12, 1.9, 0.4, 4), (1.3, 5.0, 0.34, 3), (1.5, 0.4, 0.1, 3)):
+        i = min(int(np.searchsorted([q[1] for q in top], y)) - 1, 2)
         t = (y - top[i][1]) / (top[i + 1][1] - top[i][1])
         at = vec(top[i]) * (1 - t) + vec(top[i + 1]) * t
         e = at + way(a, 0.6) * long
-        p.limb("wood", at, e, 0.026, 0.012, 5, tone=0.5)
-        for da, l, t in ((-1.0, 0.32, 1.0), (0.0, 0.38, 1.0), (1.0, 0.32, 1.0), (-0.5, 0.3, 0.6), (2.4, 0.26, 1.0)):
+        p.limb("wood", at, e, 0.03, 0.012, 3, tone=0.5, caps=(False, False))
+        for da, l, t in ((-1.0, 0.36, 1.0), (0.1, 0.42, 1.0), (1.1, 0.36, 1.0), (-0.6, 0.34, 0.55))[:many]:
             d = way(a + da, p.rand(0.0, 0.6))
-            p.leaf("leaf", at + (e - at) * t, at + (e - at) * t + d * l, 0.12, tone=p.rand(0.42, 0.68), parts=3)
+            p.leaf("leaf", at + (e - at) * t, at + (e - at) * t + d * l, 0.15, tone=p.rand(0.42, 0.68), parts=2)
 
 
 @growth(seed=7)
 def resin_drop(p):
     # it ran down over itself and set
-    p.tube("amber", [[0, -0.05, 0], [0.0, 0.1, 0], [0.01, 0.26, 0.01], [-0.02, 0.4, 0.0], [0.03, 0.54, 0.02], [0.11, 0.6, 0.04]],
-           [0.25, 0.27, 0.23, 0.14, 0.06, 0.02], 8, tone=0.42, caps=(False, True))
-    for x, z, r, h in ((0.3, 0.14, 0.15, 0.2), (-0.24, 0.22, 0.12, 0.15), (0.12, -0.28, 0.13, 0.17)):
-        p.tube("amber", [[x, -0.04, z], [x, h * 0.35, z], [x * 0.96, h * 0.8, z * 0.96], [x * 0.94, h, z * 0.94]], [r, r * 1.08, r * 0.7, r * 0.2], 7, tone=0.5)
-    p.tube("amber", [[0.1, 0.36, 0.13], [0.2, 0.22, 0.24], [0.29, 0.15, 0.3]], [0.05, 0.06, 0.05], 5, tone=0.66)
+    p.tube("amber", [[0, -0.05, 0], [0.0, 0.13, 0], [-0.01, 0.35, 0.01], [0.02, 0.52, 0.01], [0.11, 0.61, 0.04]],
+           [0.25, 0.28, 0.18, 0.07, 0], 6, tone=0.42, tip=True, caps=(False, False))
+    for x, z, r, h in ((0.3, 0.14, 0.15, 0.22), (-0.24, 0.22, 0.13, 0.16), (0.12, -0.28, 0.14, 0.18)):
+        p.tube("amber", [[x, -0.04, z], [x, h * 0.45, z], [x * 0.94, h, z * 0.94]], [r, r * 1.05, 0], 5, tip=True, tone=0.5, caps=(False, False))
     p.face("amber", [[-0.13, 0.15, 0.245], [-0.06, 0.13, 0.26], [-0.055, 0.28, 0.235], [-0.11, 0.3, 0.21]], glow="FFE6A0")
 
 
@@ -254,17 +262,17 @@ def sap_blister(p):
     low = [q * [0.36, 1, 0.42] + [0, 0.3, 0] for q in ring]
     p.skin("bark", [ring, mid, lip], caps=(False, False), tone=0.5)
     p.skin("wood", [lip, low], caps=(False, False), tone=0.35)
-    p.blob("sap", [0, 0.29, 0], [0.19, 0.17, 0.22], 8, 4, tone=0.62)
-    p.tube("sap", [[0.1, 0.38, 0.12], [0.24, 0.31, 0.26], [0.33, 0.1, 0.36], [0.36, -0.02, 0.4]], [0.05, 0.055, 0.06, 0.09], 6, tone=0.6)
-    p.blob("sap", [-0.05, 0.42, 0.06], [0.045, 0.03, 0.05], 5, 2, glow="FFECAC")
+    p.blob("sap", [0, 0.29, 0], [0.2, 0.18, 0.23], 7, 3, tone=0.62)
+    p.tube("sap", [[0.1, 0.38, 0.12], [0.24, 0.31, 0.26], [0.36, -0.02, 0.4]], [0.05, 0.06, 0.085], 4, tone=0.6, caps=(False, False))
+    p.blob("sap", [-0.05, 0.43, 0.06], [0.05, 0.03, 0.055], 4, 2, glow="FFECAC")
 
 
 @growth(seed=12)
 def mineral(p):
     ring = p.outline(0.34, 0.3, 7, 0.15, (0, -0.05, 0))
     p.chunk("stone", ring, 0.17, 0.72, tone=0.45, side_tone=0.3)
-    for x, z, h, r, dx, dz in ((0.0, 0.02, 0.56, 0.11, 0.1, -0.05), (0.17, -0.06, 0.36, 0.09, 0.45, -0.2), (-0.16, 0.04, 0.4, 0.09, -0.4, 0.1),
-                              (0.04, 0.19, 0.3, 0.08, 0.1, 0.5), (-0.06, -0.17, 0.3, 0.075, -0.15, -0.5)):
+    for x, z, h, r, dx, dz in ((0.0, 0.02, 0.56, 0.11, 0.1, -0.05), (0.17, -0.06, 0.36, 0.09, 0.45, -0.2), (-0.16, 0.0, 0.42, 0.09, -0.4, -0.15),
+                              (0.03, 0.19, 0.32, 0.085, 0.05, 0.5)):
         d = unit([dx, 1, dz])
         a = vec([x, 0.02, z])
         u = unit(np.cross(d, [0, 0, 1]))
@@ -281,20 +289,18 @@ def mineral(p):
 @growth(seed=13)
 def shelf_fungus(p):
     # on the stub of a dead shoot
-    p.tube("wood", [[0, -0.1, 0], [0.03, 0.45, 0.02], [-0.02, 0.95, 0.0]], [0.2, 0.15, 0.12], 7, tone=0.36, caps=(False, False), rough=0.08)
-    broken(p, [-0.02, 0.9, 0], [-0.03, 1.02, 0], 0.13, 7)
-    for y, a, r in ((0.28, 0.3, 0.36), (0.52, 2.2, 0.3), (0.7, 0.0, 0.28), (0.86, 3.6, 0.2)):
+    p.tube("wood", [[0, -0.1, 0], [0.03, 0.45, 0.02], [-0.02, 0.95, 0.0]], [0.2, 0.15, 0.12], 5, tone=0.36, caps=(False, False), rough=0.08)
+    broken(p, [-0.02, 0.92, 0], [-0.03, 1.02, 0], 0.125, 5)
+    for y, a, r in ((0.28, 0.3, 0.38), (0.54, 2.2, 0.32), (0.76, 0.0, 0.28), (0.86, 3.6, 0.2)):
         at = vec([0.02, y, 0.01])
-        n = 6
-        rim = [at + way(a + 1.25 * (2 * i / n - 1)) * r * (1 - 0.18 * abs(2 * i / n - 1) ** 3) + [0, 0.03, 0] for i in range(n + 1)]
-        top, low = at + [0, 0.13, 0], at - [0, 0.07, 0]
-        lift = [q + [0, 0.035, 0] for q in rim]
-        inner = [top + (q - top) * [0.55, 0.45, 0.55] for q in lift]
+        n = 4
+        lift = [at + way(a + 1.25 * (2 * i / n - 1)) * r * (1 - 0.14 * abs(2 * i / n - 1) ** 3) + [0, 0.05, 0] for i in range(n + 1)]
+        top, low = at + [0, 0.13, 0], at - [0, 0.08, 0]
+        inner = [top + (q - top) * [0.6, 0.45, 0.6] for q in lift]
         for i in range(n):
             p.face("coral", [top, inner[i], inner[i + 1]], grain=way(a + 1.57), tone=0.3)
-            p.face("sap", [inner[i], lift[i], lift[i + 1], inner[i + 1]], grain=way(a + 1.57), tone=0.5)
-            p.face("mush", [lift[i], rim[i], rim[i + 1], lift[i + 1]], grain=way(a + 1.57), tone=0.95)
-            p.face("mush", [low, rim[i + 1], rim[i]], grain=rim[i] - low, tone=0.6)
+            p.face("sap", [inner[i], lift[i], lift[i + 1], inner[i + 1]], grain=way(a + 1.57), tone=0.6)
+            p.face("mush", [low, lift[i + 1], lift[i]], grain=lift[i] - low, tone=0.8)
 
 
 # moss ------------------------------------------------------------------------------------
@@ -358,11 +364,11 @@ def moss_pad(p):
 @growth(seed=23)
 def moss_tuft(p):
     # brighter than the beds and standing up like a crown, so that you see what to take
-    mound(p, [0, 0, 0], 0.34, 0.32, 0.2, 8, 0.55)
-    for i in range(15):
+    mound(p, [0, 0, 0], 0.34, 0.32, 0.2, 5, 0.55)
+    for i in range(11):
         a = 2.4 * i
-        t = (i / 15) ** 0.5
-        frond(p, "leaf" if i % 3 else "moss", way(a) * 0.24 * t + [0, 0.1, 0], a, p.rand(0.3, 0.42), 1.35 - 0.7 * t, 0.055, 0.42 + 0.3 * (1 - t), 2, 0.12)
+        t = (i / 11) ** 0.5
+        frond(p, "leaf" if i % 3 else "moss", way(a) * 0.24 * t + [0, 0.1, 0], a, p.rand(0.34, 0.46), 1.35 - 0.7 * t, 0.075, 0.42 + 0.3 * (1 - t), 1, 0.12)
 
 
 @growth(rate=31, seed=24)
@@ -387,8 +393,8 @@ def moss_stalk(p):
 @growth(seed=26)
 def mushrooms(p):
     for x, z, h, r, lx, lz in ((0, 0, 0.62, 0.27, 0.1, 0.05), (0.3, 0.1, 0.4, 0.2, 0.3, 0.1), (-0.25, 0.14, 0.34, 0.18, -0.3, 0.2),
-                              (0.06, 0.32, 0.22, 0.13, 0.05, 0.4), (-0.12, -0.26, 0.26, 0.15, -0.1, -0.3)):
-        shroom(p, [x, 0, z], h, r, "coral", (lx, lz), dots=3 if r > 0.17 else 1, tone=0.55)
+                              (0.06, 0.32, 0.22, 0.14, 0.05, 0.4), (-0.12, -0.26, 0.26, 0.15, -0.1, -0.3)):
+        shroom(p, [x, 0, z], h, r, "coral", (lx, lz), dots=3 if r > 0.17 else 1, tone=0.55, sides=6, plain=True)
 
 
 @growth(seed=27)
@@ -413,7 +419,7 @@ def fern(p):
             at = pts[i] * (1 - u) + pts[i + 1] * u
             w = 0.24 * long * math.sin(math.pi * min(1, 0.25 + 0.8 * t)) + 0.03
             for s in (-1, 1):
-                p.leaf("leaf", at, at + side * s * w + way(a) * 0.09 + [0, -0.02, 0], 0.036, parts=2, vein=False, tone=0.45 + 0.05 * k)
+                p.leaf("leaf", at, at + side * s * w + way(a) * 0.09 + [0, -0.02, 0], 0.042, parts=1, vein=False, tone=0.45 + 0.05 * k)
     roll = [vec([0, 0, 0]), vec([0.02, 0.35, 0.02])]
     for i in range(9):
         t = 0.5 - 0.72 * i
@@ -424,24 +430,24 @@ def fern(p):
 
 @growth(seed=29)
 def lichen(p):
-    fans(p, 8, 0.62)
+    fans(p, 5, 0.62)
 
 
 @growth(seed=31)
 def lichen_b(p):
-    fans(p, 6, 0.44)
+    fans(p, 4, 0.46)
 
 
 def fans(p, outer, wide):
     """A rosette of low ruffled fans, one over another, paler toward their edges."""
-    for ring, (count, out, up, tone) in enumerate(((outer, 0.5, -0.16, 0.0), (outer - 2, 0.24, -0.04, 0.06), (4, 0.03, 0.12, 0.1))):
+    for ring, (count, out, up, tone) in enumerate(((outer, 0.46, -0.14, 0.0), (3, 0.22, -0.02, 0.06), (2, 0.04, 0.12, 0.1))):
         for i in range(count):
-            a = math.tau * (i + 0.5 * ring + p.rand(-0.15, 0.15)) / count
-            at = way(a) * wide * out * p.rand(0.85, 1.1) + [0, 0.1 + 0.045 * ring, 0]
-            r = wide * (0.62 - 0.08 * ring) * p.rand(0.88, 1.12)
-            n = 5
-            rim = [at + way(a + 1.15 * (2 * k / n - 1), up + 0.13 * (k % 2) + p.rand(-0.04, 0.04)) * r * p.rand(0.92, 1.06) for k in range(n + 1)]
-            mid = [at + (q - at) * 0.62 + [0, 0.02 + 0.02 * (k % 2), 0] for k, q in enumerate(rim)]
+            a = math.tau * (i + 0.5 * ring + p.rand(-0.12, 0.12)) / count
+            at = way(a) * wide * out * p.rand(0.85, 1.1) + [0, 0.1 + 0.05 * ring, 0]
+            r = wide * (0.72 - 0.08 * ring) * p.rand(0.9, 1.12)
+            n = 4
+            rim = [at + way(a + 1.3 * (2 * k / n - 1), up + 0.16 * (k % 2) + p.rand(-0.04, 0.04)) * r * p.rand(0.92, 1.06) for k in range(n + 1)]
+            mid = [at + (q - at) * 0.6 + [0, 0.02 + 0.02 * (k % 2), 0] for k, q in enumerate(rim)]
             for k in range(n):
                 g = (rim[k] + rim[k + 1]) / 2 - at
                 p.face("lichen", [at, mid[k], mid[k + 1]], grain=g, tone=0.36 + tone)
@@ -515,16 +521,27 @@ def shell(p):
 @growth(seed=35)
 def silk_bundle(p):
     a, b = vec([-0.05, 0.1, 0.0]), vec([0.06, 0.98, 0.04])
-    pts = [a + (b - a) * t for t in (0, 0.14, 0.4, 0.7, 0.9, 1.0)]
-    p.tube("silk", pts, [0.07, 0.19, 0.27, 0.22, 0.11, 0.03], 8, tone=0.52)
-    for k in range(5):  # threads wound round it
-        y = 0.24 + 0.15 * k
-        r = 0.285 - 0.42 * abs(y - 0.5) ** 1.6
-        ring = [vec([0, y, 0.02]) + way(t) * r + [0, 0.07 * math.sin(t + k), 0] for t in (math.tau * i / 8 for i in range(9))]
-        p.tube("silk", ring, [0.016] * 9, 4, tone=0.95, caps=(False, False))
-    for t in (0.5, 1.8, 3.0, 4.3, 5.5):  # and stretched to the ground
+    pts = [a + (b - a) * t for t in (0, 0.16, 0.45, 0.8, 1.0)]
+
+    def wound(q):  # the threads round it
+        t = np.arctan2(q[..., 0], q[..., 2])
+        y = (q[..., 1] + 0.05 * np.sin(t)) * 7.5
+        return np.where(np.abs(y - np.round(y)) < 0.13, 2.0, 0.0)
+
+    p.tube("silk", pts, [0.07, 0.21, 0.28, 0.17, 0], 7, tip=True, tone=0.5, caps=(True, False), marks=wound)
+    for t in (0.5, 1.8, 3.0, 4.3, 5.5):  # stretched to the ground
         q = way(t)
-        p.limb("silk", vec([0, p.rand(0.5, 0.9), 0.02]) + q * 0.14, q * p.rand(0.55, 0.85) - [0, 0.03, 0], 0.014, 0.01, 4, tone=0.85, caps=(False, False))
+        p.limb("silk", vec([0, p.rand(0.5, 0.9), 0.02]) + q * 0.14, q * p.rand(0.55, 0.85) - [0, 0.03, 0], 0.018, 0.012, 3, tone=0.85, caps=(False, False))
+
+
+@growth(seed=48, rate=16)
+def moss_far(p):
+    # what a bank of moss is from afar
+    for x, z, w, l, h in ((0, 0, 0.98, 0.9, 0.68), (0.8, 0.4, 0.75, 0.75, 0.46), (-0.75, -0.2, 0.78, 0.8, 0.5)):
+        turn = p.rand(0, 1)
+        rings = [[vec([x + w * k * math.sin(turn + a), h * y, z + l * k * math.cos(turn + a)]) for a in (math.tau * i / 6 for i in range(6))]
+                 for k, y in ((1.0, -0.12), (0.8, 0.66))]
+        p.skin("moss", rings + [[vec([x, h, z])]], caps=(False, False), tone=0.44)
 
 
 # small things without a use ----------------------------------------------------------------

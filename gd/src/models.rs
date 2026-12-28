@@ -36,7 +36,7 @@ pub(crate) struct Models {
 
 impl Models {
     /// Our material for a surface: the color, texture and glow of its own.
-    fn material(&mut self, from: Option<Gd<Material>>) -> Gd<ShaderMaterial> {
+    pub(crate) fn material(&mut self, from: Option<Gd<Material>>) -> Gd<ShaderMaterial> {
         let shader = self
             .shader
             .get_or_insert_with(|| load::<Shader>("res://shaders/hyper_model.gdshader"))

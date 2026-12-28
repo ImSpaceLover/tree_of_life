@@ -4,6 +4,7 @@ extends SceneTree
 var main
 func _initialize() -> void:
 	main = load("res://main.tscn").instantiate()
+	main.sandbox = true
 	root.add_child(main)
 	_run.call_deferred()
 func _run() -> void:

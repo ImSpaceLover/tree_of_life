@@ -1,0 +1,789 @@
+//! Survival in the living tree: what you gather, what your wand does, what you make of it
+//! at stations, what the pouch does for you, and who lives here. A world has it or is a
+//! sandbox, as all worlds were before.
+
+pub mod currents;
+pub mod goods;
+pub mod growths;
+pub mod homes;
+mod start;
+#[cfg(test)]
+mod tests;
+pub mod wand;
+
+use super::*;
+use currents::Current;
+use goods::Boons;
+use growths::Growths;
+use homes::{Region, Tenant};
+use std::collections::BTreeMap;
+use wand::{Shove, Spell, FIRST, ON_HIT, SECOND, STEADY};
+
+/// Mana you have without any charm, and what comes back in a second.
+const MANA: f64 = 100.0;
+const MANA_S: f64 = 3.0;
+/// What a sap heart of strength 1 adds to it.
+const HEART: f64 = 40.0;
+/// Health that comes back in a second by itself, and what an ember seed adds.
+pub(super) const HEAL_S: f64 = 0.25;
+const EMBER_S: f64 = 1.0;
+/// How much faster a quick knot makes you, how much lighter a feather stone, and how much
+/// farther a clear lens lets the wand shine.
+const KNOT: f64 = 0.22;
+const FEATHER: f64 = 0.22;
+const LENS: f64 = 0.4;
+/// How far (m) the wand shines, with Light and without.
+const LIGHT_M: f64 = 13.0;
+const EMBERS_M: f64 = 4.0;
+/// You reach a station from so far (m).
+pub const STATION_M: f64 = 3.4;
+/// Ticks between two bites or sips.
+const EAT_EVERY: u64 = 30;
+/// How long a notice stays (ticks).
+const NOTICE: u64 = 150;
+
+/// How you are being moved when you don't walk.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Way {
+    /// Along a strand of silk.
+    Strand,
+    /// Toward something that pulls you instead of the ground.
+    Fall,
+    /// In a current between fruits.
+    Current,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Ride {
+    pub way: Way,
+    pub from: Position,
+    pub to: Position,
+    pub until: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StationKind {
+    Grafting,
+    Loom,
+}
+
+impl StationKind {
+    pub fn name(self) -> &'static str {
+        match self {
+            StationKind::Grafting => "grafting",
+            StationKind::Loom => "loom",
+        }
+    }
+    pub fn named(name: &str) -> Option<StationKind> {
+        [StationKind::Grafting, StationKind::Loom]
+            .into_iter()
+            .find(|k| k.name() == name)
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Station {
+    pub kind: StationKind,
+    pub frame: Frame,
+}
+
+/// What the body feels besides the ground, until the next tick.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Moved {
+    pub bent: Option<field::Bent>,
+    /// Dragged toward a place, so fast (m/s).
+    pub drag: Option<(Position, f64)>,
+    /// Times the usual speed, and the usual weight.
+    pub pace: f64,
+    pub weight: f64,
+    pub bound: bool,
+}
+
+impl Default for Moved {
+    fn default() -> Moved {
+        Moved {
+            bent: None,
+            drag: None,
+            pace: 1.0,
+            weight: 1.0,
+            bound: false,
+        }
+    }
+}
+
+pub struct Survival {
+    pub mana: f64,
+    /// Whether what goes on all the time does so now.
+    pub shines: bool,
+    /// Whether the wand is the one that takes grafts.
+    pub ash: bool,
+    pub sockets: [Option<Spell>; 4],
+    /// What the keys 2 to 4 eat or drink.
+    pub quick: [Option<&'static str>; 3],
+    pub stations: Vec<Station>,
+    pub growths: Growths,
+    pub(super) homes: BTreeMap<Region, Tenant>,
+    /// Lights that bolts left, and until when they last.
+    pub lit: Vec<(Position, u64)>,
+    /// Where you woke up: a few things lie there that don't lie anywhere by chance.
+    pub(super) woke: Option<Frame>,
+    // none of the rest is saved
+    pub(super) ready: [u64; 4],
+    /// When a spell was last cast.
+    pub swung: u64,
+    pub ride: Option<Ride>,
+    /// Strands of silk: from, to, and until when they can be seen.
+    pub strands: Vec<(Position, Position, u64)>,
+    /// Where something burst, and when.
+    pub bursts: Vec<(Position, u64)>,
+    pub(super) tied: BTreeMap<Entity, u64>,
+    pub(super) shoved: BTreeMap<Entity, Shove>,
+    /// The currents that you can see.
+    pub currents: Vec<Current>,
+    flows: BTreeMap<Cell, currents::Flow>,
+    riding: Option<Current>,
+    /// No current takes you before this tick.
+    free_until: u64,
+    charted: u64,
+    ate: u64,
+    notice: String,
+    notice_until: u64,
+    pub boons: Boons,
+    /// The tree you were on a moment ago.
+    tree: Option<u64>,
+    pub(super) toggle: bool,
+}
+
+impl Default for Survival {
+    fn default() -> Survival {
+        Survival {
+            mana: MANA,
+            shines: true,
+            ash: false,
+            sockets: [Some(Spell::Sever), None, Some(Spell::Light), None],
+            quick: [None; 3],
+            stations: vec![],
+            growths: Growths::default(),
+            homes: BTreeMap::new(),
+            lit: vec![],
+            woke: None,
+            ready: [0; 4],
+            swung: 0,
+            ride: None,
+            strands: vec![],
+            bursts: vec![],
+            tied: BTreeMap::new(),
+            shoved: BTreeMap::new(),
+            currents: vec![],
+            flows: BTreeMap::new(),
+            riding: None,
+            free_until: 0,
+            charted: 0,
+            ate: 0,
+            notice: String::new(),
+            notice_until: 0,
+            boons: Boons::default(),
+            tree: None,
+            toggle: false,
+        }
+    }
+}
+
+/// Of what a player can press, what means something here.
+pub(super) fn wand_input(i: &FrameInput, dead: bool) -> FrameInput {
+    FrameInput {
+        dig: i.dig,
+        cast: i.cast || i.fill,
+        respawn: i.respawn && dead,
+        player: Input {
+            hook: false,
+            toggle_fly: false,
+            brake: false,
+            up: 0.0,
+            reel_fast: false,
+            ..i.player
+        },
+        ..Default::default()
+    }
+}
+
+impl Survival {
+    pub fn most_mana(&self) -> f64 {
+        MANA + HEART * self.boons.mana
+    }
+    /// What just happened, in a few words, while it is news.
+    pub fn notice_at(&self, now: u64) -> &str {
+        if now < self.notice_until {
+            &self.notice
+        } else {
+            ""
+        }
+    }
+    pub(super) fn notice(&mut self, w: &World, text: &str) {
+        self.notice.clear();
+        self.notice.push_str(text);
+        self.notice_until = w.engine.now + NOTICE;
+    }
+    /// Whether you see what the others can't.
+    pub fn perceives(&self) -> bool {
+        self.shines && self.sockets[STEADY] == Some(Spell::Perception) && self.mana > 0.0
+    }
+    fn lights(&self) -> bool {
+        self.shines && self.sockets[STEADY] == Some(Spell::Light) && self.mana > 0.0
+    }
+    pub fn station(&self, kind: StationKind) -> impl Iterator<Item = &Station> {
+        self.stations.iter().filter(move |s| s.kind == kind)
+    }
+
+    /// Put `n` of something into the pouch. Food finds its way to a free quick place.
+    fn gain(&mut self, w: &mut World, id: &'static str, n: u64) -> u64 {
+        let feeds = goods::good(id).is_some_and(|g| g.feeds != (0.0, 0.0));
+        if feeds && !self.quick.contains(&Some(id)) {
+            if let Some(free) = self.quick.iter_mut().find(|q| q.is_none()) {
+                *free = Some(id);
+            }
+        }
+        let kind = w.good_kind(id);
+        w.give(kind, n)
+    }
+
+    /// One tick, before anything else.
+    pub(super) fn tick(&mut self, w: &mut World) {
+        let now = w.engine.now;
+        self.growths_and_homes(w);
+        self.strands.retain(|s| s.2 > now);
+        self.lit.retain(|l| l.1 > now);
+        self.bursts.retain(|b| b.1 + 40 > now);
+        self.tied
+            .retain(|&e, t| *t > now && w.engine.store.alive(e));
+        if std::mem::take(&mut self.toggle) {
+            self.shines = !self.shines;
+        }
+        w.moved = Moved::default();
+        let landed = std::mem::take(&mut w.fights.landed);
+        if w.is_dead() {
+            self.ride = None;
+            self.mana = self.most_mana();
+            return;
+        }
+        if now.is_multiple_of(10) || self.boons == Boons::default() {
+            self.boons = w.boons();
+        }
+        let b = self.boons;
+        w.engine
+            .store
+            .heal(w.engine.body, (HEAL_S + EMBER_S * b.heal) * TICK_S);
+        // the wand always takes a little back
+        let drain = match self.sockets[STEADY] {
+            Some(s) if self.shines => s.about().mana,
+            _ => 0.0,
+        };
+        self.mana = (self.mana + (MANA_S * (1.0 + 0.25 * b.mana) - drain) * TICK_S)
+            .clamp(0.0, self.most_mana());
+        w.moved.pace = 1.0 + KNOT * b.quick;
+        w.moved.weight = 1.0 - FEATHER * b.light;
+        w.moved.bound = now < w.fights.bound;
+        for (at, hit) in landed {
+            self.landed(w, at, hit);
+        }
+        if w.digging.is_some() {
+            self.cast(w, FIRST);
+        }
+        if w.fights.casting {
+            self.cast(w, SECOND);
+        }
+        self.currents(w);
+        self.go_along(w);
+        self.watch_tree(w);
+    }
+
+    fn growths_and_homes(&mut self, w: &mut World) {
+        w.set_out_start(self);
+        w.tend_growths(&mut self.growths, false);
+        let mut homes = std::mem::take(&mut self.homes);
+        w.tend_homes(&mut homes);
+        self.homes = homes;
+    }
+
+    /// What moves you besides your feet.
+    fn go_along(&mut self, w: &mut World) {
+        let now = w.engine.now;
+        let r_m = w.params.r_meters;
+        let Some(ride) = self.ride else { return };
+        let you = w.body_pos();
+        let left = you.dist(&ride.to) * r_m;
+        let let_go = now >= ride.until || w.pressed.jump;
+        let done = match ride.way {
+            Way::Strand => left < 2.4,
+            Way::Fall => left < 1.6 || (left < 6.0 && w.player.grounded),
+            Way::Current => !let_go && !self.drift(w),
+        };
+        if done || let_go {
+            w.moved = Moved {
+                bent: None,
+                drag: None,
+                ..w.moved
+            };
+            self.ride = None;
+            if ride.way == Way::Current {
+                self.let_go_of_current(now);
+            }
+            let fast = w.player.speed_m_s(r_m);
+            if fast > 9.0 {
+                w.player.vel = w.player.vel.map(|v| v * 9.0 / fast);
+            }
+            w.pressed.jump &= !let_go;
+            return;
+        }
+        match ride.way {
+            Way::Strand => {
+                w.moved.bent = Some(field::Bent::Nothing);
+                // it slows down before the end
+                w.moved.drag = Some((ride.to, 9.0f64.min(2.5 + left)));
+            }
+            Way::Fall => {
+                w.moved.bent = Some(field::Bent::Toward(ride.to, 9.0 / r_m));
+                // off the ground first
+                if w.player.grounded {
+                    w.moved.drag = Some((ride.to, 5.0));
+                }
+            }
+            // see `drift`
+            Way::Current => {}
+        }
+    }
+
+    /// Tell you when you have come to another tree.
+    fn watch_tree(&mut self, w: &World) {
+        if !w.engine.now.is_multiple_of(30) || !w.player.grounded {
+            return;
+        }
+        let near = w.nearest_tree();
+        if near.is_some() && self.tree.is_some() && near != self.tree {
+            self.notice(w, "You have left the tree");
+        }
+        if near.is_some() {
+            self.tree = near;
+        }
+    }
+}
+
+impl World {
+    /// The tree whose bark is nearest.
+    fn nearest_tree(&self) -> Option<u64> {
+        let here = self.body_pos().in_chart(self.snap.center);
+        let caps = self.snap.gravity.iter();
+        let off = caps.map(|c| {
+            let (d, t, _) = c.closest(&here);
+            (d - c.radius_at(t), c.chain)
+        });
+        // see `build_caps`: a tree's chains are counted in the last 20 bits
+        Some(off.min_by(|a, b| a.0.total_cmp(&b.0))?.1 >> 20)
+    }
+
+    /// A living tree from here on: the wand is all you have.
+    pub fn start_survival(&mut self) {
+        self.live_here();
+        if self.survival.is_none() {
+            self.player.pitch = -0.2;
+            self.survival = Some(Survival::default());
+            self.settle_at_start();
+        }
+    }
+
+    /// How the camera and the pouch are in the living tree.
+    pub(super) fn live_here(&mut self) {
+        self.camera.shoulder = true;
+        self.third_person = true;
+        if let Some(bag) = self.items.containers.get_mut(items::SATCHEL) {
+            bag.grow(goods::RINGS);
+        }
+        self.wild = false;
+        self.headlamp = false;
+        self.free_building = false;
+        self.in_tree = true;
+        self.drop_beacon();
+    }
+
+    pub fn traveller_frame(&self) -> LocalFrame {
+        LocalFrame::new(self.shown, self.params.r_meters)
+    }
+
+    /// Where the tip of the wand is: right of you, in your hand.
+    pub fn wand_tip(&self) -> Position {
+        self.traveller_frame().to_h(WAND_TIP)
+    }
+
+    /// Where on the screen the wand points, in the camera's metres: it aims from the body,
+    /// not from the camera.
+    pub fn wand_sight(&self) -> [f64; 2] {
+        let r = self.params.r_meters;
+        let target = self.survival.as_ref().and_then(|s| s.target(self));
+        let at = match target {
+            Some(wand::Target::Creature(e)) => self.engine.store.pos(e),
+            Some(wand::Target::Growth(spot, i)) => self.survival.as_ref().and_then(|s| {
+                let p = s.growths.get(&spot)?;
+                let g = p.growths.iter().find(|g| g.index == i)?;
+                let high = g.prefab().middle * g.size as f64;
+                Some(LocalFrame::new(g.frame, r).to_h([0.0, high, 0.0]))
+            }),
+            None => None,
+        };
+        let far = at.or_else(|| self.sight(45.0));
+        let at = far.unwrap_or_else(|| self.eyes().to_h([0.0, 0.0, -30.0]));
+        let [x, y, z] = LocalFrame::new(self.camera.frame, r).to_m(&at);
+        if z < -0.01 {
+            [-x / z, y / z]
+        } else {
+            [0.0; 2]
+        }
+    }
+
+    /// Whether silk holds you.
+    pub fn bound(&self) -> bool {
+        self.moved.bound
+    }
+
+    /// The station you can use from here.
+    pub fn station_near(&self) -> Option<StationKind> {
+        let s = self.survival.as_ref()?;
+        let you = self.body_pos();
+        let r_m = self.params.r_meters;
+        let far = |s: &Station| s.frame.pos().dist(&you) * r_m;
+        let near = s.stations.iter().filter(|s| far(s) < STATION_M);
+        near.min_by(|a, b| far(a).total_cmp(&far(b)))
+            .map(|s| s.kind)
+    }
+
+    /// Turn what goes on all the time on or off.
+    pub fn toggle_steady(&mut self) {
+        if let Some(s) = &mut self.survival {
+            s.toggle = !s.toggle;
+        }
+    }
+
+    /// Move something in the pouch.
+    pub fn shift_pocket(&mut self, from: u16, to: u16) {
+        if self.in_tree && !self.is_dead() {
+            self.move_item((items::SATCHEL, from), (items::SATCHEL, to), u64::MAX);
+        }
+    }
+
+    /// Run `f` on what survival remembers, and keep the notice it wants to give.
+    fn with_survival<T: Default>(&mut self, f: impl FnOnce(&mut Survival, &mut World) -> T) -> T {
+        let Some(mut s) = self.survival.take() else {
+            return T::default();
+        };
+        let res = f(&mut s, self);
+        s.boons = self.boons();
+        self.survival = Some(s);
+        res
+    }
+
+    /// Make something: a station on the bark before you, or anything else at a station.
+    pub fn craft(&mut self, makes: &str) -> bool {
+        if self.is_dead() {
+            return false;
+        }
+        let Some(r) = goods::recipe(makes) else {
+            return false;
+        };
+        let near = self.station_near();
+        self.with_survival(|s, w| {
+            if r.at == goods::At::Grafting && near != Some(StationKind::Grafting) {
+                s.notice(w, "You need a grafting station");
+                return false;
+            }
+            if r.needs.iter().any(|&(id, n)| w.have(id) < n) {
+                s.notice(w, "Something is missing");
+                return false;
+            }
+            if let Some(kind) = StationKind::named(r.makes) {
+                return s.build(w, kind, r);
+            }
+            if r.makes == "ash_wand" {
+                if s.ash {
+                    s.notice(w, "You hold an ash wand already");
+                    return false;
+                }
+                w.pay(r.needs);
+                s.ash = true;
+                s.notice(w, "The ash wand takes grafts");
+                return true;
+            }
+            w.pay(r.needs);
+            if !w.fits(r.makes, 1) {
+                // it has just been taken out: there is room for it again
+                for &(id, n) in r.needs {
+                    let kind = w.good_kind(id);
+                    w.give(kind, n);
+                }
+                s.notice(w, "The pouch is full");
+                return false;
+            }
+            s.gain(w, r.makes, 1);
+            s.notice(w, &format!("+1 {}", r.label));
+            true
+        })
+    }
+
+    /// Put the graft in a pocket into a socket of the wand. What was in there goes back
+    /// into the pouch.
+    pub fn graft(&mut self, socket: usize, pocket: usize) -> bool {
+        let Some(spell) = self.pocket(pocket).and_then(|p| Spell::of_graft(p.0)) else {
+            return false;
+        };
+        let near = self.station_near();
+        self.with_survival(|s, w| {
+            if !s.opens(w, near, socket) {
+                return false;
+            }
+            if !spell.fits(socket) {
+                s.notice(w, "It doesn't fit there");
+                return false;
+            }
+            if let Some(c) = w.items.containers.get_mut(items::SATCHEL) {
+                c.take_from(pocket, 1);
+            }
+            if let Some(old) = s.sockets[socket].replace(spell) {
+                let kind = w.good_kind(old.about().graft);
+                if w.give(kind, 1) > 0 {
+                    // no room for the old one: all stays as it was
+                    s.sockets[socket] = Some(old);
+                    let kind = w.good_kind(spell.about().graft);
+                    w.give(kind, 1);
+                    s.notice(w, "The pouch is full");
+                    return false;
+                }
+            }
+            s.ready[socket] = 0;
+            true
+        })
+    }
+
+    /// Take a graft out of a socket.
+    pub fn ungraft(&mut self, socket: usize) -> bool {
+        let near = self.station_near();
+        self.with_survival(|s, w| {
+            let Some(spell) = s.sockets.get(socket).copied().flatten() else {
+                return false;
+            };
+            if !s.opens(w, near, socket) {
+                return false;
+            }
+            if !w.fits(spell.about().graft, 1) {
+                s.notice(w, "The pouch is full");
+                return false;
+            }
+            s.sockets[socket] = None;
+            s.gain(w, spell.about().graft, 1);
+            true
+        })
+    }
+
+    /// Swap what is in two sockets, at the loom.
+    pub fn swap_sockets(&mut self, a: usize, b: usize) -> bool {
+        let near = self.station_near();
+        self.with_survival(|s, w| {
+            if a > ON_HIT || b > ON_HIT || !s.opens(w, near, a) || !s.opens(w, near, b) {
+                return false;
+            }
+            let fits = |x: Option<Spell>, i: usize| x.is_none_or(|x| x.fits(i));
+            if !fits(s.sockets[a], b) || !fits(s.sockets[b], a) {
+                s.notice(w, "It doesn't fit there");
+                return false;
+            }
+            s.sockets.swap(a, b);
+            true
+        })
+    }
+
+    /// What one of the keys 2 to 4 eats: what is in this pocket.
+    pub fn set_quick(&mut self, place: usize, pocket: Option<usize>) {
+        let id = pocket.and_then(|p| Some(self.pocket(p)?.0.to_string()));
+        let Some(s) = &mut self.survival else { return };
+        let good = id.and_then(|id| goods::good(&id));
+        let good = good.filter(|g| g.feeds != (0.0, 0.0)).map(|g| g.id);
+        if place >= s.quick.len() || (pocket.is_some() && good.is_none()) {
+            return;
+        }
+        for q in &mut s.quick {
+            if *q == good {
+                *q = None;
+            }
+        }
+        s.quick[place] = good;
+    }
+
+    /// Eat or drink what is in a quick place.
+    pub fn eat(&mut self, place: usize) -> bool {
+        let quick = self.survival.as_ref().and_then(|s| *s.quick.get(place)?);
+        quick.is_some_and(|id| self.eat_good(id))
+    }
+
+    pub fn eat_good(&mut self, id: &str) -> bool {
+        let Some(g) = goods::good(id).filter(|g| g.feeds != (0.0, 0.0)) else {
+            return false;
+        };
+        let now = self.engine.now;
+        if self.is_dead() {
+            return false;
+        }
+        self.with_survival(|s, w| {
+            if now < s.ate + EAT_EVERY && s.ate > 0 {
+                return false;
+            }
+            let (health, mana) = g.feeds;
+            let hurt = w.body_health().is_some_and(|h| h < 99.5);
+            let empty = s.mana < s.most_mana() - 0.5;
+            if !(health > 0.0 && hurt || mana > 0.0 && empty) {
+                s.notice(w, "You don't need it now");
+                return false;
+            }
+            if !w.pay(&[(g.id, 1)]) {
+                s.notice(w, &format!("No {} left", g.label.to_lowercase()));
+                return false;
+            }
+            w.engine.store.heal(w.engine.body, health);
+            s.mana = (s.mana + mana).min(s.most_mana());
+            s.ate = now;
+            true
+        })
+    }
+
+    /// The lights of the living tree besides its fruits.
+    pub(super) fn slice_sources(&self) -> impl Iterator<Item = lights::Source> + '_ {
+        let r_m = self.params.r_meters;
+        let all = self.survival.iter().flat_map(move |s| {
+            let wand = (!self.is_dead()).then(|| {
+                let far = if s.lights() { LIGHT_M } else { EMBERS_M };
+                lights::Source {
+                    at: self.wand_tip(),
+                    color: WAND_COLOR,
+                    range: far * (1.0 + LENS * s.boons.shine),
+                }
+            });
+            let caps = s
+                .growths
+                .standing()
+                .filter(|(_, _, g)| g.what == growths::GLOWCAP)
+                .map(move |(_, _, g)| lights::Source {
+                    at: LocalFrame::new(g.frame, r_m).to_h([0.0, 0.75 * g.size as f64, 0.0]),
+                    color: [0.26, 0.83, 0.76],
+                    range: 6.5,
+                });
+            let stations = s.stations.iter().map(move |s| lights::Source {
+                at: LocalFrame::new(s.frame, r_m).to_h([0.0, 1.5, 0.3]),
+                color: [0.75, 0.42, 0.18],
+                range: 7.0,
+            });
+            let lit = s.lit.iter().map(|l| lights::Source {
+                at: l.0,
+                color: WAND_COLOR,
+                range: 11.0,
+            });
+            wand.into_iter().chain(caps).chain(stations).chain(lit)
+        });
+        all
+    }
+
+    pub(super) fn slice_glows(&self) -> impl Iterator<Item = Glow> + '_ {
+        let all = self.survival.iter().flat_map(|s| s.lit.iter().enumerate());
+        all.map(|(i, l)| Glow {
+            id: LIT_ID | i as u64,
+            frame: LocalFrame::new(self.frame_at(&l.0), self.params.r_meters),
+            radius: 0.14,
+            color: WAND_COLOR,
+        })
+    }
+
+    /// Any frame there.
+    fn frame_at(&self, at: &Position) -> Frame {
+        let mut f = self.body_at();
+        f.move_to(at);
+        f
+    }
+
+    /// The creatures around you that Perception shows.
+    pub fn perceived(&self, far: f64) -> Vec<(Position, u32)> {
+        let you = self.body_pos();
+        let all = self.creatures.walkers.iter().filter_map(|(&e, w)| {
+            let kind = self.engine.store.kind(e)?;
+            let middle = Kind::of(kind)?.middle;
+            let at = w.frame.to_h([0.0, middle, 0.0]);
+            (at.dist(&you) * self.params.r_meters < far).then_some((at, kind))
+        });
+        all.collect()
+    }
+}
+
+/// Where the tip of the wand is in the body's metres.
+const WAND_TIP: [f64; 3] = [0.62, 0.12, -0.55];
+const WAND_COLOR: [f32; 3] = [0.95, 0.66, 0.34];
+/// Lights that bolts left count from here, away from the bolts themselves.
+const LIT_ID: u64 = 1 << 40;
+
+impl Survival {
+    /// Whether the station at hand can change this socket.
+    fn opens(&mut self, w: &World, near: Option<StationKind>, socket: usize) -> bool {
+        let text = match near {
+            None => "You need a station",
+            Some(_) if !self.ash => "The first wand can't be changed",
+            Some(StationKind::Loom) if socket <= ON_HIT => return true,
+            Some(_) if socket == SECOND => return true,
+            Some(_) => "Only a loom changes that socket",
+        };
+        self.notice(w, text);
+        false
+    }
+
+    fn build(&mut self, w: &mut World, kind: StationKind, r: &goods::Recipe) -> bool {
+        let Some(f) = w.stand_ahead(2.0, 0.0).filter(|_| w.player.grounded) else {
+            self.notice(w, "Face a clear stretch of bark");
+            return false;
+        };
+        let at = f.anchor.pos();
+        let r_m = w.params.r_meters;
+        // it needs level ground and nothing else that stands there
+        let up = f.dir_to_h([0.0, 1.0, 0.0]);
+        let flat = w.normal_there(&at).is_none_or(|n| mdot(&n, &up) > 0.75);
+        if !flat
+            || self
+                .stations
+                .iter()
+                .any(|s| s.frame.pos().dist(&at) * r_m < 2.0)
+        {
+            self.notice(w, "Face a clear stretch of bark");
+            return false;
+        }
+        w.pay(r.needs);
+        // it faces you
+        let mut frame = f;
+        frame.turn(std::f64::consts::PI);
+        self.stations.push(Station {
+            kind,
+            frame: frame.anchor,
+        });
+        // what grew there makes room
+        let under = self.growths.standing();
+        let under = under.filter(|(_, _, g)| g.frame.pos().dist(&at) * r_m < 1.5);
+        let under: Vec<_> = under.map(|(s, _, g)| (*s, g.index)).collect();
+        for (spot, i) in under {
+            self.growths.cut_down(spot, i, u64::MAX / 2);
+        }
+        if kind == StationKind::Grafting {
+            // this is your camp now
+            w.player.set_home();
+        }
+        self.notice(w, r.label);
+        true
+    }
+}
+
+impl World {
+    /// The way out of the ground at `at`.
+    fn normal_there(&self, at: &Position) -> Option<V4> {
+        let n = self.normal_at(&at.in_chart(self.player.cell))?;
+        Some(chart_map(self.player.cell, at.cell).apply(&n))
+    }
+}

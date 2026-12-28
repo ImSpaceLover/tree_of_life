@@ -56,6 +56,14 @@ struct Bolt {
     last: Frame,
     /// How far it has come (m).
     went: f64,
+    /// None: it is yours. Otherwise what a creature shoots at you.
+    shot: Option<&'static super::kinds::Shot>,
+}
+
+impl Bolt {
+    fn color(&self) -> [f32; 3] {
+        self.shot.map_or(BOLT_COLOR, |s| s.color)
+    }
 }
 
 struct Flash {
@@ -81,6 +89,10 @@ pub(super) struct Fights {
     heal_at: u64,
     bite_at: u64,
     pub(super) wild: BTreeSet<Entity>,
+    /// Where your bolts landed since the last tick, and in whom.
+    pub(super) landed: Vec<(Position, Option<Entity>)>,
+    /// Silk holds you until then.
+    pub(super) bound: u64,
     next_wild: u64,
 }
 
@@ -137,11 +149,25 @@ impl World {
             self.fights.heal_at = self.engine.now + HEAL_AFTER;
         }
         if self.engine.store.damage(e, amount) {
+            if let Some(kind) = kind.filter(|_| self.in_tree) {
+                self.leave_organ(e, kind);
+            }
             self.engine.spatial.remove(e);
             self.engine.bus.push(Event::Died { e });
             if e == self.engine.body {
                 self.body_died();
             }
+        }
+    }
+
+    /// What a creature that dies leaves behind.
+    fn leave_organ(&mut self, e: Entity, kind: &Kind) {
+        let at = self.creatures.walkers.get(&e).map(|w| w.frame);
+        let what = self.items.kinds.by_id(kind.leaves);
+        if let (Some(mut f), Some(what)) = (at, what) {
+            f.step([0.0, kind.middle.max(0.5), 0.0]);
+            let stack = h3_game::items::Stack { kind: what, n: 1 };
+            self.lay(items::Lying::new(stack, f));
         }
     }
 
@@ -160,6 +186,7 @@ impl World {
         let you = self.body_pos();
         let far = from.dist(&you);
         if far * self.params.r_meters > kind.bite.reach {
+            self.shoot(e, kind, from, you, far);
             return;
         }
         // not through wood
@@ -175,6 +202,31 @@ impl World {
             self.throw(away, kind.bite.push);
         }
         self.hurt(self.engine.body, kind.bite.damage);
+    }
+
+    /// The creature `e` shoots at you, if it can and its turn has come.
+    fn shoot(&mut self, e: Entity, kind: &'static Kind, from: Position, you: Position, far: f64) {
+        let r_m = self.params.r_meters;
+        let Some(shot) = kind.shot.as_ref().filter(|s| far * r_m < s.reach) else {
+            return;
+        };
+        if !self.clear_between(&from, &you) {
+            return;
+        }
+        let up = self.creatures.walkers[&e].frame.dir_to_h([0.0, 1.0, 0.0]);
+        let way = toward(&from.p, &you.in_chart(from.cell));
+        let frame = LocalFrame::upright(from, &up, &way, r_m);
+        self.fights
+            .next_bite
+            .insert(e, self.engine.now + shot.every);
+        let id = self.fights.new_id();
+        self.fights.bolts.push(Bolt {
+            id,
+            frame,
+            last: frame.anchor,
+            went: 0.0,
+            shot: Some(shot),
+        });
     }
 
     /// Throw your body `way` (in its own axes) and up, by `speed` m/s. What is in the way
@@ -226,6 +278,7 @@ impl World {
             frame,
             last: frame.anchor,
             went: 0.0,
+            shot: None,
         });
         true
     }
@@ -239,7 +292,8 @@ impl World {
         self.fights.flashes.retain(|f| f.until > now);
         self.tick_bolts();
         if !self.is_dead() && now >= self.fights.heal_at {
-            self.engine.store.heal(self.engine.body, HEAL * TICK_S);
+            let heal = if self.in_tree { 0.0 } else { HEAL };
+            self.engine.store.heal(self.engine.body, heal * TICK_S);
         }
         self.tick_wild();
     }
@@ -248,17 +302,21 @@ impl World {
         let mut bolts = std::mem::take(&mut self.fights.bolts);
         bolts.retain_mut(|b| {
             b.last = b.frame.anchor;
-            let mut left = BOLT_SPEED * TICK_S;
+            let mut left = b.shot.map_or(BOLT_SPEED, |s| s.speed) * TICK_S;
+            let range = b.shot.map_or(BOLT_RANGE_M, |s| 1.5 * s.reach);
             while left > 1e-9 {
                 let step = left.min(BOLT_STEP_M);
                 left -= step;
                 b.went += step;
                 b.frame.step([0.0, 0.0, -step]);
-                let hit = self.struck(&b.frame);
+                let hit = match b.shot {
+                    None => self.struck(&b.frame),
+                    Some(_) => self.struck_you(&b.frame),
+                };
                 // where nothing is known (in a small world that is near) it flies on
                 let ground = Ground(self.field()).sample(&b.frame.anchor.pos());
                 let wood = ground.is_some_and(|g| g <= 0.0);
-                if hit.is_none() && !wood && b.went < BOLT_RANGE_M {
+                if hit.is_none() && !wood && b.went < range {
                     continue;
                 }
                 if hit.is_some() || wood {
@@ -267,21 +325,37 @@ impl World {
                         id,
                         frame: b.frame,
                         until: self.engine.now + FLASH,
-                        color: if hit.is_some() {
-                            HURT_COLOR
-                        } else {
-                            BOLT_COLOR
-                        },
+                        color: if hit.is_some() { HURT_COLOR } else { b.color() },
                     });
                 }
-                if let Some(e) = hit {
-                    self.hurt(e, BOLT_DAMAGE);
+                match (b.shot, hit) {
+                    (None, hit) => {
+                        if hit.is_some() || wood {
+                            self.fights.landed.push((b.frame.anchor.pos(), hit));
+                        }
+                        if let Some(e) = hit {
+                            self.hurt(e, BOLT_DAMAGE);
+                        }
+                    }
+                    (Some(s), Some(you)) => {
+                        if s.binds > 0 {
+                            self.fights.bound = self.engine.now + s.binds;
+                        }
+                        self.hurt(you, s.damage);
+                    }
+                    (Some(_), None) => {}
                 }
                 return false;
             }
             true
         });
         self.fights.bolts = bolts;
+    }
+
+    /// Whether something shot at you strikes you at `f`.
+    fn struck_you(&self, f: &LocalFrame) -> Option<Entity> {
+        let far = f.anchor.pos().dist(&self.body_pos()) * f.r_meters;
+        (!self.is_dead() && far < 0.8).then_some(self.engine.body)
     }
 
     /// The creature a bolt at `f` strikes.
@@ -441,7 +515,7 @@ impl World {
             id: b.id,
             frame: LocalFrame::new(b.last.between(&b.frame.anchor, k), b.frame.r_meters),
             radius: 0.12,
-            color: BOLT_COLOR,
+            color: b.color(),
         });
         let flashes = self.fights.flashes.iter().map(|f| Glow {
             id: f.id,

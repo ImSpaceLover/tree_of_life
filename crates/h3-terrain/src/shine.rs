@@ -91,6 +91,13 @@ impl Shine {
         }
     }
 
+    /// Where its fruits are and how large.
+    pub fn fruits(&self) -> impl Iterator<Item = (V4, f64)> + '_ {
+        self.fruits
+            .iter()
+            .map(|f| (f.at, 1.0 / (3.0 * f.fade.sqrt())))
+    }
+
     /// Whether some of it reaches `p`, a point of the slot's chart.
     pub fn reaches(&self, p: &V4) -> bool {
         let there = |(c, r): (V4, f64)| hdist(&c, p) < r + SIGHT;

@@ -185,7 +185,10 @@ class Painter:
 
             for k in range(parts):
                 ring = [mid[k], edge[k], edge[k + 1], mid[k + 1]]
-                if k == 0:
+                if parts == 1:  # one corner on each side
+                    m = a + d * 0.45 + up * (bow * long + fold * wide)
+                    ring = [a, m + side * s * wide, b]
+                elif k == 0:
                     ring = [mid[0], edge[1], mid[1]]
                 elif k == parts - 1:
                     ring = [mid[k], edge[k], mid[k + 1]]

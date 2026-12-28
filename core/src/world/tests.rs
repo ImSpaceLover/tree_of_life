@@ -113,6 +113,8 @@ fn collision_matches_the_drawn_surface_after_a_dig() {
     let cache = RefCell::new(GridCache::default());
     let mut grid = SnapField {
         snap: &snap,
+        bridges: &[],
+        bent: None,
         overlay: &[],
         grav: GravityModifier::default(),
         girth: params.rules.girth,

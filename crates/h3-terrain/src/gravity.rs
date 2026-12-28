@@ -106,25 +106,30 @@ struct Pull {
 /// its surface. `caps` must list each chain's capsules contiguously (as solids
 /// store them).
 pub fn axis_gravity(caps: &[Capsule], p: &V4, girth: f64, g_main: f64) -> V4 {
+    gravity_of(&[caps], p, girth, g_main)
+}
+
+/// The same from several such lists.
+pub fn gravity_of(lists: &[&[Capsule]], p: &V4, girth: f64, g_main: f64) -> V4 {
     let mut acc = [0.0; 4];
     let mut pulls: Vec<Pull> = Vec::with_capacity(16);
-    let mut i = 0;
-    while i < caps.len() {
-        let chain = caps[i].chain;
+    let chains = lists
+        .iter()
+        .flat_map(|l| l.chunk_by(|a, b| a.chain == b.chain));
+    for caps in chains {
         let mut best: Option<(f64, f64, V4, f64)> = None; // (axis distance, radius there, closest point, g_rel)
-        while i < caps.len() && caps[i].chain == chain {
-            let c = &caps[i];
+        for c in caps {
             let (d, t, q) = c.closest(p);
             if best.map(|b| d < b.0).unwrap_or(true) {
                 best = Some((d, c.radius_at(t), q, c.g_rel));
             }
-            i += 1;
         }
         let Some((d, r, q, g_rel)) = best else {
             continue;
         };
-        if caps[i - 1].kind != CapsuleKind::Tube {
-            acc = lin(&acc, 1.0, &whole_pull(&caps[i - 1], p), g_main * g_rel);
+        let last = &caps[caps.len() - 1];
+        if last.kind != CapsuleKind::Tube {
+            acc = lin(&acc, 1.0, &whole_pull(last, p), g_main * g_rel);
             continue;
         }
         if d - r > CUTOFF || r <= 0.0 || g_rel <= 0.0 {

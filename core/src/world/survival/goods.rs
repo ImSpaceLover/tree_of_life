@@ -1,0 +1,531 @@
+//! What there is to carry in the living tree, what it is made from, and what it does for
+//! you: food, sap, and charms that work from the pouch.
+
+use super::super::*;
+use super::wand::Spell;
+use h3_game::items::{Kind as Item, KindId, Shape};
+use h3_space::h2::Tiling;
+use std::sync::OnceLock;
+
+/// A thing you can carry.
+pub struct Good {
+    /// Its name in saves. The four that are dug out of wood as well have another there.
+    pub id: &'static str,
+    pub label: &'static str,
+    /// Its picture and model: a file in `godot/models/items`.
+    pub model: &'static str,
+    /// What it is for, in a few words.
+    pub about: &'static str,
+    pub most: u64,
+    /// What eating or drinking it gives: health and mana.
+    pub feeds: (f64, f64),
+}
+
+const fn raw(
+    id: &'static str,
+    label: &'static str,
+    model: &'static str,
+    about: &'static str,
+) -> Good {
+    Good {
+        id,
+        label,
+        model,
+        about,
+        most: 40,
+        feeds: (0.0, 0.0),
+    }
+}
+const fn food(
+    id: &'static str,
+    label: &'static str,
+    model: &'static str,
+    about: &'static str,
+    feeds: (f64, f64),
+) -> Good {
+    Good {
+        id,
+        label,
+        model,
+        about,
+        most: 20,
+        feeds,
+    }
+}
+const fn one(
+    id: &'static str,
+    label: &'static str,
+    model: &'static str,
+    about: &'static str,
+) -> Good {
+    Good {
+        id,
+        label,
+        model,
+        about,
+        most: 5,
+        feeds: (0.0, 0.0),
+    }
+}
+
+pub static GOODS: &[Good] = &[
+    raw(
+        "piece_wood",
+        "Wood",
+        "wood",
+        "Builds stations and grows with Bind",
+    ),
+    raw("piece_bark", "Bark", "bark", "Dry scales"),
+    raw("fibre", "Fibre", "fibre", "Ties things. Feeds a quick knot"),
+    raw("piece_resin", "Resin", "resin", "Glues and seals"),
+    raw("amber", "Amber", "amber", "Holds what is bound into it"),
+    raw("moss", "Moss", "moss", "Feeds a sap heart"),
+    raw("spores", "Spores", "spores", "Lighter than air"),
+    food(
+        "leaf",
+        "Fern leaf",
+        "leaf",
+        "Patches small wounds",
+        (8.0, 0.0),
+    ),
+    food(
+        "mushroom",
+        "Mushroom",
+        "mushroom",
+        "Heals a little",
+        (12.0, 0.0),
+    ),
+    food("fruit", "Emberfruit", "emberfruit", "Heals", (25.0, 5.0)),
+    raw("seed", "Seed", "seed", "Something living to graft"),
+    food("sap", "Sap", "sap", "Gives some mana back", (0.0, 20.0)),
+    raw(
+        "minerals",
+        "Minerals",
+        "minerals",
+        "Ground stone from the lichen",
+    ),
+    raw("chitin", "Chitin", "chitin", "A shard of a shell"),
+    raw("lichen", "Lichen", "lichen_piece", "Dry and bitter"),
+    raw(
+        "glowcap",
+        "Glowcap",
+        "nightcap",
+        "Draws a spell out. Feeds a clear lens",
+    ),
+    raw("silk", "Silk", "silk", "Strong thread. Feeds an ember seed"),
+    raw(
+        "piece_heartwood",
+        "Heartwood",
+        "heartwood",
+        "Dense. Feeds a feather stone",
+    ),
+    food(
+        "sap_flask",
+        "Sap flask",
+        "sap_flask",
+        "Fills the wand",
+        (0.0, 75.0),
+    ),
+    one(
+        "organ_needle",
+        "Needle gland",
+        "organ_needle",
+        "Raw. A station can draw Bolt from it",
+    ),
+    one(
+        "organ_silk",
+        "Silk gland",
+        "organ_silk",
+        "Raw. For a loom, or to draw Silk from",
+    ),
+    one(
+        "organ_pulse",
+        "Pulse organ",
+        "organ_pulse",
+        "Raw. Impulse, or a quick knot",
+    ),
+    one(
+        "organ_sieve",
+        "Sieve organ",
+        "organ_sieve",
+        "Raw. Perception, or a clear lens",
+    ),
+    one(
+        "organ_gravity",
+        "Gravity organ",
+        "organ_gravity",
+        "Raw. Gravity, or refine it",
+    ),
+    one(
+        "refined_stone",
+        "Refined stone",
+        "refined_stone",
+        "Has to be imbued before it does anything",
+    ),
+    one(
+        "ember_seed",
+        "Ember seed",
+        "ember_seed",
+        "Heals you slowly. Fed by silk",
+    ),
+    one(
+        "sap_heart",
+        "Sap heart",
+        "sap_heart",
+        "Holds more mana. Fed by moss",
+    ),
+    one(
+        "quick_knot",
+        "Quick knot",
+        "quick_knot",
+        "Quickens your steps. Fed by fibre",
+    ),
+    one(
+        "clear_lens",
+        "Clear lens",
+        "clear_lens",
+        "Light goes farther. Fed by glowcap",
+    ),
+    one(
+        "feather_stone",
+        "Feather stone",
+        "feather_stone",
+        "Takes weight off you. Fed by heartwood",
+    ),
+    one(
+        "graft_light",
+        "Light",
+        "graft_light",
+        "Graft. Shines all the time",
+    ),
+    one(
+        "graft_sever",
+        "Sever",
+        "graft_sever",
+        "Graft. Cuts what grows",
+    ),
+    one(
+        "graft_bind",
+        "Bind",
+        "graft_bind",
+        "Graft. Grows a bridge out of wood",
+    ),
+    one("graft_bolt", "Bolt", "graft_bolt", "Graft. Flies and hurts"),
+    one(
+        "graft_silk",
+        "Silk strand",
+        "graft_silk",
+        "Graft. A strand to glide along",
+    ),
+    one(
+        "graft_impulse",
+        "Impulse",
+        "graft_impulse",
+        "Graft. Throws things apart",
+    ),
+    one(
+        "graft_perception",
+        "Perception",
+        "graft_perception",
+        "Graft. Shows currents and life",
+    ),
+    one(
+        "graft_gravity",
+        "Gravity",
+        "graft_gravity",
+        "Graft. Lets a place pull you",
+    ),
+];
+
+pub fn good(id: &str) -> Option<&'static Good> {
+    GOODS.iter().find(|g| g.id == id)
+}
+
+/// What a growth's `gives` calls it, as the table has it.
+pub(super) fn id_of(name: &str) -> &'static str {
+    let all = GOODS.iter().map(|g| g.id);
+    let mut all = all.filter(|id| *id == name || id.strip_prefix("piece_") == Some(name));
+    all.next().unwrap_or("piece_wood")
+}
+
+pub(in crate::world) fn kinds() -> impl Iterator<Item = Item> {
+    GOODS.iter().map(|g| Item {
+        id: g.id.into(),
+        label: g.label.into(),
+        color: [0.8, 0.6, 0.35],
+        shape: Shape::Lump,
+        most: g.most,
+    })
+}
+
+/// Where something is made.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum At {
+    /// Anywhere on bark: a station.
+    Hand,
+    Grafting,
+}
+
+pub struct Recipe {
+    /// A good, or `ash_wand`, or a station.
+    pub makes: &'static str,
+    pub label: &'static str,
+    pub needs: &'static [(&'static str, u64)],
+    pub at: At,
+}
+
+pub static RECIPES: &[Recipe] = &[
+    Recipe {
+        makes: "grafting",
+        label: "Grafting station",
+        needs: &[("piece_wood", 4), ("fibre", 3), ("piece_resin", 2)],
+        at: At::Hand,
+    },
+    Recipe {
+        makes: "loom",
+        label: "Spider loom",
+        needs: &[
+            ("piece_wood", 6),
+            ("piece_heartwood", 2),
+            ("silk", 6),
+            ("organ_silk", 1),
+        ],
+        at: At::Hand,
+    },
+    Recipe {
+        makes: "ash_wand",
+        label: "Ash wand",
+        needs: &[("piece_heartwood", 3), ("fibre", 2), ("amber", 1)],
+        at: At::Grafting,
+    },
+    Recipe {
+        makes: "graft_bind",
+        label: "Bind",
+        needs: &[("piece_heartwood", 2), ("seed", 1), ("sap", 2)],
+        at: At::Grafting,
+    },
+    Recipe {
+        makes: "graft_bolt",
+        label: "Bolt",
+        needs: &[("organ_needle", 1), ("sap", 1), ("glowcap", 1)],
+        at: At::Grafting,
+    },
+    Recipe {
+        makes: "graft_silk",
+        label: "Silk strand",
+        needs: &[("organ_silk", 1), ("sap", 1), ("glowcap", 1)],
+        at: At::Grafting,
+    },
+    Recipe {
+        makes: "graft_impulse",
+        label: "Impulse",
+        needs: &[("organ_pulse", 1), ("sap", 1), ("glowcap", 1)],
+        at: At::Grafting,
+    },
+    Recipe {
+        makes: "graft_perception",
+        label: "Perception",
+        needs: &[("organ_sieve", 1), ("sap", 1), ("glowcap", 1)],
+        at: At::Grafting,
+    },
+    Recipe {
+        makes: "graft_gravity",
+        label: "Gravity",
+        needs: &[("organ_gravity", 1), ("sap", 1), ("glowcap", 1)],
+        at: At::Grafting,
+    },
+    Recipe {
+        makes: "sap_flask",
+        label: "Sap flask",
+        needs: &[("sap", 2), ("piece_resin", 1)],
+        at: At::Grafting,
+    },
+    Recipe {
+        makes: "ember_seed",
+        label: "Ember seed",
+        needs: &[("seed", 2), ("fruit", 2), ("piece_resin", 1)],
+        at: At::Grafting,
+    },
+    Recipe {
+        makes: "sap_heart",
+        label: "Sap heart",
+        needs: &[("sap", 3), ("amber", 1), ("moss", 2)],
+        at: At::Grafting,
+    },
+    Recipe {
+        makes: "quick_knot",
+        label: "Quick knot",
+        needs: &[("organ_pulse", 1), ("fibre", 3), ("piece_resin", 1)],
+        at: At::Grafting,
+    },
+    Recipe {
+        makes: "clear_lens",
+        label: "Clear lens",
+        needs: &[("organ_sieve", 1), ("amber", 1), ("minerals", 2)],
+        at: At::Grafting,
+    },
+    Recipe {
+        makes: "refined_stone",
+        label: "Refined stone",
+        needs: &[("organ_gravity", 1), ("minerals", 3)],
+        at: At::Grafting,
+    },
+    Recipe {
+        makes: "feather_stone",
+        label: "Feather stone",
+        needs: &[
+            ("refined_stone", 1),
+            ("sap", 2),
+            ("spores", 2),
+            ("lichen", 1),
+        ],
+        at: At::Grafting,
+    },
+];
+
+pub fn recipe(makes: &str) -> Option<&'static Recipe> {
+    RECIPES.iter().find(|r| r.makes == makes)
+}
+
+/// What works from the pouch, and what makes it stronger when it lies next to it.
+pub const CHARMS: [(&str, &str); 5] = [
+    ("ember_seed", "silk"),
+    ("sap_heart", "moss"),
+    ("quick_knot", "fibre"),
+    ("clear_lens", "glowcap"),
+    ("feather_stone", "piece_heartwood"),
+];
+
+/// What the pouch does for you. 0 is nothing, 1 a charm on its own.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Boons {
+    pub heal: f64,
+    pub mana: f64,
+    pub quick: f64,
+    pub shine: f64,
+    pub light: f64,
+}
+
+/// Your pouch has this many rings of pockets: 29 of them.
+pub const RINGS: usize = 2;
+
+/// The pockets: where they are, and which are next to each other.
+pub fn pockets() -> &'static Tiling {
+    static T: OnceLock<Tiling> = OnceLock::new();
+    T.get_or_init(|| Tiling::new(RINGS))
+}
+
+impl World {
+    pub(super) fn good_kind(&self, id: &str) -> KindId {
+        let all = &self.items.kinds;
+        all.by_id(id).expect("everything in the table is an item")
+    }
+    /// How much of it you carry.
+    pub fn have(&self, id: &str) -> u64 {
+        let k = self.items.kinds.by_id(id);
+        k.zip(self.items.satchel()).map_or(0, |(k, c)| c.total(k))
+    }
+    /// The id of what is in a pocket, and how much of it there is.
+    pub fn pocket(&self, slot: usize) -> Option<(&str, u64)> {
+        let s = (*self.items.satchel()?.slots().get(slot)?)?;
+        Some((&self.items.kinds.get(s.kind).id, s.n))
+    }
+
+    /// How strong the charm in a pocket is, and which neighbours feed it.
+    pub fn charm(&self, slot: usize) -> Option<(f64, Vec<u16>)> {
+        let id = self.pocket(slot)?.0;
+        let food = CHARMS.iter().find(|c| c.0 == id)?.1;
+        let next = pockets().slots.get(slot)?.next.iter().flatten();
+        let feeds = |n: &&u16| self.pocket(**n as usize).is_some_and(|p| p.0 == food);
+        let by: Vec<u16> = next.filter(feeds).copied().collect();
+        Some((1.0 + 0.5 * by.len() as f64, by))
+    }
+
+    /// Two charms of a kind count as the better one.
+    pub(super) fn boons(&self) -> Boons {
+        let mut b = Boons::default();
+        for slot in 0..self.items.satchel().map_or(0, |c| c.slots().len()) {
+            let Some((strong, _)) = self.charm(slot) else {
+                continue;
+            };
+            let one = match self.pocket(slot).map_or("", |p| p.0) {
+                "ember_seed" => &mut b.heal,
+                "sap_heart" => &mut b.mana,
+                "quick_knot" => &mut b.quick,
+                "clear_lens" => &mut b.shine,
+                _ => &mut b.light,
+            };
+            *one = one.max(strong);
+        }
+        b
+    }
+
+    /// Pay for something, all or nothing.
+    pub(super) fn pay(&mut self, needs: &[(&str, u64)]) -> bool {
+        if needs.iter().any(|&(id, n)| self.have(id) < n) {
+            return false;
+        }
+        for &(id, n) in needs {
+            let k = self.good_kind(id);
+            if let Some(c) = self.items.containers.get_mut(items::SATCHEL) {
+                c.pay(k, n);
+            }
+        }
+        true
+    }
+
+    /// Whether `n` more of it would fit in.
+    pub(super) fn fits(&self, id: &str, n: u64) -> bool {
+        let k = self.good_kind(id);
+        let c = self.items.satchel();
+        c.is_some_and(|c| c.room(&self.items.kinds, k) >= n)
+    }
+}
+
+/// The item that a spell is grafted from.
+pub fn graft_of(s: Spell) -> &'static str {
+    s.about().graft
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_tables_agree() {
+        for r in RECIPES {
+            let known =
+                ["ash_wand", "grafting", "loom"].contains(&r.makes) || good(r.makes).is_some();
+            assert!(known, "{}", r.makes);
+            for (id, n) in r.needs {
+                assert!(good(id).is_some() && *n > 0, "{} needs {id}", r.makes);
+            }
+        }
+        for (charm, food) in CHARMS {
+            assert!(good(charm).is_some() && good(food).is_some());
+        }
+        for s in Spell::ALL {
+            assert!(good(graft_of(s)).is_some());
+        }
+        for k in KINDS.iter() {
+            assert!(good(k.leaves).is_some(), "{}", k.name);
+        }
+        let find = |p: &super::super::growths::Prefab| {
+            p.gives
+                .iter()
+                .all(|g| id_of(g.0).trim_start_matches("piece_") == g.0)
+        };
+        assert!(super::super::growths::PREFABS.iter().all(find));
+        assert_eq!(pockets().slots.len(), 29);
+        // everything a recipe wants can be found, cut or made
+        for r in RECIPES {
+            for (id, _) in r.needs {
+                let grows = super::super::growths::PREFABS
+                    .iter()
+                    .any(|p| p.gives.iter().any(|g| id_of(g.0) == *id));
+                let left = KINDS.iter().any(|k| k.leaves == *id);
+                assert!(grows || left || recipe(id).is_some(), "nothing gives {id}");
+            }
+        }
+    }
+}

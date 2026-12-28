@@ -72,7 +72,7 @@ pub(super) fn kinds() -> Kinds {
         shape: Shape::Lump,
         most: SLOT_CM3,
     });
-    Kinds::new(all.chain(opening::kinds()).collect())
+    Kinds::new(all.chain(survival::goods::kinds()).collect())
 }
 
 /// How wide (m) an item with so much in it is: a heap 1,000 times as large is only about
@@ -1144,7 +1144,7 @@ pub(super) mod tests {
             let c = all.get(SATCHEL).unwrap();
             // Legacy inventories carry no counted growths or organs.
             let mut expected = have.to_vec();
-            expected.extend([0; opening::MATERIALS.len()]);
+            expected.extend(survival::goods::GOODS.iter().map(|_| 0));
             assert_eq!((total(c), c.rings()), (expected, rings));
         }
     }

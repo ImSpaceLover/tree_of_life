@@ -146,6 +146,18 @@ impl HyperWorld {
     }
 
     /// Third person: draw your body at your position (its chart matrix is your frame).
+    /// The plain body gives way to the model of you.
+    pub(crate) fn hide_avatar(&mut self) {
+        let mut rs = RenderingServer::singleton();
+        for (mesh, inst, _) in [self.avatar.take(), self.sphere.take()]
+            .into_iter()
+            .flatten()
+        {
+            rs.free_rid(inst);
+            rs.free_rid(mesh);
+        }
+    }
+
     pub(crate) fn update_avatar(&mut self) {
         let frame = self.world.avatar();
         let r = self.world.params.r_meters;

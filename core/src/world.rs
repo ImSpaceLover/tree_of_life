@@ -10,10 +10,10 @@ pub mod items;
 pub mod kinds;
 pub mod lights;
 mod minds;
-pub mod opening;
 mod placing;
 mod saving;
 pub mod spells;
+pub mod survival;
 
 use crate::camera::{CamMode, Camera, CAM_PAD_M};
 use crate::edits::{self, EditLayer, EditMode, EditOp, Lamp};
@@ -46,7 +46,10 @@ use h3_engine::spatial::SpatialHash;
 use h3_engine::tick::{Clock, MAX_TICKS, TICK_S};
 pub use h3_sim::walker::FootState;
 use h3_space::local::LocalFrame;
-pub use kinds::{kind_named, Kind, KINDS, KIND_BEETLE, KIND_CENTIPEDE, KIND_SPIDER};
+pub use kinds::{
+    kind_named, Kind, KINDS, KIND_BEETLE, KIND_CENTIPEDE, KIND_FEEDER, KIND_SPIDER,
+    KIND_THREADLING, KIND_WEAVER,
+};
 pub use lights::{Glow, Light, LAMP_COLOR, LAMP_RANGE_M};
 use std::cell::RefCell;
 use std::sync::mpsc::{Receiver, Sender};
@@ -236,8 +239,15 @@ struct Engine {
 }
 
 pub struct World {
-    /// Absent in the terrain sandbox and its saves.
-    pub opening: Option<opening::Opening>,
+    /// None in a sandbox.
+    pub survival: Option<survival::Survival>,
+    /// Whether this is a living tree: `survival` is on loan while it is being worked on.
+    in_tree: bool,
+    /// What you grew with Bind, and what it pulls with in the chart of `snap.center`.
+    bridges: Vec<survival::wand::Bridge>,
+    bridge_caps: Vec<crate::solid::Capsule>,
+    /// What moves the body besides its feet.
+    moved: survival::Moved,
     pub params: WorldParams,
     pub player: Player,
     /// How many times as fast as usual you move (see `Player::pace`).
@@ -378,7 +388,11 @@ impl World {
     pub fn new(params: WorldParams) -> World {
         let (tx, rx, thread) = Streamer::spawn(params.clone());
         let mut w = World {
-            opening: None,
+            survival: None,
+            in_tree: false,
+            bridges: vec![],
+            bridge_caps: vec![],
+            moved: Default::default(),
             sent_params: params.clone(),
             params,
             player: Player::new(spawn_slot(), M4::IDENTITY),
@@ -517,7 +531,11 @@ impl World {
             self.stream_draws = d;
         }
         if let Some(s) = out.snapshot.filter(|_| current) {
+            let elsewhere = s.center != self.snap.center;
             self.snap = s;
+            if elsewhere {
+                self.place_bridges();
+            }
         }
         let s = out.stats;
         self.stats.solids = s.solids;
@@ -592,6 +610,11 @@ impl World {
     fn start(&self) -> (Cell, M4) {
         let slot = spawn_slot();
         let params = self.built();
+        if self.in_tree && params.test == TestWorld::Default {
+            if let Some(there) = self.wake_place(&params) {
+                return there;
+            }
+        }
         let height = 25.0 / self.params.r_meters;
         if params.test.is_whole() {
             // a sphere or a plane passes through the start, level there
@@ -828,6 +851,13 @@ impl World {
             // what walked on them has nothing under its feet
             self.drop_creatures();
             self.fights.wild.clear();
+            if self.in_tree {
+                // another living tree: you wake up in it with nothing
+                self.clear_edits();
+                self.survival = Some(survival::Survival::default());
+                self.live_here();
+                self.embody(there.cell, there.frame);
+            }
         }
         let _ = self.tx.send(Cmd::Regenerate);
         self.forget_ground();
@@ -836,6 +866,11 @@ impl World {
     /// Replace the world with a test world (or the default one), drop the edits and
     /// start over at its spawn. `radius_m` is the test cylinder's radius in metres.
     pub fn enter_world(&mut self, test: TestWorld, radius_m: Option<f64>) {
+        // a test world is a sandbox
+        self.survival = None;
+        self.in_tree = false;
+        self.camera.shoulder = false;
+        self.moved = Default::default();
         self.params.test = test;
         self.params.test_radius = test.radius(radius_m, self.params.r_meters);
         self.clear_edits();
@@ -1008,6 +1043,8 @@ impl World {
     /// else.
     pub fn clear_edits(&mut self) {
         self.edits.clear();
+        self.bridges.clear();
+        self.place_bridges();
         self.clear_items();
         self.send_edits();
     }
@@ -1023,6 +1060,9 @@ impl World {
     fn forget_ground(&mut self) {
         self.epoch += 1;
         self.snap = Arc::new(Snapshot::default());
+        if let Some(s) = &mut self.survival {
+            s.growths.forget();
+        }
         self.items.wake_all();
     }
 
@@ -1030,6 +1070,8 @@ impl World {
         let seen = self.snap.ops_seen.min(self.edits.ops.len());
         SnapField {
             snap: &self.snap,
+            bridges: &self.bridge_caps,
+            bent: None,
             overlay: &self.edits.ops[seen..],
             grav: self.grav_mod,
             girth: self.pull().0,
@@ -1044,6 +1086,7 @@ impl World {
         let seen = self.snap.ops_seen.min(self.edits.ops.len());
         OwnedField {
             snap: self.snap.clone(),
+            bridges: self.bridge_caps.clone(),
             overlay: self.edits.ops[seen..].to_vec(),
             grav: self.grav_mod,
             girth: self.pull().0,
@@ -1351,8 +1394,8 @@ impl World {
 
     pub fn update(&mut self, dt: f64, input: &FrameInput) {
         let filtered;
-        let input = if self.opening.is_some() {
-            filtered = opening::wand_input(input);
+        let input = if self.in_tree {
+            filtered = survival::wand_input(input, self.is_dead());
             &filtered
         } else {
             input
@@ -1471,7 +1514,9 @@ impl World {
         self.draws.clear();
         self.draws.extend_from_slice(&self.stream_draws);
         self.draws.extend(self.lights.draws());
-        self.tend_beacon();
+        if !self.in_tree {
+            self.tend_beacon();
+        }
         self.draws.extend(self.beacon_draw());
         self.update_debug_view();
         if let Some((id, cell)) = self.debug.shown {
@@ -1501,9 +1546,9 @@ impl World {
         // queued intents apply at the tick boundary, in fixed order, so a replay of
         // N ticks applies them whatever the frame rate
         self.engine.now = tick;
-        if let Some(mut opening) = self.opening.take() {
-            opening.tick(self);
-            self.opening = Some(opening);
+        if let Some(mut s) = self.survival.take() {
+            s.tick(self);
+            self.survival = Some(s);
         } else if self.fights.casting {
             // too soon after the last one it does nothing
             self.engine.queue.push(Command::Cast {
@@ -1512,7 +1557,7 @@ impl World {
             });
         }
         self.apply_commands();
-        if self.opening.is_none() {
+        if !self.in_tree {
             self.dig_by_hand();
         }
         self.tick_creatures();
@@ -1617,24 +1662,38 @@ impl World {
         );
         let mut f = SnapField {
             snap: &snap,
+            bridges: &self.bridge_caps,
+            bent: self.moved.bent,
             overlay: &self.edits.ops[seen..],
-            grav: self.grav_mod,
+            grav: GravityModifier {
+                scale: self.grav_mod.scale * self.moved.weight,
+            },
             girth: self.pull().0,
             g_main: self.pull().1,
             grid: Some((h, &self.grid)),
             safe: self.safe_step(),
         };
-        self.player.pace = self.pace;
-        if self.opening.is_some() {
+        let r_m = self.params.r_meters;
+        self.player.pace = self.pace * self.moved.pace;
+        if self.in_tree {
             self.player.fuel = 0.0;
         }
-        self.player.step_with_grip(
-            dt,
-            input,
-            &mut f,
-            self.params.r_meters,
-            self.opening.is_some(),
-        );
+        let mut input = *input;
+        if self.moved.bound {
+            // silk around your feet
+            self.player.pace *= 0.12;
+            input.jump = false;
+        }
+        if let Some((to, speed)) = self.moved.drag {
+            let way = toward(&self.player.pos(), &to.in_chart(self.player.cell));
+            let to = self.player.to_local(&way).map(|x| x * speed / r_m);
+            let ease = 1.0 - (-6.0 * dt).exp();
+            for (v, to) in self.player.vel.iter_mut().zip(to) {
+                *v += (to - *v) * ease;
+            }
+        }
+        self.player
+            .step_with_grip(dt, &input, &mut f, r_m, self.in_tree);
         self.player.rechart();
         self.player.hold_in_world();
     }
@@ -1713,6 +1772,16 @@ impl World {
         Some(self.snap.fields.get(&cell)?.material(&m.apply(&at.p)))
     }
 
+    /// Ticks since the world began.
+    pub fn now(&self) -> u64 {
+        self.engine.now
+    }
+
+    /// Metres right of, above and behind the eye you look through.
+    pub fn eye_frame(&self) -> crate::local::LocalFrame {
+        crate::local::LocalFrame::new(self.camera.frame, self.params.r_meters)
+    }
+
     /// Where the camera is.
     pub fn eye(&self) -> Position {
         self.camera.frame.pos()
@@ -1757,6 +1826,8 @@ impl World {
         );
         let mut f = SnapField {
             snap: &snap,
+            bridges: &self.bridge_caps,
+            bent: None,
             overlay: &self.edits.ops[seen..],
             grav: self.grav_mod,
             girth: self.pull().0,

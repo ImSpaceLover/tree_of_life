@@ -5,6 +5,10 @@
 use super::items::{satchel_of, Lying};
 use super::lights::Ideal;
 use super::spells::SavedSpells;
+use super::survival::growths::Spot;
+use super::survival::homes::{Region, Tenant};
+use super::survival::wand::{Bridge, Spell};
+use super::survival::{goods, Station, StationKind, Survival};
 use super::*;
 use h3_engine::save::{self, read_position, write_position, Reader, SavedState};
 use h3_game::container::{Container, Containers};
@@ -18,15 +22,15 @@ use h3_space::local::LocalFrame;
 /// 4: creatures of several parts. 5: what you gathered. 6: that comes first, so damage to
 /// the rest doesn't cost it. 7: instead of that, what holds items and what lies on the
 /// ground; at the end, what creatures have in mind. 8: digging spells, after the items.
-/// 9 adds harvested sites, a graft bed and wand infusions to the living tree only.
-const VERSION: u32 = 9;
+/// 9 had the first sketch of the living tree. 10: the living tree (see `write_survival`).
+const VERSION: u32 = 10;
 const SANDBOX_VERSION: u32 = 8;
 /// No creature has more parts than this.
 const MAX_PARTS: u32 = 64;
 
 /// The parts of a save that aren't terrain, read and checked but not yet in use.
 pub(super) struct Living {
-    opening: Option<opening::Opening>,
+    survival: Option<Tree>,
     state: SavedState,
     camera: Entity,
     /// None if you were dead: you come back at home.
@@ -100,7 +104,7 @@ fn sane(x: f64, most: f64) -> Result<f64, save::LoadError> {
 
 impl World {
     pub(super) fn save_living(&self) -> Vec<u8> {
-        let version = if self.opening.is_some() {
+        let version = if self.survival.is_some() {
             VERSION
         } else {
             SANDBOX_VERSION
@@ -167,15 +171,8 @@ impl World {
             out.extend_from_slice(&(m.len() as u32).to_le_bytes());
             out.extend_from_slice(&m);
         }
-        if let Some(tree) = &self.opening {
-            out.extend_from_slice(&tree.mana.to_le_bytes());
-            out.extend_from_slice(&tree.next_cut.to_le_bytes());
-            out.push(tree.bolt as u8 | (tree.vault as u8) << 1);
-            out.extend_from_slice(&(tree.sites.len() as u32).to_le_bytes());
-            for site in &tree.sites {
-                write_name(&mut out, site.id);
-                write_frame(&mut out, &site.anchor);
-            }
+        if let Some(tree) = &self.survival {
+            self.write_survival(&mut out, tree);
         }
         out
     }
@@ -216,8 +213,17 @@ impl World {
 
     /// Put what `read_living` found into the world. The terrain is in place already.
     pub(super) fn take_living(&mut self, l: Living) {
-        self.opening = l.opening;
-        self.camera.shoulder = self.opening.is_some();
+        self.in_tree = l.survival.is_some();
+        self.camera.shoulder = self.in_tree;
+        self.moved = Default::default();
+        self.survival = None;
+        self.bridges.clear();
+        if let Some(tree) = l.survival {
+            self.survival = Some(tree.survival);
+            self.bridges = tree.bridges;
+            self.live_here();
+        }
+        self.place_bridges();
         self.engine = Engine {
             clock: Clock::at(l.state.tick),
             now: l.state.tick,
@@ -404,36 +410,140 @@ fn read_gathered(r: &mut Reader<'_>) -> Result<Tally, save::LoadError> {
     Ok(gathered)
 }
 
-fn read_opening(r: &mut Reader<'_>) -> Result<opening::Opening, save::LoadError> {
+/// What a save knows of a living tree.
+struct Tree {
+    survival: Survival,
+    bridges: Vec<Bridge>,
+}
+
+impl World {
+    /// Spells, stations and food by name, everything else by number.
+    fn write_survival(&self, out: &mut Vec<u8>, s: &Survival) {
+        out.extend_from_slice(&s.mana.to_le_bytes());
+        out.push(s.shines as u8 | (s.ash as u8) << 1);
+        for x in s.sockets {
+            write_name(out, x.map_or("", |x| x.about().graft));
+        }
+        for x in s.quick {
+            write_name(out, x.unwrap_or(""));
+        }
+        let count = |out: &mut Vec<u8>, n: usize| out.extend_from_slice(&(n as u32).to_le_bytes());
+        count(out, s.woke.iter().count());
+        if let Some(f) = &s.woke {
+            write_frame(out, f);
+        }
+        count(out, s.stations.len());
+        for x in &s.stations {
+            write_name(out, x.kind.name());
+            write_frame(out, &x.frame);
+        }
+        count(out, self.bridges.len());
+        for b in &self.bridges {
+            write_position(out, &b.from);
+            write_position(out, &b.to);
+        }
+        count(out, s.lit.len());
+        for (at, until) in &s.lit {
+            write_position(out, at);
+            out.extend_from_slice(&until.to_le_bytes());
+        }
+        count(out, s.growths.cut.len());
+        for ((spot, index), back) in &s.growths.cut {
+            out.extend_from_slice(&spot.chain.to_le_bytes());
+            out.extend_from_slice(&spot.ring.to_le_bytes());
+            out.extend_from_slice(&spot.side.to_le_bytes());
+            out.push(*index);
+            out.extend_from_slice(&back.to_le_bytes());
+        }
+        // one that was killed since the last tick is not at home any more
+        let home = s.homes.iter().map(|(r, t)| (r, t.saved(&self.engine)));
+        let home: Vec<_> = home.collect();
+        count(out, home.len());
+        for (r, t) in home {
+            out.extend_from_slice(&r.chain.to_le_bytes());
+            out.extend_from_slice(&r.along.to_le_bytes());
+            out.extend_from_slice(&r.side.to_le_bytes());
+            out.push(t.out.is_some() as u8);
+            out.extend_from_slice(&t.out.map_or(0, |e| e.0).to_le_bytes());
+            out.extend_from_slice(&t.back.to_le_bytes());
+        }
+    }
+}
+
+fn read_survival(
+    r: &mut Reader<'_>,
+    is_creature: impl Fn(Entity) -> bool,
+) -> Result<Tree, save::LoadError> {
     use save::LoadError::Corrupt;
-    let mana = r.f64()?;
-    let next_cut = r.u64()?;
+    let there = |ok: bool| ok.then_some(()).ok_or(Corrupt);
+    let int = |r: &mut Reader<'_>| Ok::<i32, save::LoadError>(r.u32()? as i32);
+    let place = |r: &mut Reader<'_>| {
+        let at = read_position(r)?;
+        let on = (mdot(&at.p, &at.p) + 1.0).abs() < 1e-3 * at.p[3] * at.p[3];
+        (on && known(&at)).then_some(at).ok_or(Corrupt)
+    };
+    let mut s = Survival::default();
+    s.mana = r.f64()?;
+    there((0.0..=1000.0).contains(&s.mana))?;
     let flags = r.take(1)?[0];
-    let count = r.u32()?;
-    if !(0.0..=100.0).contains(&mana) || !matches!(flags, 0 | 1 | 3) || count > 64 {
-        return Err(Corrupt);
+    (s.shines, s.ash) = (flags & 1 != 0, flags & 2 != 0);
+    for (i, x) in s.sockets.iter_mut().enumerate() {
+        // a spell there no longer is leaves its socket empty
+        *x = Spell::of_graft(&read_name(r)?).filter(|x| x.fits(i));
     }
-    let mut tree = opening::Opening::default();
-    tree.mana = mana;
-    tree.next_cut = next_cut;
-    tree.bolt = flags & 1 != 0;
-    tree.vault = flags & 2 != 0;
-    for _ in 0..count {
-        let name = read_name(r)?;
-        let id = match name.as_str() {
-            "" => "",
-            opening::BED if tree.bed().is_none() => opening::BED,
-            _ => opening::site_name(&name).ok_or(Corrupt)?,
-        };
-        tree.sites.push(opening::Site {
-            id,
-            anchor: read_frame(r)?,
-        });
+    for x in &mut s.quick {
+        *x = goods::good(&read_name(r)?).map(|g| g.id);
     }
-    if tree.bolt && tree.bed().is_none() {
-        return Err(Corrupt);
+    if r.u32()? > 0 {
+        s.woke = Some(read_frame(r)?);
     }
-    Ok(tree)
+    for _ in 0..r.u32()? {
+        let kind = StationKind::named(&read_name(r)?);
+        let frame = read_frame(r)?;
+        s.stations.extend(kind.map(|kind| Station { kind, frame }));
+    }
+    let mut bridges = vec![];
+    for _ in 0..r.u32()? {
+        let (from, to) = (place(r)?, place(r)?);
+        bridges.push(Bridge { from, to });
+    }
+    for _ in 0..r.u32()? {
+        let at = place(r)?;
+        s.lit.push((at, r.u64()?));
+    }
+    for _ in 0..r.u32()? {
+        let (chain, ring, side) = (r.u64()?, int(r)?, int(r)?);
+        let index = r.take(1)?[0];
+        let spot = Spot { chain, ring, side };
+        s.growths.cut.insert((spot, index), r.u64()?);
+    }
+    for _ in 0..r.u32()? {
+        let (chain, along, side) = (r.u64()?, int(r)?, int(r)?);
+        let out = r.take(1)?[0] != 0;
+        let (e, back) = (Entity(r.u64()?), r.u64()?);
+        there(!out || is_creature(e))?;
+        let out = out.then_some(e);
+        s.homes
+            .insert(Region { chain, along, side }, Tenant { out, back });
+    }
+    Ok(Tree {
+        survival: s,
+        bridges,
+    })
+}
+
+/// The first sketch of the living tree had other plants and a wand of its own: you wake up
+/// in the new one, where you were.
+fn skip_sketch(r: &mut Reader<'_>) -> Result<Tree, save::LoadError> {
+    r.take(8 + 8 + 1)?;
+    for _ in 0..r.u32()? {
+        read_name(r)?;
+        read_frame(r)?;
+    }
+    Ok(Tree {
+        survival: Survival::default(),
+        bridges: vec![],
+    })
 }
 
 /// `kept` has what you carried as soon as that is read, whatever comes after it.
@@ -536,13 +646,13 @@ fn read(bytes: &[u8], kept: &mut Kept) -> Result<Living, save::LoadError> {
             memories.push((e, r.take(n)?.to_vec()));
         }
     }
-    let opening = if version >= 9 {
-        Some(read_opening(&mut r)?)
-    } else {
-        None
+    let survival = match version {
+        9 => Some(skip_sketch(&mut r)?),
+        10.. => Some(read_survival(&mut r, is_creature)?),
+        _ => None,
     };
     Ok(Living {
-        opening,
+        survival,
         state,
         camera,
         you,

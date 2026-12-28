@@ -7,6 +7,9 @@ const AUTOSAVE := Hud.AUTOSAVE
 
 var world: Node
 var hud: CanvasLayer
+var wick: Wick
+## Tests of the open world set this before the scene is in the tree: no living tree.
+var sandbox := false
 
 
 func _ready() -> void:
@@ -59,6 +62,11 @@ func _ready() -> void:
 		if msg != "":
 			push_warning(msg)
 
+	if not sandbox and not FileAccess.file_exists(AUTOSAVE):
+		world.start_survival()
+	wick = Wick.new()
+	world.set_traveller(wick)
+
 	var creatures := Creatures.new()
 	creatures.name = "Creatures"
 	creatures.world = world
@@ -71,6 +79,14 @@ func _ready() -> void:
 	if msg != "":
 		hud.say(msg, 12.0)
 	get_tree().set_auto_accept_quit(false)
+
+
+func _process(delta: float) -> void:
+	if world == null or not world.is_living():
+		return
+	var s: Dictionary = world.living_info()
+	wick.hold("ash_wand" if s["ash"] else "twig_wand")
+	wick.pose(s["pace"], s["grounded"], s["swung"], delta)
 
 
 func _notification(what: int) -> void:
