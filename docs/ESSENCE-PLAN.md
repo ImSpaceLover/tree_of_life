@@ -207,6 +207,6 @@ crafting stations that you place. There is no hammer or other item for it.
    Sail sits in a socket like the other spells, and Perception costs 3 mana a
    second.
 5. The web.
-6. Several wands, splinters and twigs, health for what grows.
+6. Several wands, splinters, health for what grows.
 7. Building.
 8. Base life: hiding, spawn points, creatures that attack walls, farming.

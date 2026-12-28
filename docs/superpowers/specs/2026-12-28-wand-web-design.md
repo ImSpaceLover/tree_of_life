@@ -1,6 +1,6 @@
 # The wand web
 
-Status: being checked, then for the user to approve. Nothing here is built yet.
+Status: checked by a reviewer, waiting for the user's approval. Nothing here is built yet.
 
 "Decided" marks what the user chose. "My call" marks what was filled in while writing and
 can be changed. Numbers are starting values unless they are decided.
@@ -17,7 +17,7 @@ from how spells are ordered and connected.
 - Any spell works anywhere on a wand (decided).
 - What a wand does can be read from the loom before casting it.
 - Where a spell is cast from changes it: button, range, power and cost (decided).
-- Old saves keep a wand that does what it did.
+- Old saves keep the same spells on the same buttons. Their numbers follow the new rules.
 
 ## Must not happen
 
@@ -31,7 +31,7 @@ from how spells are ordered and connected.
 This is the first of four projects. Later, in this order:
 
 1. **Several wands:** kinds beyond the two there are, four in the hotbar, a wand in every
-   heartwood splinter, twigs in the hand, health for what grows.
+   heartwood splinter, health for what grows.
 2. **Building:** spectral pieces, what Bind makes real, turning, falling apart. Until
    then Bind grows its bridge as today.
 3. **Base life:** hiding, spawn points, creatures that attack walls, farming.
@@ -64,6 +64,9 @@ multiplies by.
 | At the start | Left → Sever. Continuous → Light | The twig's knots, and Right → an empty knot |
 
 - The ash wand replaces the twig wand, as today. Charms still add to mana and refill.
+- Everything on the twig wand keeps its cell and direction. If the cell for Right's empty
+  knot is taken, that knot isn't added and Right points outward, at nothing. So nothing is
+  lost and no line changes.
 - Closed cells are drawn dark and take nothing. Cast types can't be moved or taken out, but
   they are turned like any knot (my call). They sit apart, in outer cells.
 - Both wands can be changed at stations. "The first wand can't be changed" goes.
@@ -89,13 +92,19 @@ will have their own: that is what makes a wand good for Light and Glide (decided
    and all share the wand's mana.
 5. **Cost** of a spell: its mana × cast type × modifiers × repeats. It is paid when the
    spell is cast, also after a hatch.
-6. **Not enough mana:** the spell is skipped, its modifiers are used up and the pulse goes
-   on. A notice says so, at most once a second.
-7. **Loops** are allowed (decided). The second time one press casts the same knot costs
-   twice as much, the third four times, and so on, hatched casts included. One press casts
-   at most 64 spells.
-8. In Continuous, an effect that still lasts isn't cast again, and costs nothing. The pulse
-   passes it.
+6. **A spell that can't happen is skipped:** too little mana, no wood or no foothold for
+   Bind, nothing in range for Silk or Gravity. It costs nothing, its modifiers are used up,
+   nothing hatches from it, and the pulse goes on. A notice says why, at most once a second.
+7. **One pulse** is one start of a cast type, with everything that hatches from it. Holding
+   a button starts a new one after each recharge.
+8. **Loops** are allowed (decided). The second time one pulse casts the same knot costs
+   twice as much, the third four times, and so on, hatched casts included.
+9. **Every pulse ends.** An arm ends when it comes back to a knot without having cast
+   anything since it was last there. One pulse casts at most 64 spells and passes at most
+   256 knots, all arms together. The steps on the loom show where a loop closes.
+10. In Continuous, an effect is passed without cost while the last one from the same knot
+    still lasts. Passing isn't casting: nothing hatches from it. Hatched effects are never
+    passed, so Bolt → Hatch → Light leaves a trail of lights.
 
 ### Modifiers
 
@@ -122,8 +131,20 @@ They multiply the numbers of the next spell on their path. Several multiply toge
 - **Late Bloom:** the rest happens where that spell's projectile or effect is, 1 s after it
   appeared. If it ends sooner, there and then. Several in a row add up.
 - The pulse in the wand ends at either. To go on in the wand too, put a Fork before it.
-- "The last spell" is the last one cast on this path. After a skipped spell nothing
-  hatches. With no spell before them, both do nothing and the pulse goes on.
+- "The last spell" is the last one on this path. If it was skipped or passed, nothing
+  hatches and that path ends. With no spell before them, both do nothing and the pulse goes
+  on.
+- **Where, and when it hatches:**
+
+| Last spell | Hatch | Late Bloom, 1 s later |
+| --- | --- | --- |
+| Bolt | Where it hits or its range ends | Where it is by then |
+| Sever, Impulse | Where it strikes, at once | The same: it has already ended |
+| Light | Where it is lit, at once | Where the light is by then |
+| Perception, Glide | On whoever has it nearest to the middle, at once | Where they are by then |
+| Silk, Gravity | At the place it was aimed at, at once and only once | The same place, by then |
+| Bind | At the far end of the branch, at once | The same place, by then |
+
 - Modifiers waiting at a Hatch go to the first spell after it.
 - What hatches costs its full mana, loses no strength and can hatch again.
 - **Which way:** off a surface, straight away from it. On a creature, back the way the
@@ -135,20 +156,26 @@ Categories say what happens, and never forbid anything (decided).
 
 | Spell | Category | Mana | Numbers |
 | --- | --- | --- | --- |
-| Sever | Projectile | 4 | Power 25, range 3.8 m |
+| Sever | Projectile | 4 | Power 25, range 3.8 m, size 2.2 m where it hatches |
 | Bolt | Projectile | 12 | Power 40, range 90 m, speed 60 m/s |
 | Impulse | Projectile | 20 | Power 15 and a push of 9 m/s, range 26 m, size 6.5 m |
 | Light | Effect | 5 | Duration 90 s, active range 45 m |
 | Perception | Effect | 20 | Duration 8 s, active range 60 m for what lives and 1 km for currents, cast range 3 m |
 | Glide | Effect | 4 | Duration 10 s, cast range 3 m |
-| Silk | Effect | 15 | Duration 5 s, range 32 m, cast range 3 m |
-| Gravity | Effect | 30 | Power 30, duration 4 s, range 45 m, cast range 3 m |
+| Silk | Effect | 15 | Duration 5 s on creatures and 7 s for your ride, range 32 m, cast range 3 m |
+| Gravity | Effect | 30 | Power 30, duration 4 s on creatures and 10 s for your pull, range 45 m, cast range 3 m |
 | Bind | Structure | 15 and 2 wood | Range 8 m |
 
 - **Wide** changes size and cast range. "Range" in the tables above changes how far a spell
   is aimed, and the active and cast range.
-- **Projectiles** end where they hit or at their range, and hatch there. Sever and Impulse
-  end at once. Sever that cuts nothing costs nothing and still hatches at its reach.
+- **Projectiles** end where they hit or at their range. Bolt flies on from wherever it is
+  cast. Sever and Impulse are aimed only from the wand. Where they hatch they act right
+  there: Sever on everything in its size, Impulse all around.
+- Sever from the wand cuts the one thing you point at, as today, so Wide changes it only
+  where it hatches. If it cuts nothing, or the pouch is full, it costs nothing and still
+  hatches, at the end of its reach.
+- Impulse with nothing in range bursts at the end of it. Power changes its push too, on you
+  as well.
 - **Light** has only an active range. Cast from the wand it stays with you, cast from
   elsewhere it stays there. The world keeps the 16 newest.
 - **Perception and Glide** go to every creature in the cast range of where they are cast,
@@ -191,6 +218,16 @@ Perception 10. Perception is for the buttons until there is a wand that suits it
 Light and Sever are decided to have a recipe: nothing may be there only once. The other
 recipes stay. The materials all grow back.
 
+### Never without Sever
+
+Everything Sever is made of has to be cut first, so a wand without it would be a dead end.
+The user's answer is a fallen twig, which therefore belongs here (how is my call):
+
+- Fallen twigs, stuck seeds and small glowing mushrooms are picked up with E, without mana.
+- A twig gives wood, as today. Wood can go on the keys 2 to 4, and the key strikes with it:
+  power 10, reach 2.2 m, twice a second, no mana, and the wood isn't used up.
+- What grows has no health until the next project, so a strike cuts it like Sever does.
+
 ## The loom screen
 
 The picture is [Loom.png](../../visual/Loom.png), in the style of
@@ -224,6 +261,10 @@ The picture is [Loom.png](../../visual/Loom.png), in the style of
 ## Old saves
 
 - They load. The save gets a new version for this part, tested on a stored old file.
+- The same spells end up on the same buttons. Cost, power and pace change with the cast
+  types: a Bolt on Right costs 30 instead of 12 and hits twice as hard.
+- A wand with Perception always on loads with Continuous switched off, or it would drain
+  the wand in 14 s.
 - First slot → Left, second → Right, the one that is always on → Continuous.
 - An On hit spell: every Bolt on a button becomes Bolt → Hatch → that spell. Without a Bolt
   it goes to the pouch, or lies unconnected on the web if the pouch is full.
@@ -255,8 +296,12 @@ The user chose the first, without the automatic joining that was proposed with i
 - Tests cover: modifiers before and after a Fork, a loop, a loop through a Hatch, running
   out of mana half way, a Late Bloom on a Bolt that hits sooner, and random webs that always
   end.
-- Old saves with every spell in every slot it fitted load into a wand that does the same.
-- The automatic play-through still gets from the first splinter to the next tree.
+- Tests show that a loop without spells, one of skipped spells and a Fork into itself end.
+- Old saves with every spell in every slot it fitted load with the same spells on the same
+  buttons, On hit spells after a Hatch, and nothing lost.
+- With an empty wand and an empty pouch, a player gets to a grafting station and a new Sever.
+- The automatic play-through that exists still passes. Its player may put spells on other
+  buttons than before.
 - With real mouse events, a wand with Swift → Bolt → Hatch → Fork → Silk and Impulse is
   built at the loom, read back from the steps and cast.
 - The loom was looked at in the running game, at the smallest readable cell too.
