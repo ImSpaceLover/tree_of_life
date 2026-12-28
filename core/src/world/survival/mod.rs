@@ -429,11 +429,10 @@ impl World {
         }
     }
 
-    /// Another world: a living tree nobody has been in, from the seed of this one. What the
-    /// machine can take stays.
-    pub fn new_living_tree(&mut self) {
+    /// Another world: a living tree nobody has been in. What the machine can take stays.
+    pub fn new_living_tree(&mut self, seed: u32) {
         let new = WorldParams {
-            seed: self.params.seed,
+            seed,
             ..Default::default()
         };
         self.params.set_scale(new.r_meters);

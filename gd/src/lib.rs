@@ -377,8 +377,14 @@ impl HyperWorld {
 
     /// Leave this world for a living tree nobody has been in. Save this one first.
     #[func]
-    fn new_living_tree(&mut self) {
-        self.world.new_living_tree();
+    fn new_living_tree(&mut self, seed: u32) {
+        self.world.new_living_tree(seed);
+    }
+
+    /// Hold the world still while a menu covers it. Its own time scale stays.
+    #[func]
+    fn set_held(&mut self, held: bool) {
+        self.world.held = held;
     }
 
     /// Whether this is a living tree and not a sandbox.

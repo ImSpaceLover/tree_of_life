@@ -93,12 +93,18 @@ The keys for settings, saving, pausing and the console below work there too.
 | H / R | Set home here, a tall green light you come back to when you die / go back to spawn (dead: home at once) |
 | Tab | World, comfort and control settings |
 | F3 | Collision view: the surface physics feels, as a green wireframe (and your collision sphere in third person) |
-| F5 / F10 | Save / load (`user://world.tol`). The game also autosaves on quit. |
+| Esc | Menu: your worlds, saving, settings, quitting. The world stands still while it is open |
+| F5 / F10 | Save / go back to that save |
 | F9 | Console (Esc closes it): type a command, such as `teleport`, `param`, `time`, `preset`, `spawn spider` (or `centipede`, `beetle`), `order`, `gait`, `model`, `cull`, `sun` or `bench` |
 
-## Other trees
+## Worlds and saves
 
-**World** in the settings panel (Tab) also has **New living tree**. The trees you leave are kept in a file (`user://trees-1.tol` and so on) and are in the same list from then on; pick them to go back. On the console it is `world new` and `world kept <number>`. If you have played before, the game opens your old trees and this is the way into the living tree. It grows from the seed in the settings.
+The game opens on a start screen over the world you played last. Under **Worlds** (also in the Esc menu) you begin new ones, each with a name and a seed, and play, rename, copy or delete those you have. Deleted worlds go into the trash of your computer.
+
+- **The game saves by itself**: every five minutes of play, when you change worlds and when you quit.
+- **Earlier saves** of a world lists its newest save, your own (F5), up to three from before that, at least 20 minutes apart, and how it was before you last went back. Going back to one never loses how the world is now.
+- A save that a new version of the game changes, or that is partly damaged, is first kept as it was.
+- Each world is a folder in `user://worlds/`. Saves from before there were worlds become worlds of their own at the first start.
 
 ## Test worlds
 
@@ -108,7 +114,7 @@ The keys for settings, saving, pausing and the console below work there too.
 - **Sphere**: a sphere you start on top of (3 m to 10 km).
 - **Hyperplane**: a flat plane, solid below. Lines that start out parallel on it drift apart: that is the curvature.
 
-Your trees are saved when you leave them and come back as they were when you pick **Trees** or press Load. Test worlds themselves are not saved.
+Your trees are saved when you leave them and come back as they were when you pick **Trees** or press F10. Test worlds themselves are not saved.
 
 ## Slower machines
 

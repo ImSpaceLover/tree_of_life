@@ -120,6 +120,8 @@ Keep the centre clear. The round red health and amber mana wells share a copper 
 
 Keep each view's centre independent. Provide a way to focus a cell and return home. Neither frame carries a spider logo. The silk and the geometry identify its maker.
 
+The start screen and the Esc menu are dark leather panels in the same frame, over a dimmed view of the world. The world stands still and the wells are hidden. Only the small pictures of your worlds are finer than the pixel grid.
+
 Both networks use the regular H² {7,3} tiling. In a Poincaré disk, three heptagons meet at 120 degrees. Geodesic edges follow diameters or circular arcs orthogonal to the boundary. The centre and first two rings contain 29 cells. Only shared edges connect. A heptagon has no directly opposite edge.
 
 In Living Weave, trace the pulse from Root through sequential modifiers. Fork copies pending modifiers. Echo carries a continuation to impact. Distinguish branches by labels as well as colour. Show consumed modifiers and termination. A useful test sends Swift into Thorn on one arm and Echo into Silk followed by Anchor on the other. Keep programming independent of the four quick-access tools. Costs and loop rules remain open.

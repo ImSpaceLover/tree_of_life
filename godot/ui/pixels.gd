@@ -132,7 +132,11 @@ static func frame(c: CanvasItem, r: Rect2) -> void:
 	if _grain == null:
 		_make()
 	var inner := r.grow(-4)
-	c.draw_texture_rect_region(_grain, inner, Rect2(Vector2.ZERO, inner.size))
+	# the grain repeats: some panels are wider than its picture
+	for x in range(0, int(inner.size.x), _grain.get_width()):
+		for y in range(0, int(inner.size.y), _grain.get_height()):
+			var part := Rect2(inner.position + Vector2(x, y), _grain.get_size()).intersection(inner)
+			c.draw_texture_rect_region(_grain, part, Rect2(Vector2.ZERO, part.size))
 	for x in [r.position.x + 4, r.end.x - 4]:
 		for y in [r.position.y + 4, r.end.y - 4]:
 			knot(c, Vector2(x, y))

@@ -1,13 +1,11 @@
 class_name Living
-extends Control
+extends Sheet
 ## The interface of the living tree: orbs, quick wells and a compass in the field, and the
 ## pouch, the grafting station and the loom when you open them. All of it is drawn at
 ## 640 x 360 and scaled up with hard pixels; pictures of items are finer.
 
 enum Mode { FIELD, POUCH, GRAFTING, LOOM }
 
-const SIZE := Vector2(640, 360)
-const ART := "res://ui/art/"
 const PANE_R := 107.0
 ## The sockets of the wand, as the core numbers them.
 const SOCKETS := ["Primary", "Secondary", "Continuous", "On hit"]
@@ -22,10 +20,6 @@ var info := {}
 var goods := {}
 var recipes: Array = []
 
-var _frames: Control
-var _pictures := {}
-var _hot: Array = []
-var _over := Vector2(-1, -1)
 # the web: pockets on the Poincaré disk, and as they lie now
 var _corners := PackedVector2Array()
 var _middles := PackedVector2Array()
@@ -52,30 +46,8 @@ var _opened := false
 var _age := 0.0
 
 
-class Layer:
-	extends Control
-	var drawn: Callable
-
-	func _draw() -> void:
-		drawn.call(self)
-
-
 func _ready() -> void:
-	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var port := SubViewport.new()
-	port.size = SIZE
-	port.transparent_bg = true
-	port.disable_3d = true
-	port.canvas_item_default_texture_filter = Viewport.DEFAULT_CANVAS_ITEM_TEXTURE_FILTER_NEAREST
-	port.render_target_update_mode = SubViewport.UPDATE_ALWAYS
-	add_child(port)
-	_frames = Layer.new()
-	_frames.drawn = _draw_frames
-	_frames.size = SIZE
-	port.add_child(_frames)
-	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
-	set_meta("port", port)
+	_make_sheet(_draw_frames)
 	goods = world.goods()
 	recipes = world.recipes()
 	var web: Dictionary = world.pockets()
@@ -93,8 +65,7 @@ func _process(delta: float) -> void:
 	if mode != Mode.FIELD and (info["health"] <= 0.0 or (mode == Mode.GRAFTING and info["station"] != "grafting") or (mode == Mode.LOOM and info["station"] != "loom")):
 		go(Mode.FIELD)
 	_count(delta)
-	_frames.queue_redraw()
-	queue_redraw()
+	_redraw()
 
 
 ## Say what has come into the pouch.
@@ -262,40 +233,8 @@ func _socket_at(cell: int) -> int:
 # drawing ---------------------------------------------------------------------------------
 
 
-func _picture(name: String) -> Texture2D:
-	if not _pictures.has(name):
-		var path := ART + name + ".png"
-		_pictures[name] = load(path) if ResourceLoader.exists(path) else null
-	return _pictures[name]
-
-
-func _scale() -> float:
-	return minf(size.x / SIZE.x, size.y / SIZE.y)
-
-
-func _corner() -> Vector2:
-	return ((size - SIZE * _scale()) / 2.0).round()
-
-
-# pictures of items, waiting for the finer layer: [name, middle, width, colour]
-var _art: Array = []
-
-
-func _icon(name: String, x: float, y: float, w: float, col := Color.WHITE) -> void:
-	_art.append([name, Vector2(x, y), w, col])
-
-
-func _draw() -> void:
-	var k := _scale()
-	var o := _corner()
-	if mode != Mode.FIELD:
-		draw_rect(Rect2(Vector2.ZERO, size), Color(0.03, 0.02, 0.04, 0.72 if mode != Mode.POUCH else 0.3))
-	draw_texture_rect((get_meta("port") as SubViewport).get_texture(), Rect2(o, SIZE * k), false)
-	for a in _art:
-		var pic := _picture(a[0])
-		if pic:
-			var w: float = maxf(roundf(a[2] * k), 1.0)
-			draw_texture_rect(pic, Rect2((o + a[1] * k - Vector2(w, w) / 2.0).round(), Vector2(w, w)), false, a[3])
+func _shade() -> Color:
+	return Color.TRANSPARENT if mode == Mode.FIELD else Color(0.03, 0.02, 0.04, 0.72 if mode != Mode.POUCH else 0.3)
 
 
 func _item(id: String) -> String:
@@ -318,13 +257,6 @@ func _edible(id: String) -> bool:
 
 func _have(id: String) -> int:
 	return _had.get(id, 0)
-
-
-func _button(c: Control, r: Rect2, label: String, act: Callable, active := false) -> void:
-	var over := r.has_point(_over)
-	Pixels.box(c, r, active)
-	Pixels.text(c, r.get_center().x, r.position.y + floorf((r.size.y - 7) / 2), label, Pixels.GOLD if active or over else Pixels.BONE)
-	_hot.append([r, act])
 
 
 func _draw_frames(c: Control) -> void:
@@ -866,7 +798,7 @@ func _gui_input(event: InputEvent) -> void:
 	if not is_open() or not (event is InputEventMouse):
 		return
 	accept_event()
-	var at: Vector2 = (event.position - _corner()) / _scale()
+	var at: Vector2 = _on_sheet(event.position)
 	_over = at
 	var web := mode == Mode.POUCH or mode == Mode.LOOM
 	var on_web := web and at.distance_to(_middle) <= PANE_R * 1.02

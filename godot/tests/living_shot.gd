@@ -8,6 +8,7 @@ func _process(_delta: float) -> bool:
 
 func _initialize() -> void:
 	main = load("res://main.tscn").instantiate()
+	main.at_once = true
 	root.add_child(main)
 	_run.call_deferred()
 

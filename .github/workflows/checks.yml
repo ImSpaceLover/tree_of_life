@@ -48,6 +48,9 @@ jobs:
       - name: Settings test (test worlds and back, digging cursor, key binds)
         run: tools/smoke.sh tests/settings_test.gd
 
+      - name: Worlds test (new, copied, deleted worlds, earlier saves, old files)
+        run: tools/smoke.sh tests/worlds_test.gd
+
       - name: Culling test
         run: tools/smoke.sh tests/cull_test.gd
 

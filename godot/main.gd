@@ -3,13 +3,15 @@ extends Node3D
 ## hyperbolic sky, the HyperWorld node from the Rust extension, and the HUD.
 
 const Hud := preload("res://ui/hud.gd")
-const AUTOSAVE := Hud.AUTOSAVE
 
 var world: Node
 var hud: CanvasLayer
 var wick: Wick
-## Tests of the open world set this before the scene is in the tree: no living tree.
+## Tests of the open world set this before the scene is in the tree: no living tree, and
+## your worlds are left alone.
 var sandbox := false
+## Tests set this to go past the start screen into a new world.
+var at_once := false
 
 
 func _ready() -> void:
@@ -53,17 +55,6 @@ func _ready() -> void:
 	world = ClassDB.instantiate("HyperWorld")
 	add_child(world)
 	world.attach(cam, sky_mat)
-	var msg := ""
-	if FileAccess.file_exists(AUTOSAVE):
-		msg = world.load_world(AUTOSAVE)
-		if msg != "" and not msg.begins_with("Loaded."):
-			# quitting writes a new autosave; keep the one that did not load whole
-			DirAccess.copy_absolute(AUTOSAVE, AUTOSAVE + ".unread")
-		if msg != "":
-			push_warning(msg)
-
-	if not sandbox and not FileAccess.file_exists(AUTOSAVE):
-		world.start_survival()
 	wick = Wick.new()
 	world.set_traveller(wick)
 
@@ -80,10 +71,15 @@ func _ready() -> void:
 	hud.world = world
 	hud.camera = cam
 	add_child(hud)
-	if msg != "":
-		hud.say(msg, 12.0)
-	elif not sandbox and not world.is_living():
-		hud.say("These are your old trees. A new living tree is under World in the settings (%s)." % Controls.key("settings"), 12.0)
+	hud.menu.sandbox = sandbox
+	if at_once:
+		hud.menu.start_new(Worlds.free_name(), 1)
+	elif not sandbox:
+		var msg: String = hud.menu.begin()
+		hud.menu.go(Menu.Page.MAIN)
+		if msg != "":
+			push_warning(msg)
+			hud.say(msg, 12.0)
 	get_tree().set_auto_accept_quit(false)
 
 
@@ -97,6 +93,6 @@ func _process(delta: float) -> void:
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_CLOSE_REQUEST:
-		if world:
-			world.save_world(AUTOSAVE)
+		if world and not sandbox:
+			hud.menu.save_and_leave()
 		get_tree().quit()

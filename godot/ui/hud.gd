@@ -4,9 +4,6 @@ extends CanvasLayer
 ## and the console (F9). Everything is built in code so there is no scene to
 ## keep in sync with the extension.
 
-const SAVE_PATH := "user://world.tol"
-# written on quit and before a test world takes the place of the trees
-const AUTOSAVE := "user://autosave.tol"
 const COMFORT_PATH := "user://comfort.cfg"
 # lines the console keeps
 const FEED_LINES := 300
@@ -25,6 +22,8 @@ var _pending_regen := false
 var _hud := {}
 ## The interface of the living tree; shows itself only there.
 var living: Living
+## The start screen, your worlds and their saves.
+var menu: Menu
 var _box: PanelContainer
 var _numbers := false
 var _vignette: ColorRect
@@ -95,8 +94,6 @@ const WORLDS := [
 	["sphere", "Test sphere", 3.0, 10000.0],
 	["hyperplane", "Test hyperplane", 0.0, 0.0],
 ]
-## Trees you left for new ones: trees-1, trees-2 and so on.
-const KEPT := "user://trees-%d.tol"
 const WORLD_RADIUS := ["radius", "Its radius", 1.0, 400.0, 1.0, true, "m"]
 
 const VIGNETTE_SHADER := """
@@ -162,6 +159,11 @@ func _ready() -> void:
 	living.world = world
 	living.camera = camera
 	add_child(living)
+
+	menu = Menu.new()
+	menu.world = world
+	menu.hud = self
+	add_child(menu)
 
 	var box := PanelContainer.new()
 	_box = box
@@ -421,63 +423,20 @@ func _finish_binding(event: InputEvent) -> void:
 	_show_keys()
 
 
-## What the picker offers: the trees and the test worlds, new trees, and those you left.
 func _list_worlds() -> void:
-	var there := WORLDS.map(func(w: Array): return [w[0], w[1]])
-	there.append(["new", "New living tree"])
-	for n in _kept():
-		there.append(["kept %d" % n, "Trees you left (%d)" % n])
 	_world_ui.clear()
-	for w in there:
+	for w in WORLDS:
 		_world_ui.add_item("World: " + w[1])
 		_world_ui.set_item_metadata(-1, w[0])
 
 
-func _kept() -> Array:
-	var all := []
-	for file in DirAccess.get_files_at("user://"):
-		var n := file.trim_prefix("trees-").trim_suffix(".tol")
-		if n.is_valid_int() and KEPT % n.to_int() == "user://" + file:
-			all.append(n.to_int())
-	all.sort()
-	return all
-
-
-## Put the trees you are in, or came from, in a file of their own. Its number, or 0.
-func _keep_trees() -> int:
-	var n: int = _kept().reduce(func(a: int, b: int): return maxi(a, b), 0) + 1
-	if _world_shown == "default":
-		return n if world.save_world(KEPT % n) else 0
-	return n if DirAccess.copy_absolute(AUTOSAVE, KEPT % n) == OK else 0
-
-
-## `world new` and `world kept <number>`: other trees. Those you leave are kept.
-func _change_trees(words: PackedStringArray) -> String:
-	var back := 0
-	if words[1] == "kept":
-		back = words[2].to_int() if words.size() == 3 else 0
-		if back not in _kept():
-			return "error: world kept takes the number of trees you left: %s" % [_kept()]
-	var n := _keep_trees()
-	if n == 0:
-		return "error: your trees could not be saved first"
-	var answer := "a new living tree"
-	if back == 0:
-		world.new_living_tree()
-	else:
-		var msg: String = world.load_world(KEPT % back)
-		if msg != "" and not msg.begins_with("Loaded."):
-			DirAccess.remove_absolute(KEPT % n)
-			return "error: " + msg
-		answer = "back in trees %d" % back
-		# they are the ones that quitting saves now
-		if world.save_world(AUTOSAVE):
-			DirAccess.remove_absolute(KEPT % back)
-	_hud = {}  # what differs from before has not just happened
-	_list_worlds()
-	_show_world("default")
+## You are in another world, or in another save of this one: what differs from before has
+## not just happened.
+func came_to_world() -> void:
+	_hud = {}
+	_show_world(world.hud()["world"])
 	_show_settings()
-	return answer + "; the trees you left are under World as number %d" % n
+	_apply_comfort()
 
 
 func _go_to_world(name_and_radius: String) -> void:
@@ -538,18 +497,20 @@ func _save() -> void:
 	if _world_shown != "default":
 		say("Test worlds are not saved.")
 		return
-	say("Saved." if world.save_world(SAVE_PATH) else "Could not write the save file.")
+	say("Saved." if menu.save(true) else "Could not write the save file.")
 
 
+## Back to what you saved yourself. How the world is now stays among its saves.
 func _load() -> void:
 	if _world_shown != "default":
 		# first the trees as you left them: they may be newer than the save
 		_go_to_world("default")
 		return
-	var msg: String = world.load_world(SAVE_PATH)
-	_hud = {}  # what differs from before the load has not just happened
+	if menu.here == "" or not FileAccess.file_exists(Worlds.path(menu.here, Worlds.HAND)):
+		say("You have not saved this world yourself yet (%s)." % Controls.key("save"))
+		return
+	var msg := menu.open(menu.here, Worlds.HAND)
 	say(msg if msg != "" else "Loaded.")
-	_show_settings()
 
 
 ## Bring the sliders in step with the world.
@@ -568,7 +529,7 @@ func say(text: String, seconds := 4.0) -> void:
 # _input, not _unhandled_input: a focused slider would otherwise swallow Tab for
 # focus navigation, and the panel could no longer be closed.
 func _input(event: InputEvent) -> void:
-	if not (event is InputEventKey or event is InputEventMouseButton) or not event.pressed or event.is_echo():
+	if not (event is InputEventKey or event is InputEventMouseButton) or not event.pressed or (event.is_echo() and not menu.writes()):
 		return
 	if _binding != "":
 		get_viewport().set_input_as_handled()
@@ -578,7 +539,21 @@ func _input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 	elif _console_open and event is InputEventKey and _is_typing(event):
 		pass
+	elif event is InputEventKey and event.physical_keycode == KEY_ESCAPE and _panel.visible:
+		toggle_panel()
+		get_viewport().set_input_as_handled()
+	elif menu.is_open() and event is InputEventKey and not _console_open and not _panel.visible:
+		if event.is_action("console") and not menu.writes():
+			toggle_console()
+		elif event.is_action("settings") and not menu.writes():
+			toggle_panel()
+		else:
+			menu.key(event)
+		get_viewport().set_input_as_handled()
 	elif not _console_open and not _panel.visible and living.key(event):
+		get_viewport().set_input_as_handled()
+	elif event is InputEventKey and event.physical_keycode == KEY_ESCAPE:
+		menu.go(Menu.Page.MAIN)
 		get_viewport().set_input_as_handled()
 	elif event.is_action("collision_view") and world.is_living():
 		_numbers = not _numbers
@@ -610,7 +585,13 @@ func toggle_panel() -> void:
 		_binding = ""
 		_show_keys()
 		get_viewport().gui_release_focus()
-	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if _panel.visible else Input.MOUSE_MODE_CAPTURED
+	set_mouse()
+
+
+## The mouse is yours while anything is open, and turns your head otherwise.
+func set_mouse() -> void:
+	var free := _panel.visible or _console_open or menu.is_open() or living.is_open()
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if free else Input.MOUSE_MODE_CAPTURED
 
 
 func panel_open() -> bool:
@@ -645,14 +626,12 @@ func toggle_console() -> void:
 	_console.visible = _console_open
 	# the extension stops feeding the world any keys while the console is open
 	world.set_console_open(_console_open)
+	set_mouse()
 	if _console_open:
-		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 		_console_input.grab_focus()
 	else:
 		get_viewport().gui_release_focus()
 		_console_input.text = ""
-		if not _panel.visible:
-			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 
 func _on_console_submitted(text: String) -> void:
@@ -673,15 +652,12 @@ func _console_line(text: String) -> String:
 	if words.size() > 0 and words[0] == "bench":
 		return await _bench("quick" in words)
 	if words.size() > 1 and words[0] == "world":
-		if words[1] in ["new", "kept"]:
-			return _change_trees(words)
 		var here: String = world.hud()["world"]
 		if here == "default" and words[1] != "default":
-			if not world.save_world(AUTOSAVE):
+			if not menu.save():
 				return "error: your trees could not be saved first"
-		elif here != "default" and words[1] == "default" and FileAccess.file_exists(AUTOSAVE):
-			var msg: String = world.load_world(AUTOSAVE)
-			_show_settings()
+		elif here != "default" and words[1] == "default" and menu.here != "":
+			var msg := menu.open(menu.here)
 			return msg if msg != "" else "back among your trees"
 		elif here == "default" and words[1] == "default":
 			return "you are among your trees already"
@@ -734,8 +710,11 @@ func _process(delta: float) -> void:
 		_free_ui.set_pressed_no_signal(h["free_building"])
 	# scripts can switch the camera too; keep the checkbox and the saved setting in step
 	var alive: bool = world.is_living()
-	_box.visible = not alive or _numbers
-	_hint.visible = not alive
+	var covered := menu.is_open()
+	_box.visible = (not alive or _numbers) and not covered
+	_hint.visible = not alive and not covered
+	_overlay.visible = not covered
+	living.modulate.a = 0.0 if covered else 1.0
 	if not alive and h["third_person"] != _comfort["third_person"]:
 		_comfort["third_person"] = h["third_person"]
 		_comfort_ui["third_person"].set_pressed_no_signal(h["third_person"])
@@ -744,7 +723,7 @@ func _process(delta: float) -> void:
 	# death (F3): the fade and the respawn countdown while the body is dead;
 	# the respawn key is already handled by the extension
 	var dead: bool = h["life"] == "dead"
-	_death.visible = dead
+	_death.visible = dead and not covered
 	if dead:
 		_death_label.text = ("You died. What you carried lies where you fell.\nYou wake up at home in %d s — %s to go now" if alive else "You died.\nBack at your beacon in %d s — %s to go now") % [int(ceil(float(h["respawn_in"]))), Controls.key("respawn")]
 	_hurt.color.a = maxf(_hurt.color.a - 0.8 * delta, 0.0)

@@ -259,6 +259,8 @@ pub struct World {
     /// Scales `dt` at the top of `update` (the console's `time` command);
     /// 1.0 is normal speed, small values slow or freeze the world.
     pub time_scale: f64,
+    /// A menu covers the world: it stands still, whatever its time scale.
+    pub held: bool,
     /// Whether spiders come by themselves, among the trees.
     pub wild: bool,
     fights: fights::Fights,
@@ -402,6 +404,7 @@ impl World {
             pace: 1.0,
             grav_mod: GravityModifier::default(),
             time_scale: 1.0,
+            held: false,
             wild: false,
             fights: fights::Fights::at(0),
             beacon: None,
@@ -1409,7 +1412,7 @@ impl World {
         // the world. The camera runs on the REAL dt whatever the scale (F4),
         // so keep it before the scaling.
         let real_dt = dt;
-        let dt = dt * self.time_scale;
+        let dt = if self.held { 0.0 } else { dt * self.time_scale };
         while let Ok(out) = self.rx.try_recv() {
             self.absorb(out);
         }
