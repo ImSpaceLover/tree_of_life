@@ -1,6 +1,7 @@
 # The wand web
 
-Status: checked by a reviewer, waiting for the user's approval. Nothing here is built yet.
+Status: checked by a reviewer, waiting for the user's approval. How Continuous repeats, and how
+long Light lasts, are being discussed. Nothing here is built yet.
 
 "Decided" marks what the user chose. "My call" marks what was filled in while writing and
 can be changed. Numbers are starting values unless they are decided.

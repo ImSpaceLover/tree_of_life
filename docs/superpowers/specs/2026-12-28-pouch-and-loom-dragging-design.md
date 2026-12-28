@@ -57,8 +57,12 @@ My calls:
 - **A place is like a pocket:** it holds a stack, and merges, swaps, splits and drops by the
   same rules. What was in it goes to the pocket the new item came from. Dragging something
   out into a pocket empties the place.
-- **The wand is now an item** and can lie in the pouch. It is the only one that can't be
-  dropped in the world: there is one, and you always keep your wands.
+- **The wand is now an item.** It can lie in the pouch, and be dropped in the world like
+  anything else (decided). It keeps its spells and its mana wherever it is. Dying still
+  leaves you your wands.
+- **A lost wand is no dead end:** fallen twigs can be picked up with E, and 3 wood make a new
+  twig wand by hand. It comes with Sever and Light while the twig wand can't be changed, and
+  empty once the wand web is built, where a twig can strike and both have recipes.
 - **Either button eats** one piece a press. Things without a use, such as resin, can be held
   and do nothing. An empty place is a free hand.
 - **What you pick up** joins the same item in the hotbar first, then goes to the pouch.
