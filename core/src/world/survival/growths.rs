@@ -188,6 +188,16 @@ const PATCHES: [f64; 8] = [2.0, 5.0, 13.0, 34.0, 89.0, 233.0, 610.0, 1597.0];
 const WIDE_M: [f64; 4] = [26.0, 60.0, 170.0, 420.0];
 const FRAY_M: [f64; 4] = [1.5, 3.0, 16.0, 30.0];
 const FRAY: f64 = 0.07;
+/// The thinner a branch, the less grows on it: as much as can on one as thick (radius in m)
+/// as the second, next to nothing on one as the first. See `bark_thin` in the shader.
+const THIN_M: [f64; 2] = [2.5, 80.0];
+const THIN: f64 = 1.3;
+
+/// What a branch of radius `r_m` (m) takes off its moss and lichen.
+fn thin(r_m: f64) -> f64 {
+    let [least, most] = THIN_M;
+    THIN * (1.0 - ((r_m / least).ln() / (most / least).ln()).clamp(0.0, 1.0))
+}
 
 fn smoothstep(a: f64, b: f64, x: f64) -> f64 {
     let t = ((x - a) / (b - a)).clamp(0.0, 1.0);
@@ -269,9 +279,10 @@ impl OnBranch<'_> {
         let up = scale(&toward(&there, &q), -1.0);
         let dark = 0.5 - 0.5 * (mdot(&up, from) / (light + 0.05)).clamp(-1.0, 1.0);
         let x = (c.s0 + self.t) * r_m;
+        let less = thin(r * r_m);
         Zone {
-            moss: p + 1.1 * (dark - 0.5) - 0.08,
-            lichen: 1.1 * (0.5 - dark) - p - 0.55 + (light - 0.1).min(0.0) * 9.0,
+            moss: p + 1.1 * (dark - 0.5) - 0.08 - less,
+            lichen: 1.1 * (0.5 - dark) - p - 0.55 - less + (light - 0.1).min(0.0) * 9.0,
             light: *light,
             path: off_path(x, self.th / TAU, TAU * c.rref * r_m),
             crack: 0.0,
@@ -923,6 +934,41 @@ mod tests {
         assert_eq!(in_shader("vec4 PATCH_M"), WIDE_M);
         assert_eq!(in_shader("vec4 FRAY_M"), FRAY_M);
         assert_eq!(in_shader("float FRAY"), [FRAY]);
+        assert_eq!(in_shader("vec2 THIN_M"), THIN_M);
+        assert_eq!(in_shader("float THIN"), [THIN]);
+    }
+
+    /// The thinner a branch, the less moss and lichen it has.
+    #[test]
+    fn thin_branches_are_barer() {
+        let cover = |r_m: f64| {
+            let (mut moss, mut lichen, mut all) = (0, 0, 0);
+            for i in 0..3000 {
+                for k in 0..48 {
+                    let th = TAU * k as f64 / 48.0;
+                    let p = patches(i as f64 * 0.37, th, r_m);
+                    // the light comes from one side
+                    let dark = 0.5 - 0.5 * th.cos();
+                    moss += (p + 1.1 * (dark - 0.5) - 0.08 - thin(r_m) > 0.0) as u32;
+                    lichen += (1.1 * (0.5 - dark) - p - 0.55 - thin(r_m) > 0.0) as u32;
+                    all += 1;
+                }
+            }
+            [moss, lichen].map(|n| n as f64 / all as f64)
+        };
+        let covers = [286.0, 80.0, 40.0, 20.0, 10.0, 5.0, 2.5].map(cover);
+        println!("{covers:.2?}");
+        for two in covers[1..].windows(2) {
+            assert!(
+                two[1][0] <= two[0][0] && two[1][1] <= two[0][1],
+                "{covers:.2?}"
+            );
+        }
+        assert!(
+            covers[1][0] > 0.35 && covers[3][0] < 0.6 * covers[1][0],
+            "{covers:.2?}"
+        );
+        assert!(covers[6][0] < 0.03 && covers[6][1] < 0.01, "{covers:.2?}");
     }
 
     /// Patches are some ten metres wide, on limbs of any size, and there are no specks.

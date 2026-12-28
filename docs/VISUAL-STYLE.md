@@ -156,6 +156,7 @@ Start with a single living tree. Other structures include independent spider nes
 Follow [the first-tree landscape plan](FIRST-TREE-PLAN.md) and [what was decided since](ESSENCE-PLAN.md).
 
 - **Large patches.** Moss and lichen cover 20–80 m at a time, with ragged edges and no small specks. The paint on the bark and the models on it have the same outlines, near and far.
+- **The thinner, the barer.** Thick limbs carry the most moss and lichen, thin branches little, twigs and stems next to none.
 - **Two sizes of pixels.** 15 cm on moss cushions and lichen, as on bark. 6 cm on everything else that grows or lies there.
 - **Painted depth.** Undersides and edges that touch the ground are dark, upper rims are light, cracks are deep, and the contrast is strong. No large flat planes of one tone.
 - **Cut-out edges, only here.** Fern leaves, fallen leaves, the fringe of moss, the rims of lichen and petals may be flat pictures that overlap, with an edge in pixels. Each pixel is solid or fully clear. Every other outline stays sharp geometry.

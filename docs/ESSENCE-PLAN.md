@@ -14,8 +14,10 @@ Where this plan and an older one disagree, this one holds. The look is in the
 ## 1. Ground (done)
 
 - **Patches** of moss and lichen are 20–80 m across, with ragged edges and no
-  small specks. Over a whole branch about 45 % is moss, 20 % lichen and the
-  rest bare.
+  small specks. On a thick limb about 45 % is moss, 20 % lichen and the rest
+  bare.
+- **The thinner the branch, the less of both:** about 30 % moss at a radius of
+  40 m, 10 % at 10 m and next to none on twigs and stems.
 - **One map** for the paint on the bark and for the models on it: the shader
   and the game work out the same sums, and a test compares them. On paths the
   moss is trodden: paint without cushions. Steep walls have paint only.

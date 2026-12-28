@@ -196,6 +196,15 @@ float bark_patches(Bark b, float r) {
 	return sum / sqrt(all);
 }
 
+// The thinner a branch, the less grows on it: as much as can on one as thick (radius in m)
+// as the second, next to nothing on one as the first. growths.rs has the same sum.
+const vec2 THIN_M = vec2(2.5, 80.0);
+const float THIN = 1.3;
+
+float bark_thin(float r) {
+	return THIN * (1.0 - clamp(log(r * hyp_r_meters / THIN_M.x) / log(THIN_M.y / THIN_M.x), 0.0, 1.0));
+}
+
 // Ridged bark of the color `base`, with moss where little light falls on it, and lichen
 // where a fruit shines on it. `to_light` is 1 where it faces the light and -1 on the far
 // side; `all` is how much there is.
@@ -217,9 +226,10 @@ vec3 bark(Bark b, vec3 base, float r, float d, float to_light, float all, float 
 	tone = mix(tone, tones(tone, 9.0), b.shown);
 	vec3 col = base * pow(max(tone, 0.0), 2.2);
 	float dark = 0.5 - 0.5 * to_light;
+	float thin = bark_thin(r);
 	float soft = mix(0.12, 0.02, b.shown);
-	float moss = smoothstep(0.0, soft, patches + 1.1 * (dark - 0.5) - 0.08 + 0.06 * rough);
-	float lichen = smoothstep(0.0, soft, 1.1 * (0.5 - dark) - patches - 0.55 + 0.06 * rough) * smoothstep(0.03, 0.2, all);
+	float moss = smoothstep(0.0, soft, patches + 1.1 * (dark - 0.5) - 0.08 - thin + 0.06 * rough);
+	float lichen = smoothstep(0.0, soft, 1.1 * (0.5 - dark) - patches - 0.55 - thin + 0.06 * rough) * smoothstep(0.03, 0.2, all);
 	// cracks in the bark stay dark under both
 	float under = min(1.1 * pow(light, 2.2), 1.5);
 	float tuft = dice(b.texel >> 1, 4) + dice(b.texel, 5) - 1.0;

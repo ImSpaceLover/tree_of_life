@@ -708,7 +708,7 @@ fn a_current_takes_you_to_another_tree() {
     b.w.teleport_to(at);
     let mut rode = false;
     while b.w.nearest_tree() == Some(home) || state(&b.w).ride.is_some() {
-        assert!(b.ticks < 60 * 600, "still on the first tree");
+        assert!(b.ticks < 60 * 900, "still on the first tree");
         rode |= state(&b.w).ride.is_some();
         b.rest(10);
     }

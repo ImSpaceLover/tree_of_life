@@ -1,5 +1,5 @@
-//! Currents. In every tree they flow from fruit to fruit, toward the one from which the
-//! way to another tree is shortest, and from there across to that tree. They are worked out
+//! Currents. In every tree they flow from fruit to fruit, toward the one nearest to where
+//! another tree stands, and from there across to that tree. They are worked out
 //! from the fruits. Trees of version 3 have none: theirs are still to come, and don't lead
 //! to fruits, which burn.
 
@@ -67,41 +67,20 @@ impl World {
             let best = of.iter().min_by(|a, b| far(a).total_cmp(&far(b)));
             best.copied()
         };
-        // where it is shortest to another tree
-        let mut out: Option<(f64, Fruit, Fruit, Cell)> = None;
-        for (other, shine) in &self.snap.shine {
-            let theirs: Vec<Fruit> = shine.fruits().collect();
-            if *other == slot || theirs.is_empty() {
-                continue;
-            }
-            let there = chart_map(*other, slot);
-            let here = chart_map(slot, *other);
-            let Some(mut p) = nearest(fruits, &there.apply(&ORIGIN)) else {
-                continue;
-            };
-            let mut q = p;
-            for _ in 0..3 {
-                q = nearest(&theirs, &here.apply(&p.0)).unwrap_or(q);
-                p = nearest(fruits, &there.apply(&q.0)).unwrap_or(p);
-            }
-            let d = hdist(&p.0, &there.apply(&q.0));
-            if out.is_none_or(|o| d < o.0) {
-                out = Some((d, p, q, *other));
-            }
-        }
-        // none is known yet: toward the nearest place where one stands
-        let exit = match &out {
-            Some(o) => o.1,
-            None => {
-                let roots = self.roots_around(slot);
-                let far = |r: &V4| nearest(fruits, r).map(|f| (hdist(&f.0, r), f));
-                let all = roots.iter().filter_map(far);
-                match all.min_by(|a, b| a.0.total_cmp(&b.0)) {
-                    Some((_, f)) => f,
-                    None => return vec![],
-                }
-            }
+        // from the fruit nearest to where another tree stands. That is always the same:
+        // chosen from the trees that are known, it would change on the way, and the
+        // currents would take you back
+        let roots = self.roots_around(slot);
+        let far = |(other, r): &(Cell, V4)| nearest(fruits, r).map(|f| (hdist(&f.0, r), f, *other));
+        let best = roots.iter().filter_map(far);
+        let Some((_, exit, other)) = best.min_by(|a, b| a.0.total_cmp(&b.0)) else {
+            return vec![];
         };
+        let there = self.snap.shine.iter().find(|s| s.0 == other);
+        let goal = there.and_then(|(_, shine)| {
+            let theirs: Vec<Fruit> = shine.fruits().collect();
+            nearest(&theirs, &chart_map(slot, other).apply(&exit.0))
+        });
         let mut all: Vec<(f64, Fruit)> =
             fruits.iter().map(|f| (-mdot(&f.0, &exit.0), *f)).collect();
         all.sort_by(|a, b| a.0.total_cmp(&b.0));
@@ -118,7 +97,7 @@ impl World {
                 })
             })
             .collect();
-        if let Some((_, _, goal, other)) = out {
+        if let Some(goal) = goal {
             currents.push(Current {
                 from: Position::new(slot, exit.0),
                 to: Position::new(other, goal.0),
@@ -134,7 +113,7 @@ impl World {
     }
 
     /// Where the trees around the one in `slot` stand, in its chart.
-    fn roots_around(&self, slot: Cell) -> Vec<V4> {
+    fn roots_around(&self, slot: Cell) -> Vec<(Cell, V4)> {
         /// Every tree has another one so near (R).
         const FAR: f64 = 9.0;
         let root = crate::tree::seed_of(&self.params, slot).0;
@@ -143,7 +122,7 @@ impl World {
         others
             .map(|c| {
                 let root = crate::tree::seed_of(&self.params, c.slot).0;
-                chart_map(c.slot, slot).apply(&root)
+                (c.slot, chart_map(c.slot, slot).apply(&root))
             })
             .collect()
     }
