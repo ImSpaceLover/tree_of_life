@@ -167,7 +167,10 @@ impl Camera {
                                           // nothing to aim at yet, and the drift below starts the move.
         if hdist(&p, &at_p) > 1e-6 {
             let dir = toward(&p, &at_p);
-            let up = snorm(&orth_to(&self.frame.m.col(1), &dir));
+            // right over the death point "up" is where it already looks
+            let flat = [1, 2, 0].map(|i| orth_to(&self.frame.m.col(i), &dir));
+            let up = flat.iter().find(|u| mdot(u, u) > 1e-6);
+            let up = snorm(up.unwrap_or(&flat[2]));
             let back = scale(&dir, -1.0);
             let right = complete_basis(&p, &[up, back])[2];
             let mut m = M4::from_cols([right, up, back, p]);

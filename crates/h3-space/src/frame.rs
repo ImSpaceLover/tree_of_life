@@ -64,12 +64,22 @@ impl Position {
     }
     /// Move to the cell that contains the point, if it left its own.
     pub fn rechart(&mut self) {
+        if self.p[3] > FAR {
+            if let Some(there) = Position::from_half(self.cell, to_half(&self.p)) {
+                *self = there;
+                return;
+            }
+        }
         if let Some((c, m)) = rechart(self.cell, &self.p) {
             self.p = m.apply(&self.p);
             self.cell = c;
         }
     }
 }
+
+/// The cosh of the distance (some 7 R) from which a chart map would eat up what is left of
+/// a point's height: from there on it goes by half-space coordinates.
+const FAR: f64 = 500.0;
 
 /// How far (R) axes are carried; past that they would be rounding noise.
 const TRANSPORT_MAX: f64 = 10.0;
@@ -186,6 +196,21 @@ impl Frame {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// However far from its cell a point is, it finds the one that it is in.
+    #[test]
+    fn a_far_point_finds_its_cell() {
+        let from = Position::new(Cell::new(-4327, 22010, -14), to_h(0.4, 0.6, 1.3));
+        let b = complete_basis(&from.p, &[]);
+        for far in [0.5, 3.0, 6.0, 7.5, 9.0, 11.0] {
+            for way in b.iter().flat_map(|b| [*b, scale(b, -1.0)]) {
+                let mut at = Position::new(from.cell, exp_map(&from.p, &way, far));
+                at.rechart();
+                assert!(inside_cell(to_half(&at.p)), "{far} R: {at:?}");
+                let off = (at.dist(&from) - far).abs();
+                assert!(off < 1e-5, "{far} R: {off} off");
+            }
+        }
+    }
     /// A frame carried somewhere is still a frame, a short hop hardly turns it, and
     /// the way there and back gives the same frame.
     #[test]
