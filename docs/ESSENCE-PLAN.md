@@ -174,8 +174,16 @@ crafting stations that you place. There is no hammer or other item for it.
   used up.
 - **Bind** makes the spectral pieces in an area real. That takes mana, and what
   they are made of from the pouch.
-- **The first Bind** comes in a wand that grows on the tree: one of the growths
-  there are, which looks like a wand.
+- **The first Bind** is in a wand that is one of the heartwood splinters. You
+  break it and pick it up, like the first tree in Minecraft. That unlocks the
+  build menu.
+- **What grows has health** and has to be broken. Only fallen twigs, stuck seeds
+  and small glowing mushrooms are simply picked up.
+- **No piece is another one turned.** There is no single direction of gravity, so
+  a wall and a floor are the same piece, and every piece can be turned any way.
+- **Turning to gravity:** a piece can turn by itself so that it is parallel or
+  perpendicular to the strongest gravity where it is.
+- **Creatures attack walls.** Pieces have health.
 - **A base** is where you hide from creatures, wake up again, place crafting
   stations, which will be connected later, and farm.
 
