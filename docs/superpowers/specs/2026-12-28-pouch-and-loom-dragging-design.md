@@ -1,6 +1,6 @@
 # Dragging items in the pouch and at the loom
 
-Status: waiting for approval. Nothing here is built yet.
+Status: approved on 2026-12-28. See the [plan](../plans/2026-12-28-pouch-and-loom-dragging.md).
 
 ## Why
 
