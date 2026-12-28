@@ -2,6 +2,8 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
+> **Not ready to build.** The hotbar was added to the spec after this was written. It needs tasks of its own, and changes what is said here about the keys 2 to 4 and the wells.
+
 **Goal:** Items follow the mouse in the pouch, stacks can be split, and items can be dropped into the world.
 
 **Architecture:** The core gets two small calls: move part of a pocket, and throw part of one. All mouse handling stays in `godot/ui/living.gd`, where one record, `_carry`, says what is held. The item stays in its pocket or knot until the button is let go, so ending a carry early changes nothing. `_carry` names its source by kind, so the planned wand web can add its own.

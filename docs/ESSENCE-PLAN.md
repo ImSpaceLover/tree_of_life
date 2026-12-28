@@ -159,7 +159,10 @@ A modifier costs its mana also on a spell it can't change, such as Swift on Ligh
 
 **Wands**
 
-- Four in the hotbar, more in the pouch. Each has its own mana, and only those
+- The hotbar has four places for any item, wands or not. A key selects one, both
+  buttons use it, and the same key again frees your hand.
+- Only the selected wand casts. Its light goes out at once when you put it away.
+- Up to four wands in the hotbar, more in the pouch. Each has its own mana, and only those
   in the hotbar refill, about 3 a second with an ordinary wand.
 - Every kind of wand has its own recharge time (until a line is cast again while
   you hold the button, or by itself in Continuous), mana, mana refill, number of

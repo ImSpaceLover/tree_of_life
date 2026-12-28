@@ -1,6 +1,8 @@
-# Dragging items in the pouch and at the loom
+# Dragging items, and the hotbar
 
-Status: approved on 2026-12-28. See the [plan](../plans/2026-12-28-pouch-and-loom-dragging.md).
+Status: dragging, splitting and dropping were approved on 2026-12-28. The hotbar was asked
+for after that and waits for approval. The
+[plan](../plans/2026-12-28-pouch-and-loom-dragging.md) doesn't have it yet.
 
 ## Why
 
@@ -33,8 +35,42 @@ one. Items should follow the mouse, in the pouch and at the loom.
 
 - Let go **over the open world** and what you hold flies out in front of you. The hint
   line says "Drop" first. There is no confirmation: walk away and back to pick it up.
-- Let go over the pouch's leather, a panel, a button or the wells, or press **Esc**, and it
-  goes back.
+- Let go over the pouch's leather, a panel, a button or the health and mana wells, or press
+  **Esc**, and it goes back.
+
+### Hotbar
+
+Decided:
+
+- Four places, keys 1 to 4. **Any item goes in any place.** None is meant for wands or food.
+- **To fill one,** select an item in the pouch and press 1 to 4, or drag it there with the
+  pouch open.
+- **What is in the hotbar isn't in the pouch.** It leaves its pocket, and comes back when
+  something else takes its place.
+- **In the field, 1 to 4 selects a place.** The left and right button use what is in it.
+  Pressing the key of the selected place again frees your hand.
+- **Food and what else can be used up** can also be used from inside the pouch.
+- With another place selected or a free hand, the wand does nothing, Continuous included.
+
+My calls:
+
+- **A place is like a pocket:** it holds a stack, and merges, swaps, splits and drops by the
+  same rules. What was in it goes to the pocket the new item came from. Dragging something
+  out into a pocket empties the place.
+- **The wand is now an item** and can lie in the pouch. It is the only one that can't be
+  dropped in the world: there is one, and you always keep your wands.
+- **Either button eats** one piece a press. Things without a use, such as resin, can be held
+  and do nothing. An empty place is a free hand.
+- **What you pick up** joins the same item in the hotbar first, then goes to the pouch.
+  Nothing fills an empty place by itself any more. Crafting takes from both, pouch first.
+  Charms work only in the pouch.
+- **At the start** the wand is in place 1 and selected. Old saves load the same way, and
+  food that was on the keys 2 to 4 moves there from the pouch, one stack each.
+- The selected place is marked, not by colour alone. Wick holds a wand if it is one, and
+  nothing yet for other items.
+- The hotbar's wells are the four there are. The "Key 2" to "Key 4" buttons go, Eat stays.
+- Until the wand web is built, F still switches the wand's Continuous slot, and only while
+  the wand is selected.
 
 ### Loom
 
@@ -74,7 +110,7 @@ follows is what was approved before that.
 
 - Rules that stay: stack limits, which spell fits where, what each station opens, and how
   thrown items fall and are picked up (after about 4.5 m).
-- Not part of this: the grafting station, touch and gamepad, and dragging onto keys 2 to 4.
+- Not part of this: the grafting station, touch and gamepad.
 - The console's `throw <slot> <amount>` counts in m³, so in the living tree any amount above
   0 throws the whole stack. Left as it is.
 - It has failed if a click moves something, if a drag meant to slide the web moves an item,
