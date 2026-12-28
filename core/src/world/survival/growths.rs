@@ -379,7 +379,8 @@ impl World {
         }
         let many = match g.todo.len() {
             _ if all => usize::MAX,
-            0..60 => 1,
+            // enough to keep up with you when you run
+            0..300 => 1,
             // you have just come here
             600.. => 3 * A_TICK,
             _ => A_TICK,

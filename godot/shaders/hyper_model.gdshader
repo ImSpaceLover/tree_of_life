@@ -30,6 +30,8 @@ uniform bool bend = false;
 uniform int made_of = -1;
 // Where the middle of its tree was, across the length of the piece (its x axis).
 uniform vec2 pith = vec2(0.0);
+// Where you stand (m, from the eye), w = 0: not to be seen.
+global uniform vec4 hyp_body;
 // A model of tools/slice: the texture is its color, the color of its vertices is what that
 // comes to from afar, their alpha is 0 where it glows, and UV2.x says how far (m) it sways.
 uniform bool painted = false;
@@ -104,8 +106,26 @@ Grain item_grain(float d) {
 	return g;
 }
 
+// Whether something is between the eye and you: a hole in it shows you, in coarse dots that
+// thin out toward its rim.
+bool in_the_way(vec4 h, vec2 at) {
+	const float DOTS[16] = {0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0, 3.0, 11.0, 1.0, 9.0, 15.0, 7.0, 13.0, 5.0};
+	vec3 p = h.xyz / h.w * hyp_r_meters;
+	float far = dot(hyp_body.xyz, hyp_body.xyz);
+	float t = dot(p, hyp_body.xyz) / max(far, 1e-3);
+	if (hyp_body.w < 0.5 || far < 1.0 || t > 0.82) {
+		return false;
+	}
+	float shown = smoothstep(0.45, 1.0, length(p - hyp_body.xyz * max(t, 0.0)) / (0.35 + 0.9 * max(t, 0.0)));
+	ivec2 dot_at = ivec2(at / 3.0) % 4;
+	return shown * 16.0 <= DOTS[dot_at.y * 4 + dot_at.x] + 0.5;
+}
+
 void fragment() {
 	vec4 h = vh * inversesqrt(max(vh.w * vh.w - dot(vh.xyz, vh.xyz), 1e-30));
+	if (painted && in_the_way(h, FRAGCOORD.xy)) {
+		discard;
+	}
 	float d = hyp_dist(h);
 	vec4 n = vn + md(vn, h) * h;
 	n *= inversesqrt(max(md(n, n), 1e-30));

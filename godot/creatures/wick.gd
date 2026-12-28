@@ -9,11 +9,11 @@ const STRIDE := 1.6
 ## The body rests this high above the ground (m).
 const HIGH := 0.9
 const SWING_S := 0.3
+const WANDS := ["twig_wand", "ash_wand"]
 
 var skeleton: Skeleton3D
 var _tree: AnimationTree
 var _held: Node3D
-var _holds := ""
 var _arm := -1
 var _pace := 0.0
 
@@ -54,19 +54,21 @@ func _init() -> void:
 	# the grip is in the fist, and the tip leans out, where you see it
 	_held.rotation = Vector3(-0.35, 0.0, -0.55)
 	hand.add_child(_held)
+	# all from the start: the world gives its material only to what is here when it takes
+	# the model over (`HyperWorld.set_traveller`)
+	for item: String in WANDS:
+		var wand := Node3D.new()
+		wand.name = item
+		wand.position.y = -0.2
+		wand.add_child(load("res://models/items/%s.glb" % item).instantiate())
+		wand.visible = false
+		_held.add_child(wand)
 
 
-## Hold this wand: a model of `res://models/items`.
+## Hold this one of `WANDS`.
 func hold(item: String) -> void:
-	if item == _holds:
-		return
-	_holds = item
 	for c in _held.get_children():
-		_held.remove_child(c)
-		c.queue_free()
-	var wand: Node3D = load("res://models/items/%s.glb" % item).instantiate()
-	wand.position.y = -0.2
-	_held.add_child(wand)
+		c.visible = c.name == item
 
 
 ## `swung` ticks ago the wand was used.

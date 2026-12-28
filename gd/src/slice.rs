@@ -28,6 +28,8 @@ const EVERY: u32 = 12;
 struct Many {
     id: i64,
     mesh: Gd<MultiMesh>,
+    /// How many triangles one of them has.
+    faces: usize,
 }
 
 /// One patch, as it goes into the buffers: the model, whether it is small, and the floats.
@@ -121,7 +123,11 @@ impl HyperWorld {
             m.meshes = vec![mi.upcast()];
             // around you: never out of sight
             m.reach = 1.0e4;
-            self.slice.many[model] = Some(Many { id, mesh: mm });
+            self.slice.many[model] = Some(Many {
+                id,
+                mesh: mm,
+                faces: mesh.get_faces().len() / 3,
+            });
         }
         self.slice.many[model].as_mut()
     }
@@ -191,8 +197,7 @@ impl HyperWorld {
             if n > 0 {
                 m.mesh.set_buffer(&PackedFloat32Array::from(floats));
             }
-            let faces = m.mesh.get_mesh().map_or(0, |m| m.get_faces().len() / 3);
-            shown = (shown.0 + n, shown.1 + n * faces);
+            shown = (shown.0 + n, shown.1 + n * m.faces);
             let id = m.id;
             if let Some(m) = self.models.all.get_mut(&id) {
                 m.frame = anchor;

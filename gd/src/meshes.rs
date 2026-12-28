@@ -409,6 +409,11 @@ impl HyperWorld {
             0.0
         };
         rs.global_shader_parameter_set("hyp_clear_dist", &(clear as f32).to_variant());
+        // where you stand (m, from the eye), for what gets in between
+        let you = self.world.eye_frame().to_m(&self.world.body_pos());
+        let [x, y, z] = you.map(|x| x as f32);
+        let seen = (self.world.survival.is_some() && self.world.third_person) as i32 as f32;
+        rs.global_shader_parameter_set("hyp_body", &Vector4::new(x, y, z, seen).to_variant());
         rs.global_shader_parameter_set(
             "hyp_r_meters",
             &(self.world.params.r_meters as f32).to_variant(),

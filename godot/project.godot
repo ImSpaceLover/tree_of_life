@@ -55,6 +55,10 @@ hyp_r_meters={
 "type": "float",
 "value": 1000.0
 }
+hyp_body={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
 hyp_clear_dist={
 "type": "float",
 "value": 0.0

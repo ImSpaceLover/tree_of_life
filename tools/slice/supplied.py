@@ -3,9 +3,9 @@ their own shapes and textures. Run it with Python's -I, giving the paths:
 
     python3 -I tools/slice/supplied.py Grove.html Material-study.html [contact sheet.png]
 
-What it changes: Wick loses the scarf, brooch, staff and lantern and gets a neckline and a
-wand. The creatures get the bones of the old models, which have the same measures, and
-Cradle gets wings. Everything else is as it was.
+What it changes: Wick loses the scarf, brooch, staff and lantern and gets a neckline.
+The creatures get the bones of the old models, which have the same measures, and Cradle
+gets wings. Everything else is as it was.
 """
 import base64
 import json
@@ -95,7 +95,7 @@ def join(a, b):
                     np.concatenate([a.bones, b.bones]), np.concatenate([a.sway, b.sway]))
 
 
-def wick(model, maps, wand):
+def wick(model, maps):
     """W2 without scarf, brooch, staff and lantern. Bones for the game to pose."""
     gone = {9, 10, 11, 19, 20, 21, 22, 23, 24} | set(range(32, 42))
     mesh, part = load(model, maps, gone)
@@ -129,17 +129,8 @@ def wick(model, maps, wand):
     p.ring_loft("cloth", [([0, 0.90, 0.0], 0.27, 0.235), ([0, 0.99, 0.0], 0.255, 0.22),
                           ([0, 1.035, 0.005], 0.225, 0.195), ([0, 1.02, 0.005], 0.185, 0.16)],
                 sides=10, tone=0.35)
-    p.bone = rig.names.index("wand")
     mesh = join(mesh, p.mesh())
-    # the wand in the right hand, pointing ahead and up
-    held = glb.Mesh(wand.pos.copy(), wand.uv, wand.image, wand.glows)
-    lo, hi = held.pos.reshape(-1, 3).min(0), held.pos.reshape(-1, 3).max(0)
-    v = (held.pos - [(lo[0] + hi[0]) / 2, lo[1] + 0.24 * (hi[1] - lo[1]), (lo[2] + hi[2]) / 2]) * (0.72 / (hi[1] - lo[1]))
-    a = -0.62
-    turn = np.array([[1, 0, 0], [0, math.cos(a), -math.sin(a)], [0, math.sin(a), math.cos(a)]])
-    held.pos = v @ turn.T + [0.43, 0.59, -0.2]
-    held.bones[:] = rig.names.index("wand")
-    mesh = join(mesh, held)
+    # the game puts the wand you have into the hand: see creatures/wick.gd
     beat = [math.tau * i / 16 for i in range(17)]
     at = {n: i for i, n in enumerate(rig.names)}
     clips = {
@@ -339,11 +330,10 @@ if __name__ == "__main__":
     for name, file, high in items + [(g, "graft_" + g.lower(), 0.36) for g in grafts]:
         mesh, _ = load(named[name], grove_maps)
         made.append((name, glb.write(f"models/items/{file}.glb", fit(mesh, high))))
-    wand, _ = load(named["Ash wand"], grove_maps)
     big = spider(study["S2"], study_maps)
     for name, (mesh, rig, clips) in {
         "weaver": scaled(1.5, *big),
-        "wick": wick(named["Wick"], grove_maps, wand),
+        "wick": wick(named["Wick"], grove_maps),
         "spider": spider(study["S2"], study_maps),
         "beetle": beetle(study["B3"], study_maps),
         "centipede": centipede(study["C3"], study_maps),
