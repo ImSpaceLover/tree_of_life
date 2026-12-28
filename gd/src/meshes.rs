@@ -443,7 +443,11 @@ impl HyperWorld {
             ),
             None => (Vector4::new(0.0, 0.0, 0.0, 1.0), 0.0),
         };
-        let br = if self.dig_cursor { br } else { 0.0 };
+        let br = if self.dig_cursor && self.world.survival.is_none() {
+            br
+        } else {
+            0.0
+        };
         let filling = self.key_down("fill");
         rs.global_shader_parameter_set("hyp_brush", &bp.to_variant());
         rs.global_shader_parameter_set("hyp_brush_r", &br.to_variant());

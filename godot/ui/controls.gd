@@ -5,8 +5,14 @@ class_name Controls
 
 const PATH := "user://controls.cfg"
 
+## What only the living tree has, and what only the open worlds have: the two can share
+## a key.
+const LIVING := ["pouch", "use", "steady"]
+const OPEN := ["fly", "grapple", "reel_fast", "brake", "down", "brush_size", "hand_1", "cast", "headlamp", "lamp",
+	"carry_lamp", "sun", "set_home", "spectator", "collision_view"]
+
 # action, label, default keys and mouse buttons. The extension reads most of them
-# (`read_input`); the last four are the HUD's.
+# (`read_input`); the last four, `pouch` and `use` are the HUD's.
 const ACTIONS := [
 	["forward", "Forward", [KEY_W]],
 	["back", "Back", [KEY_S]],
@@ -19,13 +25,16 @@ const ACTIONS := [
 	["fly", "Free flight", [KEY_F]],
 	["grapple", "Grapple", [KEY_E]],
 	["reel_fast", "Reel faster (hold)", [KEY_Q]],
-	["dig", "Dig (hold)", [MOUSE_BUTTON_LEFT]],
-	["fill", "Build up (hold)", [MOUSE_BUTTON_RIGHT]],
+	["dig", "First spell of the wand, dig (hold)", [MOUSE_BUTTON_LEFT]],
+	["fill", "Second spell of the wand, build up (hold)", [MOUSE_BUTTON_RIGHT]],
 	["brush_size", "Wheel changes the digging spell (hold)", [KEY_CTRL]],
 	["hand_1", "First digging spell", [KEY_1]],
-	["hand_2", "Second digging spell", [KEY_2]],
-	["hand_3", "Third digging spell", [KEY_3]],
-	["hand_4", "Fourth digging spell", [KEY_4]],
+	["hand_2", "Eat or drink, second digging spell", [KEY_2]],
+	["hand_3", "Eat or drink, third digging spell", [KEY_3]],
+	["hand_4", "Eat or drink, fourth digging spell", [KEY_4]],
+	["pouch", "Open the pouch", [KEY_I]],
+	["use", "Use a station", [KEY_E]],
+	["steady", "Wand's light on or off", [KEY_F]],
 	["cast", "Cast a bolt (hold)", [MOUSE_BUTTON_MIDDLE, KEY_B]],
 	["headlamp", "Headlamp", [KEY_T]],
 	["lamp", "Place or remove a lamp", [KEY_L]],
@@ -57,13 +66,15 @@ static func setup() -> void:
 			codes = a[2]
 		if a[0] not in known:
 			# a new action keeps off the keys you had already given to others
-			var free: Array = codes.filter(func(c): return not _taken(cfg, c))
+			var free: Array = codes.filter(func(c): return not _taken(cfg, a[0], c))
 			codes = free if not free.is_empty() else codes
 		_bind(a[0], codes)
 
 
-static func _taken(cfg: ConfigFile, code: int) -> bool:
+static func _taken(cfg: ConfigFile, action: String, code: int) -> bool:
 	return ACTIONS.any(func(a):
+		if _apart(action, a[0]):
+			return false
 		var yours = cfg.get_value("controls", a[0], [])
 		return yours is Array and code in yours)
 
@@ -75,7 +86,7 @@ static func _usable(code) -> bool:
 ## The HUD's own actions need keys: on a mouse button they would act on every click in
 ## the settings, with no way to click them back.
 static func can_be_mouse(action: String) -> bool:
-	return action not in ["settings", "save", "load", "console"]
+	return action not in ["settings", "save", "load", "console", "pouch", "use"]
 
 
 static func _bind(action: String, codes: Array) -> void:
@@ -138,7 +149,12 @@ static func _save() -> void:
 
 ## The labels of other actions on the same key.
 static func also_on(action: String, code: int) -> Array:
-	return ACTIONS.filter(func(a): return a[0] != action and code in codes(a[0])).map(func(a): return a[1])
+	return ACTIONS.filter(func(a): return a[0] != action and code in codes(a[0]) and not _apart(action, a[0])).map(func(a): return a[1])
+
+
+## Whether two actions never mean something at the same time.
+static func _apart(a: String, b: String) -> bool:
+	return (a in LIVING and b in OPEN) or (a in OPEN and b in LIVING)
 
 
 ## The names of an action's keys, as printed on the keyboard in use.

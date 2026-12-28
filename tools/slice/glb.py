@@ -172,12 +172,38 @@ def write(path, mesh, rig=None, animations=None):
     return mesh
 
 
-def picture(mesh, size=256, yaw=0.6, pitch=0.35, back=(38, 52, 60), light=(0.35, 0.8, 0.5), span=None):
+def read(path):
+    """A model that `write` made, without its bones."""
+    import io
+
+    from PIL import Image
+
+    data = open(path, "rb").read()
+    n = struct.unpack("<I", data[12:16])[0]
+    doc, blob = json.loads(data[20:20 + n]), data[28 + n:]
+
+    def part(i):
+        v = doc["bufferViews"][i]
+        return blob[v["byteOffset"]:v["byteOffset"] + v["byteLength"]]
+
+    def values(i, wide):
+        a = doc["accessors"][i]
+        return np.frombuffer(part(a["bufferView"]), "<f4").reshape(-1, 3, wide)
+
+    image = np.array(Image.open(io.BytesIO(part(doc["images"][0]["bufferView"]))).convert("RGB"))
+    h, w, _ = image.shape
+    at = doc["meshes"][0]["primitives"][0]["attributes"]
+    glows = values(at["COLOR_0"], 4)[:, 0, 3] < 0.25
+    return Mesh(values(at["POSITION"], 3), values(at["TEXCOORD_0"], 2) * [w, h], image, glows)
+
+
+def picture(mesh, size=256, yaw=0.6, pitch=0.35, back=(38, 52, 60), light=(0.35, 0.8, 0.5), span=None, roll=0.0):
     """A quick look at it, without the game."""
     pos = mesh.pos.reshape(-1, 3)
     cy, sy, cp, sp = np.cos(yaw), np.sin(yaw), np.cos(pitch), np.sin(pitch)
     turn = np.array([[cy, 0, -sy], [-sy * sp, cp, -cy * sp], [sy * cp, sp, cy * cp]])
-    p = pos @ turn.T
+    cr, sr = np.cos(roll), np.sin(roll)
+    p = pos @ (np.array([[cr, -sr, 0], [sr, cr, 0], [0, 0, 1]]) @ turn).T
     lo, hi = p.min(0), p.max(0)
     k = size * 0.88 / (span or max(hi[0] - lo[0], hi[1] - lo[1]))
     mid = (lo + hi) / 2

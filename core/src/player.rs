@@ -6,6 +6,7 @@
 use crate::lorentz::*;
 use crate::tiling::*;
 use h3_space::frame::{Frame, Position, EDGE};
+use h3_space::local::LocalFrame;
 
 /// The world as physics sees it.
 pub trait FieldQuery {
@@ -220,6 +221,31 @@ impl Player {
     /// Whether you are as far out as the world goes.
     pub fn at_edge(&self) -> bool {
         Position::new(self.cell, self.pos()).from_start() > EDGE - 0.01
+    }
+
+    /// Go round something that stands at `at`, `wide` and `high` metres. What is lower
+    /// than a step you walk over.
+    pub fn keep_out(&mut self, at: &Position, wide: f64, high: f64, r_m: f64) {
+        const FEET: f64 = 0.3;
+        const STEP: f64 = 0.35;
+        // no faster than this in a tick (m), so that nothing throws you
+        const PUSH: f64 = 0.06;
+        let here = Frame {
+            cell: self.cell,
+            m: self.frame,
+        };
+        let [x, y, z] = LocalFrame::new(here, r_m).to_m(at);
+        let (far, feet) = (x.hypot(z), -tuning::BODY_RADIUS);
+        let deep = wide + FEET - far;
+        if deep <= 0.0 || y + high < feet + STEP || y > tuning::BODY_RADIUS || far < 1e-6 {
+            return;
+        }
+        let out = [-x / far, 0.0, -z / far];
+        self.frame = self.frame.mul(&boost(out, deep.min(PUSH) / r_m));
+        let into = (self.vel[0] * out[0] + self.vel[2] * out[2]).min(0.0);
+        for (v, o) in self.vel.iter_mut().zip(out) {
+            *v -= into * o;
+        }
     }
 
     /// At the world's edge you glide along it.

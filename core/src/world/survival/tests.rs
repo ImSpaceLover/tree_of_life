@@ -282,6 +282,40 @@ fn you_make_a_station_a_wand_and_a_graft() {
 }
 
 #[test]
+fn you_walk_around_what_is_hard() {
+    let mut w = branch();
+    alone(&mut w);
+    let r_m = w.params.r_meters;
+    // a station two metres ahead
+    let f = w.stand_ahead(2.0, 0.0).unwrap();
+    let at = f.anchor.pos();
+    w.survival.as_mut().unwrap().stations.push(Station {
+        kind: StationKind::Loom,
+        frame: f.anchor,
+    });
+    let input = FrameInput {
+        player: Input {
+            forward: 1.0,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let (mut least, mut fastest) = (f64::INFINITY, 0.0f64);
+    let mut last = w.body_pos();
+    for _ in 0..240 {
+        w.update(TICK_S, &input);
+        let here = w.body_pos();
+        fastest = fastest.max(here.dist(&last) * r_m);
+        last = here;
+        let [x, _, z] = LocalFrame::new(w.frame_at(&here), r_m).to_m(&at);
+        least = least.min(x.hypot(z));
+    }
+    // the body's middle keeps off it, and nothing flings it
+    assert!(least > 0.9, "{least} m");
+    assert!(fastest < 0.2, "{fastest} m in a tick");
+}
+
+#[test]
 fn a_bridge_grows_and_holds_you() {
     let mut w = branch();
     alone(&mut w);

@@ -40,11 +40,13 @@ func _run() -> void:
 	await _press({"pitch": -0.04}, 10)
 	await _shot("light_noon")
 
+	# you are a model too
+	var others: int = w.get_child_count()
 	await _press({"lamp": true})
 	_check(w.hud()["lamps"] == 1, "L should place a lamp")
 	await _press({"carry_lamp": true})
 	_check(w.hud()["holds_lamp"] and w.hud()["lamps"] == 0, "G should take the lamp")
-	_check(w.get_child_count() == 1, "the lamp in your hand has one model")
+	_check(w.get_child_count() == others + 1, "the lamp in your hand has one model")
 	_check("puts the lamp down" in main.hud._toast.text, "it says how to put it down")
 
 	# the sun low ahead of you, across the branch (which points at the sun's own place)
@@ -60,7 +62,7 @@ func _run() -> void:
 	await _press({"carry_lamp": true})
 	_check(not w.hud()["holds_lamp"] and w.hud()["lamps"] == 1, "G should put it down")
 	await process_frame
-	_check(w.get_child_count() == 0, "its model is left in your hand")
+	_check(w.get_child_count() == others, "its model is left in your hand")
 	w.console("sun back")
 	await process_frame
 	await process_frame

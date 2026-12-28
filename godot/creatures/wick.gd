@@ -51,8 +51,8 @@ func _init() -> void:
 	skeleton.add_child(hand)
 	hand.bone_name = "wand"
 	_held = Node3D.new()
-	# the grip is in the fist, and the tip leans forward
-	_held.rotation = Vector3(-0.75, 0.0, -0.12)
+	# the grip is in the fist, and the tip leans out, where you see it
+	_held.rotation = Vector3(-0.35, 0.0, -0.55)
 	hand.add_child(_held)
 
 

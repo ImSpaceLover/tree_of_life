@@ -23,6 +23,10 @@ var _panel: PanelContainer
 var _sliders := {}
 var _pending_regen := false
 var _hud := {}
+## The interface of the living tree; shows itself only there.
+var living: Living
+var _box: PanelContainer
+var _numbers := false
 var _vignette: ColorRect
 # the death overlay (F3): a dark fade and the respawn countdown while dead
 var _death: ColorRect
@@ -152,7 +156,13 @@ func _ready() -> void:
 	_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(_overlay)
 
+	living = Living.new()
+	living.world = world
+	living.camera = camera
+	add_child(living)
+
 	var box := PanelContainer.new()
+	_box = box
 	box.position = Vector2(12, 12)
 	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_readout = Label.new()
@@ -212,7 +222,9 @@ func _save_comfort() -> void:
 func _apply_comfort() -> void:
 	camera.keep_aspect = Camera3D.KEEP_WIDTH
 	camera.fov = _comfort["fov"]
-	world.set_setting("third_person", 1.0 if _comfort["third_person"] else 0.0)
+	# in the living tree you always see yourself
+	if not world.is_living():
+		world.set_setting("third_person", 1.0 if _comfort["third_person"] else 0.0)
 	world.set_setting("pace", _comfort["pace"])
 	world.set_setting("dig_cursor", 1.0 if _comfort["dig_cursor"] else 0.0)
 	world.set_setting("wild", 1.0 if _comfort["wild"] else 0.0)
@@ -503,7 +515,13 @@ func _input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 	elif _console_open and event is InputEventKey and _is_typing(event):
 		pass
+	elif not _console_open and not _panel.visible and living.key(event):
+		get_viewport().set_input_as_handled()
+	elif event.is_action("collision_view") and world.is_living():
+		_numbers = not _numbers
 	elif event.is_action("settings"):
+		if living.is_open():
+			living.go(Living.Mode.FIELD)
 		toggle_panel()
 		get_viewport().set_input_as_handled()
 	elif event.is_action("save"):
@@ -650,7 +668,10 @@ func _process(delta: float) -> void:
 	if _free_ui.button_pressed != h["free_building"]:
 		_free_ui.set_pressed_no_signal(h["free_building"])
 	# scripts can switch the camera too; keep the checkbox and the saved setting in step
-	if h["third_person"] != _comfort["third_person"]:
+	var alive: bool = world.is_living()
+	_box.visible = not alive or _numbers
+	_hint.visible = not alive
+	if not alive and h["third_person"] != _comfort["third_person"]:
 		_comfort["third_person"] = h["third_person"]
 		_comfort_ui["third_person"].set_pressed_no_signal(h["third_person"])
 		_save_comfort()
@@ -660,7 +681,7 @@ func _process(delta: float) -> void:
 	var dead: bool = h["life"] == "dead"
 	_death.visible = dead
 	if dead:
-		_death_label.text = "You died.\nBack at your beacon in %d s — %s to go now" % [int(ceil(float(h["respawn_in"]))), Controls.key("respawn")]
+		_death_label.text = ("You died. What you carried lies where you fell.\nYou wake up at home in %d s — %s to go now" if alive else "You died.\nBack at your beacon in %d s — %s to go now") % [int(ceil(float(h["respawn_in"]))), Controls.key("respawn")]
 	_hurt.color.a = maxf(_hurt.color.a - 0.8 * delta, 0.0)
 	var surf: float = h["surface_m"]
 	var speed_txt := "%8.1f m/s" % h["speed_m_s"]
@@ -692,7 +713,7 @@ func _tell(before: Dictionary, now: Dictionary) -> void:
 		say("The sky is as it was.")
 	if now["holds_lamp"] and not before["holds_lamp"]:
 		say("%s puts the lamp down." % Controls.key("carry_lamp"))
-	if now["spell"] != before["spell"]:
+	if now["spell"] != before["spell"] and not world.is_living():
 		say("%s digs %s m at a time." % [now["spell"], String.num(now["brush_m"], 1)])
 	if now["no_room"] and now["no_room"] != before["no_room"]:
 		say("Your satchel is full. The %s stays on the ground." % now["no_room"].to_lower())
@@ -712,6 +733,9 @@ func _dist(m: float) -> String:
 
 func draw_overlay(c: Control) -> void:
 	if _hud.is_empty():
+		return
+	if world.is_living():
+		_draw_gait(c)
 		return
 	var size := c.get_viewport_rect().size
 	var center := size * 0.5

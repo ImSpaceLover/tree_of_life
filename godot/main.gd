@@ -72,6 +72,10 @@ func _ready() -> void:
 	creatures.world = world
 	add_child(creatures)
 
+	var threads := Threads.new()
+	threads.world = world
+	add_child(threads)
+
 	hud = Hud.new()
 	hud.world = world
 	hud.camera = cam

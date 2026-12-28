@@ -295,6 +295,35 @@ impl Survival {
         self.currents(w);
         self.go_along(w);
         self.watch_tree(w);
+        if now.is_multiple_of(10) {
+            self.walls(w);
+        }
+    }
+
+    /// What near you is too hard to walk through.
+    fn walls(&self, w: &mut World) {
+        let you = w.body_pos();
+        let r_m = w.params.r_meters;
+        w.walls.clear();
+        let near = |at: &Position, far: f64| at.dist(&you) * r_m < far;
+        for (spot, p) in self.growths.patches() {
+            if !near(&p.at, 12.0) {
+                continue;
+            }
+            for g in &p.growths {
+                let k = g.prefab();
+                let at = g.frame.pos();
+                if k.hard > 0.0 && near(&at, 6.0) && !self.growths.is_cut(spot, g.index) {
+                    let size = g.size as f64;
+                    w.walls.push((at, k.hard * size, 2.0 * k.middle * size));
+                }
+            }
+        }
+        for s in &self.stations {
+            if near(&s.frame.pos(), 6.0) {
+                w.walls.push((s.frame.pos(), 0.75, 1.1));
+            }
+        }
     }
 
     fn growths_and_homes(&mut self, w: &mut World) {
@@ -747,13 +776,13 @@ impl Survival {
         // it needs level ground and nothing else that stands there
         let up = f.dir_to_h([0.0, 1.0, 0.0]);
         let flat = w.normal_there(&at).is_none_or(|n| mdot(&n, &up) > 0.75);
-        if !flat
-            || self
-                .stations
-                .iter()
-                .any(|s| s.frame.pos().dist(&at) * r_m < 2.0)
-        {
-            self.notice(w, "Face a clear stretch of bark");
+        if !flat {
+            self.notice(w, "Face a level stretch of bark");
+            return false;
+        }
+        let close = |s: &Station| s.frame.pos().dist(&at) * r_m < 2.0;
+        if self.stations.iter().any(close) {
+            self.notice(w, "Too close to the other station");
             return false;
         }
         w.pay(r.needs);

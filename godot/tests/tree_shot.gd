@@ -3,6 +3,9 @@ extends SceneTree
 ## tools/screenshots.sh <out dir> tests/tree_shot.gd [seed]
 var main
 
+func _process(_delta: float) -> bool:
+	return Time.get_ticks_msec() > 240000
+
 func _initialize() -> void:
 	main = load("res://main.tscn").instantiate()
 	root.add_child(main)

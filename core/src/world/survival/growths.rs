@@ -372,7 +372,7 @@ impl World {
             .as_ref()
             .is_none_or(|(at, _)| at.dist(&you) * r_m > 3.0);
         // new ground may have come where there was none
-        let news = g.listed.as_ref().is_some_and(|l| l.1 != key) && now % 30 == 0;
+        let news = g.listed.as_ref().is_some_and(|l| l.1 != key) && now.is_multiple_of(30);
         if moved || news || (all && !g.settled()) {
             self.list_patches(g, &you);
             g.listed = Some((you, key));
@@ -726,8 +726,8 @@ impl Maker<'_> {
                 spot.ring.div_euclid(2) as i64,
                 spot.side.div_euclid(2) as i64,
             ],
-        ) % 11
-            == 0;
+        )
+        .is_multiple_of(11);
         let lit = ((mid.light - 0.12) / 0.6).clamp(0.0, 1.0);
         if mossy {
             for _ in 0..self.some(0.5 * busy) {

@@ -248,6 +248,8 @@ pub struct World {
     bridge_caps: Vec<crate::solid::Capsule>,
     /// What moves the body besides its feet.
     moved: survival::Moved,
+    /// What stands in your way near you: its foot, how wide it is and how high (m).
+    walls: Vec<(Position, f64, f64)>,
     pub params: WorldParams,
     pub player: Player,
     /// How many times as fast as usual you move (see `Player::pace`).
@@ -393,6 +395,7 @@ impl World {
             bridges: vec![],
             bridge_caps: vec![],
             moved: Default::default(),
+            walls: vec![],
             sent_params: params.clone(),
             params,
             player: Player::new(spawn_slot(), M4::IDENTITY),
@@ -1694,6 +1697,9 @@ impl World {
         }
         self.player
             .step_with_grip(dt, &input, &mut f, r_m, self.in_tree);
+        for (at, wide, high) in &self.walls {
+            self.player.keep_out(at, *wide, *high, r_m);
+        }
         self.player.rechart();
         self.player.hold_in_world();
     }

@@ -199,7 +199,7 @@ fn judge(s: &Solid, limbs: &Limbs<'_>, on: &OnBranch<'_>, gap: &Gap<'_>) -> Opti
             && h.0.region.chain != on.cap.chain
             && hdist(&h.1, &gap.over) * r_m < 60.0
     };
-    score += 2.5 * homes.iter().any(|h| across(h)) as u8 as f64;
+    score += 2.5 * homes.iter().any(across) as u8 as f64;
     Some(Found {
         at,
         up,

@@ -92,6 +92,21 @@ def resin(p):
     p.face("amber", [[-0.075, 0.11, 0.146], [-0.03, 0.1, 0.157], [-0.025, 0.19, 0.142], [-0.06, 0.21, 0.125]], glow="FFE6A0")
 
 
+@item(seed=17, rate=80, size=0.32)
+def amber(p):
+    # squarer than resin, and something is caught in it
+    ring = [[0.17, 0, 0.05], [0.1, 0, -0.14], [-0.1, 0, -0.15], [-0.18, 0, 0.02], [-0.07, 0, 0.15], [0.1, 0, 0.14]]
+    low = [vec(q) * [0.72, 1, 0.72] for q in ring]
+    mid = [vec(q) + [0, 0.12 + 0.03 * (i % 2), 0] for i, q in enumerate(ring)]
+    top = [vec(q) * [0.6, 1, 0.55] + [0.02, 0.3 + 0.02 * (i % 3), 0] for i, q in enumerate(ring)]
+    p.skin("amber", [low, mid, top], tone=0.36)
+    p.blob("chitin", [0.02, 0.2, 0.125], [0.035, 0.05, 0.03], 6, 3, tone=0.3)
+    for s in (-1, 1):
+        for dy in (-0.02, 0.03):
+            p.limb("chitin", [0.02, 0.2 + dy, 0.145], [0.02 + 0.065 * s, 0.2 + dy * 2.4, 0.135], 0.007, 0.005, 3, tone=0.25, caps=(False, False))
+    p.face("amber", [[-0.12, 0.16, 0.13], [-0.09, 0.14, 0.14], [-0.06, 0.25, 0.115], [-0.09, 0.27, 0.1]], glow="FFE6A0")
+
+
 @item(seed=6, rate=70)
 def moss(p):
     mound(p, [0, 0.02, 0], 0.2, 0.18, 0.14, 8, 0.55)

@@ -223,7 +223,7 @@ impl World {
             }
         }
         homes.retain(|_, t| t.out.is_some() || t.back > now);
-        if now % 30 != 0 || !self.snap.complete || self.is_dead() {
+        if !now.is_multiple_of(30) || !self.snap.complete || self.is_dead() {
             return;
         }
         let r_m = self.params.r_meters;

@@ -2,7 +2,7 @@
 //! model, the stations, strands and currents, you with your wand, and what the interface
 //! shows of it.
 
-use crate::HyperWorld;
+use crate::{HyperWorld, KLEIN_SCALE};
 use godot::classes::geometry_instance_3d::ShadowCastingSetting;
 use godot::classes::multi_mesh::TransformFormat;
 use godot::classes::{
@@ -328,15 +328,17 @@ pub(crate) fn info(w: &World) -> VarDictionary {
     d
 }
 
-/// Lines and points in the camera's metres: strands from hand to anchor, currents, bursts,
-/// and who is near when you perceive it.
+/// What is only light, where the camera draws it: strands from hand to anchor, currents,
+/// bursts, and who is near when you perceive it. `unit` is the length of a metre.
 pub(crate) fn threads(w: &World) -> VarDictionary {
     let mut d = VarDictionary::new();
     let Some(s) = &w.survival else {
         return d;
     };
     let eye = w.eye_frame();
-    let at = |p: &h3core::frame::Position| v3(eye.to_m(p));
+    let unit = KLEIN_SCALE / eye.r_meters as f32;
+    let at = |p: &h3core::frame::Position| v3(eye.to_m(p)) * unit;
+    d.set("unit", unit);
     let mut strands = PackedVector3Array::new();
     for (from, to, _) in &s.strands {
         strands.push(at(from));
@@ -360,12 +362,8 @@ pub(crate) fn threads(w: &World) -> VarDictionary {
     let mut bursts = PackedVector4Array::new();
     for (p, t) in &s.bursts {
         let v = at(p);
-        bursts.push(Vector4::new(
-            v.x,
-            v.y,
-            v.z,
-            now.saturating_sub(*t) as f32 / 60.0,
-        ));
+        let since = now.saturating_sub(*t) as f32 / 60.0;
+        bursts.push(Vector4::new(v.x, v.y, v.z, since));
     }
     d.set("bursts", &bursts);
     let mut life = PackedVector3Array::new();
@@ -373,6 +371,28 @@ pub(crate) fn threads(w: &World) -> VarDictionary {
         life.extend(w.perceived(90.0).iter().map(|p| at(&p.0)));
     }
     d.set("life", &life);
+    d.set("perceives", s.perceives());
+    d.set("tick", now as i64);
+    d
+}
+
+/// The pockets of the pouch on the Poincaré disk: corners, middles, and for each side
+/// (from corner k to k + 1) the pocket behind it or -1.
+pub(crate) fn pockets() -> VarDictionary {
+    let flat = |[x, y, t]: [f64; 3]| Vector2::new((x / (t + 1.0)) as f32, (y / (t + 1.0)) as f32);
+    let (mut corners, mut middles) = (PackedVector2Array::new(), PackedVector2Array::new());
+    let mut next = PackedInt32Array::new();
+    for s in &goods::pockets().slots {
+        middles.push(flat(s.middle()));
+        corners.extend(s.corners().map(flat));
+        for k in 0..7 {
+            next.push(s.next[(k + 1) % 7].map_or(-1, i32::from));
+        }
+    }
+    let mut d = VarDictionary::new();
+    d.set("corners", &corners);
+    d.set("middles", &middles);
+    d.set("next", &next);
     d
 }
 

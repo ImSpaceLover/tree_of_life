@@ -405,6 +405,11 @@ impl HyperWorld {
     }
 
     #[func]
+    fn pockets(&self) -> VarDictionary {
+        slice::pockets()
+    }
+
+    #[func]
     fn goods(&self) -> VarDictionary {
         slice::all_goods()
     }

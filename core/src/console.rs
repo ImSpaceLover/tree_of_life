@@ -185,7 +185,9 @@ fn learn(world: &mut World, args: &[&str]) -> String {
 /// Put something into the satchel that nobody dug.
 fn give(world: &mut World, args: &[&str]) -> String {
     let [what, m3] = args else {
-        return usage("give takes a material and how many m³");
+        return usage(
+            "give takes a material and how many m³, or how many pieces in the living tree",
+        );
     };
     let Some(kind) = world.item_kinds().by_id(what) else {
         let all: Vec<_> = world.item_kinds().iter().map(|k| k.1.id.clone()).collect();
@@ -194,6 +196,11 @@ fn give(world: &mut World, args: &[&str]) -> String {
     let Ok(m3) = m3.parse::<f64>() else {
         return usage("an amount is a number");
     };
+    // the living tree counts pieces, not volumes
+    if world.survival.is_some() {
+        let left = world.give(kind, m3.max(0.0) as u64);
+        return format!("gave {what}; {left} did not fit");
+    }
     let left = world.give(kind, (m3.max(0.0) * M3 as f64) as u64);
     format!("gave {what}; {:.1} m³ did not fit", left as f64 / M3 as f64)
 }
