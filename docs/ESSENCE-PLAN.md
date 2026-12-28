@@ -174,9 +174,12 @@ crafting stations that you place. There is no hammer or other item for it.
   used up.
 - **Bind** makes the spectral pieces in an area real. That takes mana, and what
   they are made of from the pouch.
-- **The first Bind** is in a wand that is one of the heartwood splinters. You
-  break it and pick it up, like the first tree in Minecraft. That unlocks the
+- **Every heartwood splinter is a wand** with two knots: the cast type of the left
+  button, and Bind. You see that only at a grafting station or a loom. Breaking
+  one and picking it up is like the first tree in Minecraft, and unlocks the
   build menu.
+- **Nothing drops only the first time,** and nothing you can lose is needed to get
+  it back. With nothing left, a fallen twig does what Sever does.
 - **What grows has health** and has to be broken. Only fallen twigs, stuck seeds
   and small glowing mushrooms are simply picked up.
 - **No piece is another one turned.** There is no single direction of gravity, so
@@ -184,6 +187,7 @@ crafting stations that you place. There is no hammer or other item for it.
 - **Turning to gravity:** a piece can turn by itself so that it is parallel or
   perpendicular to the strongest gravity where it is.
 - **Creatures attack walls.** Pieces have health.
+- **Pieces that nothing connects to the bark** fall apart.
 - **A base** is where you hide from creatures, wake up again, place crafting
   stations, which will be connected later, and farm.
 
