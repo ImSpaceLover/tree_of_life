@@ -1,7 +1,6 @@
 # The wand web
 
-Status: checked by a reviewer, waiting for the user's approval. How Continuous repeats, and how
-long Light lasts, are being discussed. Nothing here is built yet.
+Status: checked by a reviewer, waiting for the user's approval. Nothing here is built yet.
 
 "Decided" marks what the user chose. "My call" marks what was filled in while writing and
 can be changed. Numbers are starting values unless they are decided.
@@ -87,10 +86,9 @@ call).
 built first: any item in any of four places, a key selects one, both buttons use it.
 
 - With the wand put away it casts nothing. It refills in the hotbar, not in the pouch.
-- What it cast before runs out normally. Only **the light that goes with you** goes out in a
-  fraction of a second (decided): 0.3 s, and the wand's own weak glow with it. A light left
-  somewhere else stays its time.
-- Selected again, Continuous starts at once and pays for its light again.
+- What it cast before runs out normally. From Continuous that is a fraction of a second, and
+  the wand's own weak glow goes out just as fast.
+- Selected again, Continuous starts at once.
 
 Left and Continuous are decided, but for the last column. Both wands use this table. Others
 will have their own: that is what makes a wand good for Light and Glide (decided).
@@ -120,9 +118,24 @@ will have their own: that is what makes a wand good for Light and Glide (decided
 9. **Every pulse ends.** An arm ends when it comes back to a knot without having cast
    anything since it was last there. One pulse casts at most 64 spells and passes at most
    256 knots, all arms together. The steps on the loom show where a loop closes.
-10. In Continuous, an effect is passed without cost while the last one from the same knot
-    still lasts. Passing isn't casting: nothing hatches from it. Hatched effects are never
-    passed, so Bolt → Hatch → Light leaves a trail of lights.
+
+### Continuous
+
+Decided: it casts the whole line again after every recharge, effects included, and each cast
+costs mana. A line of one spell comes round about 5 times a second.
+
+- **An effect never fades while its line goes on** (decided). It stays at full strength until
+  its knot is cast again, however long the line takes. The new cast takes the place of the
+  old one, so nothing flickers and nothing adds up.
+- **It fades only when that stops:** the wand is put away, dropped or on the loom, you die,
+  the web is changed, or the mana doesn't reach (decided). Then it lasts its own duration,
+  growing weaker: Light 0.5 s. Lasting makes that longer.
+- **After running dry it rests** until the wand holds 10 mana, or what the skipped spell
+  costs if that is more, at most a full wand. Otherwise an empty wand would blink (my call).
+- What hatches in Continuous isn't held. It runs out normally at its place.
+- For Late Bloom a held effect has only its own duration.
+- A longer line casts each of its spells less often, so each costs less a second. That is
+  wanted (my call).
 
 ### Modifiers
 
@@ -150,7 +163,7 @@ They multiply the numbers of the next spell on their path. Several multiply toge
 - **Late Bloom:** the rest happens where that spell's projectile or effect is, 1 s after it
   appeared. If it ends sooner, there and then. Several in a row add up.
 - The pulse in the wand ends at either. To go on in the wand too, put a Fork before it.
-- "The last spell" is the last one on this path. If it was skipped or passed, nothing
+- "The last spell" is the last one on this path. If it was skipped, nothing
   hatches and that path ends. With no spell before them, both do nothing and the pulse goes
   on.
 - **Where, and when it hatches:**
@@ -178,9 +191,9 @@ Categories say what happens, and never forbid anything (decided).
 | Sever | Projectile | 4 | Power 25, range 3.8 m, size 2.2 m where it hatches |
 | Bolt | Projectile | 12 | Power 40, range 90 m, speed 60 m/s |
 | Impulse | Projectile | 20 | Power 15 and a push of 9 m/s, range 26 m, size 6.5 m |
-| Light | Effect | 5 | Duration 90 s, active range 45 m |
-| Perception | Effect | 20 | Duration 8 s, active range 60 m for what lives and 1 km for currents, cast range 3 m |
-| Glide | Effect | 4 | Duration 10 s, cast range 3 m |
+| Light | Effect | 0.3 | Duration 5 s, active range 45 m |
+| Perception | Effect | 5 | Duration 5 s, active range 60 m for what lives and 1 km for currents, cast range 3 m |
+| Glide | Effect | 1 | Duration 4 s, cast range 3 m |
 | Silk | Effect | 15 | Duration 5 s on creatures and 7 s for your ride, range 32 m, cast range 3 m |
 | Gravity | Effect | 30 | Power 30, duration 4 s on creatures and 10 s for your pull, range 45 m, cast range 3 m |
 | Bind | Structure | 15 and 2 wood | Range 8 m |
@@ -207,8 +220,8 @@ Categories say what happens, and never forbid anything (decided).
   lands.
 - Sail is called Glide everywhere it is shown. Its name in saves stays.
 
-With these numbers a Continuous Light costs about 0.2 mana a second, Glide 1.6 and
-Perception 10. Perception is for the buttons until there is a wand that suits it.
+Light's 5 s are decided. The others got shorter and cheaper to go with it (my call). Alone on
+Continuous, Light costs about 0.6 mana a second, Glide 2 and Perception 10. Perception is for the buttons until there is a wand that suits it.
 
 ## Stations
 
@@ -317,7 +330,10 @@ The user chose the first, without the automatic joining that was proposed with i
   out of mana half way, a Late Bloom on a Bolt that hits sooner, and random webs that always
   end.
 - Tests show that Continuous casts nothing while another place or a free hand is
-  selected, and starts again with the wand. The light that goes with you is out 0.3 s after.
+  selected, and starts again with the wand.
+- A test follows the strength of Light on Continuous tick by tick, with a line of one spell
+  and with the longest one that fits: it never drops while the wand is selected and has mana,
+  and is gone 0.5 s after the wand is put away. With an empty wand it doesn't blink.
 - Tests show that a spell that achieves nothing costs its full mana, as does a modifier that
   changes nothing.
 - Tests show that a loop without spells, one of skipped spells and a Fork into itself end.

@@ -124,11 +124,13 @@ one thing, wherever it is. Any spell can go anywhere.
 - **Structures:** Bind, see [Building](#5-building-being-designed).
 - Modifiers, paths and cast types are the others.
 
-- Light costs 5 mana for 90 s and reaches 45 m, so 13 m in Continuous.
-- Perception costs 20 for 8 s: currents within 1 km, living things within 60 m.
-- Glide costs 4 for 10 s. Its wings catch whatever flows: a slow fall in still
+- Light costs 0.3 mana for 5 s and reaches 45 m, so 13 m in Continuous.
+- Perception costs 5 for 5 s: currents within 1 km, living things within 60 m.
+- Glide costs 1 for 4 s. Its wings catch whatever flows: a slow fall in still
   air, a longer flight from an Impulse, a ride in a current.
-- Spells that last are cast again in Continuous when they run out.
+- Continuous casts its whole line again after every recharge and pays each time.
+  An effect stays at full strength until it is cast again. It fades only when
+  you put the wand away or its mana runs out.
 
 **Modifiers** multiply the numbers of the next spell. They are made from what
 you find on the bark.
@@ -161,7 +163,8 @@ A modifier costs its mana also on a spell it can't change, such as Swift on Ligh
 
 - The hotbar has four places for any item, wands or not. A key selects one, both
   buttons use it, and the same key again frees your hand.
-- Only the selected wand casts. Its light goes out at once when you put it away.
+- Only the selected wand casts. What its Continuous does ends a moment after you
+  put it away.
 - Up to four wands in the hotbar, more in the pouch. Each has its own mana, and only those
   in the hotbar refill, about 3 a second with an ordinary wand.
 - Every kind of wand has its own recharge time (until a line is cast again while
