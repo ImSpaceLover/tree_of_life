@@ -103,7 +103,7 @@ Light and Glide. As an example:
 | --- | --- | --- | --- | --- | --- | --- |
 | Left click | Left | 1 | 1 | 1 | 1 | 1 |
 | Right click | Right | 2 | 2 | 1.5 | 2.5 | 4 |
-| Continuous | F, stays on | 0.1 | 0.1 | 0.3 | 0.4 | 0.25 |
+| Continuous | None: always, can't be switched off | 0.1 | 0.1 | 0.3 | 0.4 | 0.25 |
 
 **Spells** are Light, Sever, Bind, Bolt, Silk, Impulse, Gravity, Perception
 and Glide (in the game it is still called Sail). Each is written once and does
@@ -135,11 +135,13 @@ you find on the bark.
 
 | Modifier | Changes |
 | --- | --- |
-| Swift | 2 speed, 1.5 range, 1.3 mana |
+| Swift | 2 speed and 1.5 range of what flies or is aimed, 1.3 mana |
 | Heavy | 2 damage, 2 time, 1.8 mana |
 | Wide | 2 size, 1.6 mana |
 | Lasting | 3 duration, 1.8 mana |
 | Frugal | 0.5 damage, 0.4 mana |
+
+A modifier costs its mana also on a spell it can't change, such as Swift on Light.
 
 **Paths** lead the pulse.
 
@@ -152,7 +154,8 @@ you find on the bark.
 - Both can be chained, cost full mana and lose no strength.
 - **Loops** are allowed. Each time the pulse comes back to a spell, that costs
   twice as much as the last time: 1, 2, 4 and so on.
-- **Not enough mana:** the spell is skipped and the pulse goes on.
+- **Not enough mana:** the spell is skipped and the pulse goes on. A spell that
+  achieves nothing, such as Silk at open sky, costs its full mana.
 
 **Wands**
 

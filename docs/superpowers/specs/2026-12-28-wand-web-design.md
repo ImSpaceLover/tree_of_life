@@ -75,14 +75,18 @@ multiplies by.
 | --- | --- | --- | --- | --- | --- | --- |
 | Left | Left, hold to repeat | 1 | 1 | 1 | 1 | 1 |
 | Right | Right, hold to repeat | 2 | 2 | 1.5 | 2.5 | 4 |
-| Continuous | F, on or off | 0.1 | 0.1 | 0.3 | 0.4 | 0.25 |
+| Continuous | None: always | 0.1 | 0.1 | 0.3 | 0.4 | 0.25 |
+
+**Continuous can't be switched off** (decided). It casts for as long as you hold the wand,
+and that is its price: whatever is on it takes mana before the buttons get any. To stop it,
+change the web. The F switch goes. A wand lying on the loom's screen casts nothing (my call).
 
 Left and Continuous are decided, but for the last column. Both wands use this table. Others
 will have their own: that is what makes a wand good for Light and Glide (decided).
 
 ## The pulse
 
-1. When a cast type is ready and its button is held, or Continuous is on, a pulse starts
+1. When a cast type is ready and its button is held, or it is Continuous, a pulse starts
    there and goes from knot to knot the way they point.
 2. **A spell** is cast with everything collected so far. 0.1 s later the pulse goes on.
    Modifiers and paths take no time.
@@ -92,9 +96,12 @@ will have their own: that is what makes a wand good for Light and Glide (decided
    and all share the wand's mana.
 5. **Cost** of a spell: its mana × cast type × modifiers × repeats. It is paid when the
    spell is cast, also after a hatch.
-6. **A spell that can't happen is skipped:** too little mana, no wood or no foothold for
-   Bind, nothing in range for Silk or Gravity. It costs nothing, its modifiers are used up,
-   nothing hatches from it, and the pulse goes on. A notice says why, at most once a second.
+6. **A spell that achieves nothing costs its full mana** (decided): Silk or Gravity at open
+   sky, Sever that cuts nothing or finds the pouch full, Bind without wood or a foothold. It
+   counts as cast, and hatches at the end of its range. Bind takes no wood then.
+   **Only too little mana skips a spell.** Its modifiers are used up, nothing hatches from
+   it, and the pulse goes on. A notice says so, at most once a second. Continuous gives no
+   notice, as it would never stop: the mana well shows it.
 7. **One pulse** is one start of a cast type, with everything that hatches from it. Holding
    a button starts a new one after each recharge.
 8. **Loops** are allowed (decided). The second time one pulse casts the same knot costs
@@ -112,13 +119,14 @@ They multiply the numbers of the next spell on their path. Several multiply toge
 
 | Modifier | Changes |
 | --- | --- |
-| Swift | 2 speed, 1.5 range, 1.3 mana |
+| Swift | 2 speed and 1.5 range of what flies or is aimed, 1.3 mana |
 | Heavy | 2 power, 1.8 mana, and this recharge takes twice as long, once |
 | Wide | 2 size, 1.6 mana |
 | Lasting | 3 duration, 1.8 mana |
 | Frugal | 0.5 power, 0.4 mana |
 
-- A modifier that changes none of a spell's numbers does nothing and costs nothing. Frugal
+- **Every modifier changes the mana of its spell, also where it changes nothing else**
+  (decided). Swift on Light only makes it dearer. The steps on the loom show that. Frugal
   works on spells without power as 0.5 duration, or 0.5 range where there is no duration.
 - Before a Fork, both arms get it at full strength, and each spell pays for it. After a
   Fork, only its own arm does (decided).
@@ -172,8 +180,7 @@ Categories say what happens, and never forbid anything (decided).
   cast. Sever and Impulse are aimed only from the wand. Where they hatch they act right
   there: Sever on everything in its size, Impulse all around.
 - Sever from the wand cuts the one thing you point at, as today, so Wide changes it only
-  where it hatches. If it cuts nothing, or the pouch is full, it costs nothing and still
-  hatches, at the end of its reach.
+  where it hatches.
 - Impulse with nothing in range bursts at the end of it. Power changes its push too, on you
   as well.
 - **Light** has only an active range. Cast from the wand it stays with you, cast from
@@ -263,8 +270,10 @@ The picture is [Loom.png](../../visual/Loom.png), in the style of
 - They load. The save gets a new version for this part, tested on a stored old file.
 - The same spells end up on the same buttons. Cost, power and pace change with the cast
   types: a Bolt on Right costs 30 instead of 12 and hits twice as hard.
-- A wand with Perception always on loads with Continuous switched off, or it would drain
-  the wand in 14 s.
+- Perception on Continuous would drain the wand in 14 s, over and over. An old wand that has
+  it there loads with Continuous turned away from it, so it stays on the web but isn't cast
+  until the player turns Continuous back (my call).
+- A wand whose light was switched off with F has it on after loading.
 - First slot → Left, second → Right, the one that is always on → Continuous.
 - An On hit spell: every Bolt on a button becomes Bolt → Hatch → that spell. Without a Bolt
   it goes to the pouch, or lies unconnected on the web if the pouch is full.
@@ -296,9 +305,11 @@ The user chose the first, without the automatic joining that was proposed with i
 - Tests cover: modifiers before and after a Fork, a loop, a loop through a Hatch, running
   out of mana half way, a Late Bloom on a Bolt that hits sooner, and random webs that always
   end.
+- Tests show that a spell that achieves nothing costs its full mana, as does a modifier that
+  changes nothing.
 - Tests show that a loop without spells, one of skipped spells and a Fork into itself end.
 - Old saves with every spell in every slot it fitted load with the same spells on the same
-  buttons, On hit spells after a Hatch, and nothing lost.
+  buttons, but for Perception on Continuous, On hit spells after a Hatch, and nothing lost.
 - With an empty wand and an empty pouch, a player gets to a grafting station and a new Sever.
 - The automatic play-through that exists still passes. Its player may put spells on other
   buttons than before.
