@@ -255,13 +255,14 @@ mod tests {
             m.hanging(&map, &b, sides(b.r));
             assert!((50..800).contains(&m.tris()), "{kind:?}: {}", m.tris());
             let at = |i: usize| hnorm(&m.pos[i].map(|x| x as f64));
-            for i in 0..m.pos.len() {
+            assert_eq!(m.nor.len(), m.pos.len());
+            for (i, nor) in m.nor.iter().enumerate() {
                 let d = body.sdf(&at(i));
                 let least = if is_fruit(kind) { -1e-5 } else { -0.2 * b.r };
                 assert!(d < 0.02 * b.r && d > least, "{kind:?}: {d} at vertex {i}");
                 let out = exp_map(
                     &at(i),
-                    &snorm(&tangent_at(&at(i), &m.nor[i].map(|x| x as f64))),
+                    &snorm(&tangent_at(&at(i), &nor.map(|x| x as f64))),
                     1e-3,
                 );
                 assert!(!is_fruit(kind) || body.sdf(&out) > 0.0);

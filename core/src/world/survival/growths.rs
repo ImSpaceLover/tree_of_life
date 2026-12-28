@@ -971,7 +971,7 @@ mod tests {
         let all = include_str!("../../../../godot/shaders/hyper.gdshader");
         let from = all.find(&format!("{name} = ")).expect(name);
         let line = all[from..].lines().next().unwrap();
-        let line = &line[line.rfind('(').map_or(line.find('=').unwrap(), |i| i) + 1..];
+        let line = &line[line.rfind('(').unwrap_or(line.find('=').unwrap()) + 1..];
         let one = |x: &str| x.trim_matches([' ', ')', ';']).parse().ok();
         line.split(',').filter_map(one).collect()
     }
