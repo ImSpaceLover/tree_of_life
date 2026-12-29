@@ -113,7 +113,7 @@ You start with a twig wand selected in place 1: Sever on the left button, Light 
 | Secondary (ash wand) | Right mouse, hold to repeat | Double power and duration, 1.5 times the range, 2.5 times the mana, 4 times the recharge |
 | Continuous | Always, while the wand is held | A tenth of the power and duration, 0.3 of the range, 0.4 of the mana, a quarter of the recharge |
 
-The twig wand has 8 open cells, the **ash wand** 15, and the **splinter wand** 2, with Bind on it when you find it. A splinter wand is weak: 30 mana, half the range and no Continuous. The grafting station exchanges knots on a wand. **Only the spider loom** places, moves and turns them.
+The twig wand has 8 open cells, the **ash wand** 15, and the **splinter wand** 2, with Bind on it when you find it. A splinter wand is weak: 30 mana, half the range and no Continuous. The grafting station shows the cells that have something in them and exchanges it: drag a graft onto a cell, or a spell off it. **Only the spider loom** places, moves and turns them.
 
 | Spell | From | What it does | Mana |
 | --- | --- | --- | --- |

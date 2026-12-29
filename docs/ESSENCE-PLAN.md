@@ -181,7 +181,9 @@ A modifier costs its mana also on a spell it can't change, such as Swift on Ligh
   you hold the button, or by itself in Continuous), mana, mana refill, number of
   spells, and cast types with their places and numbers. They are always the same
   for that kind: this is a survival game, so nothing about them is random.
-- The **grafting station** makes knots, and can swap one spell for another.
+- The **grafting station** makes knots, and can swap one spell for another. It
+  [shows the wand's cells](superpowers/specs/2026-12-29-grafting-cells-design.md) that
+  have something in them.
   Only the **loom** places, turns and connects them.
 - You start with Sever on the left button and Light on Continuous.
 - **You always keep your wands** when you die.

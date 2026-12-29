@@ -238,12 +238,12 @@ func _grafting(living: Living) -> void:
 			w.console("give %s 1" % id)
 	living.go(Living.Mode.GRAFTING)
 	living._recipe = 2
-	living._knot = 3
+	living.selected = 3
 	await _shot("right")
 	print("bolt ", w.graft(3, w.living_info().bag.find("graft_bolt")))
 	living._recipe_first = 11
 	living._recipe = 24
-	living._graft_first = 8
+	living.loom.first = 8
 	living._over = Vector2(198, 310)
 	await _shot("scrolled")
 	var pocket = w.living_info().bag.find("")
@@ -261,12 +261,10 @@ func _grafting(living: Living) -> void:
 	await _face_other()
 	living.go(Living.Mode.GRAFTING)
 	w.select_place(1)
-	living._knot_first = 3
 	living._recipe = 16
 	await _shot("unlinked")
 	w.console("give silk 2000")
-	living._knot_first = 0
-	living._knot = 3
+	living.selected = 3
 	print("take with full pouch ", w.graft(3, -1), w.living_info().notice)
 	await _shot("full_pouch")
 

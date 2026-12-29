@@ -46,14 +46,12 @@ const BUILD := Rect2(80, 36, 120, 19)
 const MASKS := {"bag": Vector2(267, 3), "dial": Vector2.ZERO, "bar": Vector2(0, 285)}
 var _last_tap := [-1, 0]
 var selected := 0
+## The wand on the loom, or at the grafting station.
 var loom: Loom
 var stage := Stage.new()
 var _build := false
 var _recipe := 0
 var _recipe_first := 0
-var _knot := -1
-var _knot_first := 0
-var _graft_first := 0
 # what came into the pouch lately: [id, how many, seconds left]
 var _news: Array = []
 var _had := {}
@@ -127,11 +125,7 @@ func go(to: Mode) -> void:
 		return
 	if mode == Mode.LOOM or to == Mode.LOOM:
 		world.set_weaving(to == Mode.LOOM)
-		loom = Loom.new(self) if to == Mode.LOOM else null
-	if to == Mode.GRAFTING:
-		_knot = -1
-		_knot_first = 0
-		_graft_first = 0
+	loom = Loom.new(self) if to == Mode.LOOM else Grafting.new(self) if to == Mode.GRAFTING else null
 	mode = to
 	stage.present({Mode.LOOM: "loom", Mode.GRAFTING: "grafting"}.get(to, ""))
 	_put_back()
@@ -140,8 +134,10 @@ func go(to: Mode) -> void:
 		_flight.kill()
 	_build = false
 	_focus = _between(0, 1) if loom and info.get("bare", false) else Vector2.ZERO
-	_middle = Vector2(320, 166) if to == Mode.LOOM else Vector2(435, 150)
+	_middle = {Mode.LOOM: Vector2(320, 166), Mode.GRAFTING: Vector2(324, 160)}.get(to, Vector2(435, 150))
 	selected = 1 if loom else 0
+	if to == Mode.GRAFTING and hidden(1):
+		selected = range(-1, 29).filter(func(i): return i < 0 or not hidden(i))[-1]
 	_hot.clear()
 	mouse_filter = Control.MOUSE_FILTER_STOP if is_open() else Control.MOUSE_FILTER_IGNORE
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if is_open() else Input.MOUSE_MODE_CAPTURED
@@ -207,9 +203,9 @@ func _between(a: int, b: int) -> Vector2:
 	return project(z / (1.0 + sqrt(1.0 - z.length_squared())), -_middles[a])
 
 
-## Cells that the wand on the loom doesn't have and that aren't drawn either.
+## Cells that a station doesn't show.
 func hidden(cell: int) -> bool:
-	return loom != null and info.get("bare", false) and info.web[cell] == "closed"
+	return loom != null and loom.hidden(cell)
 
 
 func _on_screen(z: Vector2) -> Vector2:
@@ -315,9 +311,6 @@ func _draw_frames(c: Control) -> void:
 	_solid.clear()
 	_art.clear()
 	if info.is_empty():
-		return
-	if mode == Mode.GRAFTING:
-		_draw_grafting(c)
 		return
 	if loom:
 		loom.draw(c)
@@ -476,7 +469,7 @@ func _edges(c: Control, target: int, edge: Color) -> void:
 		if _radii[i] > 8.0 and not hidden(i):
 			for k in 7:
 				Pixels.knot(c, _sides[i][k][0])
-	if selected >= 0 and selected < 29:
+	if selected >= 0 and selected < 29 and not hidden(selected):
 		for k in 7:
 			Pixels.chain(c, _sides[selected][k], Pixels.COPPER, -1.0)
 			Pixels.chain(c, _sides[selected][k], Pixels.GOLD)
@@ -685,101 +678,15 @@ func _grafts() -> Array:
 
 
 const RECIPES := Rect2(10, 10, 152, 312)
-const WAND := Rect2(486, 214, 144, 108)
-const GRAFTS := Rect2(174, 296, 300, 26)
 
 
-## The wand's knots in the order the steps come to them, then those of the line that the steps
-## are too long to show, then loose ones. A knot that two lines share is listed once.
-func _wand_knots() -> Array:
-	var rows := []
-	var seen := {}
-	for cast in world.wand_steps():
-		var cells := []
-		for line in cast.lines:
-			cells.append_array(line.passed)
-		cells.append_array(cast.cells)
-		for cell in cells:
-			if not seen.has(cell) and info.web[cell] not in Loom.CAST:
-				seen[cell] = true
-				rows.append({"cell": cell, "cast": cast.button})
-	for cell in info.web.size():
-		if not seen.has(cell) and info.sides[cell] >= 0 and info.web[cell] not in Loom.CAST:
-			rows.append({"cell": cell, "cast": ""})
-	return rows
-
-
-func _station_wheel(at: Vector2, by: int) -> void:
+func _recipe_wheel(at: Vector2, by: int) -> void:
 	if RECIPES.has_point(at):
 		var count := recipes.filter(func(r): return not r.hand).size()
 		_recipe_first = clampi(_recipe_first + by, 0, maxi(count - 14, 0))
-	elif WAND.has_point(at):
-		_knot_first = clampi(_knot_first + by, 0, maxi(_wand_knots().size() - 4, 0))
-	elif GRAFTS.has_point(at):
-		_graft_first = clampi(_graft_first + by, 0, maxi(_grafts().size() - 8, 0))
 
 
-func _exchange(pocket: int) -> void:
-	if _knot >= 0:
-		world.graft(_knot, pocket)
-		info = world.living_info()
-
-
-func _draw_wand(c: Control) -> void:
-	Pixels.frame(c, WAND)
-	if info.wand == "":
-		Pixels.text(c, 558, 247, "Put a wand in", Pixels.GOLD)
-		Pixels.text(c, 558, 259, "the hotbar", Pixels.GOLD)
-		return
-	_icon(_item(info.wand), 505, 226, 18)
-	Pixels.text(c, 558, 223, _label(info.wand), Pixels.GOLD)
-	var knots := _wand_knots()
-	_knot_first = mini(_knot_first, maxi(0, knots.size() - 4))
-	if knots.is_empty():
-		Pixels.text(c, 558, 259, "No knots", Pixels.DIM)
-		return
-	for i in mini(4, knots.size() - _knot_first):
-		var row: Dictionary = knots[_knot_first + i]
-		var at := Rect2(493, 235 + 15 * i, 129, 14)
-		var y := at.position.y + 4
-		var cell: int = row.cell
-		if cell == _knot or at.has_point(_over):
-			Pixels.box(c, at, cell == _knot)
-		var id: String = info.web[cell]
-		if id == "empty":
-			c.draw_circle(Vector2(502, y + 3), 4, Pixels.COPPER, false, 1)
-		else:
-			_icon(_item(id), 502, y + 3, 13, Color(0.45, 0.4, 0.4) if row.cast == "" else Color.WHITE)
-		Pixels.text_from(c, 512, y, "Empty knot" if id == "empty" else _label(id), Color("866a5c") if row.cast == "" else Pixels.BONE)
-		if row.cast != "":
-			_icon(Loom.picture(row.cast), 613, y + 3, 13)
-		_hot.append([at, func(): _knot = cell])
-	if knots.size() > 4:
-		Pixels.px(c, 625, 235 + 60.0 * _knot_first / knots.size(), Pixels.COPPER, 2, 240.0 / knots.size())
-	if _knot >= 0 and info.web[_knot] != "empty":
-		_button(c, Rect2(494, 298, 128, 19), "Take it out", func(): _exchange(-1))
-
-
-func _draw_grafts(c: Control) -> void:
-	Pixels.box(c, GRAFTS)
-	var grafts := _grafts()
-	_graft_first = mini(_graft_first, maxi(0, grafts.size() - 8))
-	if grafts.is_empty():
-		Pixels.text(c, 324, 306, "No grafts in the pouch", Pixels.DIM)
-	for i in mini(8, grafts.size() - _graft_first):
-		var g: Array = grafts[i + _graft_first]
-		var at := Rect2(182 + 36 * i, 298, 34, 22)
-		if at.has_point(_over):
-			Pixels.box(c, at, true)
-			Pixels.box(c, Rect2(248, 278, 152, 17))
-			Pixels.text(c, 324, 283, "Graft %s" % _label(g[1]), Pixels.GOLD)
-		_icon(_item(g[1]), at.get_center().x, at.get_center().y, 20)
-		_hot.append([at, func(): _exchange(g[0])])
-	if grafts.size() > 8:
-		Pixels.px(c, 182 + 284.0 * _graft_first / grafts.size(), 319, Pixels.COPPER, 2272.0 / grafts.size(), 2)
-
-
-func _draw_grafting(c: Control) -> void:
+func _draw_recipes(c: Control) -> void:
 	var all := recipes.filter(func(r): return not r["hand"])
 	_recipe = mini(_recipe, all.size() - 1)
 	Pixels.frame(c, RECIPES)
@@ -810,8 +717,6 @@ func _draw_grafting(c: Control) -> void:
 	var can := _can(r)
 	var word := "You need a twig wand" if makes == "ash_wand" and _have("twig_wand") == 0 else "Make it" if can else "Something is missing"
 	_button(c, Rect2(494, 178, 128, 19), word, func(): _craft(makes), can)
-	_draw_wand(c)
-	_draw_grafts(c)
 	if info.notice != "":
 		Pixels.box(c, Rect2(184, 8, 280, 19))
 		Pixels.text(c, 324, 14, info.notice, Pixels.GOLD)
@@ -967,9 +872,6 @@ func _gui_input(event: InputEvent) -> void:
 		return
 	var button: int = event.button_index
 	if event.pressed and button in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
-		if mode == Mode.GRAFTING:
-			_station_wheel(at, -1 if button == MOUSE_BUTTON_WHEEL_UP else 1)
-			return
 		if loom:
 			loom.wheel(button == MOUSE_BUTTON_WHEEL_UP, at)
 			return
@@ -990,7 +892,7 @@ func _gui_input(event: InputEvent) -> void:
 				if h[0].has_point(at):
 					h[1].call()
 					return
-		if mode not in [Mode.POUCH, Mode.LOOM]:
+		if mode == Mode.FIELD:
 			return
 		var cell := _cell_at(at)
 		if cell < 0 and at.distance_to(_middle) > PANE_R * 1.02:

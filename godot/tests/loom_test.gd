@@ -326,11 +326,11 @@ func _cuts() -> void:
 	_check(last.end == "stop", "ends there: " + last.end)
 	var lit: Dictionary = living.loom.lit("left", living.loom._steps())
 	_check(lit.has(2) and lit.has(11) and not lit.has(3), "the line ends at Bolt")
-	_check(_line_of(3) == "right", "Impulse is in the other line")
+	_check(living.loom.lit("right", living.loom._steps()).has(3), "Impulse is in the other line")
 	var right: int = living.info.web.find("right")
 	world.weave_turn(right, 1)
 	living.info = world.living_info()
-	_check(_line_of(3) == "", "Impulse isn't in a line")
+	_check(not living.loom.lit("right", living.loom._steps()).has(3), "Impulse isn't in a line")
 	world.weave_turn(right, -1)
 	living.info = world.living_info()
 	_drag(_at(3), _at(7))
@@ -341,7 +341,6 @@ func _cuts() -> void:
 	_check(living.info.aims[4] == 0 and living.info.aims[6] == 0 and living.info.aims[0] == 4, "both come to the Branch")
 	_check(not living.loom.lit("left", living.loom._steps()).has(4), "Left doesn't get to Silk")
 	_check(living.loom.lit("right", living.loom._steps()).has(4), "Right does")
-	_check(_line_of(2) == "left" and _line_of(0) == "left" and _line_of(4) == "right", "Silk is in Secondary's line")
 	world.weave_turn(2, -1)
 	living.info = world.living_info()
 	_drag(_at(3), away)
@@ -352,18 +351,9 @@ func _cuts() -> void:
 	world.weave_turn(4, -2)
 	living.info = world.living_info()
 	_check(living.info.aims[8] == 3, "Silk leads back")
-	_check(_line_of(7) == "left", "Impulse is in the line")
 	_check(living.loom.lit("left", living.loom._steps()).has(7), "and lit")
 	world.weave_turn(4, 2)
 	living.info = world.living_info()
-
-
-## Beside which cast the grafting station lists the knot in `cell`, if any.
-func _line_of(cell: int) -> String:
-	for row in living._wand_knots():
-		if row.cell == cell:
-			return row.cast
-	return "missing"
 
 
 ## A short line shows where the knot points that you handle, if it has no arrow.
@@ -456,22 +446,51 @@ func _grafting() -> void:
 		if failed:
 			return
 		if makes == "graft_bolt":
-			var knots = living._wand_knots()
-			_check(knots.size() == 3 and knots[0].cell == 2 and knots[1].cell == 3 and knots[2].cell == 6, "only knots, in cast order")
-			var side = living.info.sides[3]
-			var all := _all()
-			_click(Vector2(549, 257))
-			await _settle()
-			_click(Vector2(199, 309))
-			await _settle()
-			_check(living.info.web[3] == makes and living.info.sides[3] == side and all == _all(), "Bolt in Right")
-			_click(Vector2(549, 257))
-			await _settle()
-			_click(Vector2(558, 308))
-			await _settle()
-			_check(living.info.web[3] == "empty" and living.info.sides[3] == side and living.info.bag.has(makes) and all == _all(), "take out Bolt")
+			await _exchanges()
 		# Keep room for the next recipe and leave the loom fixture unchanged.
 		if makes not in ["ash_wand", "refined_stone"]:
 			world.drop_pocket(living.info.bag.find(makes), 1)
 	_key(KEY_E)
 	_check(not living.is_open(), "leave grafting station")
+
+
+## Where a graft lies in the bar of the grafting station.
+func _in_strip(id: String) -> Vector2:
+	var i: int = living._grafts().map(func(g): return g[1]).find(id)
+	_check(i in range(8), "%s in the bar" % id)
+	return Vector2(199 + 36 * i, 309)
+
+
+## The grafting station shows the cells that have something in them, and exchanges it.
+func _exchanges() -> void:
+	var nowhere := Vector2(200, 60)
+	var seen := range(29).filter(func(i): return not living.hidden(i))
+	_check(seen.size() == 6 and [1, 2, 3, 5, 6].all(func(i): return i in seen), "only cells with something: %s" % [seen])
+	_check(living.info.web[3] == "empty", "an empty knot stays")
+	_check(living._cell_at(_at(0)) == -1 and living._cell_at(_at(20)) == -1 and living._cell_at(_at(3)) == 3, "hidden cells don't take the mouse")
+	_check(living.selected == 1, "a cell is chosen")
+	var web = living.info.web
+	var sides = living.info.sides
+	for spot in [_at(1), _at(0), _at(20), nowhere]:
+		_drag(_in_strip("graft_bolt"), spot)
+		_check(living.info.web == web, "Bolt can't go to %s" % spot)
+	_drag(_in_strip("graft_bolt"), _at(3))
+	_check(living.info.web[3] == "graft_bolt" and living.info.sides == sides and living.selected == 3, "Bolt in the empty knot")
+	web = living.info.web
+	_drag(_at(3), _at(2))
+	_check(living.info.web == web, "spells don't move here")
+	_mouse(MOUSE_BUTTON_WHEEL_UP, true, _at(3))
+	_check(living.info.sides == sides, "or turn")
+	_drag(_at(3), nowhere)
+	_check(living.info.web[3] == "empty" and living.info.sides == sides and living.info.bag.has("graft_bolt"), "Bolt comes out")
+	_check(not living.hidden(3), "and leaves its ring")
+	_drag(_in_strip("graft_bolt"), _at(2))
+	_check(living.info.web[2] == "graft_bolt" and living.info.bag.has("graft_sever"), "Bolt for Sever")
+	_drag(_in_strip("graft_sever"), _at(2))
+	_check(living.info.web[2] == "graft_sever" and living.info.bag.has("graft_bolt"), "and back")
+	_drag(_in_strip("graft_bolt"), _at(3))
+	await _settle()
+	_click(_at(3))
+	await _settle()
+	_click(Vector2(558, 308))
+	_check(world.living_info().web[3] == "empty" and living._grafts().any(func(g): return g[1] == "graft_bolt"), "take out Bolt")

@@ -15,6 +15,16 @@ func _init(of: Living) -> void:
 	sheet = of
 
 
+## Cells that aren't drawn and don't take the mouse: those that a bare wand doesn't have.
+func hidden(cell: int) -> bool:
+	return sheet.info.get("bare", false) and sheet.info.web[cell] == "closed"
+
+
+## Whether what you carry may go into this cell.
+func takes(cell: int) -> bool:
+	return sheet.info.web[cell] != "closed" and sheet.info.web[cell] not in CAST
+
+
 func _list() -> Array:
 	var rows := sheet._grafts()
 	rows.push_front([-1, "empty"])
@@ -223,18 +233,22 @@ func lit(button: String, rows: Array) -> Dictionary:
 	return cells
 
 
+func _ground(c: Control) -> void:
+	c.draw_circle(sheet._middle, Living.PANE_R, Color("170f14"))
+	sheet._draw_threads(c, true)
+
+
 func _web(c: Control, highlight: String, steps: Array) -> void:
 	var info := sheet.info
 	var hand := sheet._carry
 	var target := sheet._cell_at(sheet._over) if not hand.is_empty() else -1
-	if target >= 0 and (info.web[target] == "closed" or info.web[target] in CAST):
+	if target >= 0 and not takes(target):
 		target = -1
 	sheet._lay()
-	c.draw_circle(sheet._middle, Living.PANE_R, Color("170f14"))
-	sheet._draw_threads(c, true)
+	_ground(c)
 	var shown := lit(highlight, steps)
 	for i in 29:
-		if sheet.hidden(i):
+		if hidden(i):
 			continue
 		var col := Color("382329")
 		if info.web[i] == "closed":
@@ -250,6 +264,8 @@ func _web(c: Control, highlight: String, steps: Array) -> void:
 		Pixels.fill(c, sheet._paths[i], col)
 	sheet._edges(c, target, Color("caa785"))
 	for i in 29:
+		if hidden(i):
+			continue
 		var id: String = info.web[i]
 		var at := sheet._centers[i]
 		var r := sheet._radii[i]
