@@ -159,7 +159,9 @@ animal.
 
 ## Pouch
 
-29 seven-sided pockets on the hyperbolic plane. Raw materials and organs give
+Click a pocket to select it and double-click to centre it. Drag an item between pockets or hotbar places. An empty cell takes the stack, matching stacks merge to their limit and different items swap. Drag an empty pocket or the rim to slide the web. Right-drag also slides it. Holding an item near the edge brings distant pockets closer.
+
+The pouch has 29 seven-sided pockets on the hyperbolic plane. Raw materials and organs give
 nothing. A charm works from any pocket, and half as strongly again for every
 neighbour that feeds it:
 

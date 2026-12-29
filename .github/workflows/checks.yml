@@ -66,6 +66,9 @@ jobs:
       - name: Items test (what lies on the ground, picking up, a full satchel)
         run: tools/smoke.sh tests/items_test.gd
 
+      - name: Drag test (pouch and hotbar)
+        run: tools/smoke.sh tests/drag_test.gd
+
       - name: Presets and bench
         run: tools/smoke.sh tests/bench_test.gd
 

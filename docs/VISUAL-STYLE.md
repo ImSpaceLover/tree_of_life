@@ -117,7 +117,7 @@ Keep the centre clear. The round red health and amber mana wells share a copper 
 | [Rootpack · open pouch](visual/Pouch.png) | [Living Weave · spider loom](visual/Loom.png) |
 | --- | --- |
 | A loose leather mouth, visible lining and slack silk. Emphasise stacks, shared edges and the passive effect of moving an item. | Seven structural points follow the web. Use taut threads, visible tension and directed outputs. Wand programming is available only at a spider loom. |
-| Drag to change the centre. Keep item movement a separate action. | Drag to change the centre without editing the spell. Retain the wand and selection while inspecting a branch. |
+| Drag an item to move it. Drag an empty pocket or the rim, or use the right button, to change the centre. | Drag to change the centre without editing the spell. Retain the wand and selection while inspecting a branch. |
 
 Keep each view's centre independent. Provide a way to focus a cell and return home. Neither frame carries a spider logo. The silk and the geometry identify its maker.
 
