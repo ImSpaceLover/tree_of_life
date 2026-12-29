@@ -518,6 +518,13 @@ pub(crate) fn steps(w: &World) -> Array<VarDictionary> {
             d.set("button", Knot::Cast(button).id());
             d.set("mana", t.mana);
             d.set("seconds", t.every as f64 / 60.);
+            let cells: PackedInt32Array = a
+                .web
+                .line(kind, button)
+                .into_iter()
+                .map(i32::from)
+                .collect();
+            d.set("cells", &cells);
             let lines: Array<VarDictionary> = t
                 .lines
                 .into_iter()

@@ -216,7 +216,11 @@ func lit(button: String, rows: Array) -> Dictionary:
 		return cells
 	cells[sheet.info.web.find(button)] = ""
 	for row in rows:
-		if row.button == button and row.has("line"):
+		if row.button != button:
+			continue
+		for cell in row.get("cells", []):
+			cells[cell] = ""
+		if row.has("line"):
 			for cell in row.line.passed:
 				if sheet.info.web[cell] not in CAST:
 					cells[cell] = row.line.branch
@@ -387,7 +391,7 @@ func _steps() -> Array:
 		if Pixels.wide(heading) > 120:
 			rows.append({"button": button, "text": CAST[button]})
 			heading = cost
-		rows.append({"button": button, "text": heading})
+		rows.append({"button": button, "text": heading, "cells": cast.cells})
 		var hatched := {0: false}
 		for line in cast.lines:
 			line.hatched = hatched.get(line.depth, false)

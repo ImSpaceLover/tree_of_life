@@ -121,8 +121,8 @@ will have their own: that is what makes a wand good for Light and Glide (decided
 8. **Loops** are allowed (decided). The second time one pulse casts the same knot costs
    twice as much, the third four times, and so on, hatched casts included.
 9. **Every pulse ends.** An arm ends when it comes back to a knot without having cast
-   anything since it was last there. One pulse casts at most 64 spells and passes at most
-   256 knots, all arms together. The steps on the loom show where a loop closes.
+   anything or hatched since it was last there. One pulse casts at most 64 spells and passes
+   at most 256 knots, all arms together. The steps on the loom show where a loop closes.
 
 ### Continuous
 
@@ -166,7 +166,7 @@ They multiply the numbers of the next spell on their path. Several multiply toge
 - **Hatch:** the rest of the path happens where the last spell ends up.
 - **Late Bloom:** the rest happens where that spell's projectile or effect is, 1 s after it
   appeared. If it ends sooner, there and then. Several in a row add up.
-- The pulse in the wand ends at either. To go on in the wand too, put a Fork before it.
+- The pulse in the wand ends at either.
 - "The last spell" is the last one on this path. If it was skipped, nothing
   hatches and that path ends. With no spell before them, both do nothing and the pulse goes
   on.

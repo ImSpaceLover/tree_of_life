@@ -431,6 +431,18 @@ impl Web {
         }
     }
 
+    /// Every knot that a line from this button comes to, also where it is too long to be
+    /// listed whole.
+    pub fn line(&self, kind: &WandKind, button: Button) -> Vec<u16> {
+        let mut came = [0; 29];
+        self.follow(kind, &mut came, |k| k == Knot::Cast(button));
+        let on = |&i: &u16| {
+            let knot = self.knot(kind, i).map(|p| p.knot);
+            came[i as usize] != 0 && !matches!(knot, Some(Knot::Cast(_)))
+        };
+        kind.open.iter().copied().filter(on).collect()
+    }
+
     /// Two for each cell, the second only for a Fork. A knot that no button leads to is
     /// judged by the loose knots that lead to it, and otherwise as if a line began there.
     pub fn arrows(&self, kind: &WandKind) -> [Arrow; 58] {
@@ -563,6 +575,8 @@ fn walk_to_event(
                         }
                         after = Some(ticks);
                     }
+                    // there is room for a spell again, also behind knots passed before
+                    arm.visited = 0;
                     return Step::Hatch { after, rest: arm };
                 }
             },
@@ -947,6 +961,47 @@ mod tests {
             }
         });
         assert!(steps.iter().all(|&n| n > 1000), "{steps:?}");
+    }
+    /// The Fork is come to a second time, now with room for a spell.
+    #[test]
+    fn a_hatch_makes_room_at_the_same_fork() {
+        for path in [Hatch, LateBloom] {
+            let a = left(&web(&[
+                (1, Cast(Left), 6),
+                (2, S(Bolt), 0),
+                (0, Fork, 3),
+                (4, S(Light), 3),
+                (7, path, 0),
+            ]));
+            assert_eq!(spells(&a), [Bolt, Light], "{path:?}");
+        }
+    }
+    #[test]
+    fn a_line_gets_to_all_its_knots() {
+        let mut far = 0;
+        random(|w, b, _| {
+            let t = trace(w, &KINDS[1], b);
+            if t.lines.iter().any(|l| l.end == Some(Why::Limit)) {
+                return;
+            }
+            let passed: std::collections::BTreeSet<u16> =
+                t.lines.iter().flat_map(|l| l.passed.clone()).collect();
+            for cell in w.line(&KINDS[1], b) {
+                assert!(passed.contains(&cell), "{b:?} {cell}: {w:?}");
+                far += 1;
+            }
+        });
+        assert!(far > 1000, "{far}");
+        // the first arm goes round until the limit, the other one is in the line too
+        let w = web(&[
+            (1, Cast(Left), 0),
+            (0, Fork, 3),
+            (4, S(Sever), 1),
+            (3, Hatch, 6),
+            (7, S(Light), 3),
+            (2, S(Bolt), 6),
+        ]);
+        assert_eq!(w.line(&KINDS[0], Left), [0, 3, 4, 7]);
     }
     #[test]
     fn touching_is_not_chained() {

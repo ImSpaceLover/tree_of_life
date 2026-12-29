@@ -263,6 +263,14 @@ func _cuts() -> void:
 	_drag(_row("graft_hatch"), _at(3))
 	a = living.loom.arrow(2, 0)
 	_check(a.to == 3 and not a.cut, "whole again")
+	# Silk leads back to Hatch, so the steps are full before they get to Impulse.
+	world.weave_turn(4, -2)
+	living.info = world.living_info()
+	_check(living.info.aims[8] == 3, "Silk leads back")
+	_check(_line_of(7) == "Left", "Impulse is in the line")
+	_check(living.loom.lit("left", living.loom._steps()).has(7), "and lit")
+	world.weave_turn(4, 2)
+	living.info = world.living_info()
 
 
 ## Under which title the grafting station lists the knot in `cell`.

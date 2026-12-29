@@ -668,17 +668,20 @@ const WAND := Rect2(486, 214, 144, 108)
 const GRAFTS := Rect2(174, 296, 300, 26)
 
 
-## Follow both sides of Fork in trace order, including the modifiers and empty
-## knots folded into steps. A shared knot has just one place in the list.
+## The wand's knots in the order the steps come to them, then those of the line that the steps
+## are too long to show. A knot that two lines share has just one place in the list.
 func _wand_knots() -> Array:
 	var rows := []
 	var seen := {}
 	for cast in world.wand_steps():
+		var cells := []
 		for line in cast.lines:
-			for cell in line.passed:
-				if not seen.has(cell) and info.web[cell] not in Loom.CAST:
-					seen[cell] = true
-					rows.append({"cell": cell, "title": Loom.CAST[cast.button]})
+			cells.append_array(line.passed)
+		cells.append_array(cast.cells)
+		for cell in cells:
+			if not seen.has(cell) and info.web[cell] not in Loom.CAST:
+				seen[cell] = true
+				rows.append({"cell": cell, "title": Loom.CAST[cast.button]})
 	var heading := false
 	for cell in info.web.size():
 		if seen.has(cell) or info.sides[cell] < 0 or info.web[cell] in Loom.CAST:
