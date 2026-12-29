@@ -1,6 +1,7 @@
 # One spell a line
 
-Status: waiting for approval. Nothing here is built yet. It changes
+Status: approved on 2026-12-29. Nothing here is built yet. See the
+[plan](../plans/2026-12-29-one-spell-a-line.md). It changes
 [the wand web](2026-12-28-wand-web-design.md), which holds for everything else.
 
 "Decided" marks what the user chose. "My call" marks what was filled in while writing and
