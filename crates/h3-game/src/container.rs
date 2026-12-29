@@ -13,6 +13,23 @@ pub struct Container {
 }
 
 impl Container {
+    pub fn row(slots: usize) -> Self {
+        Self {
+            rings: 0,
+            slots: vec![None; slots],
+        }
+    }
+    pub fn add_stack(&mut self, kinds: &Kinds, s: Stack) -> u64 {
+        if s.own == 0 {
+            return self.add(kinds, s.kind, s.n);
+        }
+        if let Some(slot) = self.slots.iter_mut().find(|x| x.is_none()) {
+            *slot = Some(s);
+            return 0;
+        }
+        s.n
+    }
+
     pub fn new(rings: usize) -> Container {
         let mut c = Container {
             rings: 0,
@@ -53,21 +70,33 @@ impl Container {
         free.fold(0, u64::saturating_add)
     }
 
-    /// Put `n` in: first onto stacks of the same kind, then into free slots, the lowest
-    /// numbers first. Returns how much didn't fit.
-    pub fn add(&mut self, kinds: &Kinds, kind: KindId, mut n: u64) -> u64 {
+    /// Top up interchangeable stacks without using free slots.
+    pub fn join(&mut self, kinds: &Kinds, kind: KindId, mut n: u64) -> u64 {
         let most = kinds.get(kind).most;
-        for s in self.slots.iter_mut().flatten().filter(|s| s.kind == kind) {
+        for s in self
+            .slots
+            .iter_mut()
+            .flatten()
+            .filter(|s| s.kind == kind && s.own == 0)
+        {
             let some = n.min(most.saturating_sub(s.n));
             s.n += some;
             n -= some;
         }
+        n
+    }
+
+    /// Put `n` in: first onto stacks of the same kind, then into free slots, the lowest
+    /// numbers first. Returns how much didn't fit.
+    pub fn add(&mut self, kinds: &Kinds, kind: KindId, mut n: u64) -> u64 {
+        let most = kinds.get(kind).most;
+        n = self.join(kinds, kind, n);
         for s in self.slots.iter_mut().filter(|s| s.is_none()) {
             let some = n.min(most);
             if some == 0 {
                 break;
             }
-            *s = Some(Stack { kind, n: some });
+            *s = Some(Stack::of(kind, some));
             n -= some;
         }
         n
@@ -164,7 +193,7 @@ impl Containers {
             // a stack that is too large may go elsewhere, but it can't be made larger
             None if whole => (0, have.n),
             None => (have.n - n.min(most), n.min(most)),
-            Some(t) if t.kind == have.kind => {
+            Some(t) if t.kind == have.kind && t.own == 0 && have.own == 0 => {
                 let some = n.min(have.n).min(most.saturating_sub(t.n));
                 (have.n - some, t.n + some)
             }
@@ -176,7 +205,7 @@ impl Containers {
                 return whole;
             }
         };
-        let stack = |n: u64| (n > 0).then_some(Stack { kind: have.kind, n });
+        let stack = |n: u64| (n > 0).then_some(Stack { n, ..have });
         *self.at(from).expect("it was there") = stack(left);
         *self.at(to).expect("it was there") = stack(now);
         left != have.n
@@ -203,6 +232,42 @@ mod tests {
         Place { container, slot }
     }
 
+    #[test]
+    fn a_row_has_no_rings() {
+        let mut c = Container::row(4);
+        assert_eq!((c.slots().len(), c.rings()), (4, 0));
+        assert!(c.put(3, Stack::of(0, 1)));
+        assert!(!c.put(4, Stack::of(0, 1)));
+    }
+
+    #[test]
+    fn join_leaves_free_slots_alone() {
+        let mut c = Container::row(4);
+        assert!(c.put(0, Stack::of(0, 95)));
+        assert_eq!(c.join(&kinds(), 0, 10), 5);
+        assert_eq!(c.slots(), &[Some(Stack::of(0, 100)), None, None, None]);
+    }
+
+    #[test]
+    fn what_has_a_number_keeps_it() {
+        let k = kinds();
+        let mut c = Container::row(3);
+        let a = Stack {
+            kind: 2,
+            n: 1,
+            own: 7,
+        };
+        let b = Stack { own: 8, ..a };
+        assert_eq!(c.add_stack(&k, a), 0);
+        assert_eq!(c.add_stack(&k, b), 0);
+        let mut all = Containers::default();
+        all.insert(1, c);
+        assert!(all.shift(&k, at(1, 0), at(1, 2), 1));
+        assert_eq!(all.get(1).unwrap().slots(), &[None, Some(b), Some(a)]);
+        assert!(all.shift(&k, at(1, 2), at(1, 1), 1));
+        assert_eq!(all.get(1).unwrap().slots(), &[None, Some(a), Some(b)]);
+    }
+
     /// Whatever is added, moved, split, swapped or paid, in whichever order: nothing is
     /// lost or made, no stack is empty and none is over its limit.
     #[test]
@@ -223,7 +288,23 @@ mod tests {
                     0 | 1 => {
                         let n = below(150);
                         let room = all.get(id).unwrap().room(&k, kind);
-                        let left = all.get_mut(id).unwrap().add(&k, kind, n);
+                        let c = all.get_mut(id).unwrap();
+                        let left = if kind == 2 {
+                            (0..n)
+                                .map(|i| {
+                                    c.add_stack(
+                                        &k,
+                                        Stack {
+                                            kind,
+                                            n: 1,
+                                            own: 1 + step * 150 + i as u32,
+                                        },
+                                    )
+                                })
+                                .sum()
+                        } else {
+                            c.add(&k, kind, n)
+                        };
                         assert_eq!(n - left, n.min(room), "seed {seed}, step {step}");
                         want[kind as usize] += n - left;
                     }
@@ -262,6 +343,12 @@ mod tests {
                     assert_eq!(have, *want, "seed {seed}, step {step}");
                 }
                 let mut stacks = all.iter().flat_map(|(_, c)| c.slots().iter().flatten());
+                let mut ids = std::collections::BTreeSet::new();
+                assert!(all
+                    .iter()
+                    .flat_map(|(_, c)| c.slots().iter().flatten())
+                    .filter(|s| s.kind == 2)
+                    .all(|s| s.own != 0 && ids.insert(s.own)));
                 assert!(stacks.all(|s| s.n > 0 && s.n <= k.get(s.kind).most));
             }
         }
@@ -290,10 +377,10 @@ mod tests {
         let k = kinds();
         let mut all = Containers::default();
         let mut c = Container::new(1);
-        assert!(c.put(0, Stack { kind: 0, n: 80 }));
-        assert!(c.put(1, Stack { kind: 0, n: 50 }));
-        assert!(c.put(2, Stack { kind: 1, n: 5 }));
-        assert!(!c.put(2, Stack { kind: 1, n: 5 }) && !c.put(8, Stack { kind: 1, n: 5 }));
+        assert!(c.put(0, Stack::of(0, 80)));
+        assert!(c.put(1, Stack::of(0, 50)));
+        assert!(c.put(2, Stack::of(1, 5)));
+        assert!(!c.put(2, Stack::of(1, 5)) && !c.put(8, Stack::of(1, 5)));
         all.insert(1, c);
         let n = |all: &Containers, i: usize| all.get(1).unwrap().slots()[i].map(|s| (s.kind, s.n));
         assert!(all.shift(&k, at(1, 1), at(1, 0), 50), "only 20 fit");
@@ -315,9 +402,9 @@ mod tests {
         let k = kinds();
         let mut all = Containers::default();
         let mut c = Container::new(1);
-        assert!(c.put(0, Stack { kind: 0, n: 900 }));
+        assert!(c.put(0, Stack::of(0, 900)));
         assert_eq!(c.add(&k, 0, 10), 0);
-        assert_eq!(c.slots()[1], Some(Stack { kind: 0, n: 10 }));
+        assert_eq!(c.slots()[1], Some(Stack::of(0, 10)));
         all.insert(1, c);
         assert!(
             !all.shift(&k, at(1, 1), at(1, 0), 10),
@@ -329,8 +416,8 @@ mod tests {
         );
         assert!(all.shift(&k, at(1, 5), at(1, 0), 500));
         let c = all.get(1).unwrap();
-        assert_eq!(c.slots()[0], Some(Stack { kind: 0, n: 100 }));
-        assert_eq!(c.slots()[5], Some(Stack { kind: 0, n: 800 }));
+        assert_eq!(c.slots()[0], Some(Stack::of(0, 100)));
+        assert_eq!(c.slots()[5], Some(Stack::of(0, 800)));
     }
 
     #[test]

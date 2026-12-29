@@ -57,4 +57,12 @@ impl Kinds {
 pub struct Stack {
     pub kind: KindId,
     pub n: u64,
+    /// Identity of a unique item, or zero for interchangeable goods.
+    pub own: u32,
+}
+
+impl Stack {
+    pub fn of(kind: KindId, n: u64) -> Self {
+        Self { kind, n, own: 0 }
+    }
 }

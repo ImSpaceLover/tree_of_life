@@ -166,7 +166,7 @@ impl World {
         let what = self.items.kinds.by_id(kind.leaves);
         if let (Some(mut f), Some(what)) = (at, what) {
             f.step([0.0, kind.middle.max(0.5), 0.0]);
-            let stack = h3_game::items::Stack { kind: what, n: 1 };
+            let stack = h3_game::items::Stack::of(what, 1);
             self.lay(items::Lying::new(stack, f));
         }
     }

@@ -361,7 +361,7 @@ fn read_stack(r: &mut Reader<'_>, kinds: &Kinds) -> Result<Option<Stack>, save::
     if n == 0 {
         return Err(save::LoadError::Corrupt);
     }
-    Ok(kind.map(|kind| Stack { kind, n }))
+    Ok(kind.map(|kind| Stack::of(kind, n)))
 }
 
 /// What holds items goes into `kept` container by container, then what lay on the ground
@@ -956,7 +956,7 @@ mod tests {
         assert_eq!(satchel.add(&kinds, wood, 5), 0);
         let mut there = w.body_frame();
         there.step([20.0, 0.0, 0.0]);
-        w.lay(Lying::new(Stack { kind: wood, n: 7 }, there));
+        w.lay(Lying::new(Stack::of(wood, 7), there));
         let good = w.save();
         let before = w.fingerprint();
         for n in 0..good.len() {
@@ -999,7 +999,7 @@ mod tests {
         let c = w.containers().get(items::SATCHEL).unwrap();
         let full = c.slots().iter().enumerate();
         let full: Vec<_> = full.filter_map(|(i, s)| Some((i, (*s)?))).collect();
-        let stack = |name, n| Stack { kind: id(name), n };
+        let stack = |name, n| Stack::of(id(name), n);
         assert_eq!(
             full,
             [(0, stack("wood", 1_234_567)), (4, stack("resin", 89))]

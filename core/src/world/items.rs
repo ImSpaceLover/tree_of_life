@@ -262,7 +262,7 @@ fn empty_satchel(rings: usize) -> Containers {
 pub(super) fn satchel_of(kinds: &Kinds, have: &Tally) -> Containers {
     let have = materials::ALL.iter().zip(have);
     let have: Vec<Stack> = have
-        .filter_map(|(m, &n)| kinds.by_id(m.id).map(|kind| Stack { kind, n }))
+        .filter_map(|(m, &n)| kinds.by_id(m.id).map(|kind| Stack::of(kind, n)))
         .filter(|s| s.n > 0)
         .collect();
     for rings in SATCHEL_RINGS..=SATCHEL_MOST_RINGS {
@@ -464,10 +464,7 @@ impl World {
             let Some(kind) = kind.filter(|_| *n > 0 && *n >= least) else {
                 continue;
             };
-            let stack = Stack {
-                kind,
-                n: std::mem::take(n),
-            };
+            let stack = Stack::of(kind, std::mem::take(n));
             let g = Ground(self.field()).gravity(&h.at);
             let any = complete_basis(&h.at.p, &[]);
             let up = if mdot(&g, &g) > 1e-24 {
@@ -568,7 +565,11 @@ impl World {
         let (at, r_m) = (l.at(), l.frame.r_meters);
         let others = self.items.lying.iter();
         let near = others.filter_map(|(&o, x)| {
-            let like = o != e && x.still && x.stack.kind == l.stack.kind;
+            let like = l.stack.own == 0
+                && x.stack.own == 0
+                && o != e
+                && x.still
+                && x.stack.kind == l.stack.kind;
             let far = like.then(|| x.at().dist(&at) * r_m)?;
             (far < JOIN_M).then_some((far, x.age, o))
         });
@@ -582,7 +583,11 @@ impl World {
     /// The oldest around you joins the next of its kind. False if all kinds differ.
     fn join_oldest(&mut self) -> bool {
         let store = &self.engine.store;
-        let all = self.items.lying.iter().filter(|(&e, _)| store.is_active(e));
+        let all = self
+            .items
+            .lying
+            .iter()
+            .filter(|(&e, l)| l.stack.own == 0 && store.is_active(e));
         let mut all: Vec<_> = all.map(|(&e, l)| (l.age, l.stack.kind, e)).collect();
         all.sort();
         for (i, (_, kind, from)) in all.iter().enumerate() {
@@ -647,7 +652,7 @@ impl World {
             let Some(c) = items.containers.get_mut(SATCHEL) else {
                 break;
             };
-            let left = c.add(&items.kinds, stack.kind, stack.n);
+            let left = c.add_stack(&items.kinds, stack);
             if left == 0 {
                 self.take_away(e);
             } else if let Some(l) = items.lying.get_mut(&e) {
@@ -780,7 +785,7 @@ pub mod probes {
             let mut f = w.body_frame();
             let (row, col) = (i / 10, i % 10);
             f.step([3.0 * col as f64 - 13.5, 4.0, -6.0 - 3.0 * row as f64]);
-            w.lay(Lying::new(Stack { kind: wood, n: M3 }, f));
+            w.lay(Lying::new(Stack::of(wood, M3), f));
         }
     }
 }
@@ -817,7 +822,7 @@ pub(super) mod tests {
 
     fn wood(w: &World, n: u64) -> Stack {
         let kind = w.items.kinds.by_id("wood").unwrap();
-        Stack { kind, n }
+        Stack::of(kind, n)
     }
 
     /// An item so many metres right of, above and behind your middle.
@@ -997,13 +1002,33 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn two_with_numbers_stay_two() {
+        let mut w = small_branch(220.0);
+        let pair = [7, 8].map(|own| Stack { own, ..wood(&w, 1) });
+        let a = put(&mut w, pair[0], [0.0, 2.0, -9.0]);
+        let b = put(&mut w, pair[1], [0.5, 2.0, -9.0]);
+        run(&mut w, 200);
+        assert!(w.items.lying[&a].still && w.items.lying[&b].still);
+        probes::scatter(&mut w, MOST_AROUND);
+        run(&mut w, 200);
+        assert_eq!(w.items().count(), MOST_AROUND);
+        let here = w.body_frame();
+        for (e, s) in [a, b].into_iter().zip(pair) {
+            assert_eq!(w.items.lying[&e].stack, s);
+            w.items.lying.get_mut(&e).unwrap().frame = here;
+        }
+        w.pick_up();
+        assert_eq!(&w.items.satchel().unwrap().slots()[..2], &pair.map(Some));
+    }
+
+    #[test]
     fn neighbours_join_and_there_are_never_too_many() {
         let mut w = small_branch(20.0);
         for x in [-0.6, 0.0, 0.6] {
             let stack = wood(&w, M3);
             put(&mut w, stack, [x, 2.0, -9.0]);
         }
-        let bark = Stack { kind: 1, n: 5 };
+        let bark = Stack::of(1, 5);
         put(&mut w, bark, [0.0, 3.0, -9.0]);
         run(&mut w, 200);
         let mut lying: Vec<_> = w.items.lying.values().map(|l| l.stack).collect();
@@ -1081,7 +1106,7 @@ pub(super) mod tests {
         run(&mut w, 30);
         let kinds = w.items.kinds.clone();
         let mut c = Container::new(2);
-        assert!(c.put(17, Stack { kind: 3, n: 11 }));
+        assert!(c.put(17, Stack::of(3, 11)));
         c.add(&kinds, 0, 12);
         let mut other = Container::new(0);
         other.add(&kinds, 5, 3);
