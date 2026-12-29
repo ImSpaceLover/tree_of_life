@@ -63,6 +63,12 @@ These are the defaults. **Controls** in the settings panel (Tab) binds the keys 
 | E | Use a nearby station or pick up a fallen twig, stuck seed or glowing mushroom |
 | I | Pouch: what you carry, what it does for you, building a station and making a twig wand from 3 wood |
 | 1–4 | Select a hotbar place. Press it again to free your hand. In the pouch, move the selected stack to that place. |
+| Left drag | Move a stack between pockets or hotbar places. Drag an empty pocket or the rim to slide the web. |
+| Right drag | Slide the web from any pocket. |
+| Shift + drag | Take half a stack, rounded up. |
+| Mouse wheel | Adjust the carried amount by one piece per step. |
+| Release over the world | Throw the carried amount when the hint says **Drop**. |
+| Esc while carrying | Put the stack back and keep the pouch open. |
 
 The keys for settings, saving, pausing and the console below work there too.
 

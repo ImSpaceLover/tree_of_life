@@ -19,6 +19,34 @@ func _shot(name: String) -> void:
 	root.get_texture().get_image().save_png("user://%s.png" % name)
 	print("SHOT ", name)
 
+func _carry_shots(living: Living) -> void:
+	living._lay()
+	var press := InputEventMouseButton.new()
+	press.pressed = true
+	press.button_index = MOUSE_BUTTON_LEFT
+	press.shift_pressed = true
+	press.position = living._corner() + living._centers[0] * living._scale()
+	living._gui_input(press)
+	var small := -1
+	for i in living._radii.size():
+		if living._radii[i] >= 13 and (small < 0 or living._radii[i] < living._radii[small]):
+			small = i
+	var empty := (living.info["bag"] as PackedStringArray).find("")
+	var spots := {
+		"accept": living._centers[empty],
+		"refuse": living._centers[1],
+		"drop": Vector2(120, 270),
+		"small": living._centers[small],
+	}
+	for name in spots:
+		var motion := InputEventMouseMotion.new()
+		motion.position = living._corner() + spots[name] * living._scale()
+		living._gui_input(motion)
+		await _shot("carry_" + name)
+	living._put_back()
+	living._focus = Vector2.ZERO
+
+
 func _run() -> void:
 	var w = main.world
 	RenderingServer.render_loop_enabled = false
@@ -37,6 +65,7 @@ func _run() -> void:
 	hud.living.go(Living.Mode.POUCH)
 	hud.living.selected = 3
 	await _shot("pouch")
+	await _carry_shots(hud.living)
 	hud.living._build = true
 	await _shot("build")
 	hud.living.go(Living.Mode.FIELD)

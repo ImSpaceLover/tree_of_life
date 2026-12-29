@@ -159,6 +159,63 @@ func _run() -> void:
 	await process_frame
 	await process_frame
 	_check(living._carry.is_empty(), "source emptied")
+	await _split_and_drop()
 	if not failed:
 		print("SMOKE OK")
 	quit(1 if failed else 0)
+
+
+func _split_and_drop() -> void:
+	world.console("give silk 5")
+	await process_frame
+	await process_frame
+	var before := _all()
+	_drag(2, 4, true)
+	_check(living._n(2) == 2 and living._n(4) == 3, "half rounds up")
+	if failed:
+		return
+	_drag(4, 2)
+	_drag(1, 29, true)
+	_check(living.info["held"] == "twig_wand", "half of one is one")
+	_mouse(MOUSE_BUTTON_LEFT, true, _at(2))
+	_to(_at(5))
+	for b in [MOUSE_BUTTON_WHEEL_DOWN, MOUSE_BUTTON_WHEEL_DOWN, MOUSE_BUTTON_WHEEL_UP]:
+		_mouse(b, true, _at(5))
+	_check(living._carry["n"] == 4, "one per wheel step")
+	for i in 12:
+		_mouse(MOUSE_BUTTON_WHEEL_DOWN, true, _at(5))
+	_check(living._carry["n"] == 1, "wheel minimum")
+	for i in 12:
+		_mouse(MOUSE_BUTTON_WHEEL_UP, true, _at(5))
+	_check(living._carry["n"] == 5, "wheel maximum")
+	_key(KEY_ESCAPE)
+	_drag(2, 0, true)
+	_check(living._n(2) == 5 and living.selected == 2, "no partial swap")
+	_drag(2, 30, true)
+	_check(living._n(2) == 2 and living._n(30) == 3, "half onto an empty place")
+	_drag(2, 30, true)
+	_check(living._n(2) == 1 and living._n(30) == 4, "half onto a matching place")
+	_drag(30, 2)
+	_check(before == _all(), "splits conserve items")
+	for p in [Vector2(290, 170), Vector2(100, 120), Vector2(122, 196), Vector2(45, 320), Vector2(199, 324), Vector2(41, 41), Vector2(434, 346)]:
+		_mouse(MOUSE_BUTTON_LEFT, true, _at(2))
+		_to(p)
+		_check(not living._over_world(p), "protected at " + str(p))
+		_mouse(MOUSE_BUTTON_LEFT, false, p)
+		_check(_all() == before and living._n(2) == 5, "put back over " + str(p))
+	var open := Vector2(120, 270)
+	_mouse(MOUSE_BUTTON_LEFT, true, _at(2), true)
+	_to(open)
+	_check(living._over_world(open), "open world")
+	_mouse(MOUSE_BUTTON_LEFT, false, open)
+	_check(living._n(2) == 2 and _all()["silk"] == 2, "three pieces dropped")
+	_mouse(MOUSE_BUTTON_LEFT, true, _at(29))
+	_to(open)
+	_mouse(MOUSE_BUTTON_LEFT, false, open)
+	_check(living.info["held"] == "" and living.info["most_mana"] == 0 and not _all().has("twig_wand"), "drop held wand")
+	world.console("give fibre 1040")
+	await process_frame
+	await process_frame
+	_check(living.info["bag"].count("") == 0, "full pouch fixture")
+	_drag(2, 0, true)
+	_check(living._n(2) == 2 and living.selected == 2, "partial swap in a full pouch")

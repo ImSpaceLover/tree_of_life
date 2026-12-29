@@ -142,8 +142,7 @@ animal.
 
 | Made at the grafting station | From |
 | --- | --- |
-| Twig wand (by hand) | 3 wood |
-| Ash wand | 3 heartwood, 2 fibre, 1 amber |
+| Ash wand | Twig wand, 3 heartwood, 2 fibre, 1 amber |
 | Bind | 2 heartwood, 1 seed, 2 sap |
 | Bolt, Silk, Impulse, Perception, Gravity | The organ of its creature, 1 sap, 1 glowcap |
 | Sap flask | 2 sap, 1 resin |
@@ -160,6 +159,8 @@ animal.
 ## Pouch
 
 Click a pocket to select it and double-click to centre it. Drag an item between pockets or hotbar places. An empty cell takes the stack, matching stacks merge to their limit and different items swap. Drag an empty pocket or the rim to slide the web. Right-drag also slides it. Holding an item near the edge brings distant pockets closer.
+
+Shift-drag takes half, rounded up. Turn the wheel to add or remove a piece. A partial stack can only go into an empty place or onto a matching stack with room. Release over the world when the hint says **Drop** to throw it. Esc, a release over the interface, closing the pouch, death or losing focus returns it. Walk at least 4.5 m away from a thrown item before coming back to pick it up.
 
 The pouch has 29 seven-sided pockets on the hyperbolic plane. Raw materials and organs give
 nothing. A charm works from any pocket, and half as strongly again for every

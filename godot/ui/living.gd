@@ -34,6 +34,17 @@ var _flight: Tween
 var _middle := Vector2(435, 150)
 var _press := {}
 var _carry := {}
+var _solid: Array[Rect2] = []
+var _masks := {}
+const POUCH_FRAME := Rect2(13, 77, 232, 104)
+const BUILD_FRAME := Rect2(13, 59, 232, 222)
+const HINT := Rect2(312, 337, 244, 18)
+const HOME := Rect2(92, 187, 74, 19)
+const CENTRE := Rect2(14, 187, 74, 19)
+const EAT := Rect2(14, 210, 74, 19)
+const CLOSE := Rect2(80, 13, 120, 19)
+const BUILD := Rect2(80, 36, 120, 19)
+const MASKS := {"bag": Vector2(267, 3), "dial": Vector2.ZERO, "bar": Vector2(0, 285)}
 var _last_tap := [-1, 0]
 var selected := 0
 var _moving := -1
@@ -283,6 +294,7 @@ func _have(id: String) -> int:
 
 func _draw_frames(c: Control) -> void:
 	_hot.clear()
+	_solid.clear()
 	_art.clear()
 	if info.is_empty():
 		return
@@ -313,12 +325,13 @@ func _draw_field(c: Control) -> void:
 		var id := _id(cell)
 		var at := _well(i)
 		var chosen: bool = info["place"] == i
+		var well := Rect2(at.round() - Vector2(11, 11), Vector2(22, 22))
 		if _takes(cell) and _cell_at(_over) == cell:
-			var well := Rect2(at.round() - Vector2(11, 11), Vector2(22, 22))
-			c.draw_rect(well, Color("405352"))
-			c.draw_rect(well, Pixels.COOL, false, 1.0)
-		elif chosen or (mode == Mode.POUCH and selected == cell):
-			c.draw_rect(Rect2(at.round() - Vector2(11, 11), Vector2(22, 22)), Pixels.GOLD if chosen else Pixels.SILK, false, 1.0)
+			var inside := well.grow(-1.0) if chosen else well
+			c.draw_rect(inside, Color("405352"))
+			c.draw_rect(inside, Pixels.COOL, false, 1.0)
+		if chosen or (mode == Mode.POUCH and selected == cell):
+			c.draw_rect(well, Pixels.GOLD if chosen else Pixels.SILK, false, 1.0)
 		if chosen:
 			Pixels.px(c, at.x - 1, 308, Pixels.GOLD, 3, 2)
 		if id != "":
@@ -522,14 +535,18 @@ var _notes: Array = []
 
 
 func _draw_pouch(c: Control) -> void:
-	_button(c, Rect2(80, 13, 120, 19), "%s  Close pouch" % Controls.key("pouch"), func(): go(Mode.FIELD))
-	_button(c, Rect2(80, 36, 120, 19), "Look inside" if _build else "Build or craft", func(): _build = not _build, _build)
+	_pouch_panels()
+	_button(c, CLOSE, "%s  Close pouch" % Controls.key("pouch"), func(): go(Mode.FIELD))
+	_button(c, BUILD, "Look inside" if _build else "Build or craft", func(): _build = not _build, _build)
 	if _build:
 		_draw_building(c)
 	else:
 		_draw_pocket(c)
-	Pixels.box(c, Rect2(312, 337, 244, 18))
-	Pixels.text(c, 434, 343, "Drag items or the web  /  Esc: put back", Pixels.SILK)
+	Pixels.box(c, HINT)
+	var hint := "Drag items or the web / Shift: half"
+	if not _carry.is_empty():
+		hint = "Drop" if _over_world(_over) else "Wheel: how many / Esc: put back"
+	Pixels.text(c, 434, 343, hint, Pixels.SILK if _carry.is_empty() else Pixels.COOL)
 	if not _carry.is_empty():
 		_icon(_item(_carry["id"]), _over.x, _over.y, 21)
 		var count := str(_carry["n"])
@@ -542,7 +559,7 @@ func _draw_pouch(c: Control) -> void:
 
 
 func _draw_pocket(c: Control) -> void:
-	Pixels.frame(c, Rect2(13, 77, 232, 104))
+	Pixels.frame(c, POUCH_FRAME)
 	Pixels.text_from(c, 27, 87, "Pouch", Pixels.GOLD, 9)
 	var used := (info["bag"] as PackedStringArray).size() - (info["bag"] as PackedStringArray).count("")
 	Pixels.text(c, 205, 87, "%d / %d" % [used, info["bag"].size()], Pixels.DIM)
@@ -562,12 +579,12 @@ func _draw_pocket(c: Control) -> void:
 		var last := _status(id)
 		Pixels.text(c, 130, 165, last[0], last[1])
 	if selected < 29:
-		_button(c, Rect2(14, 187, 74, 19), "Centre", func(): _fly(_middles[selected]))
-	_button(c, Rect2(92, 187, 74, 19), "Home", func(): _fly(Vector2.ZERO))
+		_button(c, CENTRE, "Centre", func(): _fly(_middles[selected]))
+	_button(c, HOME, "Home", func(): _fly(Vector2.ZERO))
 	if id != "":
 		Pixels.text(c, 167, 216, "1-4: put it in the hotbar", Pixels.SILK)
 	if _edible(id):
-		_button(c, Rect2(14, 210, 74, 19), "Eat" if goods[id]["health"] > 0.0 else "Drink", func(): world.eat_pocket(selected))
+		_button(c, EAT, "Eat" if goods[id]["health"] > 0.0 else "Drink", func(): world.eat_pocket(selected))
 
 
 func _about(id: String) -> String:
@@ -596,7 +613,7 @@ func _hand_recipes() -> Array:
 
 
 func _draw_building(c: Control) -> void:
-	Pixels.frame(c, Rect2(13, 59, 232, 222))
+	Pixels.frame(c, BUILD_FRAME)
 	Pixels.text_from(c, 27, 69, "Build or craft", Pixels.GOLD, 9)
 	Pixels.rule(c, 26, 81, 206)
 	var y := 89
@@ -671,7 +688,7 @@ func _draw_grafting(c: Control) -> void:
 	Pixels.rule(c, 496, 31, 124)
 	_icon(_item(makes), 558, 56, 40)
 	var y := 82
-	for line in Pixels.wrap("Takes grafts. Yours at once" if makes == "ash_wand" else _about(makes), 21):
+	for line in Pixels.wrap(_about(makes), 21):
 		Pixels.text(c, 558, y, line)
 		y += 10
 	_draw_needs(c, r, Vector2(502, 122), 2, 60)
@@ -865,6 +882,42 @@ func _left(cell: int) -> int:
 	return _n(cell) - (_carry["n"] if _carry.get("cell", -1) == cell else 0)
 
 
+func _pouch_panels() -> void:
+	_solid.assign([HINT, CLOSE, BUILD, BUILD_FRAME if _build else POUCH_FRAME])
+	if not _build:
+		_solid.append(HOME)
+		if selected < 29:
+			_solid.append(CENTRE)
+		if _edible(_id(selected)):
+			_solid.append(EAT)
+		if _id(selected) != "":
+			_solid.append(Rect2(90, 210, 155, 19))
+	if info["notice"] != "":
+		var width := Pixels.wide(info["notice"])
+		_solid.append(Rect2(318 - width / 2.0, 72, width + 4, 11))
+
+
+func _over_world(at: Vector2) -> bool:
+	if mode != Mode.POUCH or not Rect2(Vector2.ZERO, size).has_point(_corner() + at * _scale()):
+		return false
+	if at.distance_to(_middle) <= PANE_R or _cell_at(at) >= 0:
+		return false
+	for rect in _solid:
+		if rect.has_point(at):
+			return false
+	for button in _hot:
+		if button[0].has_point(at):
+			return false
+	for name in MASKS:
+		if not _masks.has(name):
+			_masks[name] = _picture(name).get_image()
+		var mask: Image = _masks[name]
+		var pixel := Vector2i((at - MASKS[name]).floor())
+		if Rect2i(Vector2i.ZERO, mask.get_size()).has_point(pixel) and mask.get_pixelv(pixel).a > 0.5:
+			return false
+	return true
+
+
 func _let_go(at: Vector2) -> void:
 	info = world.living_info()
 	_check_source()
@@ -873,6 +926,8 @@ func _let_go(at: Vector2) -> void:
 		if _takes(to):
 			world.shift_pocket(_carry["cell"], to, _carry["n"])
 			selected = to
+		elif to < 0 and _over_world(at):
+			world.drop_pocket(_carry["cell"], _carry["n"])
 		info = world.living_info()
 	_put_back()
 
@@ -891,7 +946,9 @@ func _motion(at: Vector2) -> void:
 				_put_back()
 				return
 			selected = cell
-			_carry = {"kind": "pocket", "cell": cell, "id": _id(cell), "n": _n(cell)}
+			var n := _n(cell)
+			_carry = {"kind": "pocket", "cell": cell, "id": _id(cell), "n": ceili(n / 2.0) if _press["half"] else n}
+			_pouch_panels()
 			return
 	if _press["cell"] < 29:
 		var z := ((at - _middle) / PANE_R).limit_length(0.965)
@@ -922,6 +979,10 @@ func _gui_input(event: InputEvent) -> void:
 	if not event is InputEventMouseButton:
 		return
 	var button: int = event.button_index
+	if event.pressed and not _carry.is_empty() and button in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
+		var step := 1 if button == MOUSE_BUTTON_WHEEL_UP else -1
+		_carry["n"] = clampi(_carry["n"] + step, 1, _n(_carry["cell"]))
+		return
 	if button not in [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT]:
 		return
 	if event.pressed:
@@ -942,7 +1003,7 @@ func _gui_input(event: InputEvent) -> void:
 		if _flight:
 			_flight.kill()
 		var z := ((at - _middle) / PANE_R).limit_length(0.965)
-		_press = {"from": at, "cell": cell, "id": _id(cell), "button": button, "anchor": project(z, -_focus), "moved": false}
+		_press = {"from": at, "cell": cell, "id": _id(cell), "button": button, "half": event.shift_pressed, "anchor": project(z, -_focus), "moved": false}
 	elif button == _press.get("button"):
 		_motion(at)
 		if not _carry.is_empty():
