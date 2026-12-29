@@ -1,6 +1,6 @@
 # The wand web
 
-Status: approved on 2026-12-28. Nothing here is built yet. See the
+Status: approved on 2026-12-28. Built. See the
 [plan](../plans/2026-12-28-wand-web.md).
 
 "Decided" marks what the user chose. "My call" marks what was filled in while writing and
@@ -216,8 +216,9 @@ Categories say what happens, and never forbid anything (decided).
 - **Silk and Gravity** are aimed. They hold or lift every creature in their cast range, but
   not you. With none there, they move you as today: a strand to glide along, or a pull.
   Where they hatch, the same happens at that place.
-- **Creatures with Perception** notice you from twice as far and pursue you twice as far. **With Glide,** Impulse throws
-  them twice as far and falling doesn't hurt them (my call).
+- **Creatures with Perception** notice you from twice as far and pursue you twice as
+  far. **With Glide,** Impulse throws them twice as far and falling doesn't hurt them (my
+  call).
 - **Bind** cast from elsewhere grows away from the surface, as it does today where a bolt
   lands.
 - Sail is called Glide everywhere it is shown. Its name in saves stays.

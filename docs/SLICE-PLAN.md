@@ -93,7 +93,7 @@ bark fragments, dried roots, insect legs, tiny mushrooms.
 - **Health and mana, nothing else.** Food heals, sap refills the wand. Wands refill only in the hotbar. An empty wand glows weakly while held.
 - **Moving:** walk, run, a short jump, and steps over small ledges, on any
   side of a branch.
-- **Keys.** Press 1–4 to select a place, or press the selected key again to free your hand. Left and right cast the held wand’s two spells. Either button eats or drinks one piece per press. F toggles the held wand’s continuous spell. E uses a nearby station first. Otherwise it picks up a fallen twig, stuck seed or glowing mushroom in reach. I opens the pouch.
+- **Keys.** Press 1–4 to select a place, or press the selected key again to free your hand. Left and right cast what the held wand has on them, again and again while you hold the button. Either button eats or drinks one piece per press. With wood in your hand, the left button strikes. E uses a nearby station first. Otherwise it picks up a fallen twig, stuck seed or glowing mushroom in reach. I opens the pouch.
 - **Hotbar.** All four places accept any item. Select a stack in the pouch and press 1–4 to move it. Pickups top up hotbar stacks before filling pockets. Crafting spends from pockets first. Charms only work in pockets. Death leaves both containers intact.
 
 
@@ -101,31 +101,41 @@ bark fragments, dried roots, insect legs, tiny mushrooms.
 
 ## Wand and spells
 
-You start with a twig wand selected in place 1. It holds Light and Sever and cannot be changed. Each wand keeps its own spells and mana even when dropped. Only a held wand casts. Sap and stations use the held wand or the first wand in the hotbar. If you lose your wand, pick up three twigs and make a replacement by hand in the pouch. At the grafting station a twig wand becomes the **ash wand**, with four sockets that never move:
+You start with a twig wand selected in place 1: Sever on the left button, Light on Continuous. Each wand keeps its own spells and mana even when dropped. Only a held wand casts. Sap and stations use the held wand or the first wand in the hotbar.
 
-| Socket | When it acts |
-| --- | --- |
-| Primary | Left mouse |
-| Secondary | Right mouse |
-| Continuous | Always, while it is on |
-| On hit | Where a Bolt lands |
+**A wand is a web of knots.** Every knot has a direction, and you turn it by hand to point at the next one. A press sends a pulse from the button's knot along the arrows. Any spell can go anywhere. The whole design is [the wand web](superpowers/specs/2026-12-28-wand-web-design.md).
 
-The grafting station can only fill the secondary socket. **The spider loom
-fills all four.** Taking a graft out gives it back.
+| Cast type | When | What it does to the spells after it |
+| --- | --- | --- |
+| Left | Left mouse, hold to repeat | Nothing |
+| Right (ash wand) | Right mouse, hold to repeat | Double power and duration, 1.5 times the range, 2.5 times the mana, 4 times the recharge |
+| Continuous | Always, while the wand is held | A tenth of the power and duration, 0.3 of the range, 0.4 of the mana, a quarter of the recharge |
+
+The twig wand has 8 open cells, the **ash wand** 15. The grafting station exchanges knots on a wand. **Only the spider loom** places, moves and turns them.
 
 | Spell | From | What it does | Mana |
 | --- | --- | --- | --- |
-| Light | First wand | Shows the ground around you | 0.6 a second |
+| Light | First wand | Shows the ground around you, or where it is cast, for 5 s | 0.3 |
 | Sever | First wand | Cuts what grows, and creatures, up close | 4 |
 | Bind | The tree | Grows a platform from where you stand. It pulls you toward itself | 15 and 2 wood |
-| Bolt | Threadling | Flies and hurts, and sets off the socket "on hit" | 12 |
-| Silk | Weaver | A strand between you and what you aim at, to glide along. Holds a creature for 5 s | 15 |
+| Bolt | Threadling | Flies and hurts | 12 |
+| Silk | Weaver | A strand between you and what you aim at, to glide along. Holds creatures for 5 s | 15 |
 | Impulse | Centipede | Throws everything near the point you aim at away from it, you too | 20 |
-| Perception | Filter feeder | Shows currents, and living things in the dark | 3 a second |
+| Perception | Filter feeder | Shows currents, and living things in the dark, for 5 s | 5 |
 | Gravity | Cradle beetle | What you aim at pulls you until you land there. Lifts creatures | 30 |
-| Sail | Mayfly | For 10 s you fall slowly, and a current carries you | 4 |
+| Glide | Mayfly | For 4 s you fall slowly, and a current carries you | 1 |
 
-**Currents** lead to other trees, and riding one out with Sail is how you leave
+| Other knot | What it does |
+| --- | --- |
+| Swift, Heavy, Wide, Lasting, Frugal | Change the numbers of the next spell |
+| Fork | Splits the pulse in two |
+| Hatch | The rest happens where the last spell hits |
+| Late Bloom | The rest happens a second later, where the last spell is then |
+| Empty knot | Ends the line. Holds a place that the grafting station can fill |
+
+**Never without Sever:** wood in the hand strikes. It cuts what grows within 2.2 m and hurts creatures, slowly and without mana. If you lose your wand, make a new one by hand from three wood. It has no spells, and Sever takes 2 chitin and 1 sap.
+
+**Currents** lead to other trees, and riding one out with Glide is how you leave
 yours. You can only see them with Perception. How they run is in
 [the plan for trees and currents](ESSENCE-PLAN.md).
 
@@ -144,7 +154,12 @@ animal.
 | --- | --- |
 | Ash wand | Twig wand, 3 heartwood, 2 fibre, 1 amber |
 | Bind | 2 heartwood, 1 seed, 2 sap |
-| Bolt, Silk, Impulse, Perception, Gravity | The organ of its creature, 1 sap, 1 glowcap |
+| Bolt, Silk, Impulse, Perception, Gravity, Glide | The organ of its creature, 1 sap, 1 glowcap |
+| Light; Sever | 1 glowcap, 1 sap; 2 chitin, 1 sap |
+| Swift; Wide | 2 leaves, 1 spores, 1 sap; 2 moss, 1 spores, 1 sap |
+| Heavy; Frugal; Lasting | 3 minerals, 1 sap; 2 lichen, 1 sap; 2 resin, 1 amber |
+| Fork; Hatch | 2 wood, 1 fibre, 1 amber; 1 seed, 1 chitin, 1 sap |
+| Late Bloom | 2 seeds, 1 glowcap, 1 sap |
 | Sap flask | 2 sap, 1 resin |
 | Ember seed | 2 seeds, 2 fruit, 1 resin |
 | Sap heart | 3 sap, 1 amber, 2 moss |
@@ -225,7 +240,8 @@ Playing it through added these rules:
    of new models, all growths.
 2. (done) **Growths.** Patches, zones, drawing in batches, cutting, growing
    back, saving, the search for the start.
-3. (done) **Wand, health and mana.** Sockets, all eight spells, food and sap.
+3. (done) **Wand, health and mana.** All eight spells, food and sap. Later the
+   sockets became [a web](superpowers/specs/2026-12-28-wand-web-design.md).
 4. (done) **Stations and pouch.** Recipes, organs, charms and neighbours.
 5. (done) **Creatures.** Five kinds, homes, organs.
 6. (done) **Interface.** Wells, compass, pouch, grafting station, loom.

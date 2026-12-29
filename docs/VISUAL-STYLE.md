@@ -67,7 +67,7 @@ Start with a familiar organism and one adaptation. Let the player see the action
 | C3 Retort centipede | Impulse: gives the spell that throws things away from a point | A travelling contraction makes its segments readable. |
 | Threadling | Small bolts: gives the Bolt spell | A little spider with a raised, glowing needle. It backs away, stops for breath and shoots. |
 | Filter feeder | Perception: gives the spell that shows currents | A stalk with a fan of combs and one calm eye. It turns away and folds up. Near a current its combs stand across the flow. |
-| Mayfly | Currents: gives the Sail spell | 1.5 m long, with two tall pale wings like sails and long threads for a tail. It sits with its head toward the current, and flees into it when hurt. |
+| Mayfly | Currents: gives the Glide spell | 1.5 m long, with two tall pale wings like sails and long threads for a tail. It sits with its head toward the current, and flees into it when hurt. |
 | Ants | Farming | Tend shoots in sheltered galleries. |
 | Bees | Alchemy | Gather and refine sap. A station can communicate its function without resembling a honeycomb. |
 
@@ -83,11 +83,11 @@ Keep dark moving parts separate from the shell and pale cutting edges clear of t
 
 **Pouch items.** Build a small 3D object first. Derive the pickup, inspection view and inventory portrait from the same model. Keep the camera and lighting consistent across a set. Angle the object to expose its identifying feature, such as a cut end, liquid line or unfurling tip. Physical equipment can have bindings, a cork, a cast collar or brass fittings.
 
-**Spells.** Show a living process or natural structure that performs the action. Avoid manufactured tools, nautical anchors, scissors and other human-made pictograms. The wand can appear in the equipment dock. The Root node gets its own living symbol. Preserve mechanical names so the trace stays understandable.
+**Spells.** Show a living process or natural structure that performs the action. Avoid manufactured tools, nautical anchors, scissors and other human-made pictograms. The wand can appear in the equipment dock. The cast types share one living symbol, told apart by a letter or a ring. Preserve mechanical names so the steps stay understandable.
 
 | Action | Proposed silhouette | Meaning |
 | --- | --- | --- |
-| Root | Germinating seed with two leaves | Begin a pulse |
+| Cast type | Germinating seed with two leaves. L, R, or a ring for Continuous | Begin a pulse |
 | Fork | Branching coral with two bright tips | Copy to both arms |
 | Swift | Swept moth wing | Accelerate a shot |
 | Heavy | Stone cupped in roots | Double power and slow the recharge |
@@ -99,7 +99,7 @@ Keep dark moving parts separate from the shell and pale cutting edges clear of t
 | Hatch | Whorled shell | Carry a continuation to impact |
 | Silk | Cocoon paying out one strand | Launch a line |
 | Anchor | Roots gripping a stone | Pin at the hit |
-| Cut | Paired mandibles around broken silk | Clear a socket |
+| Cut | Paired mandibles around broken silk | Take a knot out |
 
 Render item and spell portraits at higher resolution than their surrounding GUI. Keep the broad shapes simple. Preserve the source resolution when reducing decorative detail. The current review atlas is 1,254 × 1,254 RGBA with four rows of four. Inspect 64 px and 32 px crops and the smallest outer pockets.
 
@@ -121,14 +121,16 @@ Keep the centre clear. The round red health and amber mana wells share a copper 
 
 | [Rootpack · open pouch](visual/Pouch.png) | [Living Weave · spider loom](visual/Loom.png) |
 | --- | --- |
-| A loose leather mouth, visible lining and slack silk. Emphasise stacks, shared edges and the passive effect of moving an item. | Seven structural points follow the web. Use taut threads, visible tension and directed outputs. Wand programming is available only at a spider loom. |
-| Drag an item to move it. Drag an empty pocket or the rim, or use the right button, to change the centre. | Drag to change the centre without editing the spell. Retain the wand and selection while inspecting a branch. |
+| A loose leather mouth, visible lining and slack silk. Emphasise stacks, shared edges and the passive effect of moving an item. | Seven structural points follow the web. Use taut threads, visible tension and directed outputs. Webs are built only at a spider loom. |
+| Drag an item to move it. Drag an empty pocket or the rim, or use the right button, to change the centre. | Drag a knot from the list or from cell to cell. Drag an empty cell or the rim, or use the right button, to change the centre. |
 
 Keep each view's centre independent. Provide a way to focus a cell and return home. Neither frame carries a spider logo. The silk and the geometry identify its maker.
 
 Both networks use the regular H² {7,3} tiling. In a Poincaré disk, three heptagons meet at 120 degrees. Geodesic edges follow diameters or circular arcs orthogonal to the boundary. The centre and first two rings contain 29 cells. Only shared edges connect. A heptagon has no directly opposite edge.
 
-In Living Weave, trace the pulse from Root through sequential modifiers. Fork copies pending modifiers. Hatch carries a continuation to impact. Distinguish branches by labels as well as colour. Show consumed modifiers and termination. A useful test sends Swift into Thorn on one arm and Hatch into Silk followed by Anchor on the other. Keep programming independent of the four quick-access tools. Costs and loop rules remain open.
+In Living Weave, every knot shows where it points. An arrow that leads to a knot is gold, and its head lies inside the next cell, so a line reads from knot to knot. One that leads nowhere is duller, stays in its own cell and ends in a bar. Closed cells are darker than open ones and take nothing. The wheel turns the knot under the cursor or the one you hold. Point at a cast type or a step to light its line.
+
+The steps on the right come from the same rules as the cast: modifiers beside the spell they change, crossed out where they change nothing but the mana, arms and hatches indented and lettered, the mana of each spell and of the whole, and why each path ends. A loop shows its second round with the doubled cost. Everything must read in grey and at the smallest readable cell. Numbers and rules are in [the wand web](superpowers/specs/2026-12-28-wand-web-design.md).
 
 ### Menu
 

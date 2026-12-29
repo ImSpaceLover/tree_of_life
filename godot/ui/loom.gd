@@ -300,7 +300,7 @@ func _details(c: Control, steps: Array) -> void:
 		return
 	_icon(c, id, Vector2(563, 37), 34)
 	Pixels.text(c, 563, 57, _name(id), Pixels.GOLD)
-	var about := sheet._about(id)
+	var about := sheet._about(id).trim_prefix("Graft. ")
 	match id:
 		"left": about = "Cast with " + Controls.key("dig")
 		"right": about = "Cast with " + Controls.key("fill")

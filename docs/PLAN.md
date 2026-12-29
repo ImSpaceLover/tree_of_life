@@ -393,7 +393,8 @@ The seed is `player::FieldQuery` (`at`, `gravity`, `max_step`) on
   - adjacency recipes, set bonuses, triads;
   - sorting by sectors; search;
   - ring upgrades.
-- **Wand rules:**
+- **Wand rules** (replaced by
+  [the wand web](superpowers/specs/2026-12-28-wand-web-design.md)):
   - spell + rotation 0–6; edge arrows: Next, On hit/timer, On expire;
   - the root is the centre;
   - modifiers apply to the subtree they feed;

@@ -215,7 +215,7 @@ pub static GOODS: &[Good] = &[
         "graft_light",
         "Light",
         "graft_light",
-        "Graft. Shines all the time",
+        "Graft. Lights what is around it",
     ),
     one(
         "graft_sever",

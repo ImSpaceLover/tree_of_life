@@ -7,7 +7,7 @@ Where this plan and an older one disagree, this one holds. The look is in the
 1. **Ground** (done): large patches of moss and lichen, deeper textures.
 2. **Trees** (done): generator 3, half the size, with new fruits and flowers.
 3. **Currents** (done): straight lines through all of space, and who lives in them.
-4. **Wand:** a web of knots instead of sockets.
+4. **Wand** (done): a web of knots instead of sockets.
 
 ---
 
@@ -68,7 +68,7 @@ that were caught in it.
   goes through its thickest part. So currents lead to other trees, and later
   to other things. The old ones from fruit to fruit are gone.
 - **Never seen by eye.** Perception shows them for a short time.
-- **They move nothing.** Only the spell Sail lets you ride: a rail while it
+- **They move nothing.** Only the spell Glide lets you ride: a rail while it
   lasts, 110 m/s with the flow and half of that against it. Wood blocks you:
   you land, and walk around it.
 - **Where one goes through the bark**, seeds that drifted in it got stuck and
@@ -76,7 +76,7 @@ that were caught in it.
   lean with the flow. From afar it is only a little greener.
 - **The mayfly** lives there: 1.5 m long, wings like tall sails, long threads
   for a tail. It sits facing the current, is shy, and flees into the stream
-  when hurt. Its organ gives Sail.
+  when hurt. Its organ gives Glide.
 - **Filter feeders** live there too, with their combs turned into the flow,
   as well as near fruits.
 - **You wake up** 500–1,000 m from where the current leaves the trunk, and at
@@ -84,7 +84,7 @@ that were caught in it.
 
 ---
 
-## 4. The wand is a web
+## 4. The wand is a web (done)
 
 The full design is [the wand web](superpowers/specs/2026-12-28-wand-web-design.md).
 The picture is the [loom](visual/Loom.png). There are no sockets. Every spell has
@@ -106,7 +106,7 @@ Light and Glide. As an example:
 | Continuous | None: always, while the wand is selected in the hotbar | 0.1 | 0.1 | 0.3 | 0.4 | 0.25 |
 
 **Spells** are Light, Sever, Bind, Bolt, Silk, Impulse, Gravity, Perception
-and Glide (in the game it is still called Sail). Each is written once and does
+and Glide. Each is written once and does
 one thing, wherever it is. Any spell can go anywhere.
 
 **Categories** say how spells work together. They never forbid anything.
@@ -212,10 +212,8 @@ crafting stations that you place. There is no hammer or other item for it.
 1. Ground (done).
 2. Several worlds and their saves (done).
 3. Generator 3: size, distance, fruits, flowers, heat (done).
-4. Currents, the place they go through, the mayfly, Sail (done). Until step 5
-   Sail sits in a socket like the other spells, and Perception costs 3 mana a
-   second.
-5. The web.
+4. Currents, the place they go through, the mayfly, Glide (done).
+5. The web (done).
 6. Several wands, splinters, health for what grows.
 7. Building.
 8. Base life: hiding, spawn points, creatures that attack walls, farming.

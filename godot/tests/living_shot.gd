@@ -66,6 +66,11 @@ func _run() -> void:
 		print("SMOKE OK")
 		quit()
 		return
+	if "--web" in OS.get_cmdline_user_args():
+		await _webs(main.hud.living)
+		print("SMOKE OK")
+		quit()
+		return
 	await _shot("field")
 	for line in ["give piece_wood 20", "give piece_heartwood 9", "give fibre 9", "give piece_resin 6", "give amber 3", "give sap 7", "give seed 3", "give silk 9",
 			"give organ_silk 1", "give organ_needle 1", "give glowcap 3", "give fruit 4", "give moss 5", "give graft_bolt 1", "give graft_gravity 1", "give graft_silk 1", "give organ_sail 1", "give graft_sail 1", "give sap_heart 1", "give ember_seed 1"]:
@@ -227,3 +232,60 @@ func _grafting(living: Living) -> void:
 	living._knot = 3
 	print("take with full pouch ", w.graft(3, -1), w.living_info().notice)
 	await _shot("full_pouch")
+
+
+# What webs do in the world: Light on and off, a Bolt that leaves a light, one that
+# gives a creature Perception, and a strike with wood.
+# tools/screenshots.sh <dir> tests/living_shot.gd --web
+func _webs(living: Living) -> void:
+	var w = main.world
+	w.console("order 0 0")
+	await _shot("light_on")
+	w.console("give piece_wood 12")
+	w.shift_pocket(w.living_info().bag.find("piece_wood"), 30, 1)
+	w.select_place(1)
+	await _ticks(40)
+	await _shot("light_off")
+	w.inject_input({"dig": true})
+	await _ticks(5)
+	await _shot("strike")
+	w.select_place(0)
+	for item in ["piece_wood", "piece_heartwood", "fibre", "piece_resin", "amber", "silk", "organ_silk"]:
+		w.console("give %s 12" % item)
+	print("grafting ", w.craft("grafting"), " ash ", w.craft("ash_wand"))
+	await _face_other()
+	print("loom ", w.craft("loom"))
+	for id in ["bolt", "hatch", "light", "perception"]:
+		w.console("give graft_%s 1" % id)
+	living.info = w.living_info()
+	w.weave_turn(1, -1)
+	for p in [["bolt", 11, 6], ["hatch", 2, 6], ["light", 3, 0]]:
+		print(p[0], w.weave_put(p[1], w.living_info().bag.find("graft_" + p[0])), w.weave_turn(p[1], p[2]))
+	await _turn(PI / 2.0)
+	w.inject_input({"pitch": -0.3})
+	print("creatures before ", w.creatures().size())
+	w.console("spawn beetle")
+	await _ticks(60)
+	await _shot("before")
+	w.inject_input({"dig": true})
+	await _ticks(60)
+	await _shot("bolt_light")
+	await _turn(-PI / 2.0)
+	print("perception ", w.weave_put(3, w.living_info().bag.find("graft_perception")))
+	await _turn(PI / 2.0)
+	await _ticks(320)
+	w.inject_input({"dig": true})
+	await _ticks(60)
+	await _shot("keen")
+
+
+func _turn(by: float) -> void:
+	for i in 10:
+		main.world.inject_input({"yaw": by / 10.0})
+	await _ticks(20)
+
+
+func _ticks(n: int) -> void:
+	var start = main.world.living_info().tick
+	while main.world.living_info().tick - start < n:
+		await process_frame
