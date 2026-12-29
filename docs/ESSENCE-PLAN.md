@@ -200,13 +200,14 @@ crafting stations that you place. There is no hammer or other item for it.
 - **Bind** makes the spectral pieces in an area real. That takes mana, and what
   they are made of from the pouch.
 - **Some heartwood splinters are a wand** (done) with two cells: Primary, and Bind,
-  which can be taken out. The chance is small, and higher until you have one. See
+  which you can drag back to the spell inventory. The chance is 100% while there
+  are none in the pouch, hotbar or on the ground, then 15%. See
   [the splinter wand](superpowers/specs/2026-12-29-splinter-wand-design.md). Finding
   the first is like the first tree in Minecraft, and will unlock the build menu.
 - **Nothing drops only the first time,** and nothing you can lose is needed to get
   it back. Should you ever be without Sever, a fallen twig does what it does. This
   only prevents dead ends.
-- **What grows has health** and has to be broken. Only fallen twigs, stuck seeds
+- **What grows has health** (done) and heals if left alone. Only fallen twigs, stuck seeds
   and small glowing mushrooms are simply picked up.
 - **No piece is another one turned.** There is no single direction of gravity, so
   a wall and a floor are the same piece, and every piece can be turned any way.
@@ -226,7 +227,7 @@ crafting stations that you place. There is no hammer or other item for it.
 3. Generator 3: size, distance, fruits, flowers, heat (done).
 4. Currents, the place they go through, the mayfly, Glide (done).
 5. The web (done).
-6. Splinter wand (done). Then other wands, and health for what grows.
+6. Splinter wand and health for what grows (done). Then other wands.
 7. Building.
 8. Base life: hiding, spawn points, creatures that attack walls, farming.
 

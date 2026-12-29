@@ -125,7 +125,7 @@ float a = 0.22 * share + 0.25 * exp(-6.0 * since) * sin(38.0 * since);
 
 ### Task 4: Guides, all checks, push
 
-- [ ] **Step 1: Guides.** `docs/SLICE-PLAN.md`: the row for Sever, "Never without Sever" (wood takes 10 a hit), and the two tables of the spec next to the table of growths. `docs/ESSENCE-PLAN.md`: mark "What grows has health" as done, and "health for what grows" in item 6 of the order. `docs/VISUAL-STYLE.md`: a hit shows as shaking, pieces and a lean, never as a bar.
+- [x] **Step 1: Guides.** `docs/SLICE-PLAN.md`: the row for Sever, "Never without Sever" (wood takes 10 a hit), and the two tables of the spec next to the table of growths. `docs/ESSENCE-PLAN.md`: mark "What grows has health" as done, and "health for what grows" in item 6 of the order. `docs/VISUAL-STYLE.md`: a hit shows as shaking, pieces and a lean, never as a bar.
 - [ ] **Step 2: Everything once more.** `cargo fmt --all -- --check`; `cargo clippy --workspace --all-targets -- -D warnings`; `cargo test --release --workspace`; `cargo run --release -p h3-cli -- probe budget`; every `godot/tests/*_test.gd` with `tools/smoke.sh`. Run `view_test.gd` alone, because load makes it flaky.
 - [ ] **Step 3: Commit, push once,** and check that both workflows for that commit succeed: `gh api repos/ImSpaceLover/tree_of_life/commits/<sha>/check-runs`.
 - [ ] **Step 4: Report** in plain words: how many hits things take, what you see, which numbers are guesses, what you didn't check, and a picture. Give the link to the Windows build of that commit.

@@ -81,10 +81,36 @@ stations change.
 | Mineral nodule, lichen cluster | Minerals, lichen | Lichen |
 | Shed beetle shell | Chitin | Open bark, rare |
 | Spider silk bundle | Silk | Around the Weaver, rare elsewhere |
-| Heartwood splinter | Heartwood, or rarely a [splinter wand](superpowers/specs/2026-12-29-splinter-wand-design.md) | Cracks |
+| Heartwood splinter | Heartwood or a [splinter wand](superpowers/specs/2026-12-29-splinter-wand-design.md) | Cracks |
 
 Decoration without use or collision: splinters, fallen leaves, dirt clumps,
 bark fragments, dried roots, insect legs, tiny mushrooms.
+
+The first heartwood splinter always gives a splinter wand. While a splinter wand
+is in the hotbar, in the pouch or lying on the ground, the chance is 15%.
+Lose the last one and the next is guaranteed again.
+
+### What grows has health
+
+Only the last hit gives you the harvest. If the pouch has no room, the growth
+keeps its remaining health. Five seconds after a hit, it starts to heal by
+2 a second. Damage clears on reload. E still picks up fallen twigs, stuck
+seeds and glowing mushrooms in one go.
+
+| Health | What | Hits of Sever at normal power |
+| --- | --- | --- |
+| 20 | Moss, stalks, mushrooms, ferns, lichen, seedlings, bark flakes, sap blisters | 1 |
+| 40 | Twigs, stuck seeds, bast, resin, amber | 2 |
+| 60 | Shelf fungus, beetle shells, silk bundles | 3 |
+| 90 | Saplings, mineral nodules | 4 |
+| 120 | Heartwood splinters | 5 |
+
+| Hit | Takes at normal power | Where |
+| --- | --- | --- |
+| Sever | 25 | What you aim at, or 2.2 m around the place where it hatches |
+| Wood in the hand | 10 | What you aim at |
+| Bolt | 12 (40 from creatures) | 1.2 m around where it lands. What you can't walk through stops it |
+| Impulse | 7.5 (15 from creatures) | All its reach |
 
 ---
 
@@ -118,7 +144,7 @@ The twig wand has 8 open cells, the **ash wand** 15, and the **splinter wand** 2
 | Spell | From | What it does | Mana |
 | --- | --- | --- | --- |
 | Light | First wand | Shows the ground around you, or where it is cast, for 5 s | 0.3 |
-| Sever | First wand | Cuts what grows, and creatures, up close | 4 |
+| Sever | First wand | Takes 25 health from a growth at normal power. Also hurts creatures up close | 4 |
 | Bind | The tree | Grows a platform from where you stand. It pulls you toward itself | 15 and 2 wood |
 | Bolt | Threadling | Flies and hurts | 12 |
 | Silk | Weaver | A strand between you and what you aim at, to glide along. Holds creatures for 5 s | 15 |
@@ -135,7 +161,7 @@ The twig wand has 8 open cells, the **ash wand** 15, and the **splinter wand** 2
 | Late Bloom | The rest happens a second later, where the last spell is then |
 | Empty knot | Ends the line, so its own arrow is always cut. Holds a place that the grafting station can fill |
 
-**Never without Sever:** wood in the hand strikes. It cuts what grows within 2.2 m and hurts creatures, slowly and without mana. If you lose your wand, make a new one by hand from three wood. It has no spells, and Sever takes 2 chitin and 1 sap.
+**Never without Sever:** wood in the hand strikes. Each strike takes 10 health from the growth you aim at within 2.2 m. You can strike every half second without mana. Wood also hurts creatures. If you lose your wand, make a new one by hand from three wood. It has no spells, and Sever takes 2 chitin and 1 sap.
 
 **Currents** lead to other trees, and riding one out with Glide is how you leave
 yours. You can only see them with Perception. How they run is in
