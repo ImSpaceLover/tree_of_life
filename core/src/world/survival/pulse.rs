@@ -226,25 +226,7 @@ impl Pulses {
         let own = p.wand;
         let mut todo = vec![(arm, None)];
         while let Some((arm, last)) = todo.pop() {
-            // The six-tick pause separates spells. Find a following hatch
-            // immediately, before the projectile can hit something or be lost.
-            let step = if last.is_some() {
-                let mut trial = p.shot.clone();
-                let next = advance(&p.web, p.kind, &mut trial, arm.clone());
-                if matches!(next, Step::Cast { .. }) {
-                    self.due.push(Due {
-                        at: now + SPELL_PAUSE,
-                        pulse,
-                        arm,
-                        from,
-                    });
-                    continue;
-                }
-                p.shot = trial;
-                next
-            } else {
-                advance(&p.web, p.kind, &mut p.shot, arm)
-            };
+            let step = advance(&p.web, p.kind, &mut p.shot, arm);
             match step {
                 Step::Split(a, b) => {
                     if local {
@@ -299,17 +281,7 @@ impl Pulses {
                     if local {
                         p.finish = now + SPELL_PAUSE
                     }
-                    let arm = next.cast(paid);
-                    if let Some(end) = end {
-                        todo.push((arm, Some(end)))
-                    } else {
-                        self.due.push(Due {
-                            at: now + SPELL_PAUSE,
-                            pulse,
-                            arm,
-                            from,
-                        })
-                    }
+                    todo.push((next.cast(paid), end));
                     continue;
                 }
                 Step::Hatch { after, rest } => {
@@ -408,17 +380,37 @@ mod tests {
             .mana = n;
     }
     #[test]
-    fn a_line_is_cast_in_order() {
+    fn the_second_spell_is_not_cast() {
         let mut w = fresh();
         equip(&mut w, false, &[(2, S(Bolt), 6), (3, S(Impulse), 3)]);
         step(&mut w, true, false);
         near(wand(&w).mana, 88.);
         assert_eq!(w.fight_glows().count(), 1);
-        wait(&mut w, 5);
-        assert!(state(&w).bursts.is_empty());
-        wait(&mut w, 1);
-        assert_eq!(state(&w).bursts.len(), 1);
-        near(wand(&w).mana, 68. + 6. * 0.05);
+        for i in 1..=60 {
+            wait(&mut w, 1);
+            assert!(state(&w).bursts.is_empty());
+            near(wand(&w).mana, 88. + i as f64 * 0.05);
+        }
+    }
+    /// Wands from when spells could follow each other keep their knots.
+    #[test]
+    fn a_chain_from_before_stays() {
+        let mut w = fresh();
+        equip(
+            &mut w,
+            false,
+            &[(2, S(Bolt), 6), (3, S(Light), 6), (4, S(Silk), 3)],
+        );
+        let web = wand(&w).web.clone();
+        let saved = w.save();
+        w.load(&saved).unwrap();
+        assert_eq!(wand(&w).web, web);
+        step(&mut w, true, false);
+        near(wand(&w).mana, 88.);
+        wait(&mut w, 60);
+        near(wand(&w).mana, 91.);
+        assert!(state(&w).lit.is_empty() && state(&w).worn.is_empty());
+        assert!(state(&w).ride.is_none());
     }
     #[test]
     fn holding_casts_again() {
@@ -511,28 +503,32 @@ mod tests {
     #[test]
     fn too_little_mana_skips() {
         let mut w = fresh();
-        for end in [S(Sever), Hatch] {
-            equip(
-                &mut w,
-                false,
-                &[
-                    (2, S(Bolt), 6),
-                    (3, S(Bolt), 6),
-                    (4, end, if end == Hatch { 0 } else { 3 }),
-                    (0, S(Light), 5),
-                ],
-            );
-            mana(&mut w, 15.);
-            step(&mut w, true, false);
-            wait(&mut w, 6);
-            let until = state(&w).notice_until;
-            assert!(until > w.now());
-            wait(&mut w, 6);
-            near(wand(&w).mana, 3. + 13. * 0.05);
-            assert_eq!(state(&w).notice_until, until);
-            wait(&mut w, 90);
-            assert!(state(&w).lit.is_empty() && state(&w).worn.is_empty());
-        }
+        equip(
+            &mut w,
+            false,
+            &[(2, S(Bolt), 6), (3, Hatch, 6), (4, S(Light), 3)],
+        );
+        mana(&mut w, 10.);
+        step(&mut w, true, false);
+        assert_eq!(state(&w).notice_at(w.now()), "Not enough mana");
+        wait(&mut w, 90);
+        near(wand(&w).mana, 10. + 91. * 0.05);
+        assert!(state(&w).lit.is_empty() && state(&w).worn.is_empty());
+        // the other arm goes on
+        equip(
+            &mut w,
+            true,
+            &[
+                (1, Knot::Cast(Button::Left), 0),
+                (0, Fork, 3),
+                (4, S(Bolt), 3),
+                (7, S(Sever), 3),
+            ],
+        );
+        mana(&mut w, 5.);
+        step(&mut w, true, false);
+        near(wand(&w).mana, 1.05);
+        assert_eq!(w.fight_glows().count(), 0);
     }
     #[test]
     fn a_miss_costs() {
@@ -556,43 +552,31 @@ mod tests {
     fn continuous_never_flickers() {
         for stop in 0..6 {
             let mut w = fresh();
-            // The two outer leaves 8 and 11 cannot both be visited from 5.
-            let line = [
-                (5, Knot::Cast(Button::Steady), 2),
-                (20, S(Light), 0),
-                (4, S(Light), 1),
-                (3, S(Light), 2),
-                (14, S(Light), 0),
-                (2, S(Light), 0),
-                (0, S(Light), 5),
-                (6, S(Light), 5),
-                (26, S(Light), 6),
-                (7, S(Light), 5),
-                (8, S(Light), 3),
-            ];
-            equip(
-                &mut w,
-                true,
-                if stop == 0 {
-                    &line
-                } else {
-                    &[(6, S(Light), 3)]
-                },
-            );
-            let strength = |w: &World| {
-                state(w)
-                    .worn
-                    .iter()
-                    .filter(|a| a.source.cell == if stop == 0 { 8 } else { 6 })
+            // One Light, or two behind a Fork.
+            let (line, cells): (&[_], &[u16]) = if stop == 0 {
+                (
+                    &[
+                        (5, Knot::Cast(Button::Steady), 0),
+                        (0, Fork, 3),
+                        (4, S(Light), 3),
+                        (7, S(Light), 3),
+                    ],
+                    &[4, 7],
+                )
+            } else {
+                (&[(6, S(Light), 3)], &[6])
+            };
+            equip(&mut w, true, line);
+            let of = |w: &World, cell| {
+                let worn = state(w).worn.iter();
+                worn.filter(|a| a.source.cell == cell)
                     .map(|a| a.strength(w.now()))
                     .fold(0., f64::max)
             };
-            if stop == 0 {
-                wait(&mut w, 54);
-            }
+            let strengths = |w: &World| cells.iter().map(|&c| of(w, c)).collect::<Vec<_>>();
             for _ in 0..3600 {
                 wait(&mut w, 1);
-                near(strength(&w), 1.)
+                assert_eq!(strengths(&w), vec![1.; cells.len()])
             }
             match stop {
                 0 | 1 => w.select_place(1),
@@ -608,9 +592,9 @@ mod tests {
                 _ => w.hurt(w.engine.body, 10000.),
             }
             wait(&mut w, 1);
-            assert!(strength(&w) > 0.);
+            assert!(strengths(&w).iter().all(|&x| x > 0.));
             wait(&mut w, 29);
-            near(strength(&w), 0.);
+            assert_eq!(strengths(&w), vec![0.; cells.len()]);
         }
     }
     #[test]
@@ -743,18 +727,18 @@ mod tests {
             &mut w,
             true,
             &[
-                (0, Fork, 2),
-                (2, Fork, 5),
+                (0, LateBloom, 2),
+                (2, S(Light), 6),
                 (3, S(Light), 6),
                 (4, LateBloom, 0),
-                (6, Fork, 2),
-                (7, Fork, 0),
-                (8, Fork, 0),
-                (11, LateBloom, 6),
-                (14, Fork, 0),
-                (20, Fork, 0),
+                (6, M(Lasting), 6),
+                (7, S(Light), 0),
+                (8, Hatch, 5),
+                (11, LateBloom, 4),
+                (14, Hatch, 6),
+                (20, LateBloom, 5),
                 (23, Fork, 6),
-                (26, S(Light), 6),
+                (26, Fork, 1),
             ],
         );
         for (id, _) in goods::CHARMS {

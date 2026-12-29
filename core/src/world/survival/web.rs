@@ -292,7 +292,8 @@ pub struct Shot {
 pub struct Arm {
     pub cell: u16,
     mods: Vec<Modifier>,
-    last: Option<bool>,
+    /// The last spell on this arm, and whether it was cast.
+    last: Option<(Spell, bool)>,
     visited: u32,
     // A proposed cast becomes a repeat only once its caller pays.
     pending: Option<u16>,
@@ -306,6 +307,8 @@ pub enum Why {
     Loop,
     Limit,
     NothingToHatch,
+    /// The next knot doesn't fit behind this spell.
+    Unfit(Spell),
 }
 #[derive(Debug)]
 pub enum Step {
@@ -352,11 +355,22 @@ impl Shot {
 }
 impl Arm {
     pub fn cast(mut self, done: bool) -> Self {
-        self.last = Some(done);
+        if let Some(last) = &mut self.last {
+            last.1 = done
+        }
         if done {
             self.visited = 0;
         }
         self
+    }
+}
+
+/// After a spell only a path goes on. The next spell needs a Hatch or a Late Bloom first.
+fn fits(after_spell: bool, knot: Knot) -> bool {
+    match knot {
+        Knot::Cast(_) => false,
+        Knot::Fork | Knot::Hatch | Knot::LateBloom => true,
+        _ => !after_spell,
     }
 }
 
@@ -373,7 +387,7 @@ fn walk_to_event(
     mut visit: impl FnMut(u16, Knot, &[Modifier]),
 ) -> Step {
     if let Some(cell) = arm.pending.take() {
-        if arm.last == Some(false) {
+        if matches!(arm.last, Some((_, false))) {
             shot.counts[cell as usize] -= 1;
             shot.casts -= 1;
         }
@@ -392,6 +406,11 @@ fn walk_to_event(
         let Some(Placed { knot, side }) = web.cells[cell as usize] else {
             return Step::End(Why::Open);
         };
+        // a cast type ends every line, and says so itself
+        let cast = matches!(knot, Knot::Cast(_));
+        if let Some((spell, _)) = arm.last.filter(|_| !cast && !fits(true, knot)) {
+            return Step::End(Why::Unfit(spell));
+        }
         if arm.visited & (1 << cell) != 0 {
             return Step::End(Why::Loop);
         }
@@ -419,6 +438,7 @@ fn walk_to_event(
                 *count += 1;
                 shot.casts += 1;
                 arm.pending = Some(cell);
+                arm.last = Some((spell, true));
                 return Step::Cast {
                     cell,
                     spell,
@@ -429,8 +449,8 @@ fn walk_to_event(
             }
             Knot::Hatch | Knot::LateBloom => match arm.last.take() {
                 None => continue,
-                Some(false) => return Step::End(Why::NothingToHatch),
-                Some(true) => {
+                Some((_, false)) => return Step::End(Why::NothingToHatch),
+                Some(_) => {
                     let mut after = None;
                     if knot == Knot::LateBloom {
                         let mut ticks = BLOOM;
@@ -520,7 +540,13 @@ pub fn trace(web: &Web, kind: &WandKind, button: Button) -> Trace {
                 letter += 2;
             }
             Step::Hatch { rest, .. } => arms.push((rest, depth + 1, branch, None)),
-            Step::End(r) => line.end = Some(r),
+            Step::End(r) => {
+                // no line lights the knot that isn't reached
+                if let Why::Unfit(_) = r {
+                    line.cell = EDGE
+                }
+                line.end = Some(r)
+            }
         }
         t.lines.push(line);
     }
@@ -674,12 +700,20 @@ mod tests {
     fn left(w: &Web) -> Walk {
         walk(w, Left, || true)
     }
+    fn spells(w: &Walk) -> Vec<Spell> {
+        w.casts.iter().map(|x| x.1).collect()
+    }
     fn near(x: f64, y: f64) {
         assert!((x - y).abs() < 1e-8, "{x} vs {y}")
     }
     #[test]
     fn it_goes_where_knots_point() {
-        let mut w = web(&[(1, Cast(Left), 6), (2, S(Bolt), 0), (0, S(Silk), 2)]);
+        let mut w = web(&[
+            (1, Cast(Left), 6),
+            (2, S(Bolt), 6),
+            (3, Hatch, 0),
+            (0, S(Silk), 4),
+        ]);
         let a = left(&w);
         assert_eq!(
             a.casts.iter().map(|x| x.1).collect::<Vec<_>>(),
@@ -691,6 +725,59 @@ mod tests {
         assert_eq!(left(&w).casts.len(), 1);
     }
     #[test]
+    fn one_spell_a_line() {
+        for behind in [
+            &[S(Light)][..],
+            &[M(Swift), S(Light)],
+            &[M(Swift), Hatch, S(Light)],
+            &[Empty],
+        ] {
+            let a = left(&line(&[&[S(Bolt)], behind].concat()));
+            assert_eq!(spells(&a), [Bolt], "{behind:?}");
+            assert_eq!(a.ends, [Why::Unfit(Bolt)], "{behind:?}");
+        }
+        let a = left(&line(&[S(Bolt), Hatch, M(Swift), S(Light)]));
+        assert_eq!(spells(&a), [Bolt, Light]);
+        near(a.casts[1].3, 0.39);
+        let a = left(&line(&[S(Bolt), LateBloom, S(Light)]));
+        assert_eq!(spells(&a), [Bolt, Light]);
+    }
+    #[test]
+    fn a_fork_only_splits() {
+        let a = left(&web(&[
+            (1, Cast(Left), 0),
+            (0, Fork, 3),
+            (4, S(Bolt), 3),
+            (7, S(Light), 3),
+        ]));
+        assert_eq!(spells(&a), [Bolt, Light]);
+        let a = left(&web(&[
+            (1, Cast(Left), 6),
+            (2, S(Bolt), 0),
+            (0, Fork, 3),
+            (4, S(Light), 3),
+            (7, Hatch, 1),
+            (6, S(Silk), 3),
+        ]));
+        assert_eq!(spells(&a), [Bolt, Silk]);
+        assert!(a.ends.contains(&Why::Unfit(Bolt)));
+        let a = left(&web(&[
+            (1, Cast(Left), 6),
+            (2, S(Bolt), 6),
+            (3, Hatch, 0),
+            (0, Fork, 3),
+            (4, S(Light), 3),
+            (7, S(Silk), 3),
+        ]));
+        assert_eq!(spells(&a), [Bolt, Light, Silk]);
+    }
+    #[test]
+    fn what_is_not_cast_does_nothing() {
+        let w = line(&[S(Bolt), M(Heavy), S(Silk)]);
+        assert_eq!(left(&w).slow, 1.);
+        assert_eq!(trace(&w, &KINDS[0], Left).mana, 12.);
+    }
+    #[test]
     fn touching_is_not_chained() {
         let w = web(&[(1, Cast(Left), 6), (2, S(Sever), 3), (3, S(Bolt), 0)]);
         let a = left(&w);
@@ -699,7 +786,7 @@ mod tests {
     }
     #[test]
     fn modifiers_multiply_the_next_spell_only() {
-        let a = left(&line(&[M(Swift), M(Swift), S(Bolt), S(Bolt)]));
+        let a = left(&line(&[M(Swift), M(Swift), S(Bolt), Hatch, S(Bolt)]));
         let f = a.casts[0].2;
         assert_eq!((f.speed, f.reach), (4., 2.25));
         near(a.casts[0].3, 12. * 1.69);
@@ -769,26 +856,19 @@ mod tests {
     }
     #[test]
     fn loops_double() {
-        for w in [
-            web(&[(1, Cast(Left), 6), (2, S(Sever), 6), (3, S(Bolt), 1)]),
-            web(&[
-                (1, Cast(Left), 6),
-                (2, S(Sever), 6),
-                (3, S(Bolt), 0),
-                (0, Hatch, 1),
-            ]),
-        ] {
-            let a = left(&w);
-            assert_eq!((a.casts[0].3, a.casts[2].3, a.casts[4].3), (4., 8., 16.));
-            assert_eq!(a.ends, [Why::Limit]);
-        }
+        let a = left(&web(&[(1, Cast(Left), 6), (2, S(Sever), 6), (3, Hatch, 1)]));
+        assert_eq!((a.casts[0].3, a.casts[1].3, a.casts[2].3), (4., 8., 16.));
+        assert_eq!(a.ends, [Why::Limit]);
     }
     #[test]
     fn everything_ends() {
-        for (a, b) in [(M(Swift), M(Swift)), (Fork, Fork), (S(Sever), S(Bolt))] {
+        for (a, b) in [(M(Swift), M(Swift)), (Fork, Fork), (S(Sever), Hatch)] {
             let w = web(&[(1, Cast(Left), 6), (2, a, 6), (3, b, 1)]);
             let x = walk(&w, Left, || false);
-            assert!(x.ends.iter().any(|r| matches!(r, Why::Loop | Why::Limit)));
+            assert!(x
+                .ends
+                .iter()
+                .any(|r| matches!(r, Why::Loop | Why::Limit | Why::NothingToHatch)));
             assert!(x.casts.len() <= 2);
         }
     }
@@ -855,9 +935,9 @@ mod tests {
     }
     #[test]
     fn heavy_slows_once() {
-        let w = line(&[M(Heavy), S(Bolt), M(Heavy), S(Silk)]);
+        let w = line(&[M(Heavy), S(Bolt), Hatch, M(Heavy), S(Silk)]);
         assert_eq!(left(&w).slow, 2.);
-        assert_eq!(trace(&w, &KINDS[0], Left).every, 60);
+        assert_eq!(trace(&w, &KINDS[0], Left).every, 54);
     }
     #[test]
     fn the_trace_says_what_the_shot_does() {

@@ -540,23 +540,25 @@ pub(crate) fn steps(w: &World) -> Array<VarDictionary> {
                         l.set("speed", n.speed);
                         l.set("cast", n.cast);
                     }
-                    l.set(
-                        "end",
-                        match line.end {
-                            None => "",
-                            Some(Why::Open) => "Points at an empty cell",
-                            Some(Why::Closed) => "Points at a closed cell",
-                            Some(Why::Edge) => "Points off the web",
-                            Some(Why::CastType) => match line.knot.id() {
-                                "left" => "Ends at Left",
-                                "right" => "Ends at Right",
-                                _ => "Ends at Continuous",
-                            },
-                            Some(Why::Loop) => "Goes in a circle",
-                            Some(Why::Limit) => "Too long",
-                            Some(Why::NothingToHatch) => "Nothing hatches",
+                    let end = match line.end {
+                        None => "",
+                        Some(Why::Open) => "Points at an empty cell",
+                        Some(Why::Closed) => "Points at a closed cell",
+                        Some(Why::Edge) => "Points off the web",
+                        Some(Why::CastType) => match line.knot.id() {
+                            "left" => "Ends at Left",
+                            "right" => "Ends at Right",
+                            _ => "Ends at Continuous",
                         },
-                    );
+                        Some(Why::Loop) => "Goes in a circle",
+                        Some(Why::Limit) => "Too long",
+                        Some(Why::NothingToHatch) => "Nothing hatches",
+                        Some(Why::Unfit(spell)) => {
+                            let label = spell.about().label;
+                            &format!("{label} needs Hatch, Late Bloom or Fork next")
+                        }
+                    };
+                    l.set("end", end);
                     l
                 })
                 .collect();
