@@ -46,6 +46,7 @@ const BUILD := Rect2(80, 36, 120, 19)
 const MASKS := {"bag": Vector2(267, 3), "dial": Vector2.ZERO, "bar": Vector2(0, 285)}
 var _last_tap := [-1, 0]
 var selected := 0
+var loom: Loom
 var _rest := ""
 var _rest_until := 0
 var _build := false
@@ -119,6 +120,9 @@ func is_open() -> bool:
 func go(to: Mode) -> void:
 	if to == mode:
 		return
+	if mode == Mode.LOOM or to == Mode.LOOM:
+		world.set_weaving(to == Mode.LOOM)
+		loom = Loom.new(self) if to == Mode.LOOM else null
 	mode = to
 	_put_back()
 	_last_tap = [-1, 0]
@@ -127,7 +131,8 @@ func go(to: Mode) -> void:
 	_build = false
 	_focus = Vector2.ZERO
 	_middle = Vector2(320, 166) if to == Mode.LOOM else Vector2(435, 150)
-	selected = 0
+	selected = 1 if loom else 0
+	_hot.clear()
 	mouse_filter = Control.MOUSE_FILTER_STOP if is_open() else Control.MOUSE_FILTER_IGNORE
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if is_open() else Input.MOUSE_MODE_CAPTURED
 	_opened = _opened or to == Mode.POUCH
@@ -147,8 +152,10 @@ func key(event: InputEvent) -> bool:
 	elif event.is_action("use"):
 		if is_open():
 			go(Mode.FIELD)
+		elif info["station"] == "loom":
+			go(Mode.LOOM)
 		elif info["station"] != "":
-			_rest = "The loom rests" if info["station"] == "loom" else "The station rests"
+			_rest = "The station rests"
 			_rest_until = Time.get_ticks_msec() + 1800
 		else:
 			world.pick_up_ahead()
@@ -285,6 +292,9 @@ func _draw_frames(c: Control) -> void:
 	_art.clear()
 	if info.is_empty():
 		return
+	if loom:
+		loom.draw(c)
+		return
 	if mode == Mode.POUCH:
 		_draw_board(c)
 	_draw_field(c)
@@ -396,13 +406,12 @@ func _draw_sight(c: Control) -> void:
 		Pixels.text(c, at.x, at.y + 14, info["target_name"], Pixels.SILK)
 
 
-## The pouch or the loom, and the web of pockets in it.
+## The web of pockets in the pouch.
 func _draw_board(c: Control) -> void:
-	var loom := mode == Mode.LOOM
 	_lay()
-	c.draw_texture(_picture("loom" if loom else "bag"), Vector2(149, 3) if loom else Vector2(267, 3))
+	c.draw_texture(_picture("bag"), Vector2(267, 3))
 	c.draw_circle(_middle, PANE_R, Color("170f14"))
-	_draw_threads(c, loom)
+	_draw_threads(c, false)
 	var near := _next.slice(7 * selected, 7 * selected + 7) if selected < 29 else PackedInt32Array()
 	var fed := _feeding(selected)
 	var target := -1 if _carry.is_empty() else _cell_at(_over)
@@ -419,30 +428,34 @@ func _draw_board(c: Control) -> void:
 			col = Color("63321e")
 		elif i in fed:
 			col = Color("2f4a44")
-		elif near.has(i) and not loom:
+		elif near.has(i):
 			col = Color("452322")
 		elif full:
-			col = Color("382329") if loom else Color("2a181c")
+			col = Color("2a181c")
 		Pixels.fill(c, _paths[i], col)
+	_edges(c, target, Color("a57557"))
+	_draw_pockets(c)
+
+
+func _edges(c: Control, target: int, edge: Color) -> void:
 	for i in _paths.size():
 		for k in 7:
 			var n := _next[7 * i + k]
 			if n >= 0 and n < i:
 				continue
 			Pixels.chain(c, _sides[i][k], Pixels.DEEP, 1.0)
-			Pixels.chain(c, _sides[i][k], Color("caa785") if loom else Color("a57557"))
+			Pixels.chain(c, _sides[i][k], edge)
 	for i in _paths.size():
 		if _radii[i] > 8.0:
 			for k in 7:
 				Pixels.knot(c, _sides[i][k][0])
-	if selected < 29:
+	if selected >= 0 and selected < 29:
 		for k in 7:
 			Pixels.chain(c, _sides[selected][k], Pixels.COPPER, -1.0)
 			Pixels.chain(c, _sides[selected][k], Pixels.GOLD)
 	if target >= 0 and target < 29:
 		for side in _sides[target]:
 			Pixels.chain(c, side, Pixels.COOL)
-	_draw_pockets(c)
 
 
 ## Threads from the web's free corners to the rim, crossed by others like a spider's.
@@ -673,6 +686,10 @@ func _notification(what: int) -> void:
 func _check_source() -> void:
 	if _carry.is_empty():
 		return
+	if loom:
+		if not loom.source_exists():
+			_put_back()
+		return
 	var cell: int = _carry["cell"]
 	if _id(cell) != _carry["id"] or _n(cell) <= 0:
 		_put_back()
@@ -734,7 +751,9 @@ func _over_world(at: Vector2) -> bool:
 func _let_go(at: Vector2) -> void:
 	info = world.living_info()
 	_check_source()
-	if not _carry.is_empty():
+	if loom and not _carry.is_empty():
+		loom.let_go(at)
+	elif not _carry.is_empty():
 		var to := _cell_at(at)
 		if _takes(to):
 			world.shift_pocket(_carry["cell"], to, _carry["n"])
@@ -754,6 +773,8 @@ func _motion(at: Vector2) -> void:
 		_press["moved"] = true
 		_last_tap = [-1, 0]
 		var cell: int = _press["cell"]
+		if loom and _press["button"] == MOUSE_BUTTON_LEFT and loom.lift():
+			return
 		if mode == Mode.POUCH and _press["button"] == MOUSE_BUTTON_LEFT and _press["id"] != "":
 			if _id(cell) != _press["id"]:
 				_put_back()
@@ -784,7 +805,12 @@ func _gui_input(event: InputEvent) -> void:
 	if not event is InputEventMouseButton:
 		return
 	var button: int = event.button_index
-	if event.pressed and not _carry.is_empty() and button in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
+	if event.pressed and button in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
+		if loom:
+			loom.wheel(button == MOUSE_BUTTON_WHEEL_UP, at)
+			return
+		if _carry.is_empty():
+			return
 		var step := 1 if button == MOUSE_BUTTON_WHEEL_UP else -1
 		_carry["n"] = clampi(_carry["n"] + step, 1, _n(_carry["cell"]))
 		return
@@ -794,6 +820,8 @@ func _gui_input(event: InputEvent) -> void:
 		if not _press.is_empty():
 			return
 		if button == MOUSE_BUTTON_LEFT:
+			if loom and loom.press_list(at):
+				return
 			for h in _hot:
 				if h[0].has_point(at):
 					h[1].call()
@@ -803,22 +831,28 @@ func _gui_input(event: InputEvent) -> void:
 		var cell := _cell_at(at)
 		if cell < 0 and at.distance_to(_middle) > PANE_R * 1.02:
 			return
-		if button == MOUSE_BUTTON_RIGHT and (cell >= 29 or mode == Mode.LOOM):
+		if button == MOUSE_BUTTON_RIGHT and cell >= 29:
 			return
 		if _flight:
 			_flight.kill()
 		var z := ((at - _middle) / PANE_R).limit_length(0.965)
 		_press = {"from": at, "cell": cell, "id": _id(cell), "button": button, "half": event.shift_pressed, "anchor": project(z, -_focus), "moved": false}
+		if loom:
+			_press["id"] = info.web[cell] if cell >= 0 else ""
+			_press["kind"] = "knot"
 	elif button == _press.get("button"):
 		_motion(at)
 		if not _carry.is_empty():
 			_let_go(at)
 			return
 		var cell: int = _press.get("cell", -1)
-		var click: bool = not _press.get("moved", true) and button == MOUSE_BUTTON_LEFT
+		var click: bool = _press.get("kind") != "list" and not _press.get("moved", true) and button == MOUSE_BUTTON_LEFT
 		_put_back()
 		if click and cell >= 0:
-			pick(cell)
+			if loom:
+				loom.click(cell)
+			else:
+				pick(cell)
 			var now := Time.get_ticks_msec()
 			if cell < 29 and _last_tap[0] == cell and now - _last_tap[1] < 370:
 				_fly(_middles[cell])

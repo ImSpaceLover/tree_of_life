@@ -69,6 +69,9 @@ jobs:
       - name: Drag test (pouch and hotbar)
         run: tools/smoke.sh tests/drag_test.gd
 
+      - name: Loom test
+        run: tools/smoke.sh tests/loom_test.gd
+
       - name: Presets and bench
         run: tools/smoke.sh tests/bench_test.gd
 

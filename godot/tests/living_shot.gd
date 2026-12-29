@@ -4,7 +4,7 @@ extends SceneTree
 var main
 
 func _process(_delta: float) -> bool:
-	return Time.get_ticks_msec() > 240000
+	return Time.get_ticks_msec() > 840000
 
 func _initialize() -> void:
 	main = load("res://main.tscn").instantiate()
@@ -15,7 +15,7 @@ func _initialize() -> void:
 func _shot(name: String) -> void:
 	for i in 3:
 		await process_frame
-	await RenderingServer.frame_post_draw
+	RenderingServer.force_draw()
 	root.get_texture().get_image().save_png("user://%s.png" % name)
 	print("SHOT ", name)
 
@@ -55,8 +55,12 @@ func _run() -> void:
 		var h: Dictionary = w.hud()
 		if i > 60 and h["surface_m"] < 1.2 and h["voxel_nodes"] == h["voxel_targets"] and h["voxel_nodes"] > 0:
 			break
-	RenderingServer.render_loop_enabled = true
 	print("shown ", w.growths_shown())
+	if "--loom" in OS.get_cmdline_user_args():
+		await _loom(main.hud.living)
+		print("SMOKE OK")
+		quit()
+		return
 	await _shot("field")
 	for line in ["give piece_wood 20", "give piece_heartwood 9", "give fibre 9", "give piece_resin 6", "give amber 3", "give sap 7", "give seed 3", "give silk 9",
 			"give organ_silk 1", "give organ_needle 1", "give glowcap 3", "give fruit 4", "give moss 5", "give graft_bolt 1", "give graft_gravity 1", "give graft_silk 1", "give organ_sail 1", "give graft_sail 1", "give sap_heart 1", "give ember_seed 1"]:
@@ -87,7 +91,6 @@ func _run() -> void:
 	RenderingServer.render_loop_enabled = false
 	for i in 200:
 		await process_frame
-	RenderingServer.render_loop_enabled = true
 	print("loom ", w.craft("loom"))
 	for i in 5:
 		await process_frame
@@ -96,3 +99,82 @@ func _run() -> void:
 	await _shot("loom")
 	print("SMOKE OK")
 	quit()
+
+
+func _face_other() -> void:
+	for i in 20:
+		main.world.inject_input({"yaw": PI / 20.0})
+	while main.world.injected_pending():
+		await process_frame
+	await process_frame
+
+
+# tools/screenshots.sh <dir> tests/living_shot.gd --loom
+func _loom(living: Living) -> void:
+	var w = main.world
+	for item in ["piece_wood", "piece_heartwood", "fibre", "piece_resin", "amber", "silk", "organ_silk"]:
+		w.console("give %s 12" % item)
+	print("grafting ", w.craft("grafting"))
+	await _face_other()
+	print("loom ", w.craft("loom"))
+	living.go(Living.Mode.LOOM)
+	await _shot("first")
+	living.go(Living.Mode.FIELD)
+	await _face_other()
+	print("ash ", w.craft("ash_wand"))
+	await _face_other()
+	for id in living.goods:
+		if living.goods[id].knot and id != "graft_light":
+			w.console("give %s 1" % id)
+	living.go(Living.Mode.LOOM)
+	var start = w.living_info().tick
+	while w.living_info().tick - start < 180:
+		await process_frame
+	w.set_held(true)
+	w.weave_turn(1, -1)
+	for p in [["swift", 11, 6], ["bolt", 2, 6], ["hatch", 3, 0], ["fork", 0, 3], ["silk", 4, 3], ["impulse", 7, 3]]:
+		print(p[0], w.weave_put(p[1], w.living_info().bag.find("graft_" + p[0])), w.weave_turn(p[1], p[2]))
+	living._lay()
+	living._over = living._centers[1]
+	living.selected = 2
+	await _shot("line")
+	# Point Swift at a second modifier that leads back to it.
+	w.weave_put(2, w.living_info().bag.find("graft_heavy"))
+	w.weave_turn(2, 2)
+	await _shot("loop")
+	w.weave_put(2, w.living_info().bag.find("graft_bolt"))
+	w.weave_turn(2, 6)
+	for cell in [8, 14, 20, 23, 26]:
+		living.info = w.living_info()
+		w.weave_put(cell, living._grafts()[0][0])
+		w.weave_turn(cell, 3 if cell == 8 else 0)
+	living._over = Vector2.ZERO
+	await _shot("full")
+	for i in 816:
+		living._focus = -living._middles[2].normalized() * i * 0.001
+		living._lay()
+		if living._radii[2] >= 7 and living._radii[2] < 7.05:
+			break
+	assert(living._radii[2] >= 7 and living._radii[2] < 7.05)
+	print("small ", living._radii[2])
+	await _shot("small")
+	living._focus = Vector2.ZERO
+	living._lay()
+	var press := InputEventMouseButton.new()
+	press.pressed = true
+	press.button_index = MOUSE_BUTTON_LEFT
+	press.position = living._corner() + living._centers[2] * living._scale()
+	living._gui_input(press)
+	var motion := InputEventMouseMotion.new()
+	motion.position = living._corner() + living._centers[9] * living._scale()
+	living._gui_input(motion)
+	await _shot("closed")
+	living._put_back()
+	w.select_place(1)
+	await _shot("other_place")
+	for cell in 29:
+		w.weave_take(cell)
+	await _shot("empty")
+	w.shift_pocket(29, w.living_info().bag.find(""), 1)
+	await _shot("no_wand")
+	w.set_held(false)
