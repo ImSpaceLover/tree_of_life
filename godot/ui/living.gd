@@ -674,21 +674,11 @@ func _wand_knots() -> Array:
 	var rows := []
 	var seen := {}
 	for cast in world.wand_steps():
-		var root: int = info.web.find(cast.button)
-		if root < 0:
-			continue
-		var pending := [info.aims[2 * root]]
-		while not pending.is_empty():
-			var cell: int = pending.pop_back()
-			if cell < 0 or seen.has(cell) or info.sides[cell] < 0 or info.web[cell] in Loom.CAST:
-				continue
-			seen[cell] = true
-			rows.append({"cell": cell, "title": Loom.CAST[cast.button]})
-			if info.web[cell] == "empty":
-				continue
-			if info.web[cell] == "graft_fork":
-				pending.append(info.aims[2 * cell + 1])
-			pending.append(info.aims[2 * cell])
+		for line in cast.lines:
+			for cell in line.passed:
+				if not seen.has(cell) and info.web[cell] not in Loom.CAST:
+					seen[cell] = true
+					rows.append({"cell": cell, "title": Loom.CAST[cast.button]})
 	var heading := false
 	for cell in info.web.size():
 		if seen.has(cell) or info.sides[cell] < 0 or info.web[cell] in Loom.CAST:

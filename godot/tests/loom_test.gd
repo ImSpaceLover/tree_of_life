@@ -187,6 +187,8 @@ func _edit() -> void:
 		_drag(_row("graft_" + p[0]), _at(p[1]), p[2])
 		_check(living.info.web[p[1]] == "graft_" + p[0] and living.info.sides[p[1]] == p[2], p[0])
 	_arrows()
+	_cuts()
+	_pointing()
 	_mouse(MOUSE_BUTTON_WHEEL_DOWN, true, Vector2(540, 230))
 	_check(living.loom.scroll == 1, "steps scroll")
 	world.console("give silk 2000")
@@ -209,7 +211,7 @@ func _hints() -> void:
 
 
 ## The head of an arrow lies where its line comes into the next cell. If nothing is there,
-## it stays at home.
+## there is no arrow.
 func _arrows() -> void:
 	for focus in [Vector2.ZERO, -0.35 * living._middles[2].normalized()]:
 		living._focus = focus
@@ -217,10 +219,92 @@ func _arrows() -> void:
 		for p in [[1, 0, 11], [11, 0, 2], [2, 0, 3], [3, 0, 0], [0, 0, 4], [0, 1, 7], [4, 0, -1], [7, 0, -1]]:
 			var a: Dictionary = living.loom.arrow(p[0], p[1])
 			_check(a.to == p[2], "arrow of %d leads to %d" % [p[0], a.to])
-			_check(living._cell_at(a.tip) == (p[2] if p[2] >= 0 else p[0]), "arrow of %d ends in the wrong cell" % p[0])
+			_check(not a.cut, "arrow of %d is cut" % p[0])
+			if p[2] < 0:
+				continue
+			_check(living._cell_at(a.tip) == p[2], "arrow of %d ends in the wrong cell" % p[0])
 			_check(living._cell_at(a.tail) == p[0], "arrow of %d starts at home" % p[0])
 	living._focus = Vector2.ZERO
 	living._lay()
+
+
+## The arrow is cut right behind a spell, and whole again when something that fits follows.
+func _cuts() -> void:
+	var away := Vector2(450, 160)
+	_drag(_at(3), away)
+	var a: Dictionary = living.loom.arrow(2, 0)
+	_check(a.to == -1 and not a.cut, "no arrow with nothing behind Bolt")
+	_drag(_at(7), _at(3))
+	a = living.loom.arrow(2, 0)
+	_check(a.to == -1 and a.cut and living._cell_at(a.tip) == 2, "cut behind Bolt")
+	var last: Dictionary = world.wand_steps()[0].lines[-1]
+	_check(last.end == "Bolt needs Hatch, Late Bloom or Fork next", "says why: " + last.end)
+	var lit: Dictionary = living.loom.lit("left", living.loom._steps())
+	_check(lit.has(2) and lit.has(11) and not lit.has(3), "the line ends at Bolt")
+	_check(_line_of(3) == "Right", "Impulse is in the other line")
+	var right: int = living.info.web.find("right")
+	world.weave_turn(right, 1)
+	living.info = world.living_info()
+	_check(_line_of(3) == "Not in a line", "Impulse isn't in a line")
+	world.weave_turn(right, -1)
+	living.info = world.living_info()
+	_drag(_at(3), _at(7))
+	# Two lines share the Fork. Only the one without a spell before it goes on to Silk.
+	_drag(_row("graft_heavy"), _at(3))
+	world.weave_turn(2, 1)
+	living.info = world.living_info()
+	_check(living.info.aims[4] == 0 and living.info.aims[6] == 0 and living.info.aims[0] == 4, "both come to the Fork")
+	_check(not living.loom.lit("left", living.loom._steps()).has(4), "Left doesn't get to Silk")
+	_check(living.loom.lit("right", living.loom._steps()).has(4), "Right does")
+	_check(_line_of(2) == "Left" and _line_of(0) == "Left" and _line_of(4) == "Right", "Silk is in Right's line")
+	world.weave_turn(2, -1)
+	living.info = world.living_info()
+	_drag(_at(3), away)
+	_drag(_row("graft_hatch"), _at(3))
+	a = living.loom.arrow(2, 0)
+	_check(a.to == 3 and not a.cut, "whole again")
+
+
+## Under which title the grafting station lists the knot in `cell`.
+func _line_of(cell: int) -> String:
+	var title := ""
+	for row in living._wand_knots():
+		if row.title != "":
+			title = row.title
+		if row.cell == cell:
+			return title
+	return ""
+
+
+## A short line shows where the knot points that you handle, if it has no arrow.
+func _pointing() -> void:
+	var away := Vector2(450, 160)
+	living.selected = 2
+	_to(_at(4))
+	_check(living.loom.pointing() == [[4, 3]], "points: %s" % [living.loom.pointing()])
+	_to(_at(2))
+	_check(living.loom.pointing() == [], "Bolt has its arrow")
+	living.selected = 4
+	_to(away)
+	_check(living.loom.pointing() == [[4, 3]], "the chosen one")
+	living.selected = 2
+	_mouse(MOUSE_BUTTON_LEFT, true, _row("graft_heavy"))
+	_to(_at(8))
+	for i in 2:
+		_mouse(MOUSE_BUTTON_WHEEL_UP, true, _at(8))
+	_check(living.loom.pointing() == [[8, 2]], "held: %s" % [living.loom.pointing()])
+	for side in 7:
+		var line: Array = living.loom.stub(8, side)
+		_check(line[0].distance_to(line[1]) >= 4.5 and living._cell_at(line[1]) == 8, "a line you can see in a small cell")
+	for spot in [_at(9), _at(1), away]:
+		_to(spot)
+		_check(living.loom.pointing() == [], "nothing to show there")
+	living._put_back()
+	# a Fork in the hand points two ways
+	_mouse(MOUSE_BUTTON_LEFT, true, _at(0))
+	_to(_at(8))
+	_check(living.loom.pointing() == [[8, 3], [8, 6]], "held Fork: %s" % [living.loom.pointing()])
+	living._put_back()
 
 
 func _cast() -> void:

@@ -119,6 +119,17 @@ func _face_other() -> void:
 	await process_frame
 
 
+## Put these knots on the web, each with its cell and side.
+func _put(living: Living, knots: Array) -> void:
+	for k in knots:
+		var from: int = main.world.living_info().bag.find("graft_" + k[0])
+		print(k[0], main.world.weave_put(k[1], from))
+		main.world.weave_turn(k[1], k[2] - main.world.living_info().sides[k[1]])
+	await process_frame
+	living.info = main.world.living_info()
+	living._lay()
+
+
 # tools/screenshots.sh <dir> tests/living_shot.gd --loom
 func _loom(living: Living) -> void:
 	var w = main.world
@@ -179,6 +190,26 @@ func _loom(living: Living) -> void:
 	motion.position = living._corner() + living._centers[9] * living._scale()
 	living._gui_input(motion)
 	await _shot("closed")
+	living._put_back()
+	# The line is cut behind Bolt, and a Fork that comes after it is cut on one side.
+	for cell in 29:
+		w.weave_take(cell)
+	w.weave_turn(1, 6 - w.living_info().sides[1])
+	await _put(living, [["bolt", 2, 6], ["light", 3, 6]])
+	living._over = living._centers[1]
+	living.selected = 2
+	await _shot("cut")
+	for cell in 29:
+		w.weave_take(cell)
+	await _put(living, [["bolt", 2, 0], ["fork", 0, 3], ["light", 4, 3], ["hatch", 7, 1], ["silk", 6, 3]])
+	await _shot("cut_fork")
+	# A knot in the hand over a bare cell, turned.
+	press.position = living._corner() + living._centers[6] * living._scale()
+	living._gui_input(press)
+	motion.position = living._corner() + living._centers[8] * living._scale()
+	living._gui_input(motion)
+	living.loom.wheel(true, living._centers[8])
+	await _shot("turning")
 	living._put_back()
 	w.select_place(1)
 	await _shot("other_place")

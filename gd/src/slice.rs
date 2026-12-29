@@ -14,7 +14,7 @@ use h3core::world::items::{PLACES, SATCHEL};
 use h3core::world::survival::growths::{Growth, Patch, Spot, KNOWN_M, MODELS, MOSS_FAR, NEAR_M};
 use h3core::world::survival::{
     goods, wand,
-    web::{self, Knot, Why},
+    web::{self, Arrow, Knot, Why},
     StationKind, Way,
 };
 use h3core::world::World;
@@ -279,7 +279,9 @@ pub(crate) fn info(w: &World) -> VarDictionary {
     d.set("wand", &GString::from(kind));
     let mut names = ["closed"; 29];
     let mut sides = [-1i32; 29];
+    // where each arrow leads, the second of a cell only for a Fork, and which are cut
     let mut aims = [-1i32; 58];
+    let mut cuts = [0u8; 58];
     if let (Some(a), Some(k)) = (wand, web::kind(kind)) {
         d.set("recharge", k.recharge as f64 / 60.);
         d.set("refill", k.mana_s * (1. + 0.25 * s.boons.mana));
@@ -289,17 +291,20 @@ pub(crate) fn info(w: &World) -> VarDictionary {
             if let Some(p) = a.web.cells[i] {
                 names[i] = p.knot.id();
                 sides[i] = i32::from(p.side);
-                let next = goods::pockets().slots[i].next;
-                aims[2 * i] = next[p.side as usize].map_or(-1, i32::from);
-                if p.knot == Knot::Fork {
-                    aims[2 * i + 1] = next[(p.side as usize + 3) % 7].map_or(-1, i32::from)
-                }
+            }
+        }
+        for (i, arrow) in a.web.arrows(k).into_iter().enumerate() {
+            match arrow {
+                Arrow::None => {}
+                Arrow::Whole(cell) => aims[i] = i32::from(cell),
+                Arrow::Cut => cuts[i] = 1,
             }
         }
     }
     d.set("web", &strings(names));
     d.set("sides", &PackedInt32Array::from(sides.as_slice()));
     d.set("aims", &PackedInt32Array::from(aims.as_slice()));
+    d.set("cuts", &PackedByteArray::from(cuts.as_slice()));
     let bar = std::array::from_fn::<_, PLACES, _>(|i| {
         w.pocket(goods::POCKETS as usize + i).unwrap_or(("", 0))
     });
@@ -524,6 +529,9 @@ pub(crate) fn steps(w: &World) -> Array<VarDictionary> {
                         &GString::from(line.branch.to_ascii_lowercase().to_string().trim()),
                     );
                     l.set("cell", i64::from(line.cell));
+                    let passed: PackedInt32Array =
+                        line.passed.iter().map(|&i| i32::from(i)).collect();
+                    l.set("passed", &passed);
                     l.set("id", line.knot.id());
                     l.set(
                         "modifiers",

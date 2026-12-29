@@ -374,6 +374,95 @@ fn fits(after_spell: bool, knot: Knot) -> bool {
     }
 }
 
+/// What the arrow out of a knot shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Arrow {
+    /// Nothing is behind the knot.
+    None,
+    Whole(u16),
+    /// What is there doesn't fit.
+    Cut,
+}
+const FRESH: u8 = 1;
+const AFTER_SPELL: u8 = 2;
+
+impl Web {
+    fn knot(&self, kind: &WandKind, cell: u16) -> Option<Placed> {
+        self.cells[kind.open.contains(&cell).then_some(cell)? as usize]
+    }
+
+    /// The cells a knot points at, the second one only for a Fork.
+    fn ahead(cell: u16, p: Placed) -> impl Iterator<Item = (usize, u16)> {
+        let arms = if p.knot == Knot::Fork { 2 } else { 1 };
+        (0..arms).map(move |arm| (arm, neighbour(cell, (p.side + 3 * arm as u8) % 7)))
+    }
+
+    /// How a line leaves a knot that it came to like this.
+    fn leaves(knot: Knot, came: u8) -> u8 {
+        match knot {
+            Knot::Spell(_) => AFTER_SPELL,
+            Knot::Fork => came,
+            _ => FRESH,
+        }
+    }
+
+    /// Lines come fresh to these knots. Note how they come to all the others, but leave
+    /// those as they are where one came before.
+    fn follow(&self, kind: &WandKind, came: &mut [u8; 29], from: impl Fn(Knot) -> bool) {
+        let before = *came;
+        let mut lines: Vec<(u16, u8)> = kind
+            .open
+            .iter()
+            .filter(|&&i| self.knot(kind, i).is_some_and(|p| from(p.knot)))
+            .map(|&i| (i, FRESH))
+            .collect();
+        while let Some((cell, how)) = lines.pop() {
+            let i = cell as usize;
+            if before[i] != 0 || came[i] & how != 0 {
+                continue;
+            }
+            came[i] |= how;
+            let p = self.knot(kind, cell).unwrap();
+            let how = Self::leaves(p.knot, how);
+            lines.extend(Self::ahead(cell, p).filter_map(|(_, next)| {
+                let knot = self.knot(kind, next)?.knot;
+                (p.knot != Knot::Empty && fits(how == AFTER_SPELL, knot)).then_some((next, how))
+            }));
+        }
+    }
+
+    /// Two for each cell, the second only for a Fork. A knot that no button leads to is
+    /// judged by the loose knots that lead to it, and otherwise as if a line began there.
+    pub fn arrows(&self, kind: &WandKind) -> [Arrow; 58] {
+        let mut came = [0; 29];
+        self.follow(kind, &mut came, |k| matches!(k, Knot::Cast(_)));
+        self.follow(kind, &mut came, |k| {
+            !matches!(k, Knot::Cast(_) | Knot::Fork)
+        });
+        self.follow(kind, &mut came, |k| k == Knot::Fork);
+        let mut arrows = [Arrow::None; 58];
+        for &cell in kind.open {
+            let i = cell as usize;
+            let Some(p) = self.cells[i] else { continue };
+            for (arm, next) in Self::ahead(cell, p) {
+                let Some(target) = self.knot(kind, next) else {
+                    continue;
+                };
+                let goes_on = [FRESH, AFTER_SPELL].into_iter().any(|how| {
+                    came[i] & how != 0
+                        && fits(Self::leaves(p.knot, how) == AFTER_SPELL, target.knot)
+                });
+                arrows[2 * i + arm] = if goes_on {
+                    Arrow::Whole(next)
+                } else {
+                    Arrow::Cut
+                };
+            }
+        }
+        arrows
+    }
+}
+
 pub fn advance(web: &Web, kind: &WandKind, shot: &mut Shot, arm: Arm) -> Step {
     walk_to_event(web, kind, shot, arm, |_, _, _| {})
 }
@@ -487,6 +576,8 @@ pub struct Line {
     pub branch: char,
     pub cell: u16,
     pub knot: Knot,
+    /// Every knot this step passed, also those that take no time.
+    pub passed: Vec<u16>,
     pub modifiers: Vec<Modifier>,
     pub mana: f64,
     pub end: Option<Why>,
@@ -511,12 +602,14 @@ pub fn trace(web: &Web, kind: &WandKind, button: Button) -> Trace {
             branch,
             cell: arm.cell,
             knot: Knot::Empty,
+            passed: vec![],
             modifiers: arm.mods.clone(),
             mana: 0.,
             end: None,
         };
         let step = walk_to_event(web, kind, &mut shot, arm, |cell, knot, mods| {
             line.cell = cell;
+            line.passed.push(cell);
             line.knot = knot;
             line.modifiers = mods.to_vec();
             if let Knot::Modifier(m) = knot {
@@ -540,13 +633,7 @@ pub fn trace(web: &Web, kind: &WandKind, button: Button) -> Trace {
                 letter += 2;
             }
             Step::Hatch { rest, .. } => arms.push((rest, depth + 1, branch, None)),
-            Step::End(r) => {
-                // no line lights the knot that isn't reached
-                if let Why::Unfit(_) = r {
-                    line.cell = EDGE
-                }
-                line.end = Some(r)
-            }
+            Step::End(r) => line.end = Some(r),
         }
         t.lines.push(line);
     }
@@ -776,6 +863,90 @@ mod tests {
         let w = line(&[S(Bolt), M(Heavy), S(Silk)]);
         assert_eq!(left(&w).slow, 1.);
         assert_eq!(trace(&w, &KINDS[0], Left).mana, 12.);
+    }
+    /// What the arrow of the knot in `cell` shows on an ash wand.
+    fn arrow(knots: &[(usize, Knot, u8)], cell: usize) -> [Arrow; 2] {
+        let a = web(knots).arrows(&KINDS[1]);
+        [a[2 * cell], a[2 * cell + 1]]
+    }
+    #[test]
+    fn arrows_show_what_fits() {
+        // Bolt in 2 points at 3
+        let behind = |knot| arrow(&[(2, S(Bolt), 6), (3, knot, 3)], 2)[0];
+        for knot in [S(Light), M(Swift), Empty, Cast(Left)] {
+            assert_eq!(behind(knot), Arrow::Cut, "{knot:?}");
+        }
+        for knot in [Hatch, LateBloom, Fork] {
+            assert_eq!(behind(knot), Arrow::Whole(3), "{knot:?}");
+        }
+        let swift = |knot| arrow(&[(2, M(Swift), 6), (3, knot, 3)], 2)[0];
+        assert_eq!(swift(S(Light)), Arrow::Whole(3));
+        assert_eq!(swift(Cast(Left)), Arrow::Cut);
+        // bare, closed and off the web, with and without a line that comes there
+        for side in 0..7 {
+            assert_eq!(arrow(&[(2, S(Bolt), side)], 2)[0], Arrow::None);
+            assert_eq!(arrow(&[(26, S(Bolt), side)], 26)[0], Arrow::None);
+        }
+        // only a Fork has a second arrow
+        assert_eq!(arrow(&[(2, S(Bolt), 6), (3, Hatch, 3)], 2)[1], Arrow::None);
+    }
+    #[test]
+    fn arrows_of_a_fork() {
+        // the Fork in 0 leads to a Light in 4 and a Hatch in 7
+        let arms = [(0, Fork, 3), (4, S(Light), 3), (7, Hatch, 3)];
+        let with = |more: &[_]| arrow(&[&arms, more].concat(), 0);
+        let whole = [Arrow::Whole(4), Arrow::Whole(7)];
+        let cut = [Arrow::Cut, Arrow::Whole(7)];
+        assert_eq!(with(&[]), whole);
+        assert_eq!(with(&[(1, Cast(Left), 0)]), whole);
+        assert_eq!(with(&[(1, Cast(Left), 6), (2, S(Bolt), 0)]), cut);
+        // no button leads to the Bolt
+        assert_eq!(with(&[(2, S(Bolt), 0)]), cut);
+        // a line from Left and one behind a Bolt on Right
+        let both = [(1, Cast(Left), 0), (2, Cast(Right), 6), (3, S(Bolt), 0)];
+        assert_eq!(with(&both), whole);
+        let both = [(1, Cast(Left), 6), (2, S(Bolt), 0), (3, M(Swift), 0)];
+        // the line of a button counts more than a knot that hangs loose
+        assert_eq!(with(&both), cut);
+    }
+    #[test]
+    fn arrows_agree_with_the_walk() {
+        let mut steps = [0; 2];
+        random(|w, b, _| {
+            let arrows = w.arrows(&KINDS[1]);
+            let Some((mut shot, arm)) = Shot::start(w, &KINDS[1], b) else {
+                return;
+            };
+            let first = w
+                .cells
+                .iter()
+                .position(|p| p.is_some_and(|p| p.knot == Cast(b)));
+            let mut arms = vec![(first.unwrap() as u16, arm)];
+            while let Some((mut from, arm)) = arms.pop() {
+                let step = walk_to_event(w, &KINDS[1], &mut shot, arm, |cell, knot, _| {
+                    if !matches!(knot, Cast(_)) {
+                        let out = &arrows[2 * from as usize..][..2];
+                        assert!(
+                            out.contains(&Arrow::Whole(cell)),
+                            "{from} to {cell}: {out:?}"
+                        );
+                        steps[0] += 1;
+                    }
+                    from = cell;
+                });
+                match step {
+                    Step::Cast { next, .. } => arms.push((from, next.cast(true))),
+                    Step::Hatch { rest, .. } => arms.push((from, rest)),
+                    Step::Split(a, b) => arms.extend([(from, b), (from, a)]),
+                    Step::End(Why::Unfit(_)) if w.cells[from as usize].unwrap().knot != Fork => {
+                        assert_eq!(arrows[2 * from as usize], Arrow::Cut);
+                        steps[1] += 1;
+                    }
+                    Step::End(_) => {}
+                }
+            }
+        });
+        assert!(steps.iter().all(|&n| n > 1000), "{steps:?}");
     }
     #[test]
     fn touching_is_not_chained() {
