@@ -118,7 +118,7 @@ fn a_splinter_hides_one_now_and_then() {
         let (spot, _, g) = all.next().expect("a splinter at your feet");
         (*spot, g.index)
     };
-    // the first is soon found
+    // the first is guaranteed
     let mut cuts = 0;
     while w.have(ID) == 0 {
         let wood = w.have("piece_heartwood");
@@ -131,7 +131,7 @@ fn a_splinter_hides_one_now_and_then() {
             "one or the other"
         );
         cuts += 1;
-        assert!(cuts < 20);
+        assert_eq!(cuts, 1);
     }
     let rate = |w: &mut World| {
         let mut n = 0;
@@ -142,7 +142,7 @@ fn a_splinter_hides_one_now_and_then() {
         f64::from(n) / 4000.
     };
     let later = rate(&mut w);
-    assert!((0.035..0.065).contains(&later), "{later}");
+    assert!((0.135..0.165).contains(&later), "{later}");
     // without one, wherever it went, it is as at the start
     for i in 0..33 {
         if w.stack_at(i).is_some_and(|x| x.kind == w.good_kind(ID)) {
@@ -152,7 +152,7 @@ fn a_splinter_hides_one_now_and_then() {
         }
     }
     let first = rate(&mut w);
-    assert!((0.45..0.55).contains(&first), "{first}");
+    assert_eq!(first, 1.0);
 }
 
 #[test]

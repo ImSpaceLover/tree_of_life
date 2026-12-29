@@ -325,7 +325,7 @@ impl Pulses {
 mod tests {
     use super::super::super::creatures::tests::{creature, put};
     use super::super::{
-        tests::{branch, state, wand},
+        tests::{branch, clear_but, state, wand},
         wand::Spell::{self, *},
         web::*,
         *,
@@ -353,6 +353,7 @@ mod tests {
     }
     fn fresh() -> World {
         let mut w = branch();
+        clear_but(&mut w, None);
         w.drop_creatures();
         w.player.pitch = 1.2;
         w

@@ -1,7 +1,7 @@
 //! What grows has health, and breaks when it has none left.
 
 use super::growths::Spot;
-use super::tests::{alone, branch, go_to, look_at, nearest, notice, state};
+use super::tests::{alone, branch, clear_but, go_to, look_at, nearest, notice, state};
 use super::wand::{From, Source, Spell};
 use super::web::{Button, Numbers};
 use super::*;
@@ -129,11 +129,26 @@ fn a_full_pouch_spares_it() {
 fn wood_takes_longer() {
     let mut w = fresh();
     let (spot, i, at) = nearest(&w, "twig");
+    clear_but(&mut w, Some((spot, i)));
     go_to(&mut w, &at);
+    // Wood reaches only 2.2 m from the eyes. Step closer than for Sever.
+    for _ in 0..12 {
+        w.update(
+            TICK_S,
+            &FrameInput {
+                player: Input {
+                    forward: 1.,
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        );
+    }
     let to = middle(&w, (spot, i));
     look_at(&mut w, &to);
     for n in 1..=4 {
         assert!(stands(&w, (spot, i)), "{n}");
+        assert_eq!(lost(&w, (spot, i)), (n - 1) as f64 * 10.);
         w.with_survival(|s, w| s.strike(w));
     }
     assert!(!stands(&w, (spot, i)));
@@ -144,6 +159,7 @@ fn a_bolt_hurts_it_less() {
     let mut w = fresh();
     let (spot, i, at) = nearest(&w, "heartwood");
     let it = (spot, i);
+    clear_but(&mut w, Some((spot, i)));
     go_to(&mut w, &at);
     let target = middle(&w, it);
     look_at(&mut w, &target);
@@ -195,4 +211,16 @@ fn an_impulse_shakes_everything_near() {
     }
     // it isn't worth it for moss
     assert!(growths.hits.iter().all(|h| !h.broke));
+}
+
+#[test]
+fn it_is_forgotten_with_its_patch() {
+    let mut w = fresh();
+    let (spot, i, _) = nearest(&w, "twig");
+    assert!(hit(&mut w, (spot, i), SEVER));
+    w.survival.as_mut().unwrap().growths.forget();
+    assert!(!hit(&mut w, (spot, i), SEVER));
+    w.engine.now += 3000;
+    w.with_survival(|s, w| s.growths_and_homes(w));
+    assert!(state(&w).growths.hurt.is_empty());
 }

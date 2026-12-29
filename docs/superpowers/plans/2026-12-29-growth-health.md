@@ -53,8 +53,8 @@ Last run, `cargo test --release -p h3core survival:: -- --skip played`: 106 pass
 
 At the start of every test world three splinters, a sapling and a beetle shell stand close together (patch `START`). They now stop bolts and can be nearer to your aim than what a test means.
 
-- [ ] **Step 1: Add a helper in `tests.rs`:** `pub(super) fn clear_but(w: &mut World, keep: Option<(Spot, u8)>)`. It calls `cut_down` with `u64::MAX / 2` for every standing growth but `keep`.
-- [ ] **Step 2: Fix the tests**
+- [x] **Step 1: Add a helper in `tests.rs`:** `pub(super) fn clear_but(w: &mut World, keep: Option<(Spot, u8)>)`. It calls `cut_down` with `u64::MAX / 2` for every standing growth but `keep`.
+- [x] **Step 2: Fix the tests**
 
 | Test | Cause | Change |
 | --- | --- | --- |
@@ -66,9 +66,9 @@ At the start of every test world three splinters, a sapling and a beetle shell s
 | `tests::continuous_never_complains` | The first hit no longer needs room | Take 39.9 off the twig with `wound` before each cast, as Continuous takes little |
 | `tests::never_without_sever` | Wood takes 10 a hit, every 30 ticks | Press until it gives something, at most 400 ticks |
 
-- [ ] **Step 3: Add `it_is_forgotten_with_its_patch` to `health_tests.rs`:** hurt a twig, call `growths.forget()`, then `hit` returns false and doesn't panic. After 3000 ticks and `growths_and_homes`, `hurt` is empty.
-- [ ] **Step 4: Run** `cargo test --release --workspace`. Expected: 0 failed. This includes `the_slice_can_be_played`, a bot that gathers everything with Sever. It tries each growth for 240 ticks. If it runs out of time or mana, find out why before you change a number: it plays as a person would.
-- [ ] **Step 5: Commit** "What grows has health"
+- [x] **Step 3: Add `it_is_forgotten_with_its_patch` to `health_tests.rs`:** hurt a twig, call `growths.forget()`, then `hit` returns false and doesn't panic. After 3000 ticks and `growths_and_homes`, `hurt` is empty.
+- [x] **Step 4: Run** `cargo test --release --workspace`. Expected: 0 failed. This includes `the_slice_can_be_played`, a bot that gathers everything with Sever. It tries each growth for 240 ticks. If it runs out of time or mana, find out why before you change a number: it plays as a person would.
+- [x] **Step 5: Commit** "What grows has health"
 
 ### Task 2: A hurt growth shakes and leans
 

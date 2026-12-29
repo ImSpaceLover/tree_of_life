@@ -16,12 +16,9 @@ where they disagree.
 
 ## Where it comes from
 
-- **A heartwood splinter gives a wand with a small chance**, and otherwise heartwood as before
-  (decided).
-- **The chance is higher at the start** (decided). This is an exception to the rule that a
-  beginning isn't arranged for you.
-- 5 %, and 50 % for as long as there is no splinter wand in your pouch, your hotbar or on the
-  ground (my call). So whoever loses theirs soon finds another.
+- A heartwood splinter **always gives a wand** when there is no splinter wand in your pouch,
+  your hotbar or on the ground. Otherwise the chance is **15 %** (decided). The other
+  85 % give heartwood.
 - If the pouch has no room for it, the splinter stays (my call).
 
 ## Numbers

@@ -36,6 +36,20 @@ pub(super) fn branch() -> World {
     w
 }
 
+/// Leave a clear line of sight to the one thing a test is aiming at.
+pub(super) fn clear_but(w: &mut World, keep: Option<(Spot, u8)>) {
+    let growths = &mut w.survival.as_mut().unwrap().growths;
+    let standing: Vec<_> = growths
+        .standing()
+        .map(|(spot, _, g)| (*spot, g.index))
+        .collect();
+    for (spot, i) in standing {
+        if Some((spot, i)) != keep {
+            growths.cut_down(spot, i, u64::MAX / 2);
+        }
+    }
+}
+
 #[test]
 fn a_sandbox_gives_way_to_a_new_living_tree() {
     let mut w = small_branch(60.0);
@@ -219,6 +233,7 @@ fn sever_takes_a_growth_once_and_a_save_keeps_it() {
     let mut w = branch();
     alone(&mut w);
     let (spot, index, at) = nearest(&w, "twig");
+    assert!(w.with_survival(|s, w| s.hit(w, spot, index, 25.0, false)));
     go_to(&mut w, &at);
     assert!(state(&w).target(&w).is_some());
     let mana = wand(&w).mana;
@@ -948,6 +963,7 @@ fn only_what_you_hold_acts() {
     let mut w = branch();
     alone(&mut w);
     let (spot, i, at) = nearest(&w, "twig");
+    assert!(w.with_survival(|s, w| s.hit(w, spot, i, 25.0, false)));
     go_to(&mut w, &at);
     // glowcaps nearby can load at any time
     let wand_lights = |w: &World| w.slice_sources().filter(|l| l.color == WAND_COLOR).count();
@@ -998,6 +1014,11 @@ fn continuous_never_complains() {
         for hatched in [false, true] {
             w.survival.as_mut().unwrap().notice_until = 0;
             hold(&mut w, button, Spell::Sever);
+            w.survival
+                .as_mut()
+                .unwrap()
+                .growths
+                .wound(spot, i, 39.9, w.engine.now);
             if hatched {
                 let mut s = w.survival.take().unwrap();
                 let source = Source {
@@ -1360,6 +1381,7 @@ mod numbered_spells {
         for local in [true, false] {
             let mut w = fresh();
             let (spot, i, at) = nearest(&w, "twig");
+            assert!(w.with_survival(|s, w| s.hit(w, spot, i, 25.0, false)));
             if local {
                 go_to(&mut w, &at);
             }
@@ -1472,6 +1494,7 @@ mod numbered_spells {
                 .frame
                 .to_h([0., Kind::of(KIND_SPIDER).unwrap().middle, 0.]);
         look_at(&mut w, &at);
+        clear_but(&mut w, None);
         let hp = w.engine.store.health(e).unwrap();
         fire(
             &mut w,
@@ -1485,6 +1508,8 @@ mod numbered_spells {
         run(&mut w, 15);
         close(hp - w.engine.store.health(e).unwrap(), 80.);
         let mut w = fresh();
+        let twig = nearest(&w, "twig");
+        clear_but(&mut w, Some((twig.0, twig.1)));
         let at = w.body_pos();
         let origin = place(&w, at);
         for (speed, reach, ticks) in [(1., 1., 90), (2., 1., 45), (1., 0.5, 45)] {
@@ -1519,7 +1544,7 @@ mod numbered_spells {
         );
         let b = w.bridges.last().unwrap();
         close(b.from.dist(&b.to) * w.params.r_meters, 4.);
-        let (spot, i, at) = nearest(&w, "twig");
+        let (spot, i, at) = twig;
         let p = LocalFrame::new(w.frame_at(&at), w.params.r_meters).to_h([3., 0., 0.]);
         let origin = place(&w, p);
         for size in [1., 2.] {
@@ -1532,7 +1557,11 @@ mod numbered_spells {
                 },
                 origin,
             );
-            assert_eq!(state(&w).growths.is_cut(&spot, i), size == 2.);
+            assert!(!state(&w).growths.is_cut(&spot, i));
+            close(
+                state(&w).growths.lost(spot, i, w.now()),
+                if size == 2. { 25. } else { 0. },
+            );
         }
     }
 
@@ -1743,7 +1772,12 @@ fn never_without_sever() {
         ]);
         look_at(&mut w, &middle);
         let before = w.have(good);
-        press(&mut w, true);
+        for _ in 0..400 {
+            press(&mut w, true);
+            if w.have(good) > before {
+                break;
+            }
+        }
         assert!(
             w.have(good) > before,
             "{id} at {:?}: {}",

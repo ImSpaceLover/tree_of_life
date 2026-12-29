@@ -229,9 +229,8 @@ const LIFTED: u64 = 240;
 const FALL_HURTS: f64 = 30.0;
 /// Base duration of Glide in ticks.
 pub const SAILS: u64 = 240;
-/// The chance that a splinter is a wand: while you have none, and later.
-const WAND_FIRST: f64 = 0.5;
-const WAND_LATER: f64 = 0.05;
+/// The chance of another wand while one already exists.
+const WAND_LATER: f64 = 0.15;
 /// Wood for a Bind.
 pub const BIND_WOOD: u64 = 2;
 
@@ -736,16 +735,13 @@ impl Survival {
         }
     }
 
-    /// Whether this splinter is a wand if you cut it now: rarely, but often for as long as you
-    /// have none.
+    /// The first splinter always gives a wand, even after losing the last one.
     pub(super) fn finds_wand(&self, w: &World, spot: Spot, index: u8) -> bool {
         let kind = w.good_kind(web::SPLINTER);
         let lies = w.items.lying.values().any(|l| l.stack.kind == kind);
-        let chance = if lies || w.have(web::SPLINTER) > 0 {
-            WAND_LATER
-        } else {
-            WAND_FIRST
-        };
+        if !lies && w.have(web::SPLINTER) == 0 {
+            return true;
+        }
         let xs = [
             w.engine.now as i64,
             spot.chain as i64,
@@ -754,7 +750,7 @@ impl Survival {
             index.into(),
         ];
         let dice = h3_space::rng::hash_n(w.params.seed ^ 0x5b1a_7e55, &xs);
-        f64::from(dice) < chance * f64::from(u32::MAX)
+        f64::from(dice) < WAND_LATER * (f64::from(u32::MAX) + 1.0)
     }
 
     /// Take `amount` of a growth's health, and what it gives if that was the last of it. False
