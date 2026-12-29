@@ -15,6 +15,10 @@ pub(super) const KIND_ITEM: u32 = 5;
 /// The container that is your satchel, and how many rings it starts with.
 pub const SATCHEL: u32 = 1;
 const SATCHEL_RINGS: usize = 1;
+/// The four places below the pouch, in key order.
+pub const HOTBAR: u32 = 2;
+pub const PLACES: usize = 4;
+
 /// As large as a satchel may be made to hold what an old save has.
 const SATCHEL_MOST_RINGS: usize = 2;
 
@@ -283,6 +287,19 @@ pub(super) fn satchel_of(kinds: &Kinds, have: &Tally) -> Containers {
 }
 
 impl Items {
+    /// Top up the hotbar without claiming a new place. Unique items go straight
+    /// into a free pocket, keeping their number.
+    fn stow(&mut self, mut stack: Stack) -> u64 {
+        if stack.own == 0 {
+            if let Some(bar) = self.containers.get_mut(HOTBAR) {
+                stack.n = bar.join(&self.kinds, stack.kind, stack.n);
+            }
+        }
+        self.containers
+            .get_mut(SATCHEL)
+            .map_or(stack.n, |bag| bag.add_stack(&self.kinds, stack))
+    }
+
     /// How many edits the streamer has yet to answer.
     pub(super) fn unpaid(&self) -> usize {
         self.owed.len()
@@ -364,10 +381,9 @@ impl World {
             kind.zip(satchel).map_or(0, |(k, c)| c.total(k))
         })
     }
-    /// Put something into your satchel. Returns how much didn't fit.
+    /// Top up the hotbar, then the satchel. Returns how much didn't fit.
     pub fn give(&mut self, kind: KindId, n: u64) -> u64 {
-        let c = self.items.containers.get_mut(SATCHEL);
-        c.map_or(n, |c| c.add(&self.items.kinds, kind, n))
+        self.items.stow(Stack::of(kind, n))
     }
     /// What lies at your feet and doesn't fit into your satchel, if anything.
     pub fn no_room_for(&self) -> Option<&str> {
@@ -624,6 +640,7 @@ impl World {
         let (mut no_room, mut arrived) = (None, vec![]);
         let items = &mut self.items;
         let satchel = items.containers.get(SATCHEL);
+        let bar = items.containers.get(HOTBAR);
         for (&e, l) in &mut items.lying {
             if !self.engine.store.is_active(e) {
                 l.coming = false;
@@ -633,7 +650,13 @@ impl World {
             l.thrown &= far < LEFT_M;
             let near = far < if l.coming { LEFT_BEHIND_M } else { PICK_M };
             let wanted = near && !l.thrown;
-            let room = wanted && satchel.is_some_and(|c| c.room(&items.kinds, l.stack.kind) > 0);
+            let room = wanted
+                && (if l.stack.own != 0 {
+                    satchel.is_some_and(|c| c.slots().iter().any(Option::is_none))
+                } else {
+                    satchel.is_some_and(|c| c.room(&items.kinds, l.stack.kind) > 0)
+                        || bar.is_some_and(|c| c.clone().join(&items.kinds, l.stack.kind, 1) == 0)
+                });
             if wanted && !room {
                 no_room = Some(l.stack.kind);
             }
@@ -648,14 +671,10 @@ impl World {
         arrived.sort();
         for (_, e) in arrived {
             let stack = self.items.lying[&e].stack;
-            let items = &mut self.items;
-            let Some(c) = items.containers.get_mut(SATCHEL) else {
-                break;
-            };
-            let left = c.add_stack(&items.kinds, stack);
+            let left = self.items.stow(stack);
             if left == 0 {
                 self.take_away(e);
-            } else if let Some(l) = items.lying.get_mut(&e) {
+            } else if let Some(l) = self.items.lying.get_mut(&e) {
                 l.stack.n = left;
                 (l.coming, l.vel) = (false, [0.0; 3]);
             }

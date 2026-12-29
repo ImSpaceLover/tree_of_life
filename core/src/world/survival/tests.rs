@@ -776,3 +776,114 @@ fn the_mayfly_sits_in_the_flow_and_is_shy() {
         "it never lands"
     );
 }
+
+#[test]
+fn part_of_a_pocket_moves_or_is_dropped() {
+    let mut w = branch();
+    alone(&mut w);
+    give(&mut w, "piece_wood", 10);
+    let from = (0..29)
+        .find(|&i| w.pocket(i) == Some(("piece_wood", 10)))
+        .unwrap() as u16;
+    let free: Vec<u16> = (0..29)
+        .filter(|&i| w.pocket(i as usize).is_none())
+        .collect();
+    w.shift_pocket(from, free[0], 4);
+    assert_eq!(w.pocket(from as usize), Some(("piece_wood", 6)));
+    assert_eq!(w.pocket(free[0] as usize), Some(("piece_wood", 4)));
+    give(&mut w, "silk", 1);
+    let silk = (0..29)
+        .find(|&i| w.pocket(i).is_some_and(|p| p.0 == "silk"))
+        .unwrap() as u16;
+    w.shift_pocket(from, silk, 2);
+    assert_eq!(
+        w.pocket(from as usize),
+        Some(("piece_wood", 6)),
+        "no part of a swap"
+    );
+    let lay = w.items().count();
+    assert_eq!(w.drop_pocket(from, 2), 2);
+    assert_eq!((w.have("piece_wood"), w.items().count()), (8, lay + 1));
+    assert_eq!(w.drop_pocket(from, 99), 4, "no more than there is");
+    assert_eq!(w.drop_pocket(from, 1), 0, "nothing is left");
+    let body = w.engine.body;
+    w.hurt(body, 1e9);
+    run(&mut w, 2);
+    assert!(w.is_dead());
+    let before = w.items().count();
+    assert_eq!(
+        w.drop_pocket(free[0], 1),
+        0,
+        "the dead drop nothing by hand"
+    );
+    assert_eq!(w.pocket(free[0] as usize), Some(("piece_wood", 4)));
+    assert_eq!(w.items().count(), before);
+}
+
+#[test]
+fn the_hotbar_is_not_the_pouch() {
+    let mut w = branch();
+    alone(&mut w);
+    give(&mut w, "sap", 5);
+    let sap = (0..29)
+        .find(|&i| w.pocket(i).is_some_and(|p| p.0 == "sap"))
+        .unwrap();
+    w.shift_pocket(sap as u16, 31, 5);
+    assert_eq!((w.pocket(sap), w.pocket(31)), (None, Some(("sap", 5))));
+    give(&mut w, "sap", 2);
+    assert_eq!(
+        w.pocket(31),
+        Some(("sap", 7)),
+        "it joins its like there first"
+    );
+    give(&mut w, "silk", 1);
+    let silk = (0..29)
+        .find(|&i| w.pocket(i).is_some_and(|p| p.0 == "silk"))
+        .unwrap();
+    w.shift_pocket(silk as u16, 31, 1);
+    assert_eq!(
+        (w.pocket(silk), w.pocket(31)),
+        (Some(("sap", 7)), Some(("silk", 1)))
+    );
+    give(&mut w, "silk", 1);
+    w.shift_pocket(33, 0, 1);
+    assert_eq!((w.have("silk"), w.pocket(31)), (2, Some(("silk", 2))));
+    assert!(w.charm(31).is_none());
+    let saved = w.save();
+    w.load(&saved).unwrap();
+    assert_eq!(w.pocket(31), Some(("silk", 2)));
+}
+
+#[test]
+fn crafting_pays_from_the_pouch_first() {
+    let mut w = branch();
+    alone(&mut w);
+    give(&mut w, "piece_wood", 6);
+    let wood = (0..29)
+        .find(|&i| w.pocket(i) == Some(("piece_wood", 6)))
+        .unwrap();
+    w.shift_pocket(wood as u16, 29, 3);
+    assert_eq!(w.pocket(wood), Some(("piece_wood", 3)));
+    assert_eq!(w.pocket(29), Some(("piece_wood", 3)));
+    assert!(w.pay(&[("piece_wood", 4)]));
+    assert_eq!(w.pocket(wood), None);
+    assert_eq!(w.pocket(29), Some(("piece_wood", 2)));
+}
+
+#[test]
+fn grafting_spends_the_actual_stack() {
+    let mut w = branch();
+    alone(&mut w);
+    hold(&mut w, FIRST, Spell::Sever);
+    let frame = w.traveller_frame().anchor;
+    w.survival.as_mut().unwrap().stations.push(Station {
+        kind: StationKind::Loom,
+        frame,
+    });
+    give(&mut w, "graft_bolt", 2);
+    w.shift_pocket(0, 31, 1);
+    assert!(w.graft(SECOND, 31), "{}", notice(&w));
+    assert_eq!(w.pocket(31), None);
+    assert_eq!(w.pocket(0), Some(("graft_bolt", 1)));
+    assert_eq!(w.have("graft_bolt"), 1);
+}

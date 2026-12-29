@@ -789,7 +789,7 @@ func pick(cell: int) -> void:
 			_moving = -1
 		_socket = s
 	elif _moving >= 0:
-		world.shift_pocket(_moving, cell)
+		world.shift_pocket(_moving, cell, info["bag_n"][_moving])
 		_moving = -1
 	selected = cell
 

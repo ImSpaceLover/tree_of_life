@@ -426,6 +426,18 @@ pub struct Boons {
 
 /// Your pouch has this many rings of pockets: 29 of them.
 pub const RINGS: usize = 2;
+pub const POCKETS: u16 = 29;
+
+/// The pouch and hotbar share one range of cell numbers.
+pub fn slot_of(cell: u16) -> Option<(u32, u16)> {
+    if cell < POCKETS {
+        Some((items::SATCHEL, cell))
+    } else if cell < POCKETS + items::PLACES as u16 {
+        Some((items::HOTBAR, cell - POCKETS))
+    } else {
+        None
+    }
+}
 
 /// The pockets: where they are, and which are next to each other.
 pub fn pockets() -> &'static Tiling {
@@ -440,12 +452,23 @@ impl World {
     }
     /// How much of it you carry.
     pub fn have(&self, id: &str) -> u64 {
-        let k = self.items.kinds.by_id(id);
-        k.zip(self.items.satchel()).map_or(0, |(k, c)| c.total(k))
+        let Some(k) = self.items.kinds.by_id(id) else {
+            return 0;
+        };
+        [items::SATCHEL, items::HOTBAR]
+            .into_iter()
+            .filter_map(|id| self.items.containers.get(id))
+            .fold(0u64, |sum, c| sum.saturating_add(c.total(k)))
     }
-    /// The id of what is in a pocket, and how much of it there is.
-    pub fn pocket(&self, slot: usize) -> Option<(&str, u64)> {
-        let s = (*self.items.satchel()?.slots().get(slot)?)?;
+    /// The id and count in a pocket or a place on the hotbar.
+    pub fn pocket(&self, cell: usize) -> Option<(&str, u64)> {
+        let (container, slot) = slot_of(u16::try_from(cell).ok()?)?;
+        let s = (*self
+            .items
+            .containers
+            .get(container)?
+            .slots()
+            .get(slot as usize)?)?;
         Some((&self.items.kinds.get(s.kind).id, s.n))
     }
 
@@ -485,8 +508,16 @@ impl World {
         }
         for &(id, n) in needs {
             let k = self.good_kind(id);
-            if let Some(c) = self.items.containers.get_mut(items::SATCHEL) {
-                c.pay(k, n);
+            let mut left = n;
+            for container in [items::SATCHEL, items::HOTBAR] {
+                if let Some(c) = self.items.containers.get_mut(container) {
+                    let take = left.min(c.total(k));
+                    c.pay(k, take);
+                    left -= take;
+                    if left == 0 {
+                        break;
+                    }
+                }
             }
         }
         true
@@ -495,8 +526,13 @@ impl World {
     /// Whether `n` more of it would fit in.
     pub(super) fn fits(&self, id: &str, n: u64) -> bool {
         let k = self.good_kind(id);
-        let c = self.items.satchel();
-        c.is_some_and(|c| c.room(&self.items.kinds, k) >= n)
+        let bar = self.items.containers.get(items::HOTBAR);
+        let left = bar.map_or(n, |c| c.clone().join(&self.items.kinds, k, n));
+        left == 0
+            || self
+                .items
+                .satchel()
+                .is_some_and(|c| c.room(&self.items.kinds, k) >= left)
     }
 }
 

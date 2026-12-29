@@ -465,18 +465,27 @@ impl HyperWorld {
         self.world.eat(place as usize)
     }
 
-    /// Eat or drink what is in a pocket.
+    /// Eat or drink one piece from this cell.
     #[func]
-    fn eat_pocket(&mut self, pocket: i64) -> bool {
-        let id = self.world.pocket(pocket as usize).map(|p| p.0.to_string());
-        id.is_some_and(|id| self.world.eat_good(&id))
+    fn eat_pocket(&mut self, cell: i64) -> bool {
+        u16::try_from(cell).is_ok_and(|cell| self.world.eat_pocket(cell))
     }
 
     #[func]
-    fn shift_pocket(&mut self, from: i64, to: i64) {
-        if let (Ok(from), Ok(to)) = (u16::try_from(from), u16::try_from(to)) {
-            self.world.shift_pocket(from, to);
+    fn shift_pocket(&mut self, from: i64, to: i64, n: i64) {
+        if let (Ok(from), Ok(to), Ok(n)) =
+            (u16::try_from(from), u16::try_from(to), u64::try_from(n))
+        {
+            self.world.shift_pocket(from, to, n);
         }
+    }
+
+    #[func]
+    fn drop_pocket(&mut self, from: i64, n: i64) -> i64 {
+        let (Ok(from), Ok(n)) = (u16::try_from(from), u64::try_from(n)) else {
+            return 0;
+        };
+        self.world.drop_pocket(from, n) as i64
     }
 
     /// Engine events of one frame, batched: one line per event (see

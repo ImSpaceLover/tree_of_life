@@ -461,6 +461,12 @@ impl World {
         if let Some(bag) = self.items.containers.get_mut(items::SATCHEL) {
             bag.grow(goods::RINGS);
         }
+        if self.items.containers.get(items::HOTBAR).is_none() {
+            self.items.containers.insert(
+                items::HOTBAR,
+                h3_game::container::Container::row(items::PLACES),
+            );
+        }
         self.wild = false;
         self.headlamp = false;
         self.free_building = false;
@@ -528,11 +534,26 @@ impl World {
         }
     }
 
-    /// Move something in the pouch.
-    pub fn shift_pocket(&mut self, from: u16, to: u16) {
+    /// Move a stack or part of it between pouch and hotbar cells.
+    pub fn shift_pocket(&mut self, from: u16, to: u16, n: u64) {
         if self.in_tree && !self.is_dead() {
-            self.move_item((items::SATCHEL, from), (items::SATCHEL, to), u64::MAX);
+            if let (Some(a), Some(b)) = (goods::slot_of(from), goods::slot_of(to)) {
+                self.move_item(a, b, n);
+            }
         }
+    }
+
+    pub fn drop_pocket(&mut self, from: u16, n: u64) -> u64 {
+        if !self.in_tree || self.is_dead() {
+            return 0;
+        }
+        let Some(slot) = goods::slot_of(from) else {
+            return 0;
+        };
+        let count = |w: &World| w.pocket(from as usize).map_or(0, |p| p.1);
+        let before = count(self);
+        self.throw_item(slot, n);
+        before - count(self)
     }
 
     /// Run `f` on what survival remembers, and keep the notice it wants to give.
@@ -596,6 +617,9 @@ impl World {
     /// Put the graft in a pocket into a socket of the wand. What was in there goes back
     /// into the pouch.
     pub fn graft(&mut self, socket: usize, pocket: usize) -> bool {
+        let Some((container, slot)) = u16::try_from(pocket).ok().and_then(goods::slot_of) else {
+            return false;
+        };
         let Some(spell) = self.pocket(pocket).and_then(|p| Spell::of_graft(p.0)) else {
             return false;
         };
@@ -608,16 +632,15 @@ impl World {
                 s.notice(w, "It doesn't fit there");
                 return false;
             }
-            if let Some(c) = w.items.containers.get_mut(items::SATCHEL) {
-                c.take_from(pocket, 1);
-            }
+            let source = w.items.containers.get_mut(container).unwrap();
+            let before = source.clone();
+            source.take_from(slot as usize, 1);
             if let Some(old) = s.sockets[socket].replace(spell) {
                 let kind = w.good_kind(old.about().graft);
                 if w.give(kind, 1) > 0 {
                     // no room for the old one: all stays as it was
                     s.sockets[socket] = Some(old);
-                    let kind = w.good_kind(spell.about().graft);
-                    w.give(kind, 1);
+                    w.items.containers.insert(container, before);
                     s.notice(w, "The pouch is full");
                     return false;
                 }
@@ -688,6 +711,20 @@ impl World {
     }
 
     pub fn eat_good(&mut self, id: &str) -> bool {
+        self.consume(id, None)
+    }
+
+    pub fn eat_pocket(&mut self, cell: u16) -> bool {
+        let Some(g) = self
+            .pocket(cell as usize)
+            .and_then(|(id, _)| goods::good(id))
+        else {
+            return false;
+        };
+        self.consume(g.id, goods::slot_of(cell))
+    }
+
+    fn consume(&mut self, id: &str, source: Option<(u32, u16)>) -> bool {
         let Some(g) = goods::good(id).filter(|g| g.feeds != (0.0, 0.0)) else {
             return false;
         };
@@ -706,7 +743,15 @@ impl World {
                 s.notice(w, "You don't need it now");
                 return false;
             }
-            if !w.pay(&[(g.id, 1)]) {
+            let paid = match source {
+                Some((container, slot)) => w
+                    .items
+                    .containers
+                    .get_mut(container)
+                    .is_some_and(|c| c.take_from(slot as usize, 1) == 1),
+                None => w.pay(&[(g.id, 1)]),
+            };
+            if !paid {
                 s.notice(w, &format!("No {} left", g.label.to_lowercase()));
                 return false;
             }

@@ -23,7 +23,8 @@ use h3_space::local::LocalFrame;
 /// the rest doesn't cost it. 7: instead of that, what holds items and what lies on the
 /// ground; at the end, what creatures have in mind. 8: digging spells, after the items.
 /// 9 had the first sketch of the living tree. 10: the living tree (see `write_survival`).
-const VERSION: u32 = 10;
+/// 11: numbered stacks and the hotbar.
+const VERSION: u32 = 11;
 const SANDBOX_VERSION: u32 = 8;
 /// No creature has more parts than this.
 const MAX_PARTS: u32 = 64;
@@ -189,6 +190,7 @@ impl World {
 
     pub(super) fn write_items(&self, out: &mut Vec<u8>) {
         let (kinds, all) = (&self.items.kinds, &self.items.containers);
+        let numbered = self.survival.is_some();
         out.extend_from_slice(&(all.iter().count() as u32).to_le_bytes());
         for (id, c) in all.iter() {
             let slots = c.slots().iter().enumerate();
@@ -198,14 +200,14 @@ impl World {
             }
             for (slot, s) in full {
                 out.extend_from_slice(&(slot as u32).to_le_bytes());
-                write_stack(out, kinds, &s);
+                write_stack(out, kinds, &s, numbered);
             }
         }
         let lying = self.items.by_age();
         out.extend_from_slice(&(lying.len() as u32).to_le_bytes());
         for (e, l) in lying {
             out.extend_from_slice(&e.0.to_le_bytes());
-            write_stack(out, kinds, &l.stack);
+            write_stack(out, kinds, &l.stack, numbered);
             out.push(l.still as u8 | (l.thrown as u8) << 1);
             write_frame(out, &l.frame.anchor);
         }
@@ -349,33 +351,45 @@ fn read_spells(r: &mut Reader<'_>) -> Result<SavedSpells, save::LoadError> {
 }
 
 /// Kinds are saved by name: their numbers may change.
-fn write_stack(out: &mut Vec<u8>, kinds: &Kinds, s: &Stack) {
+fn write_stack(out: &mut Vec<u8>, kinds: &Kinds, s: &Stack, numbered: bool) {
     write_name(out, &kinds.get(s.kind).id);
     out.extend_from_slice(&s.n.to_le_bytes());
+    if numbered {
+        out.extend_from_slice(&s.own.to_le_bytes());
+    }
 }
 
 /// None if there no longer is such a kind.
-fn read_stack(r: &mut Reader<'_>, kinds: &Kinds) -> Result<Option<Stack>, save::LoadError> {
+fn read_stack(
+    r: &mut Reader<'_>,
+    kinds: &Kinds,
+    version: u32,
+) -> Result<Option<Stack>, save::LoadError> {
     let kind = kinds.by_id(&read_name(r)?);
     let n = r.u64()?;
     if n == 0 {
         return Err(save::LoadError::Corrupt);
     }
-    Ok(kind.map(|kind| Stack::of(kind, n)))
+    let own = if version >= 11 { r.u32()? } else { 0 };
+    Ok(kind.map(|kind| Stack { kind, n, own }))
 }
 
 /// What holds items goes into `kept` container by container, then what lay on the ground
 /// piece by piece: whatever was read before the damage is still yours.
-fn read_items(r: &mut Reader<'_>, kept: &mut Kept) -> Result<(), save::LoadError> {
+fn read_items(r: &mut Reader<'_>, kept: &mut Kept, version: u32) -> Result<(), save::LoadError> {
     let there = |ok: bool| ok.then_some(()).ok_or(save::LoadError::Corrupt);
     let kinds = items::kinds();
     for _ in 0..r.u32()? {
         let (id, rings) = (r.u32()?, r.u32()? as usize);
         there(rings <= MOST_RINGS)?;
-        let mut c = Container::new(rings);
+        let mut c = if version >= 11 && id == items::HOTBAR {
+            Container::row(items::PLACES)
+        } else {
+            Container::new(rings)
+        };
         for _ in 0..r.u32()? {
             let slot = r.u32()? as usize;
-            if let Some(s) = read_stack(r, &kinds)? {
+            if let Some(s) = read_stack(r, &kinds, version)? {
                 there(c.put(slot, s))?;
             }
         }
@@ -383,7 +397,7 @@ fn read_items(r: &mut Reader<'_>, kept: &mut Kept) -> Result<(), save::LoadError
     }
     for _ in 0..r.u32()? {
         let e = Entity(r.u64()?);
-        let stack = read_stack(r, &kinds)?;
+        let stack = read_stack(r, &kinds, version)?;
         let flags = r.take(1)?[0];
         let frame = read_frame(r)?;
         if let Some(stack) = stack {
@@ -555,7 +569,7 @@ fn read(bytes: &[u8], kept: &mut Kept) -> Result<Living, save::LoadError> {
     }
     match version {
         6 => kept.containers = satchel_of(&items::kinds(), &read_gathered(&mut r)?),
-        7.. => read_items(&mut r, kept)?,
+        7.. => read_items(&mut r, kept, version)?,
         _ => {}
     }
     if version >= 8 {
