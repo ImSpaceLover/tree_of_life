@@ -45,6 +45,8 @@ type Laid = Vec<(u8, u8, bool, [f32; EACH])>;
 #[derive(Default)]
 pub(crate) struct Slice {
     many: Vec<Option<Many>>,
+    chips: Vec<Option<Many>>,
+    pub(crate) pieces: usize,
     anchor: Option<LocalFrame>,
     laid: HashMap<Spot, Laid>,
     seen: u64,
@@ -57,12 +59,35 @@ pub(crate) struct Slice {
     stations: Vec<i64>,
 }
 
+impl Slice {
+    fn batches(&mut self, chips: bool) -> &mut Vec<Option<Many>> {
+        if chips {
+            &mut self.chips
+        } else {
+            &mut self.many
+        }
+    }
+}
+
 fn instance(anchor: &LocalFrame, p: &Patch, g: &Growth) -> [f32; EACH] {
-    let f = LocalFrame::new(g.frame, anchor.r_meters);
-    let at = anchor.to_m(&g.frame.pos());
+    placed(
+        anchor,
+        p,
+        LocalFrame::new(g.frame, anchor.r_meters),
+        0.,
+        g.size,
+    )
+}
+
+fn placed(anchor: &LocalFrame, p: &Patch, mut f: LocalFrame, spin: f64, size: f32) -> [f32; EACH] {
+    if spin != 0. {
+        f.turn(spin);
+    }
+    let pos = f.anchor.pos();
+    let at = anchor.to_m(&pos);
     let axis = |v: [f64; 3]| {
-        let to = anchor.dir_to_m(&g.frame.pos(), &f.dir_to_h(v));
-        to.map(|x| x as f32 * g.size)
+        let to = anchor.dir_to_m(&pos, &f.dir_to_h(v));
+        to.map(|x| x as f32 * size)
     };
     let (x, y, z) = (
         axis([1.0, 0.0, 0.0]),
@@ -99,53 +124,83 @@ pub(crate) fn scene(path: &str) -> Option<Gd<Node3D>> {
 }
 
 impl HyperWorld {
-    fn many(&mut self, model: usize) -> Option<&mut Many> {
-        self.slice.many.resize_with(MODELS.len(), || None);
-        if self.slice.many[model].is_none() {
-            let mut scene = scene(&format!("growths/{}", MODELS[model]))?;
-            let mesh = mesh_in(&scene.clone().upcast());
-            scene.queue_free();
-            let mesh = mesh?;
-            let own = mesh.surface_get_material(0);
-            let mut mm = MultiMesh::new_gd();
-            mm.set_transform_format(TransformFormat::TRANSFORM_3D);
-            mm.set_use_colors(true);
-            mm.set_use_custom_data(true);
-            mm.set_mesh(&mesh);
-            let mut mi = MultiMeshInstance3D::new_alloc();
-            mi.set_multimesh(&mm);
-            let material = self.models.material(own);
-            let mut ours = material.duplicate_resource();
-            ours.set_shader_parameter("many", &true.to_variant());
-            mi.set_material_override(&ours);
-            // Godot's own culling knows nothing of H³
-            let big = 1.0e7;
-            mi.set_custom_aabb(Aabb::new(Vector3::splat(-big), Vector3::splat(2.0 * big)));
-            mi.set_cast_shadows_setting(ShadowCastingSetting::OFF);
-            let mut root = Node3D::new_alloc();
-            root.add_child(&mi);
-            let frame = self.slice.anchor?;
-            let id = self.add_root(root, frame);
-            let m = self.models.all.get_mut(&id)?;
-            m.meshes = vec![mi.upcast()];
-            // around you: never out of sight
-            m.reach = 1.0e4;
-            self.slice.many[model] = Some(Many {
-                id,
-                mesh: mm,
-                material: ours,
-                struck: Vec::new(),
-                shares: Vec::new(),
-                faces: mesh.get_faces().len() / 3,
-            });
+    fn make_many(&mut self, model: usize) -> Option<Many> {
+        let mut scene = scene(&format!("growths/{}", MODELS[model]))?;
+        let mesh = mesh_in(&scene.clone().upcast());
+        scene.queue_free();
+        let mesh = mesh?;
+        let own = mesh.surface_get_material(0);
+        let mut mm = MultiMesh::new_gd();
+        mm.set_transform_format(TransformFormat::TRANSFORM_3D);
+        mm.set_use_colors(true);
+        mm.set_use_custom_data(true);
+        mm.set_mesh(&mesh);
+        let mut mi = MultiMeshInstance3D::new_alloc();
+        mi.set_multimesh(&mm);
+        let material = self.models.material(own);
+        let mut ours = material.duplicate_resource();
+        ours.set_shader_parameter("many", &true.to_variant());
+        mi.set_material_override(&ours);
+        // Godot's own culling knows nothing of H³
+        let big = 1.0e7;
+        mi.set_custom_aabb(Aabb::new(Vector3::splat(-big), Vector3::splat(2.0 * big)));
+        mi.set_cast_shadows_setting(ShadowCastingSetting::OFF);
+        let mut root = Node3D::new_alloc();
+        root.add_child(&mi);
+        let frame = self.slice.anchor?;
+        let id = self.add_root(root, frame);
+        let m = self.models.all.get_mut(&id)?;
+        m.meshes = vec![mi.upcast()];
+        // around you: never out of sight
+        m.reach = 1.0e4;
+        Some(Many {
+            id,
+            mesh: mm,
+            material: ours,
+            struck: Vec::new(),
+            shares: Vec::new(),
+            faces: mesh.get_faces().len() / 3,
+        })
+    }
+
+    /// Keep a separate batch for flying pieces so a hit never rearranges the patch.
+    fn many(&mut self, model: usize, chips: bool, floats: Vec<f32>) -> usize {
+        let n = floats.len() / EACH;
+        let anchor = self.slice.anchor;
+        let list = self.slice.batches(chips);
+        list.resize_with(MODELS.len(), || None);
+        if list[model].is_none() {
+            if n == 0 {
+                return 0;
+            }
+            let m = self.make_many(model);
+            self.slice.batches(chips)[model] = m;
         }
-        self.slice.many[model].as_mut()
+        let Some(m) = self.slice.batches(chips)[model].as_mut() else {
+            return 0;
+        };
+        if m.mesh.get_instance_count() != n as i32 {
+            m.mesh.set_instance_count(n as i32);
+        }
+        if n > 0 {
+            m.mesh.set_buffer(&PackedFloat32Array::from(floats));
+        }
+        if let (Some(model), Some(anchor)) = (self.models.all.get_mut(&m.id), anchor) {
+            model.frame = anchor;
+        }
+        m.faces
     }
 
     /// Lay out what grows near you, if it has changed or you have gone on.
     pub(crate) fn update_growths(&mut self) {
         let Some(s) = &self.world.survival else {
-            for m in std::mem::take(&mut self.slice.many).into_iter().flatten() {
+            self.slice.pieces = 0;
+            let chips = std::mem::take(&mut self.slice.chips);
+            for m in std::mem::take(&mut self.slice.many)
+                .into_iter()
+                .chain(chips)
+                .flatten()
+            {
                 self.remove_model(m.id);
             }
             self.slice.laid.clear();
@@ -199,23 +254,37 @@ impl HyperWorld {
         let mut shown = (0, 0);
         for (model, floats) in buffers.into_iter().enumerate() {
             let n = floats.len() / EACH;
-            if n == 0 && self.slice.many.get(model).is_none_or(|m| m.is_none()) {
-                continue;
-            }
-            let Some(m) = self.many(model) else { continue };
-            if m.mesh.get_instance_count() != n as i32 {
-                m.mesh.set_instance_count(n as i32);
-            }
-            if n > 0 {
-                m.mesh.set_buffer(&PackedFloat32Array::from(floats));
-            }
-            shown = (shown.0 + n, shown.1 + n * m.faces);
-            let id = m.id;
-            if let Some(m) = self.models.all.get_mut(&id) {
-                m.frame = anchor;
+            let faces = self.many(model, false, floats);
+            if faces > 0 {
+                shown.0 += n;
+                shown.1 += n * faces;
             }
         }
         self.slice.shown = shown;
+    }
+
+    pub(crate) fn update_pieces(&mut self) {
+        let (Some(s), Some(anchor)) = (&self.world.survival, self.slice.anchor) else {
+            return;
+        };
+        let pieces = self.world.pieces();
+        if pieces.is_empty() && self.slice.pieces == 0 {
+            return;
+        }
+        let mut buffers = vec![vec![]; MODELS.len()];
+        for piece in pieces {
+            if let Some(p) = s.growths.get(&piece.spot) {
+                buffers[piece.model as usize]
+                    .extend_from_slice(&placed(&anchor, p, piece.at, piece.spin, piece.size));
+            }
+        }
+        self.slice.pieces = 0;
+        for (model, floats) in buffers.into_iter().enumerate() {
+            let n = floats.len() / EACH;
+            if self.many(model, true, floats) > 0 {
+                self.slice.pieces += n;
+            }
+        }
     }
 
     /// Reuse the exact translation in the instance buffer, even after changing anchors.

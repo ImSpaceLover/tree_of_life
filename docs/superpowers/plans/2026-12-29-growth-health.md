@@ -116,12 +116,12 @@ float a = 0.22 * share + 0.25 * exp(-6.0 * since) * sin(38.0 * since);
 | Model | Heartwood, twigs, bark flakes, bast, saplings: `d_splinters`. Ferns, seedlings, moss, stalks, lichen: `d_leaf`. Mushrooms, shelves, glowcaps: `d_mushrooms`. All else (resin, amber, minerals, sap, shells, silk, seeds): its own model |
 | Size | 0.35 times the growth's size for litter models, 0.18 for its own |
 
-- [ ] **Step 1: Failing tests in `pieces.rs`:** `a_hit_throws_four_and_a_break_nine`; `they_rise_fall_and_end` (above the start after 0.1 s, never below the foot, none after 0.75 s); `the_same_hit_looks_the_same`; `never_too_many` (an Impulse with 48 hits gives at most 96).
-- [ ] **Step 2: Implement,** run, pass.
-- [ ] **Step 3: Draw them.** Split what `many()` in `slice.rs` does to make a MultiMesh into a function, and use it for a second list, `slice.chips`. Split `instance()` so that it also takes a frame, a spin and a size. Light and openness come from the piece's patch. Fill the chips' buffers each frame while there are pieces, and once with 0 when the last is gone. They share the anchor of the growths.
-- [ ] **Step 4: Extend `growth_test.gd`:** after the hit, `growth_pieces()` (a new `#[func]`, the number drawn) is above 0, and 0 again one second later.
-- [ ] **Step 5: Look at it.** Copy `_webs` in `godot/tests/living_shot.gd` into a `--growths` option: a splinter before the hit, 3 frames after it, 20 frames after it, after four hits, and as it breaks. Run `tools/screenshots.sh shots tests/living_shot.gd --growths`, once also with `RES=640x360`. Check that pieces look like parts of the growth, aren't brighter than it in the dark, and that the lean is visible but doesn't look like a fault. Don't commit the pictures.
-- [ ] **Step 6: Commit** "Pieces fly off what you hit"
+- [x] **Step 1: Failing tests in `pieces.rs`:** `a_hit_throws_four_and_a_break_nine`; `they_rise_fall_and_end` (above the start after 0.1 s, never below the foot, none after 0.75 s); `the_same_hit_looks_the_same`; `never_too_many` (an Impulse with 48 hits gives at most 96).
+- [x] **Step 2: Implement,** run, pass.
+- [x] **Step 3: Draw them.** Split what `many()` in `slice.rs` does to make a MultiMesh into a function, and use it for a second list, `slice.chips`. Split `instance()` so that it also takes a frame, a spin and a size. Light and openness come from the piece's patch. Fill the chips' buffers each frame while there are pieces, and once with 0 when the last is gone. They share the anchor of the growths.
+- [x] **Step 4: Extend `growth_test.gd`:** after the hit, `growth_pieces()` (a new `#[func]`, the number drawn) is above 0, and 0 again one second later.
+- [x] **Step 5: Look at it.** Copy `_webs` in `godot/tests/living_shot.gd` into a `--growths` option: a splinter before the hit, 3 frames after it, 20 frames after it, after four hits, and as it breaks. Run `tools/screenshots.sh shots tests/living_shot.gd --growths`, once also with `RES=640x360`. Check that pieces look like parts of the growth, aren't brighter than it in the dark, and that the lean is visible but doesn't look like a fault. Don't commit the pictures.
+- [x] **Step 6: Commit** "Pieces fly off what you hit"
 
 ### Task 4: Guides, all checks, push
 

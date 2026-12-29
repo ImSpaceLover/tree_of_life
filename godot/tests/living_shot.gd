@@ -50,12 +50,22 @@ func _carry_shots(living: Living) -> void:
 func _run() -> void:
 	var w = main.world
 	RenderingServer.render_loop_enabled = false
+	if "--growths" in OS.get_cmdline_user_args():
+		w.new_living_tree(12)
 	for i in 3000:
 		await process_frame
 		var h: Dictionary = w.hud()
 		if i > 60 and h["surface_m"] < 1.2 and h["voxel_nodes"] == h["voxel_targets"] and h["voxel_nodes"] > 0:
 			break
 	print("shown ", w.growths_shown())
+	if "--growths" in OS.get_cmdline_user_args():
+		if await _growths(w):
+			print("SMOKE OK")
+			quit()
+		else:
+			print("SMOKE FAILED hitting the splinter")
+			quit(1)
+		return
 	if "--grafting" in OS.get_cmdline_user_args():
 		await _grafting(main.hud.living)
 		print("SMOKE OK")
@@ -324,3 +334,37 @@ func _ticks(n: int) -> void:
 	var start = main.world.living_info().tick
 	while main.world.living_info().tick - start < n:
 		await process_frame
+
+
+func _growths(w) -> bool:
+	if "--close" in OS.get_cmdline_user_args():
+		w.set_setting("third_person", 0.0)
+		await _ticks(45)
+	if not await preload("res://tests/growth_test.gd").aim(self, w):
+		return false
+	await _shot("01_before")
+	for hit in range(1, 6):
+		print("hit ", hit, " ", w.living_info().target_name, " ", w.growth_wounds(), " ", w.living_info().tick)
+		if w.living_info().target_name != "Heartwood splinter":
+			return false
+		w.inject_input({"dig": true})
+		if hit == 1:
+			await _shot("02_hit")
+			if w.growth_wounds().size() != 1 or w.growth_pieces() != 4:
+				return false
+			for i in 14:
+				await process_frame
+			await _shot("03_settling")
+		elif hit == 5:
+			await _shot("05_break")
+			if not w.growth_wounds().is_empty() or w.growth_pieces() != 9:
+				return false
+			await _ticks(12)
+			await _shot("06_flying")
+			await _ticks(60)
+			await _shot("07_gone")
+			return w.growth_pieces() == 0
+		await _ticks(60)
+		if hit == 4:
+			await _shot("04_lean")
+	return false

@@ -18,17 +18,7 @@ func _run() -> void:
 		var h: Dictionary = w.hud()
 		if i > 60 and h.surface_m < 1.2 and h.voxel_nodes > 0 and h.voxel_nodes == h.voxel_targets and w.living_info().grounded:
 			break
-	w.inject_input({"yaw": 0.39, "pitch": -0.07})
-	for i in 100:
-		await process_frame
-		var target: String = w.living_info().target_name
-		if target == "Heartwood splinter":
-			break
-		if i < 10:
-			w.inject_input({"forward": 1.0})
-		elif i % 5 == 0:
-			w.inject_input({"pitch": 0.04})
-	if w.living_info().target_name != "Heartwood splinter":
+	if not await aim(self, w):
 		print("SMOKE FAILED aiming at ", w.living_info().target_name)
 		quit(1)
 		return
@@ -36,8 +26,37 @@ func _run() -> void:
 	for i in 60:
 		await process_frame
 		if w.has_method("growth_wounds") and w.growth_wounds().size() > 0 and w.growth_wounds()[0].w < 1.0:
+			if not w.has_method("growth_pieces") or w.growth_pieces() != 4:
+				print("SMOKE FAILED no four pieces")
+				quit(1)
+				return
+			var until: int = w.living_info().tick + 60
+			while w.living_info().tick < until:
+				await process_frame
+			if w.growth_pieces() != 0:
+				print("SMOKE FAILED pieces stayed")
+				quit(1)
+				return
 			print("SMOKE OK")
 			quit()
 			return
 	print("SMOKE FAILED no fresh wound")
 	quit(1)
+
+
+static func aim(tree: SceneTree, w) -> bool:
+	# Walk a short way toward the crack and let the view settle before aiming.
+	w.inject_input({"yaw": 0.29, "pitch": -0.21})
+	await tree.process_frame
+	var start: int = w.living_info().tick
+	while w.living_info().tick - start < 11:
+		w.inject_input({"forward": 1.0})
+		await tree.process_frame
+	while w.living_info().tick - start < 40:
+		await tree.process_frame
+	for i in 25:
+		if w.living_info().target_name == "Heartwood splinter":
+			return true
+		w.inject_input({"pitch": 0.025})
+		await tree.process_frame
+	return false

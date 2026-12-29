@@ -8,6 +8,7 @@ pub mod growths;
 #[cfg(test)]
 mod health_tests;
 pub mod homes;
+pub mod pieces;
 #[cfg(test)]
 mod play;
 mod pulse;
