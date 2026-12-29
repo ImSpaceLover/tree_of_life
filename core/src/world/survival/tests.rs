@@ -949,13 +949,15 @@ fn only_what_you_hold_acts() {
     alone(&mut w);
     let (spot, i, at) = nearest(&w, "twig");
     go_to(&mut w, &at);
-    let lights = w.slice_sources().count();
+    // glowcaps nearby can load at any time
+    let wand_lights = |w: &World| w.slice_sources().filter(|l| l.color == WAND_COLOR).count();
+    assert_eq!(wand_lights(&w), 1);
     w.select_place(1);
     assert!(w.held().is_none());
     assert!(state(&w).lights(&w));
     run(&mut w, 30);
     assert!(!state(&w).lights(&w) && !state(&w).perceives(&w));
-    assert_eq!(w.slice_sources().count() + 1, lights);
+    assert_eq!(wand_lights(&w), 0);
 
     press(&mut w, true);
     assert!(!state(&w).growths.is_cut(&spot, i));
@@ -966,6 +968,65 @@ fn only_what_you_hold_acts() {
     w.select_place(0);
     assert_eq!(state(&w).selected, None);
     assert!(w.held().is_none());
+}
+
+#[test]
+fn continuous_never_complains() {
+    for (button, told) in [(web::Button::Left, true), (web::Button::Steady, false)] {
+        // without wood
+        let mut w = branch();
+        alone(&mut w);
+        hold(&mut w, button, Spell::Bind);
+        press(&mut w, true);
+        assert_eq!(notice(&w), if told { "Bind takes 2 wood" } else { "" });
+        // off the ground
+        give(&mut w, "piece_wood", 2);
+        w.survival.as_mut().unwrap().notice_until = 0;
+        hold(&mut w, button, Spell::Bind);
+        w.player.grounded = false;
+        press(&mut w, true);
+        let text = if told { "Stand on something first" } else { "" };
+        assert_eq!(notice(&w), text);
+        assert_eq!(w.have("piece_wood"), 2);
+        // with a full pouch, from the wand and where a Bolt hatches
+        let mut w = branch();
+        alone(&mut w);
+        let (spot, i, at) = nearest(&w, "twig");
+        go_to(&mut w, &at);
+        let silk = w.item_kinds().by_id("silk").unwrap();
+        w.give(silk, 5000);
+        for hatched in [false, true] {
+            w.survival.as_mut().unwrap().notice_until = 0;
+            hold(&mut w, button, Spell::Sever);
+            if hatched {
+                let mut s = w.survival.take().unwrap();
+                let source = Source {
+                    wand: 1,
+                    button,
+                    cell: 2,
+                };
+                let way = scale(&Ground(w.field()).gravity(&at), -1.);
+                let from = wand::From::Place {
+                    at,
+                    way: snorm(&way),
+                    on: None,
+                };
+                s.cast_spell(
+                    &mut w,
+                    Spell::Sever,
+                    &web::Numbers::default(),
+                    &from,
+                    source,
+                    false,
+                );
+                w.survival = Some(s);
+            } else {
+                press(&mut w, true);
+            }
+            assert_eq!(notice(&w), if told { "The pouch is full" } else { "" });
+            assert!(!state(&w).growths.is_cut(&spot, i));
+        }
+    }
 }
 
 #[test]

@@ -111,7 +111,8 @@ will have their own: that is what makes a wand good for Light and Glide (decided
    counts as cast, and hatches at the end of its range. Bind takes no wood then.
    **Only too little mana skips a spell.** Its modifiers are used up, nothing hatches from
    it, and the pulse goes on. A notice says so, at most once a second. Continuous gives no
-   notice, as it would never stop: the mana well shows it.
+   notice, as it would never stop: the mana well shows it. The same goes for what else it
+   can't do, such as Bind without wood or Sever with a full pouch.
 7. **One pulse** is one start of a cast type, with everything that hatches from it. Holding
    a button starts a new one after each recharge.
 8. **Loops** are allowed (decided). The second time one pulse casts the same knot costs

@@ -403,7 +403,7 @@ impl Survival {
         if let Some(e) = w.creature_ahead(STRIKE_M, true) {
             w.hurt(e, STRIKE_POWER);
         } else if let Some(Target::Growth(spot, i)) = self.growth_ahead(w, STRIKE_M) {
-            self.cut(w, spot, i);
+            self.cut(w, spot, i, false);
         }
     }
 
@@ -498,6 +498,8 @@ impl Survival {
             }
         };
         let local = matches!(from, From::Wand);
+        // it would say the same again several times a second
+        let quiet = source.button == Button::Steady;
         let (origin, way) = match *from {
             From::Wand => (you, forward(you)),
             From::Place { at, way, .. } => (at, way),
@@ -549,7 +551,7 @@ impl Survival {
             }
             Spell::Sever => {
                 if !local {
-                    self.reap(w, &origin, 2.2 * by.size);
+                    self.reap(w, &origin, 2.2 * by.size, quiet);
                     for (e, _) in w.in_radius(&origin, 2.2 * by.size) {
                         w.hurt(e, SEVER_HURTS * by.power);
                     }
@@ -569,7 +571,7 @@ impl Survival {
                         let g = patch.growths.iter().find(|g| g.index == i).unwrap();
                         let at = g.frame.pos();
                         let way = g.frame.m.col(1);
-                        if self.cut(w, spot, i) {
+                        if self.cut(w, spot, i, quiet) {
                             End::Place { at, way }
                         } else {
                             miss(REACH_M)
@@ -587,9 +589,13 @@ impl Survival {
                     way
                 };
                 if local && !w.player.grounded {
-                    self.notice(w, "Stand on something first");
+                    if !quiet {
+                        self.notice(w, "Stand on something first");
+                    }
                 } else if !w.pay(&[("piece_wood", BIND_WOOD)]) {
-                    self.notice(w, "Bind takes 2 wood");
+                    if !quiet {
+                        self.notice(w, "Bind takes 2 wood");
+                    }
                 } else {
                     let dir = snorm(&along);
                     let side = complete_basis(&origin.p, &[dir])[1];
@@ -684,8 +690,9 @@ impl Survival {
         }
     }
 
-    /// Cut a growth and take what it gives. False if there is no room for it.
-    pub(super) fn cut(&mut self, w: &mut World, spot: Spot, index: u8) -> bool {
+    /// Cut a growth and take what it gives. False if there is no room for it; `quiet` keeps
+    /// that to itself.
+    pub(super) fn cut(&mut self, w: &mut World, spot: Spot, index: u8, quiet: bool) -> bool {
         let Some(patch) = self.growths.get(&spot) else {
             return false;
         };
@@ -699,7 +706,9 @@ impl Survival {
             .map(|g| (super::goods::id_of(g.0), g.1))
             .collect();
         if !gives.iter().all(|&(id, n)| w.fits(id, n)) {
-            self.notice(w, "The pouch is full");
+            if !quiet {
+                self.notice(w, "The pouch is full");
+            }
             return false;
         }
         let mut told = vec![];
@@ -714,7 +723,7 @@ impl Survival {
     }
 
     /// Sever where a bolt lands: everything ripe around it.
-    fn reap(&mut self, w: &mut World, at: &Position, radius: f64) -> bool {
+    fn reap(&mut self, w: &mut World, at: &Position, radius: f64, quiet: bool) -> bool {
         let r_m = w.params.r_meters;
         let near = |g: &super::growths::Growth| g.frame.pos().dist(at) * r_m <= radius;
         let all = self.growths.standing();
@@ -722,7 +731,7 @@ impl Survival {
         let all: Vec<_> = all.map(|(s, _, g)| (*s, g.index)).collect();
         let mut any = false;
         for (spot, index) in all {
-            any |= self.cut(w, spot, index);
+            any |= self.cut(w, spot, index, quiet);
         }
         any
     }

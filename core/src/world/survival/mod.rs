@@ -587,7 +587,7 @@ impl World {
         let Some((spot, i, _)) = self.within_reach() else {
             return false;
         };
-        self.with_survival(|s, w| s.cut(w, spot, i))
+        self.with_survival(|s, w| s.cut(w, spot, i, false))
     }
 
     /// Move a stack or part of it between pouch and hotbar cells.

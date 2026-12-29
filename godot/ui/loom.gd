@@ -5,7 +5,7 @@ extends RefCounted
 const CAST := {"left": "Left", "right": "Right", "steady": "Continuous"}
 const LIST := Rect2(10, 100, 134, 182)
 const STEPS := Rect2(496, 190, 134, 130)
-const OFF := Color("6b4c3c")
+const OFF := Color("a98470")
 var sheet: Living
 var first := 0
 var scroll := 0
@@ -113,25 +113,59 @@ func _icon(c: Control, id: String, p: Vector2, width: float, tint := Color.WHITE
 		sheet._icon(sheet._item(id), p.x, p.y, width, tint)
 
 
-func _arrow(c: Control, cell: int, arm: int) -> void:
+## Where an arrow of the knot in `cell` begins and ends, and which knot it leads to (-1: none).
+## Its head lies where the line comes into the next cell, so the line reads from knot to knot.
+func arrow(cell: int, arm: int) -> Dictionary:
 	var info := sheet.info
 	var at := sheet._centers[cell]
 	# The drawing starts one side after Slot.next[0].
 	var side: PackedVector2Array = sheet._sides[cell][(info.sides[cell] + arm * 3 + 6) % 7]
-	var dir := (side[side.size() / 2] - at).normalized()
-	var tip := at + dir * (0.72 * sheet._radii[cell] + 4)
-	var tail := tip - dir * 4
+	var door: Vector2 = side[side.size() / 2]
+	var out := (door - at).normalized()
+	var tail := at + out * minf(0.62 * sheet._radii[cell], at.distance_to(door) - 3)
 	var next: int = info.aims[cell * 2 + arm]
-	var linked: bool = next >= 0 and info.web[next] not in ["closed", ""] and info.web[next] not in CAST
-	if linked:
-		Pixels.chain(c, [tip, sheet._centers[next]], Pixels.GOLD)
-	var wing := tip - dir * 2 if linked else tip
-	var head := PackedVector2Array([wing + dir.orthogonal() * 2, tip, wing - dir.orthogonal() * 2])
-	for under in [true, false]:
-		var color := Pixels.DEEP if under else Pixels.GOLD if linked else OFF
-		var stroke := 3 if under else 1
-		c.draw_line(tail, tip, color, stroke)
-		c.draw_polyline(head, color, stroke)
+	if next < 0 or info.web[next] in ["closed", ""] or info.web[next] in CAST:
+		return {"to": -1, "tail": tail, "tip": at + out * maxf(at.distance_to(door) - 3, 2), "way": out}
+	var way := (sheet._centers[next] - door).normalized()
+	return {"to": next, "tail": tail, "door": door, "tip": door + way * clampf(0.5 * sheet._radii[next], 3, 6), "way": way}
+
+
+## All of a line's dark edge lies under all of its light.
+func _arrow(c: Control, cell: int, arm: int) -> void:
+	var a := arrow(cell, arm)
+	var way: Vector2 = a.way
+	var tip: Vector2 = a.tip
+	if a.to < 0:
+		# a blunt end: a bar across it
+		var bar := way.orthogonal() * 3
+		for under in [true, false]:
+			var color := Pixels.DEEP if under else OFF
+			c.draw_line(a.tail, tip, color, 3 if under else 1)
+			c.draw_line(tip - bar, tip + bar, color, 4 if under else 2)
+		return
+	var long := clampf(0.8 * sheet._radii[a.to], 5, 7)
+	var wing := way.orthogonal() * long * 0.55
+	var base := tip - way * long
+	var line := PackedVector2Array([a.tail, a.door, base])
+	var head := PackedVector2Array([tip, base + wing, base - wing])
+	c.draw_polyline(line, Pixels.DEEP, 3)
+	c.draw_polyline(PackedVector2Array([tip, base + wing, base - wing, tip]), Pixels.DEEP, 3)
+	c.draw_polyline(line, Pixels.GOLD, 1)
+	c.draw_colored_polygon(head, Pixels.GOLD)
+
+
+func hint() -> String:
+	if sheet._carry.is_empty():
+		return sheet.info.notice if sheet.info.notice != "" else "Drag a knot / Wheel: turn it"
+	var cell := sheet._cell_at(sheet._over)
+	if cell < 0:
+		return "Let go: back to the pouch" if sheet._carry.kind == "knot" else "Let go: put it back"
+	var id: String = sheet.info.web[cell]
+	if id == "closed":
+		return "That cell is closed"
+	if id in CAST:
+		return CAST[id] + " stays where it is"
+	return "Let go to place / Wheel: turn it"
 
 
 func _web(c: Control, highlight: String, steps: Array) -> void:
@@ -182,10 +216,16 @@ func _web(c: Control, highlight: String, steps: Array) -> void:
 			continue
 		var lifted: bool = hand.get("kind") == "knot" and hand.cell == i
 		_icon(c, id, at, r * 1.22, Color(0.45, 0.4, 0.4) if lifted else Color.WHITE)
-		if r >= 6.9:
-			_arrow(c, i, 0)
-			if id == "graft_fork":
-				_arrow(c, i, 1)
+	# above every picture: a head lies in the cell its line leads to
+	for i in 29:
+		if info.sides[i] >= 0 and sheet._radii[i] >= 6.9:
+			for arm in (2 if info.web[i] == "graft_fork" else 1):
+				_arrow(c, i, arm)
+	for i in 29:
+		var id: String = info.web[i]
+		var at := sheet._centers[i]
+		var r := sheet._radii[i]
+		if info.sides[i] >= 0 and r >= 6.9:
 			var mark := at + Vector2(0.64, 0.53) * r
 			if id == "steady":
 				c.draw_circle(mark, 3, Pixels.BONE, false, 1)
@@ -398,13 +438,7 @@ func draw(c: Control) -> void:
 	_inventory(c)
 	_details(c, rows)
 	sheet._button(c, Rect2(10, 300, 134, 19), "%s  Leave" % Controls.key("use"), func(): sheet.go(Living.Mode.FIELD))
-	var hint := "Drag a knot / Wheel: turn it"
 	if not sheet._carry.is_empty():
-		hint = "Let go to place / Wheel: turn it"
-		if cell < 0 and sheet._carry.kind == "knot":
-			hint = "Let go: back to the pouch"
 		_icon(c, sheet._carry.id, sheet._over, 21)
-	elif sheet.info.notice != "":
-		hint = sheet.info.notice
 	Pixels.box(c, Rect2(198, 337, 244, 18))
-	Pixels.text(c, 320, 343, hint, Pixels.SILK)
+	Pixels.text(c, 320, 343, hint(), Pixels.SILK)

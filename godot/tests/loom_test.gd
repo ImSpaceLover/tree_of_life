@@ -174,6 +174,7 @@ func _edit() -> void:
 			"blur": living.notification(NOTIFICATION_APPLICATION_FOCUS_OUT)
 		_check(living._carry.is_empty() and world.living_info().web == old, cancel)
 		living.go(Living.Mode.LOOM)
+	_hints()
 	_click(_at(1))
 	await process_frame
 	await process_frame
@@ -185,6 +186,7 @@ func _edit() -> void:
 	for p in [["swift", 11, 6], ["bolt", 2, 6], ["hatch", 3, 0], ["fork", 0, 3], ["silk", 4, 3], ["impulse", 7, 3]]:
 		_drag(_row("graft_" + p[0]), _at(p[1]), p[2])
 		_check(living.info.web[p[1]] == "graft_" + p[0] and living.info.sides[p[1]] == p[2], p[0])
+	_arrows()
 	_mouse(MOUSE_BUTTON_WHEEL_DOWN, true, Vector2(540, 230))
 	_check(living.loom.scroll == 1, "steps scroll")
 	world.console("give silk 2000")
@@ -192,6 +194,33 @@ func _edit() -> void:
 	_check(not living.info.bag.has(""), "full pouch")
 	_drag(_at(6), away)
 	_check(living.info.web[6] == "graft_light" and living.info.notice == "The pouch is full", "failed take")
+
+
+## What the line at the bottom says while a knot is held over something.
+func _hints() -> void:
+	living.info.notice = ""
+	_check(living.loom.hint() == "Drag a knot / Wheel: turn it", "hint with nothing in hand")
+	_mouse(MOUSE_BUTTON_LEFT, true, _at(0))
+	for spot in [[_at(2), "Let go to place / Wheel: turn it"], [_at(9), "That cell is closed"],
+			[_at(1), "Left stays where it is"], [Vector2(450, 160), "Let go: back to the pouch"]]:
+		_to(spot[0])
+		_check(living.loom.hint() == spot[1], "hint: " + living.loom.hint())
+	living._put_back()
+
+
+## The head of an arrow lies where its line comes into the next cell. If nothing is there,
+## it stays at home.
+func _arrows() -> void:
+	for focus in [Vector2.ZERO, -0.35 * living._middles[2].normalized()]:
+		living._focus = focus
+		living._lay()
+		for p in [[1, 0, 11], [11, 0, 2], [2, 0, 3], [3, 0, 0], [0, 0, 4], [0, 1, 7], [4, 0, -1], [7, 0, -1]]:
+			var a: Dictionary = living.loom.arrow(p[0], p[1])
+			_check(a.to == p[2], "arrow of %d leads to %d" % [p[0], a.to])
+			_check(living._cell_at(a.tip) == (p[2] if p[2] >= 0 else p[0]), "arrow of %d ends in the wrong cell" % p[0])
+			_check(living._cell_at(a.tail) == p[0], "arrow of %d starts at home" % p[0])
+	living._focus = Vector2.ZERO
+	living._lay()
 
 
 func _cast() -> void:
