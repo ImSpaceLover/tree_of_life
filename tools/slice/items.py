@@ -555,7 +555,7 @@ def cast_primary(p):
 
 @item(seed=92)
 def cast_secondary(p):
-    # Two shoots that arch out and down, one to each side. Upright they would look like Fork.
+    # Two shoots that arch out and down, one to each side. Upright they would look like Branch.
     cast_seed(p, "red", .5)
     p.tube("coral", [[0, .22, 0], [0, .38, 0]], [.034, .036], 6, tone=.5)
     for s in (-1, 1):

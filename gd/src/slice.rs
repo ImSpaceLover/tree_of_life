@@ -279,7 +279,7 @@ pub(crate) fn info(w: &World) -> VarDictionary {
     d.set("wand", &GString::from(kind));
     let mut names = ["closed"; 29];
     let mut sides = [-1i32; 29];
-    // where each arrow leads, the second of a cell only for a Fork, and which are cut
+    // where each arrow leads, the second of a cell only for a Branch, and which are cut
     let mut aims = [-1i32; 58];
     let mut cuts = [0u8; 58];
     if let (Some(a), Some(k)) = (wand, web::kind(kind)) {

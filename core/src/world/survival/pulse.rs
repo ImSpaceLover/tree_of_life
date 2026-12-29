@@ -467,6 +467,71 @@ mod tests {
         wait(&mut w, 20);
         assert_eq!(state(&w).bursts.len(), 1);
     }
+    /// How far left of the line of sight the bolts fly (radians).
+    fn bolts_turn(w: &World) -> Vec<f64> {
+        let mut all: Vec<_> = w.fight_glows().map(|g| (g.id, g.frame)).collect();
+        all.sort_by_key(|b| b.0);
+        let eyes = w.eyes_now();
+        all.iter()
+            .map(|(_, f)| {
+                let at = eyes.to_m(&f.anchor.pos());
+                let to = eyes.to_m(&f.to_h([0., 0., -1.]));
+                let [x, _, z] = [0, 1, 2].map(|i| to[i] - at[i]);
+                (-x).atan2(-z)
+            })
+            .collect()
+    }
+    #[test]
+    fn a_branch_casts_in_an_arc() {
+        for pitch in [0.3, -0.18, -1.2] {
+            let mut w = fresh();
+            let line = [
+                (1, Knot::Cast(Button::Left), 0),
+                (0, Fork, 3),
+                (4, S(Bolt), 3),
+                (7, S(Bolt), 3),
+            ];
+            equip(&mut w, true, &line);
+            w.player.pitch = pitch;
+            step(&mut w, true, false);
+            let turns = bolts_turn(&w);
+            assert_eq!(turns.len(), 2);
+            // they leave the wand, which is beside your eyes
+            let between = turns[0] - turns[1];
+            assert!((between - 2. * ARC).abs() < 0.02, "{pitch}: {turns:?}");
+            assert!(turns[0] > 0. && turns[1] < 0., "{pitch}: {turns:?}");
+        }
+    }
+    #[test]
+    fn a_branch_fans_out_where_a_spell_lands() {
+        let mut w = fresh();
+        let line = [
+            (1, Knot::Cast(Button::Left), 6),
+            (2, S(Bolt), 6),
+            (3, Hatch, 0),
+            (0, Fork, 3),
+            (4, S(Bolt), 3),
+            (7, S(Bolt), 3),
+        ];
+        equip(&mut w, true, &line);
+        w.player.pitch = -0.18;
+        step(&mut w, true, false);
+        for _ in 0..20 {
+            if w.fights.landed.is_empty() {
+                wait(&mut w, 1)
+            }
+        }
+        let first: Vec<_> = w.fight_glows().map(|g| g.id).collect();
+        wait(&mut w, 1);
+        let new: Vec<_> = w.fight_glows().filter(|g| !first.contains(&g.id)).collect();
+        assert_eq!(new.len(), 2, "both hatch");
+        let eyes = w.eyes_now();
+        let x = |i: usize| {
+            let f = &new[i].frame;
+            eyes.to_m(&f.to_h([0., 0., -1.]))[0] - eyes.to_m(&f.anchor.pos())[0]
+        };
+        assert!(x(0) < x(1) - ARC, "{} {}", x(0), x(1));
+    }
     #[test]
     fn a_late_bloom_waits_or_not() {
         let mut w = fresh();

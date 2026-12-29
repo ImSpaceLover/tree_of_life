@@ -349,7 +349,10 @@ impl World {
 
     /// The place on the ground that you look at, if it is no farther than `far` (m).
     pub(super) fn sight(&self, far: f64) -> Option<Position> {
-        let q = self.aimed_at(&self.player, far)?;
+        self.sight_of(&self.player, far)
+    }
+    fn sight_of(&self, body: &Player, far: f64) -> Option<Position> {
+        let q = self.aimed_at(body, far)?;
         let mut at = Position::new(self.player.cell, q);
         at.rechart();
         Some(at)
@@ -357,14 +360,35 @@ impl World {
 
     /// Your eyes as of the last tick, not as they are on screen.
     pub(super) fn eyes_now(&self) -> LocalFrame {
-        let m = self.player.camera();
-        let cell = self.player.cell;
+        self.eyes_of(&self.player)
+    }
+    fn eyes_of(&self, body: &Player) -> LocalFrame {
+        let m = body.camera();
+        let cell = body.cell;
         LocalFrame::new(Frame { cell, m }, self.params.r_meters)
     }
 
-    /// The creature nearest to the line of sight, no farther than `far` (m).
-    fn creature_ahead(&self, far: f64, melee: bool) -> Option<Entity> {
+    /// `way` at `at`, turned (radians) toward what is left for you.
+    pub(in crate::world) fn turn_left(&self, at: &Position, way: V4, turn: f64) -> V4 {
+        if turn == 0. {
+            return way;
+        }
+        let way = snorm(&way);
         let eyes = self.eyes_now();
+        let to = chart_map(eyes.anchor.cell, at.cell);
+        // where it goes to a side itself, left is ahead of you
+        let sides = [[-1., 0., 0.], [0., 0., -1.]];
+        let left = sides.iter().find_map(|&v| {
+            let v = snorm(&tangent_at(&at.p, &to.apply(&eyes.dir_to_h(v))));
+            let along = mdot(&v, &way);
+            (along.abs() < 0.95).then(|| snorm(&lin(&v, 1., &way, -along)))
+        });
+        left.map_or(way, |left| lin(&way, turn.cos(), &left, turn.sin()))
+    }
+
+    /// The creature nearest to where the body looks, no farther than `far` (m).
+    fn creature_ahead(&self, body: &Player, far: f64, melee: bool) -> Option<Entity> {
+        let eyes = self.eyes_of(body);
         let from = eyes.anchor.pos();
         let mut best = None;
         for (&e, w) in &self.creatures.walkers {
@@ -400,22 +424,22 @@ impl Survival {
     pub(super) fn strike(&mut self, w: &mut World) {
         self.swung = w.now();
         self.strike_ready = self.swung + STRIKE_EVERY;
-        if let Some(e) = w.creature_ahead(STRIKE_M, true) {
+        if let Some(e) = w.creature_ahead(&w.player, STRIKE_M, true) {
             w.hurt(e, STRIKE_POWER);
-        } else if let Some(Target::Growth(spot, i)) = self.growth_ahead(w, STRIKE_M) {
+        } else if let Some(Target::Growth(spot, i)) = self.growth_ahead(w, &w.player, STRIKE_M) {
             self.cut(w, spot, i, false);
         }
     }
 
     /// What Sever would cut now.
-    fn target_at(&self, w: &World, reach: f64) -> Option<Target> {
-        if let Some(e) = w.creature_ahead(reach, false) {
+    fn target_at(&self, w: &World, body: &Player, reach: f64) -> Option<Target> {
+        if let Some(e) = w.creature_ahead(body, reach, false) {
             return Some(Target::Creature(e));
         }
-        self.growth_ahead(w, reach)
+        self.growth_ahead(w, body, reach)
     }
-    fn growth_ahead(&self, w: &World, reach: f64) -> Option<Target> {
-        let eyes = w.eyes_now();
+    fn growth_ahead(&self, w: &World, body: &Player, reach: f64) -> Option<Target> {
+        let eyes = w.eyes_of(body);
         let from = eyes.anchor.pos();
         let r_m = w.params.r_meters;
         let near = |at: &Position, far: f64| at.dist(&from) * r_m < far;
@@ -447,7 +471,7 @@ impl Survival {
     }
 
     pub fn target(&self, w: &World) -> Option<Target> {
-        self.target_at(w, REACH_M)
+        self.target_at(w, &w.player, REACH_M)
     }
     fn wear(
         &mut self,
@@ -484,7 +508,8 @@ impl Survival {
     ) -> End {
         let now = w.now();
         let ticks = |n: u64| (n as f64 * by.duration).round() as u64;
-        let eyes = w.eyes_now();
+        let aims = w.player.turned(by.turn);
+        let eyes = w.eyes_of(&aims);
         let you = w.body_pos();
         let forward = |at: Position| {
             let v = chart_map(eyes.anchor.cell, at.cell).apply(&eyes.dir_to_h([0., 0., -1.]));
@@ -500,12 +525,16 @@ impl Survival {
         let local = matches!(from, From::Wand);
         // it would say the same again several times a second
         let quiet = source.button == Button::Steady;
-        let (origin, way) = match *from {
+        let mut from = *from;
+        let (origin, way) = match &mut from {
             From::Wand => (you, forward(you)),
-            From::Place { at, way, .. } => (at, way),
+            From::Place { at, way, .. } => {
+                *way = w.turn_left(at, *way, by.turn);
+                (*at, *way)
+            }
         };
         match s {
-            Spell::Bolt => End::Bolt(w.cast_bolt(from, by)),
+            Spell::Bolt => End::Bolt(w.cast_bolt(&from, by)),
             Spell::Light => {
                 let lasts = ticks(300);
                 let range = 45. * by.active;
@@ -557,7 +586,7 @@ impl Survival {
                     }
                     return End::Place { at: origin, way };
                 }
-                match self.target_at(w, REACH_M * by.reach) {
+                match self.target_at(w, &aims, REACH_M * by.reach) {
                     Some(Target::Creature(e)) => {
                         let at = w.engine.store.pos(e).unwrap();
                         w.hurt(e, SEVER_HURTS * by.power);
@@ -584,7 +613,10 @@ impl Survival {
                 let length = BRIDGE_M * by.reach;
                 let along = if local {
                     let look = w.player.cam_forward();
-                    w.body_frame().dir_to_h([0., look[1].max(0.), look[2]])
+                    {
+                        let along = [0., look[1].max(0.), look[2]];
+                        w.body_frame().dir_to_h(rot3([0., 1., 0.], by.turn, along))
+                    }
                 } else {
                     way
                 };
@@ -638,11 +670,11 @@ impl Survival {
                 let (at, way) = if !local {
                     (origin, way)
                 } else if let Some(at) = w
-                    .creature_ahead(far * by.reach, false)
+                    .creature_ahead(&aims, far * by.reach, false)
                     .and_then(|e| w.engine.store.pos(e))
                 {
                     (at, scale(&forward(at), -1.))
-                } else if let Some(at) = w.sight(far * by.reach) {
+                } else if let Some(at) = w.sight_of(&aims, far * by.reach) {
                     (at, w.outward(at, forward(at)))
                 } else {
                     let end = miss(far);

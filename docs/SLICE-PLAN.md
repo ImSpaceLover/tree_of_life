@@ -105,7 +105,7 @@ You start with a twig wand selected in place 1: Sever on the left button, Light 
 
 **A wand is a web of knots.** Every knot has a direction, and you turn it by hand to point at the next one. A press sends a pulse from the button's knot along the arrows. Any spell can begin a line. The whole design is [the wand web](superpowers/specs/2026-12-28-wand-web-design.md).
 
-**One spell a line.** After a spell only a Hatch, a Late Bloom or a Fork goes on. Hatch and Late Bloom make room for one more spell, a Fork only splits. Two effects at once on Continuous, such as Light and Glide, take a Fork before them. A modifier goes right before the spell it changes, so behind the Hatch. At anything else the line ends, what stands there isn't cast and costs nothing. The loom refuses nothing: it cuts the arrow behind the spell. See [one spell a line](superpowers/specs/2026-12-29-one-spell-a-line-design.md).
+**One spell a line.** After a spell only a Hatch, a Late Bloom or a Branch goes on. Hatch and Late Bloom make room for one more spell, a Branch only splits. Two effects at once on Continuous, such as Light and Glide, take a Branch before them. A modifier goes right before the spell it changes, so behind the Hatch. At anything else the line ends, what stands there isn't cast and costs nothing. The loom refuses nothing: it cuts the arrow behind the spell. See [one spell a line](superpowers/specs/2026-12-29-one-spell-a-line-design.md).
 
 | Cast type | When | What it does to the spells after it |
 | --- | --- | --- |
@@ -130,7 +130,7 @@ The twig wand has 8 open cells, the **ash wand** 15. The grafting station exchan
 | Other knot | What it does |
 | --- | --- |
 | Swift, Heavy, Wide, Lasting, Frugal | Change the numbers of the next spell |
-| Fork | Splits the pulse in two |
+| Branch | Splits the pulse in two. The first arm casts 8° to the left, the second 8° to the right. See [Branch](superpowers/specs/2026-12-29-branch-design.md) |
 | Hatch | The rest happens where the last spell hits |
 | Late Bloom | The rest happens a second later, where the last spell is then |
 | Empty knot | Ends the line, so its own arrow is always cut. Holds a place that the grafting station can fill |
@@ -160,7 +160,7 @@ animal.
 | Light; Sever | 1 glowcap, 1 sap; 2 chitin, 1 sap |
 | Swift; Wide | 2 leaves, 1 spores, 1 sap; 2 moss, 1 spores, 1 sap |
 | Heavy; Frugal; Lasting | 3 minerals, 1 sap; 2 lichen, 1 sap; 2 resin, 1 amber |
-| Fork; Hatch | 2 wood, 1 fibre, 1 amber; 1 seed, 1 chitin, 1 sap |
+| Branch; Hatch | 2 wood, 1 fibre, 1 amber; 1 seed, 1 chitin, 1 sap |
 | Late Bloom | 2 seeds, 1 glowcap, 1 sap |
 | Sap flask | 2 sap, 1 resin |
 | Ember seed | 2 seeds, 2 fruit, 1 resin |

@@ -298,11 +298,11 @@ func _cuts() -> void:
 	world.weave_turn(right, -1)
 	living.info = world.living_info()
 	_drag(_at(3), _at(7))
-	# Two lines share the Fork. Only the one without a spell before it goes on to Silk.
+	# Two lines share the Branch. Only the one without a spell before it goes on to Silk.
 	_drag(_row("graft_heavy"), _at(3))
 	world.weave_turn(2, 1)
 	living.info = world.living_info()
-	_check(living.info.aims[4] == 0 and living.info.aims[6] == 0 and living.info.aims[0] == 4, "both come to the Fork")
+	_check(living.info.aims[4] == 0 and living.info.aims[6] == 0 and living.info.aims[0] == 4, "both come to the Branch")
 	_check(not living.loom.lit("left", living.loom._steps()).has(4), "Left doesn't get to Silk")
 	_check(living.loom.lit("right", living.loom._steps()).has(4), "Right does")
 	_check(_line_of(2) == "left" and _line_of(0) == "left" and _line_of(4) == "right", "Silk is in Secondary's line")
@@ -354,10 +354,10 @@ func _pointing() -> void:
 		_to(spot)
 		_check(living.loom.pointing() == [], "nothing to show there")
 	living._put_back()
-	# a Fork in the hand points two ways
+	# a Branch in the hand points two ways
 	_mouse(MOUSE_BUTTON_LEFT, true, _at(0))
 	_to(_at(8))
-	_check(living.loom.pointing() == [[8, 3], [8, 6]], "held Fork: %s" % [living.loom.pointing()])
+	_check(living.loom.pointing() == [[8, 3], [8, 6]], "held Branch: %s" % [living.loom.pointing()])
 	living._put_back()
 
 
@@ -370,7 +370,7 @@ func _cast() -> void:
 	_check(spells[0].id == "graft_bolt" and spells[0].modifiers == PackedStringArray(["graft_swift"]), "Swift Bolt")
 	_check(spells[1].id == "graft_silk" and spells[1].branch == "a", "a Silk")
 	_check(spells[2].id == "graft_impulse" and spells[2].branch == "b", "b Impulse")
-	_check(spells[1].depth == spells[2].depth and spells[1].depth == lines[2].depth + 1, "one level below Fork")
+	_check(spells[1].depth == spells[2].depth and spells[1].depth == lines[2].depth + 1, "one level below Branch")
 	_key(KEY_E)
 	_check(not living.is_open(), "leave loom")
 	world.inject_input({"dig": true})

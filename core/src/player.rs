@@ -185,6 +185,16 @@ impl Player {
     pub fn camera(&self) -> M4 {
         self.frame.mul(&rot([1.0, 0.0, 0.0], self.pitch))
     }
+    /// The same body, looking this far (radians) to the left of where it does.
+    pub fn turned(&self, left: f64) -> Self {
+        let mut body = self.clone();
+        let x = [1.0, 0.0, 0.0];
+        body.frame = self
+            .camera()
+            .mul(&rot([0.0, 1.0, 0.0], left))
+            .mul(&rot(x, -self.pitch));
+        body
+    }
     pub fn view(&self) -> M4 {
         self.camera().linv()
     }

@@ -197,7 +197,7 @@ func _loom(living: Living) -> void:
 	living._gui_input(motion)
 	await _shot("closed")
 	living._put_back()
-	# The line is cut behind Bolt, and a Fork that comes after it is cut on one side.
+	# The line is cut behind Bolt, and a Branch that comes after it is cut on one side.
 	for cell in 29:
 		w.weave_take(cell)
 	w.weave_turn(1, 6 - w.living_info().sides[1])

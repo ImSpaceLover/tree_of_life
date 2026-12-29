@@ -27,6 +27,7 @@ pub enum Knot {
     Cast(Button),
     Spell(Spell),
     Modifier(Modifier),
+    /// The game calls it Branch. Here a branch is a limb of a tree.
     Fork,
     Hatch,
     LateBloom,
@@ -214,7 +215,11 @@ pub struct Numbers {
     pub size: f64,
     pub speed: f64,
     pub mana: f64,
+    /// How far left of where it would go (radians), below 0 to the right.
+    pub turn: f64,
 }
+/// A Branch turns its first arm this far to the left and the other to the right.
+pub const ARC: f64 = 8. * std::f64::consts::PI / 180.;
 impl Default for Numbers {
     fn default() -> Self {
         Self {
@@ -226,6 +231,7 @@ impl Default for Numbers {
             size: 1.,
             speed: 1.,
             mana: 1.,
+            turn: 0.,
         }
     }
 }
@@ -295,6 +301,9 @@ pub struct Arm {
     /// The last spell on this arm, and whether it was cast.
     last: Option<(Spell, bool)>,
     visited: u32,
+    /// How far the Branches since the last spell turn the next one, and how many they are.
+    turn: f64,
+    branches: i32,
     // A proposed cast becomes a repeat only once its caller pays.
     pending: Option<u16>,
 }
@@ -525,12 +534,19 @@ fn walk_to_event(
             Knot::Empty => return Step::End(Why::Open),
             Knot::Modifier(m) => arm.mods.push(m),
             Knot::Fork => {
+                // half as far each time, or two arms would go the same way
+                let turn = ARC * 0.5f64.powi(arm.branches);
+                arm.branches += 1;
                 let mut other = arm.clone();
                 other.cell = neighbour(cell, (side + 3) % 7);
+                arm.turn += turn;
+                other.turn -= turn;
                 return Step::Split(arm, other);
             }
             Knot::Spell(spell) => {
-                let by = Numbers::for_spell(shot.times, &arm.mods, spell);
+                let mut by = Numbers::for_spell(shot.times, &arm.mods, spell);
+                by.turn = std::mem::take(&mut arm.turn);
+                arm.branches = 0;
                 if arm.mods.contains(&Modifier::Heavy) {
                     shot.slow = 2.;
                 }
@@ -843,6 +859,64 @@ mod tests {
         near(a.casts[1].3, 0.39);
         let a = left(&line(&[S(Bolt), LateBloom, S(Light)]));
         assert_eq!(spells(&a), [Bolt, Light]);
+    }
+    #[test]
+    fn a_branch_fans_out() {
+        let turns = |knots: &[(usize, Knot, u8)]| -> Vec<f64> {
+            let a = left(&web(knots));
+            a.casts.iter().map(|c| c.2.turn / ARC).collect()
+        };
+        let same = |a: Vec<f64>, b: &[f64]| {
+            assert_eq!(a.len(), b.len(), "{a:?}");
+            for (a, b) in a.iter().zip(b) {
+                near(*a, *b)
+            }
+        };
+        let start = (1, Cast(Left), 0);
+        same(turns(&[(1, Cast(Left), 0), (0, S(Bolt), 3)]), &[0.]);
+        same(
+            turns(&[start, (0, Fork, 3), (4, S(Bolt), 3), (7, S(Light), 3)]),
+            &[1., -1.],
+        );
+        // one behind another turns half as far, so that no two arms go the same way
+        let free = |i: u16| KINDS[1].open.contains(&i) && ![0, 1, 4, 7].contains(&i);
+        let (side, inner, outer) = (0..7)
+            .map(|side| (side, neighbour(4, side), neighbour(4, (side + 3) % 7)))
+            .find(|a| free(a.1) && free(a.2))
+            .unwrap();
+        same(
+            turns(&[
+                start,
+                (0, Fork, 3),
+                (4, Fork, side),
+                (inner as usize, S(Bolt), 3),
+                (outer as usize, S(Bolt), 3),
+                (7, S(Light), 3),
+            ]),
+            &[1.5, 0.5, -1.],
+        );
+        // it waits with the line, and one spell uses it up
+        same(
+            turns(&[
+                (1, Cast(Left), 6),
+                (2, S(Bolt), 0),
+                (0, Fork, 3),
+                (7, Hatch, 1),
+                (6, S(Silk), 3),
+            ]),
+            &[0., -1.],
+        );
+        let side = (0..7).find(|&side| free(neighbour(6, side))).unwrap();
+        same(
+            turns(&[
+                start,
+                (0, Fork, 3),
+                (7, S(Bolt), 1),
+                (6, Hatch, side),
+                (neighbour(6, side) as usize, S(Silk), 3),
+            ]),
+            &[-1., 0.],
+        );
     }
     #[test]
     fn a_fork_only_splits() {

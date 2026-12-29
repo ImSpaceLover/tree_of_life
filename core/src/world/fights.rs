@@ -271,7 +271,7 @@ impl World {
                 let up = complete_basis(&at.p, &[snorm(&way)])[1];
                 LocalFrame::upright(at, &up, &way, self.params.r_meters)
             }
-            Origin::Wand => self.aim_bolt(BOLT_RANGE_M * by.reach),
+            Origin::Wand => self.aim_bolt(BOLT_RANGE_M * by.reach, by.turn),
         };
         let id = self.fights.new_id();
         self.fights.bolts.push(Bolt {
@@ -292,7 +292,7 @@ impl World {
             .find(|b| b.id == id)
             .map(|b| b.frame.anchor)
     }
-    fn aim_bolt(&self, reach: f64) -> LocalFrame {
+    fn aim_bolt(&self, reach: f64, turn: f64) -> LocalFrame {
         let r_m = self.params.r_meters;
         let anchor = Frame {
             cell: self.player.cell,
@@ -309,6 +309,8 @@ impl World {
         };
         let from = eyes.to_h(BOLT_FROM_M);
         let way = toward(&from.p, &to.in_chart(from.cell));
+        // all arms of a Branch leave the tip of the wand
+        let way = self.turn_left(&from, way, turn);
         // Keep the aim from the offset tip to the crosshair, including its pitch.
         let up = if self.in_tree {
             complete_basis(&from.p, &[snorm(&way)])[1]

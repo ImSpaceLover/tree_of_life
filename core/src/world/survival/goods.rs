@@ -290,7 +290,12 @@ pub static GOODS: &[Good] = &[
         "graft_frugal",
         "Next spell: half as strong, for less mana",
     ),
-    one("graft_fork", "Fork", "graft_fork", "Splits the line in two"),
+    one(
+        "graft_fork",
+        "Branch",
+        "graft_fork",
+        "Splits left and right",
+    ),
     one(
         "graft_hatch",
         "Hatch",
@@ -458,7 +463,7 @@ pub static RECIPES: &[Recipe] = &[
     },
     Recipe {
         makes: "graft_fork",
-        label: "Fork",
+        label: "Branch",
         needs: &[("piece_wood", 2), ("fibre", 1), ("amber", 1)],
         at: At::Grafting,
     },
@@ -667,6 +672,12 @@ pub fn graft_of(s: Spell) -> &'static str {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_graft_has_one_name() {
+        let name = |id| RECIPES.iter().find(|r| r.makes == id).map(|r| r.label);
+        assert_eq!(good("graft_fork").unwrap().label, "Branch");
+        assert_eq!(name("graft_fork"), Some("Branch"));
+    }
     #[test]
     fn the_tables_agree() {
         let shown = concat!(env!("CARGO_MANIFEST_DIR"), "/../godot");

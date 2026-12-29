@@ -90,9 +90,9 @@ Keep dark moving parts separate from the shell and pale cutting edges clear of t
 | Action | Proposed silhouette | Meaning |
 | --- | --- | --- |
 | Primary | Seed with one upright green blade | Begin a pulse with the first button |
-| Secondary | Seed with two ember red shoots that arch out and down. Never upright, or it looks like Fork | Begin a pulse with the second button |
+| Secondary | Seed with two ember red shoots that arch out and down. Never upright, or it looks like Branch | Begin a pulse with the second button |
 | Continuous | Seed with a pale teal vine grown into a ring | Begin a pulse by itself |
-| Fork | Branching coral with two bright tips | Copy to both arms |
+| Branch | Branching coral with two bright tips | Cast one arm a little to the left, the other to the right |
 | Swift | Swept moth wing | Accelerate a shot |
 | Heavy | Stone cupped in roots | Double power and slow the recharge |
 | Wide | Open pod with three seeds spread apart | Double size and cast range |

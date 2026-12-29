@@ -1327,6 +1327,33 @@ mod numbered_spells {
         };
         at
     }
+    #[test]
+    fn every_aimed_spell_turns() {
+        use super::super::web::ARC;
+        // no time passes between them, so nothing moves or grows
+        let mut w = fresh();
+        w.player.pitch = -0.18;
+        w.give(w.good_kind("piece_wood"), 9);
+        let eyes = w.eyes_now();
+        for spell in [
+            Spell::Sever,
+            Spell::Bind,
+            Spell::Silk,
+            Spell::Gravity,
+            Spell::Impulse,
+        ] {
+            let x = [ARC, 0., -ARC].map(|turn| {
+                let by = Numbers {
+                    turn,
+                    ..Default::default()
+                };
+                let [x, _, z] = eyes.to_m(&endpoint(fire(&mut w, spell, by, From::Wand)));
+                (-x).atan2(-z)
+            });
+            assert!(x[0] - x[1] > 0.6 * ARC, "{spell:?} left: {x:?}");
+            assert!(x[1] - x[2] > 0.6 * ARC, "{spell:?} right: {x:?}");
+        }
+    }
 
     #[test]
     fn each_spell_from_the_wand_and_from_a_place() {

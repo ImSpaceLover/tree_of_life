@@ -95,7 +95,7 @@ button sends a pulse along the threads, from knot to knot, and it sets off
 what it meets. Then the wand recharges.
 
 **One spell a line.** Any spell can begin a line. After it only a Hatch, a Late
-Bloom or a Fork goes on, and the first two make room for one more spell. A Fork
+Bloom or a Branch goes on, and the first two make room for one more spell. A Branch
 only splits: behind a spell, each arm needs its own Hatch or Late Bloom. At
 anything else the line ends, what stands there costs nothing, and the loom shows
 the arrow cut. The loom never refuses a knot.
@@ -154,9 +154,11 @@ A modifier costs its mana also on a spell it can't change, such as Swift on Ligh
 
 **Paths** lead the pulse.
 
-- **Fork** splits it. A modifier before it goes to both arms, at full strength,
-  and each spell pays for it. One after it changes only its own arm.
-- **Hatch:** the rest of the branch happens where the last spell hits, pointing
+- **Branch** splits it and spreads the arms in an arc: the first a little to the left,
+  the second to the right ([design](superpowers/specs/2026-12-29-branch-design.md)).
+  A modifier before it goes to both arms, at full strength, and each spell pays for
+  it. One after it changes only its own arm.
+- **Hatch:** the rest of the line happens where the last spell hits, pointing
   away from the surface.
 - **Late Bloom:** the rest happens where the projectile or effect is once it has
   existed for that time. If it ends sooner, the rest happens there and then.
@@ -225,3 +227,8 @@ crafting stations that you place. There is no hammer or other item for it.
 6. Several wands, splinters, health for what grows.
 7. Building.
 8. Base life: hiding, spawn points, creatures that attack walls, farming.
+
+No place in the order yet, and each needs a design first:
+
+- More kinds of Branch: double, triple and so on, up to sextuple.
+- Modifiers for the arc of a Branch: one widens it, one narrows it, one takes it away.
