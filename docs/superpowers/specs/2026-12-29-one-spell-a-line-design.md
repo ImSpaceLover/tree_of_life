@@ -58,12 +58,20 @@ What follows from it:
 
 ## The loom
 
-Only the mistake is marked. Working lines look as they do now (decided).
+An arrow is there only if there is something to say (decided):
 
-- **The arrow out of the spell is cut,** not the one into the next spell (decided). It stays
-  as it is while it points at nothing: dull, inside its own cell, with a bar across its end.
-  **It becomes a whole arrow only when a knot that fits lies behind it** (decided). So there
-  is nothing new to learn, and it reads in grey.
+| Behind the knot | Its arrow |
+| --- | --- |
+| Nothing: a bare or closed cell, or the edge | None (decided) |
+| Something that fits | Whole, as now |
+| Something that doesn't fit | Cut, right behind the knot: dull, inside its own cell, with a bar across its end (decided) |
+
+- **This holds for every knot,** not only for spells (my call). Behind anything but a spell,
+  only a cast type doesn't fit. So a cut arrow always means a mistake.
+- **You still see where a knot points while you handle it** (my call). The knot under the
+  cursor, the chosen one and the one you hold show their direction as a short dull line
+  without a head or a bar, also when nothing is there. Otherwise you couldn't see what the
+  wheel does.
 - **On a Fork after a spell,** each of its two arrows does the same.
 - **The steps say why,** where the line ends: "Bolt needs Hatch, Late Bloom or Fork next".
 - **It shows while you build,** also on knots that no button leads to yet (my call).
@@ -71,6 +79,8 @@ Only the mistake is marked. Working lines look as they do now (decided).
   whole arrows where either line goes on. The steps show each line for itself (my call).
 
 ```
+ Left ──▶ Bolt                              nothing behind it
+
  Left ──▶ Bolt ──┤  Light                    LEFT 12 MANA
                                              Bolt 12
                                              Bolt needs Hatch,
