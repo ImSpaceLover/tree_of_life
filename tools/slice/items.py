@@ -460,6 +460,76 @@ def graft_sail(p):
     p.blob("sap", [0.0, 0.17, 0.035], [0.034, 0.034, 0.025], 6, 3, glow="FFC674")
 
 
+@item(seed=81)
+def graft_heavy(p):
+    # A stone with the roots pinching it from below.
+    p.blob("stone", [0, .18, 0], [.182, .152, .155], 8, 4, .11, tone=.6)
+    for s in (-1, 1):
+        p.tube("wood", [[0, 0, 0], [s*.13, .054, .05], [s*.18, .16, .08],
+                        [s*.145, .24, .085], [s*.1, .26, .075]],
+               [.054, .041, .032, .022, 0], 5, tip=True, tone=.66)
+        p.tube("amber", [[0, .02, 0], [s*.05, .09, .146], [s*.09, .182, .169],
+                         [s*.05, .205, .18]], [.032, .026, .016, 0], 4, tip=True, tone=.7)
+    p.blob("sap", [0, .08, .133], [.036, .045, .031], 6, 3, glow="FFD87A")
+
+
+@item(seed=82)
+def graft_wide(p):
+    # Two halves peeling outwards, with three seeds between them.
+    for s in (-1, 1):
+        p.tube("leaf", [[0, 0, 0], [s*.09, .069, 0], [s*.22, .09, .02],
+                        [s*.26, .14, .03], [s*.27, .23, .04]],
+               [.04, .063, .056, .038, 0], 6, tip=True, tone=.68)
+    for x in (-.17, 0, .17):
+        p.blob("sap", [x, .31 - abs(x)*.54, 0], [.046, .059, .05], 6, 3, glow="FFE58D")
+    p.tube("moss", [[0, -.09, 0], [-.02, 0, 0], [0, .1, 0]], [.018, .055, .025], 5, tone=.6)
+
+
+@item(seed=83)
+def graft_lasting(p):
+    p.ring_loft("amber", [([0, y, 0], r, r*.82) for y, r in
+                          [(0, .052), (.05, .119), (.16, .15), (.24, .114), (.34, .05), (.48, .004)]],
+                9, tone=.54, rough=.04)
+    # The flame shows through the front face of the drop.
+    p.tube("red", [[0, .046, .079], [.015, .116, .114], [-.021, .19, .104],
+                   [.021, .28, .072], [.009, .33, .05]], [.03, .078, .051, .022, 0], 6, tip=True, tone=.83)
+    p.tube("sap", [[0, .08, .173], [.01, .13, .18], [-.025, .228, .153]],
+           [.016, .04, 0], 6, tip=True, glow="FFF4B1")
+    p.tube("pale", [[-.117, .143, .075], [-.091, .224, .07], [-.042, .315, .05]],
+           [.006, .014, 0], 4, tip=True, tone=.96)
+
+
+@item(seed=84)
+def graft_frugal(p):
+    # A curled lamina, with a bright vein running all the way to its dry tip.
+    rows = []
+    for i in range(13):
+        t = i / 12
+        a = -1.43 + 5.45*t
+        r = .235 - .148*t
+        radial = vec([math.cos(a), math.sin(a), 0])
+        mid = radial*r + [0, .22, 0]
+        width = .094*math.sin(math.pi*t)**.73
+        rows.append([mid + radial*width*s + [0, 0, width*(1-abs(s))] for s in (-1, 0, 1)])
+    for a, b in zip(rows, rows[1:]):
+        for i in (0, 1):
+            p.flat("crust", [a[i], a[i+1], b[i+1], b[i]], both=True, tone=.4+.34*i)
+    p.tube("pale", [row[1] for row in rows], [.014]*12 + [0], 4, tip=True, tone=.8)
+    p.limb("bark", [-.14, -.04, 0], [.052, 0, 0], .012, .023, 5, tone=.78)
+
+
+@item(seed=85)
+def graft_bloom(p):
+    p.tube("moss", [[-.064, 0, 0], [.02, .112, 0], [0, .22, 0]], [.019, .032, .054], 5, tone=.7)
+    p.blob("violet", [0, .283, 0], [.118, .145, .11], 7, 4, tone=.61)
+    for s in (-1, 1):
+        p.tube("leaf", [[0, .127, 0], [s*.083, .22, .054], [s*.107, .3, .054], [s*.139, .37, .04]],
+               [.04, .054, .034, 0], 5, tip=True, tone=.59)
+    p.tube("coral", [[.019, .214, .096], [-.028, .323, .098], [0, .413, .054], [.063, .48, .009]],
+           [.013, .055, .039, 0], 6, tip=True, tone=.84)
+    p.blob("sap", [.023, .433, .066], [.021, .036, .022], 5, 3, glow="FFCA75")
+
+
 # stations ---------------------------------------------------------------------------------------
 
 

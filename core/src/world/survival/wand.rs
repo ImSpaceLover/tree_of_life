@@ -193,7 +193,7 @@ impl Spell {
             a("graft_impulse", "Impulse", 20.0, 45, true),
             a("graft_perception", "Perception", 5.0, 1, false),
             a("graft_gravity", "Gravity", 30.0, 60, true),
-            a("graft_sail", "Sail", 1.0, 20, false),
+            a("graft_sail", "Glide", 1.0, 20, false),
         ];
         &ALL[self as usize]
     }

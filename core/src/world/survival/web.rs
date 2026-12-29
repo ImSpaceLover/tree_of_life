@@ -110,6 +110,33 @@ pub fn kind(id: &str) -> Option<&'static WandKind> {
     KINDS.iter().find(|k| k.id == id)
 }
 
+const EXTRA_GRAFTS: &[(Knot, &str)] = &[
+    (Knot::Modifier(Modifier::Swift), "graft_swift"),
+    (Knot::Modifier(Modifier::Heavy), "graft_heavy"),
+    (Knot::Modifier(Modifier::Wide), "graft_wide"),
+    (Knot::Modifier(Modifier::Lasting), "graft_lasting"),
+    (Knot::Modifier(Modifier::Frugal), "graft_frugal"),
+    (Knot::Fork, "graft_fork"),
+    (Knot::Hatch, "graft_hatch"),
+    (Knot::LateBloom, "graft_bloom"),
+];
+impl Knot {
+    pub fn of_graft(id: &str) -> Option<Self> {
+        Spell::of_graft(id).map(Self::Spell).or_else(|| {
+            EXTRA_GRAFTS
+                .iter()
+                .find(|(_, name)| *name == id)
+                .map(|p| p.0)
+        })
+    }
+    pub fn graft(&self) -> Option<&'static str> {
+        match self {
+            Self::Spell(s) => Some(s.about().graft),
+            _ => EXTRA_GRAFTS.iter().find(|(k, _)| k == self).map(|p| p.1),
+        }
+    }
+}
+
 impl Web {
     fn set(&mut self, cell: usize, knot: Knot, side: u8) {
         self.cells[cell] = Some(Placed { knot, side });

@@ -171,9 +171,9 @@ pub static GOODS: &[Good] = &[
     ),
     one(
         "organ_sail",
-        "Sail organ",
+        "Glide organ",
         "organ_sail",
-        "Raw. A station can draw Sail from it",
+        "Raw. A station can draw Glide from it",
     ),
     one(
         "refined_stone",
@@ -256,9 +256,52 @@ pub static GOODS: &[Good] = &[
     ),
     one(
         "graft_sail",
-        "Sail",
+        "Glide",
         "graft_sail",
         "Graft. Wings that catch whatever flows",
+    ),
+    one(
+        "graft_swift",
+        "Swift",
+        "graft_swift",
+        "Next spell: faster and farther",
+    ),
+    one(
+        "graft_heavy",
+        "Heavy",
+        "graft_heavy",
+        "Next spell: twice the power, slower wand",
+    ),
+    one(
+        "graft_wide",
+        "Wide",
+        "graft_wide",
+        "Next spell: twice as wide",
+    ),
+    one(
+        "graft_lasting",
+        "Lasting",
+        "graft_lasting",
+        "Next spell: lasts three times as long",
+    ),
+    one(
+        "graft_frugal",
+        "Frugal",
+        "graft_frugal",
+        "Next spell: half as strong, for less mana",
+    ),
+    one("graft_fork", "Fork", "graft_fork", "Splits the line in two"),
+    one(
+        "graft_hatch",
+        "Hatch",
+        "graft_echo",
+        "The rest happens where the spell ends",
+    ),
+    one(
+        "graft_bloom",
+        "Late Bloom",
+        "graft_bloom",
+        "The rest happens a second later, there",
     ),
 ];
 
@@ -367,8 +410,68 @@ pub static RECIPES: &[Recipe] = &[
     },
     Recipe {
         makes: "graft_sail",
-        label: "Sail",
+        label: "Glide",
         needs: &[("organ_sail", 1), ("sap", 1), ("glowcap", 1)],
+        at: At::Grafting,
+    },
+    Recipe {
+        makes: "graft_light",
+        label: "Light",
+        needs: &[("glowcap", 1), ("sap", 1)],
+        at: At::Grafting,
+    },
+    Recipe {
+        makes: "graft_sever",
+        label: "Sever",
+        needs: &[("chitin", 2), ("sap", 1)],
+        at: At::Grafting,
+    },
+    Recipe {
+        makes: "graft_swift",
+        label: "Swift",
+        needs: &[("leaf", 2), ("spores", 1), ("sap", 1)],
+        at: At::Grafting,
+    },
+    Recipe {
+        makes: "graft_heavy",
+        label: "Heavy",
+        needs: &[("minerals", 3), ("sap", 1)],
+        at: At::Grafting,
+    },
+    Recipe {
+        makes: "graft_wide",
+        label: "Wide",
+        needs: &[("moss", 2), ("spores", 1), ("sap", 1)],
+        at: At::Grafting,
+    },
+    Recipe {
+        makes: "graft_lasting",
+        label: "Lasting",
+        needs: &[("piece_resin", 2), ("amber", 1)],
+        at: At::Grafting,
+    },
+    Recipe {
+        makes: "graft_frugal",
+        label: "Frugal",
+        needs: &[("lichen", 2), ("sap", 1)],
+        at: At::Grafting,
+    },
+    Recipe {
+        makes: "graft_fork",
+        label: "Fork",
+        needs: &[("piece_wood", 2), ("fibre", 1), ("amber", 1)],
+        at: At::Grafting,
+    },
+    Recipe {
+        makes: "graft_hatch",
+        label: "Hatch",
+        needs: &[("seed", 1), ("chitin", 1), ("sap", 1)],
+        at: At::Grafting,
+    },
+    Recipe {
+        makes: "graft_bloom",
+        label: "Late Bloom",
+        needs: &[("seed", 2), ("glowcap", 1), ("sap", 1)],
         at: At::Grafting,
     },
     Recipe {
@@ -610,5 +713,45 @@ mod tests {
                 assert!(grows || left || recipe(id).is_some(), "nothing gives {id}");
             }
         }
+    }
+    #[test]
+    fn every_knot_can_be_made_again() {
+        use super::super::{growths::PREFABS, web::Knot};
+        let mut sources: std::collections::BTreeSet<_> = PREFABS
+            .iter()
+            .flat_map(|p| p.gives.iter().map(|g| id_of(g.0)))
+            .chain(KINDS.iter().map(|k| k.leaves))
+            .collect();
+        // Follow recipes all the way back to their sources. A cycle is not a source.
+        loop {
+            let old = sources.len();
+            for r in RECIPES {
+                if r.needs.iter().all(|(id, _)| sources.contains(id)) {
+                    sources.insert(r.makes);
+                }
+            }
+            if old == sources.len() {
+                break;
+            }
+        }
+        for r in RECIPES {
+            assert!(sources.contains(r.makes), "{}", r.makes);
+        }
+        for id in [
+            "light", "sever", "swift", "heavy", "wide", "lasting", "frugal", "fork", "hatch",
+            "bloom",
+        ]
+        .map(|s| format!("graft_{s}"))
+        {
+            assert!(sources.contains(id.as_str()), "{id}");
+            assert_eq!(good(&id).unwrap().most, 5);
+            assert_eq!(Knot::of_graft(&id).unwrap().graft(), Some(id.as_str()));
+        }
+        for s in Spell::ALL {
+            assert_eq!(Knot::of_graft(graft_of(s)), Some(Knot::Spell(s)));
+            assert_eq!(Knot::Spell(s).graft(), Some(graft_of(s)));
+        }
+        assert_eq!(Knot::Empty.graft(), None);
+        assert!(Knot::of_graft("piece_wood").is_none());
     }
 }

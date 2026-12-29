@@ -90,6 +90,11 @@ Keep dark moving parts separate from the shell and pale cutting edges clear of t
 | Root | Germinating seed with two leaves | Begin a pulse |
 | Fork | Branching coral with two bright tips | Copy to both arms |
 | Swift | Swept moth wing | Accelerate a shot |
+| Heavy | Stone cupped in roots | Double power and slow the recharge |
+| Wide | Open pod with three seeds spread apart | Double size and cast range |
+| Lasting | Resin drop around a flame | Triple duration |
+| Frugal | Curled dry leaf with a pale vein | Trade strength for a lower mana cost |
+| Late Bloom | Closed bud with one bright petal | Continue at the spell after a second, or sooner if it ends |
 | Thorn | Barbed spine | Pierce on impact |
 | Hatch | Whorled shell | Carry a continuation to impact |
 | Silk | Cocoon paying out one strand | Launch a line |
