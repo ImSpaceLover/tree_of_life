@@ -517,6 +517,17 @@ pub(crate) fn steps(w: &World) -> Array<VarDictionary> {
             let mut d = VarDictionary::new();
             d.set("button", Knot::Cast(button).id());
             d.set("mana", t.mana);
+            let mut by = VarDictionary::new();
+            for (name, x) in [
+                ("Power", times.power),
+                ("Lasts", times.duration),
+                ("Range", times.range),
+                ("Mana", times.mana),
+                ("Recharge", times.recharge),
+            ] {
+                by.set(name, x);
+            }
+            d.set("times", &by);
             d.set("seconds", t.every as f64 / 60.);
             let cells: PackedInt32Array = a
                 .web
@@ -557,21 +568,9 @@ pub(crate) fn steps(w: &World) -> Array<VarDictionary> {
                     }
                     let end = match line.end {
                         None => "",
-                        Some(Why::Open) => "Points at an empty cell",
-                        Some(Why::Closed) => "Points at a closed cell",
-                        Some(Why::Edge) => "Points off the web",
-                        Some(Why::CastType) => match line.knot.id() {
-                            "left" => "Ends at Left",
-                            "right" => "Ends at Right",
-                            _ => "Ends at Continuous",
-                        },
-                        Some(Why::Loop) => "Goes in a circle",
-                        Some(Why::Limit) => "Too long",
-                        Some(Why::NothingToHatch) => "Nothing hatches",
-                        Some(Why::Unfit(spell)) => {
-                            let label = spell.about().label;
-                            &format!("{label} needs Hatch, Late Bloom or Fork next")
-                        }
+                        Some(Why::Loop) => "loop",
+                        Some(Why::Limit) => "long",
+                        Some(_) => "stop",
                     };
                     l.set("end", end);
                     l

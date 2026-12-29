@@ -174,7 +174,8 @@ func _edit() -> void:
 			"blur": living.notification(NOTIFICATION_APPLICATION_FOCUS_OUT)
 		_check(living._carry.is_empty() and world.living_info().web == old, cancel)
 		living.go(Living.Mode.LOOM)
-	_hints()
+	_quiet()
+	_cast_numbers()
 	_click(_at(1))
 	await process_frame
 	await process_frame
@@ -189,6 +190,7 @@ func _edit() -> void:
 	_arrows()
 	_cuts()
 	_pointing()
+	_dead_arm()
 	_mouse(MOUSE_BUTTON_WHEEL_DOWN, true, Vector2(540, 230))
 	_check(living.loom.scroll == 1, "steps scroll")
 	world.console("give silk 2000")
@@ -198,16 +200,46 @@ func _edit() -> void:
 	_check(living.info.web[6] == "graft_light" and living.info.notice == "The pouch is full", "failed take")
 
 
-## What the line at the bottom says while a knot is held over something.
-func _hints() -> void:
+## The screen shows the rules, it doesn't tell them.
+func _quiet() -> void:
 	living.info.notice = ""
-	_check(living.loom.hint() == "Drag a knot / Wheel: turn it", "hint with nothing in hand")
+	var bar := func(): return living.loom.bar()
+	_check(bar.call() == "", "nothing to say")
 	_mouse(MOUSE_BUTTON_LEFT, true, _at(0))
-	for spot in [[_at(2), "Let go to place / Wheel: turn it"], [_at(9), "That cell is closed"],
-			[_at(1), "Left stays where it is"], [Vector2(450, 160), "Let go: back to the pouch"]]:
-		_to(spot[0])
-		_check(living.loom.hint() == spot[1], "hint: " + living.loom.hint())
+	for spot in [_at(2), _at(9), _at(1), Vector2(450, 160)]:
+		_to(spot)
+		_check(bar.call() == "", "nothing to say about what is held")
 	living._put_back()
+	living.info.notice = "The pouch is full"
+	_check(bar.call() == "The pouch is full", "a notice shows")
+	living.info.notice = ""
+	for row in living.loom._steps():
+		_check(not row.has("line") or row.line.end == "" or row.text == "", "a row of rules: %s" % [row])
+	var casts := {}
+	for id in Loom.CAST:
+		var picture: Texture2D = living._picture(Loom.picture(id))
+		_check(picture != null, "a picture of " + id)
+		casts[picture.get_image().get_data()] = id
+	_check(casts.size() == 3 and Loom.CAST.values() == ["Primary", "Secondary", "Continuous"], "three casts that differ")
+
+
+## What this kind of wand does with a cast's spells.
+func _cast_numbers() -> void:
+	var steps = world.wand_steps()
+	_check(living.loom.times(steps[0].times) == [], "Primary changes nothing here")
+	_check(living.loom.times(steps[1].times) == ["Power x2", "Lasts x2", "Range x1.5", "Mana x2.5", "Recharge x4"], "Secondary: %s" % [living.loom.times(steps[1].times)])
+	_check(living.loom.times(steps[2].times) == ["Power x0.1", "Lasts x0.1", "Range x0.3", "Mana x0.4", "Recharge x0.25"], "Continuous: %s" % [living.loom.times(steps[2].times)])
+
+
+## An arm that ends without a spell still shows which arm it is.
+func _dead_arm() -> void:
+	var web: Array = Array(living.info.web)
+	_drag(_at(11), _at(4))
+	_check(living.info.web[4] == "graft_swift", "Swift on the arm")
+	var rows = living.loom._steps().filter(func(row): return row.has("line") and row.button == "right" and row.line.branch == "a")
+	_check(rows.size() == 1 and rows[0].mods == PackedStringArray(["graft_swift"]) and living.loom.leads(rows[0]), "the dead arm: %s" % [rows])
+	_drag(_at(4), _at(11))
+	_check(Array(living.info.web) == web, "all back")
 
 
 ## The head of an arrow lies where its line comes into the next cell. If nothing is there,
@@ -238,14 +270,14 @@ func _cuts() -> void:
 	a = living.loom.arrow(2, 0)
 	_check(a.to == -1 and a.cut and living._cell_at(a.tip) == 2, "cut behind Bolt")
 	var last: Dictionary = world.wand_steps()[0].lines[-1]
-	_check(last.end == "Bolt needs Hatch, Late Bloom or Fork next", "says why: " + last.end)
+	_check(last.end == "stop", "ends there: " + last.end)
 	var lit: Dictionary = living.loom.lit("left", living.loom._steps())
 	_check(lit.has(2) and lit.has(11) and not lit.has(3), "the line ends at Bolt")
-	_check(_line_of(3) == "Right", "Impulse is in the other line")
+	_check(_line_of(3) == "right", "Impulse is in the other line")
 	var right: int = living.info.web.find("right")
 	world.weave_turn(right, 1)
 	living.info = world.living_info()
-	_check(_line_of(3) == "Not in a line", "Impulse isn't in a line")
+	_check(_line_of(3) == "", "Impulse isn't in a line")
 	world.weave_turn(right, -1)
 	living.info = world.living_info()
 	_drag(_at(3), _at(7))
@@ -256,7 +288,7 @@ func _cuts() -> void:
 	_check(living.info.aims[4] == 0 and living.info.aims[6] == 0 and living.info.aims[0] == 4, "both come to the Fork")
 	_check(not living.loom.lit("left", living.loom._steps()).has(4), "Left doesn't get to Silk")
 	_check(living.loom.lit("right", living.loom._steps()).has(4), "Right does")
-	_check(_line_of(2) == "Left" and _line_of(0) == "Left" and _line_of(4) == "Right", "Silk is in Right's line")
+	_check(_line_of(2) == "left" and _line_of(0) == "left" and _line_of(4) == "right", "Silk is in Secondary's line")
 	world.weave_turn(2, -1)
 	living.info = world.living_info()
 	_drag(_at(3), away)
@@ -267,21 +299,18 @@ func _cuts() -> void:
 	world.weave_turn(4, -2)
 	living.info = world.living_info()
 	_check(living.info.aims[8] == 3, "Silk leads back")
-	_check(_line_of(7) == "Left", "Impulse is in the line")
+	_check(_line_of(7) == "left", "Impulse is in the line")
 	_check(living.loom.lit("left", living.loom._steps()).has(7), "and lit")
 	world.weave_turn(4, 2)
 	living.info = world.living_info()
 
 
-## Under which title the grafting station lists the knot in `cell`.
+## Beside which cast the grafting station lists the knot in `cell`, if any.
 func _line_of(cell: int) -> String:
-	var title := ""
 	for row in living._wand_knots():
-		if row.title != "":
-			title = row.title
 		if row.cell == cell:
-			return title
-	return ""
+			return row.cast
+	return "missing"
 
 
 ## A short line shows where the knot points that you handle, if it has no arrow.

@@ -2,7 +2,7 @@ class_name Loom
 extends RefCounted
 ## Edits live on the sheet until release. The world owns the web and its trace.
 
-const CAST := {"left": "Left", "right": "Right", "steady": "Continuous"}
+const CAST := {"left": "Primary", "right": "Secondary", "steady": "Continuous"}
 const LIST := Rect2(10, 100, 134, 182)
 const STEPS := Rect2(496, 190, 134, 130)
 const OFF := Color("a98470")
@@ -104,11 +104,16 @@ func _name(id: String) -> String:
 	return sheet._label(id)
 
 
+## The picture of a cast type.
+static func picture(id: String) -> String:
+	return "items/cast_" + CAST[id].to_lower()
+
+
 func _icon(c: Control, id: String, p: Vector2, width: float, tint := Color.WHITE) -> void:
 	if id == "empty":
 		c.draw_circle(p, maxf(2, width * 0.32), Pixels.COPPER, false, 1)
 	elif id in CAST:
-		sheet._icon("items/graft_root", p.x, p.y, width, tint)
+		sheet._icon(picture(id), p.x, p.y, width, tint)
 	else:
 		sheet._icon(sheet._item(id), p.x, p.y, width, tint)
 
@@ -195,18 +200,9 @@ func _arms(id: String) -> int:
 	return 2 if id == "graft_fork" else 1
 
 
-func hint() -> String:
-	if sheet._carry.is_empty():
-		return sheet.info.notice if sheet.info.notice != "" else "Drag a knot / Wheel: turn it"
-	var cell := sheet._cell_at(sheet._over)
-	if cell < 0:
-		return "Let go: back to the pouch" if sheet._carry.kind == "knot" else "Let go: put it back"
-	var id: String = sheet.info.web[cell]
-	if id == "closed":
-		return "That cell is closed"
-	if id in CAST:
-		return CAST[id] + " stays where it is"
-	return "Let go to place / Wheel: turn it"
+## The rules are in the picture. Only what it can't show is said, while it lasts.
+func bar() -> String:
+	return sheet.info.notice
 
 
 ## The cells of the line that begins at this cast type, each with the letter of its arm.
@@ -279,11 +275,9 @@ func _web(c: Control, highlight: String, steps: Array) -> void:
 		var r := sheet._radii[i]
 		if info.sides[i] >= 0 and r >= 6.9:
 			var mark := at + Vector2(0.64, 0.53) * r
-			if id == "steady":
-				c.draw_circle(mark, 3, Pixels.BONE, false, 1)
-			elif id in CAST or shown.get(i, "") != "":
+			if id not in CAST and shown.get(i, "") != "":
 				Pixels.px(c, mark.x - 3, mark.y - 4, Pixels.DEEP, 7, 9)
-				Pixels.text(c, mark.x, mark.y - 3, id.left(1) if id in CAST else shown[i], Pixels.BONE)
+				Pixels.text(c, mark.x, mark.y - 3, shown[i], Pixels.BONE)
 
 
 func _inventory(c: Control) -> void:
@@ -348,16 +342,14 @@ func _details(c: Control, steps: Array) -> void:
 	var id: String = sheet.info.web[cell]
 	Pixels.frame(c, Rect2(496, 12, 134, 128))
 	if id in ["closed", ""]:
-		Pixels.text(c, 563, 60, "Closed" if id == "closed" else "Bare cell", Pixels.DIM)
 		return
 	_icon(c, id, Vector2(563, 37), 34)
 	Pixels.text(c, 563, 57, _name(id), Pixels.GOLD)
 	var about := sheet._about(id).trim_prefix("Graft. ")
 	match id:
-		"left": about = "Cast with " + Controls.key("dig")
-		"right": about = "Cast with " + Controls.key("fill")
-		"steady": about = "Casts while held"
-		"empty": about = "Ends the line. Fill it at a station"
+		"left": about = Controls.key("dig")
+		"right": about = Controls.key("fill")
+		"steady", "empty": about = ""
 	var y := 70
 	for text in Pixels.wrap(about, 20):
 		Pixels.text(c, 563, y, text)
@@ -369,6 +361,11 @@ func _details(c: Control, steps: Array) -> void:
 			cost = row.line.mana
 			numbers = _numbers(row.line)
 			break
+	for row in steps:
+		if row.button == id and row.has("times"):
+			var changes := times(row.times)
+			for i in changes.size():
+				Pixels.text(c, 563, 83 + i * 10, changes[i], Pixels.SILK)
 	if cost > 0:
 		Pixels.text(c, 563, 95, "Mana " + _amount(cost), Pixels.COOL)
 		for i in numbers.size():
@@ -379,6 +376,15 @@ func _details(c: Control, steps: Array) -> void:
 		sheet._button(c, Rect2(496, 167, 134, 19), "Take it out", func(): _take(cell))
 
 
+## What a cast type multiplies by on this wand, but for what it leaves alone.
+func times(by: Dictionary) -> Array:
+	var out := []
+	for what in by:
+		if by[what] != 1:
+			out.append("%s x%s" % [what, String.num(by[what], 2).trim_suffix(".0")])
+	return out
+
+
 func _steps() -> Array:
 	var rows := []
 	for cast in sheet.world.wand_steps():
@@ -387,11 +393,7 @@ func _steps() -> Array:
 		if button == "steady":
 			var rate: float = cast.mana / cast.seconds
 			cost = (_amount(rate) if rate >= 1000000 else "%.1f" % rate) + " a second"
-		var heading: String = CAST[button] + " " + cost
-		if Pixels.wide(heading) > 120:
-			rows.append({"button": button, "text": CAST[button]})
-			heading = cost
-		rows.append({"button": button, "text": heading, "cells": cast.cells})
+		rows.append({"button": button, "text": cost, "cells": cast.cells, "times": cast.times})
 		var hatched := {0: false}
 		for line in cast.lines:
 			line.hatched = hatched.get(line.depth, false)
@@ -409,10 +411,10 @@ func _steps() -> Array:
 			if line.end != "":
 				if not mods.is_empty():
 					rows.append({"button": button, "line": line, "x": row.x, "mods": mods, "text": ""})
-				var initial := true
-				for part in Pixels.wrap(line.end, width / 6):
-					rows.append({"button": button, "line": line, "x": row.x, "text": part, "initial": initial})
-					initial = false
+					if line.end == "stop":
+						rows[-1].mark = "stop"
+				if line.end != "stop":
+					rows.append({"button": button, "line": line, "x": row.x, "text": "", "mark": line.end})
 				continue
 			row.text = _name(line.id)
 			if line.has("power"):
@@ -432,6 +434,11 @@ func _steps() -> Array:
 	return rows
 
 
+## Whether this row of a line carries the letter of its arm.
+func leads(row: Dictionary) -> bool:
+	return row.has("icon") or row.has("mark")
+
+
 func _unused(line: Dictionary, mod: String) -> bool:
 	if line.end != "":
 		return true
@@ -447,6 +454,19 @@ func _unused(line: Dictionary, mod: String) -> bool:
 	return false
 
 
+## A line that goes round, or one that is too long to list.
+func _mark(c: Control, what: String, at: Vector2) -> void:
+	if what == "stop":
+		return
+	if what == "long":
+		for i in 3:
+			Pixels.px(c, at.x - 3 + 4 * i, at.y + 1, Pixels.DIM, 2, 2)
+		return
+	c.draw_arc(at, 3.5, -0.2 * PI, 1.4 * PI, 9, Pixels.DIM, 1)
+	Pixels.px(c, at.x, at.y - 5, Pixels.DIM, 1, 3)
+	Pixels.px(c, at.x + 1, at.y - 4, Pixels.DIM)
+
+
 func _draw_steps(c: Control, rows: Array) -> String:
 	Pixels.frame(c, STEPS)
 	var hover := ""
@@ -458,11 +478,13 @@ func _draw_steps(c: Control, rows: Array) -> String:
 			hover = row.button
 			Pixels.px(c, 501, y - 2, Color("593024"), 124, 12)
 		if not row.has("line"):
-			Pixels.text(c, 563, y, row.text, Pixels.GOLD, 5 if row.text.length() > 20 else 6)
+			var from := 563 - Pixels.wide(row.text) / 2 - 7
+			_icon(c, row.button, Vector2(from, y + 3), 13)
+			Pixels.text_from(c, from + 10, y, row.text, Pixels.GOLD)
 			continue
 		var x: int = row.x
 		if row.line.branch != "":
-			if row.has("icon") or row.get("initial", false):
+			if leads(row):
 				Pixels.text_from(c, x, y, row.line.branch, Pixels.COOL)
 			x += 9
 		for mod in row.get("mods", []):
@@ -471,6 +493,8 @@ func _draw_steps(c: Control, rows: Array) -> String:
 			if crossed:
 				Pixels.chain(c, [Vector2(x, y + 7), Vector2(x + 8, y - 1)], Pixels.SPARK)
 			x += 10
+		if row.has("mark"):
+			_mark(c, row.mark, Vector2(x + 4, y + 3))
 		if row.has("icon"):
 			_icon(c, row.icon, Vector2(x + 5, y + 3), 11)
 			x += 13
@@ -492,5 +516,6 @@ func draw(c: Control) -> void:
 	sheet._button(c, Rect2(10, 300, 134, 19), "%s  Leave" % Controls.key("use"), func(): sheet.go(Living.Mode.FIELD))
 	if not sheet._carry.is_empty():
 		_icon(c, sheet._carry.id, sheet._over, 21)
-	Pixels.box(c, Rect2(198, 337, 244, 18))
-	Pixels.text(c, 320, 343, hint(), Pixels.SILK)
+	if bar() != "":
+		Pixels.box(c, Rect2(198, 337, 244, 18))
+		Pixels.text(c, 320, 343, bar(), Pixels.SILK)

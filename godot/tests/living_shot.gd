@@ -159,6 +159,12 @@ func _loom(living: Living) -> void:
 	living._over = living._centers[1]
 	living.selected = 2
 	await _shot("line")
+	for cast in [["primary", 1], ["secondary", 17], ["continuous", 5]]:
+		living.selected = cast[1]
+		living._over = living._centers[cast[1]]
+		await _shot(cast[0])
+	living.selected = 2
+	living._over = living._centers[1]
 	# Point Swift at a second modifier that leads back to it.
 	w.weave_put(2, w.living_info().bag.find("graft_heavy"))
 	w.weave_turn(2, 2)

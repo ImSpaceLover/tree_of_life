@@ -107,8 +107,8 @@ Light and Glide. As an example:
 
 | Cast type | Button | Power | Duration | Range | Mana | Time between |
 | --- | --- | --- | --- | --- | --- | --- |
-| Left click | Left | 1 | 1 | 1 | 1 | 1 |
-| Right click | Right | 2 | 2 | 1.5 | 2.5 | 4 |
+| Primary | Left | 1 | 1 | 1 | 1 | 1 |
+| Secondary | Right | 2 | 2 | 1.5 | 2.5 | 4 |
 | Continuous | None: always, while the wand is selected in the hotbar | 0.1 | 0.1 | 0.3 | 0.4 | 0.25 |
 
 **Spells** are Light, Sever, Bind, Bolt, Silk, Impulse, Gravity, Perception

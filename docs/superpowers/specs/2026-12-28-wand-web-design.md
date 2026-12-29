@@ -3,7 +3,8 @@
 Status: approved on 2026-12-28. Built. See the
 [plan](../plans/2026-12-28-wand-web.md). Since 2026-12-29 only a path follows a spell, and
 Bind is an effect: see [one spell a line](2026-12-29-one-spell-a-line-design.md). The text
-below is brought up to date with it.
+below is brought up to date with it, and with [a loom that needs few
+words](2026-12-29-quiet-loom-design.md).
 
 "Decided" marks what the user chose. "My call" marks what was filled in while writing and
 can be changed. Numbers are starting values unless they are decided.
@@ -63,12 +64,12 @@ multiplies by.
 | Open cells | 8: middle and first ring | 15: those, and the 7 cells of the second ring that touch two of the first |
 | Recharge | 0.4 s | 0.35 s |
 | Mana, refill | 100, 3 a second | 100, 3 a second |
-| Cast types | Left, Continuous | Left, Right, Continuous |
-| At the start | Left → Sever. Continuous → Light | The twig's knots, and Right → an empty knot |
+| Cast types | Primary, Continuous | Primary, Secondary, Continuous |
+| At the start | Primary → Sever. Continuous → Light | The twig's knots, and Secondary → an empty knot |
 
 - The ash wand replaces the twig wand, as today. Charms still add to mana and refill.
-- Everything on the twig wand keeps its cell and direction. If the cell for Right's empty
-  knot is taken, that knot isn't added and Right points outward, at nothing. So nothing is
+- Everything on the twig wand keeps its cell and direction. If the cell for Secondary's empty
+  knot is taken, that knot isn't added and Secondary points outward, at nothing. So nothing is
   lost and no line changes.
 - Closed cells are drawn dark and take nothing. Cast types can't be moved or taken out, but
   they are turned like any knot (my call). They sit apart, in outer cells.
@@ -76,8 +77,8 @@ multiplies by.
 
 | Cast type | Button | Power | Duration | Range | Mana | Recharge |
 | --- | --- | --- | --- | --- | --- | --- |
-| Left | Left, hold to repeat | 1 | 1 | 1 | 1 | 1 |
-| Right | Right, hold to repeat | 2 | 2 | 1.5 | 2.5 | 4 |
+| Primary | Left, hold to repeat | 1 | 1 | 1 | 1 | 1 |
+| Secondary | Right, hold to repeat | 2 | 2 | 1.5 | 2.5 | 4 |
 | Continuous | None: while the wand is selected | 0.1 | 0.1 | 0.3 | 0.4 | 0.25 |
 
 **Continuous has no switch** (decided). It casts for as long as the wand is selected in the
@@ -93,7 +94,7 @@ built first: any item in any of four places, a key selects one, both buttons use
   the wand's own weak glow goes out just as fast.
 - Selected again, Continuous starts at once.
 
-Left and Continuous are decided, but for the last column. Both wands use this table. Others
+Primary and Continuous are decided, but for the last column. Both wands use this table. Others
 will have their own: that is what makes a wand good for Light and Glide (decided).
 
 ## The pulse
@@ -251,7 +252,7 @@ Continuous, Light costs about 0.6 mana a second, Glide 2 and Perception 10. Perc
 | Hatch | 1 seed, 1 chitin, 1 sap |
 | Late Bloom | 2 seeds, 1 glowcap, 1 sap |
 
-A twig wand made by hand has two empty knots, on Left and on Continuous, so the grafting
+A twig wand made by hand has two empty knots, on Primary and on Continuous, so the grafting
 station can fill it without a loom (my call, added with the plan).
 
 Light and Sever are decided to have a recipe: nothing may be there only once. The other
@@ -292,7 +293,7 @@ The picture is [Loom.png](../../visual/Loom.png), in the style of
   other goes to the pouch. With a full pouch nothing changes and a notice says so.
 - **The steps** on the right show each cast type's path in order, with arms and hatches
   indented and marked by letters, modifiers beside the spell they change, the mana of each
-  spell and of the whole, and where a path ends.
+  spell and of the whole.
 - Arrows and paths must be readable without colour and at the smallest readable cell.
 - The grafting screen lists the wand's knots by cast type, in order. Pick one, then a graft
   from the pouch.
@@ -301,12 +302,12 @@ The picture is [Loom.png](../../visual/Loom.png), in the style of
 
 - They load. The save gets a new version for this part, tested on a stored old file.
 - The same spells end up on the same buttons. Cost, power and pace change with the cast
-  types: a Bolt on Right costs 30 instead of 12 and hits twice as hard.
+  types: a Bolt on Secondary costs 30 instead of 12 and hits twice as hard.
 - Perception on Continuous would drain the wand in 14 s, over and over. An old wand that has
   it there loads with Continuous turned away from it, so it stays on the web but isn't cast
   until the player turns Continuous back (my call).
 - A wand whose light was switched off with F has it on after loading.
-- First slot → Left, second → Right, the one that is always on → Continuous.
+- First slot → Primary, second → Secondary, the one that is always on → Continuous.
 - An On hit spell: every Bolt on a button becomes Bolt → Hatch → that spell. Without a Bolt
   it goes to the pouch, or lies unconnected on the web if the pouch is full.
 - Grafts in the pouch stay what they are.

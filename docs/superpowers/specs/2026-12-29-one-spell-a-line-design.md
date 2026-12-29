@@ -43,13 +43,13 @@ I read the request.
 
 | Line | What is cast |
 | --- | --- |
-| Left → Bolt → Light | Bolt |
-| Left → Bolt → Swift → Light | Bolt |
-| Left → Bolt → Swift → Hatch → Light | Bolt |
-| Left → Bolt → Hatch → Swift → Light | Bolt, then a Light where it hits |
-| Left → Fork → Bolt, Light | Both |
-| Left → Bolt → Fork → Light, and Hatch → Silk | Bolt, then Silk where it hits. No Light |
-| Left → Bolt → Hatch → Fork → Light, Silk | All three |
+| Primary → Bolt → Light | Bolt |
+| Primary → Bolt → Swift → Light | Bolt |
+| Primary → Bolt → Swift → Hatch → Light | Bolt |
+| Primary → Bolt → Hatch → Swift → Light | Bolt, then a Light where it hits |
+| Primary → Fork → Bolt, Light | Both |
+| Primary → Bolt → Fork → Light, and Hatch → Silk | Bolt, then Silk where it hits. No Light |
+| Primary → Bolt → Hatch → Fork → Light, Silk | All three |
 
 What follows from it:
 
@@ -68,26 +68,23 @@ An arrow is there only if there is something to say (decided):
 | Something that doesn't fit | Cut, right behind the knot: dull, inside its own cell, with a bar across its end (decided) |
 
 - **This holds for every knot,** not only for spells (my call). Behind anything but a spell,
-  only a cast type doesn't fit. So a cut arrow always means a mistake.
+  only a cast type doesn't fit, and nothing fits behind an empty knot. So a cut arrow
+  always means a mistake.
 - **You still see where a knot points while you handle it** (my call). The knot under the
   cursor, the chosen one and the one you hold show their direction as a short dull line
   without a head or a bar, also when nothing is there. Otherwise you couldn't see what the
   wheel does.
 - **On a Fork after a spell,** each of its two arrows does the same.
-- **The steps say why,** where the line ends: "Bolt needs Hatch, Late Bloom or Fork next".
+- **The steps** just end there. At first they said why in words, but the picture has to be
+  enough: see [a loom that needs few words](2026-12-29-quiet-loom-design.md).
 - **It shows while you build,** also on knots that no button leads to yet (my call).
 - **A Fork that two lines come to,** one straight from a button and one after a spell, has
   whole arrows where either line goes on. The steps show each line for itself (my call).
 
 ```
- Left ──▶ Bolt                              nothing behind it
-
- Left ──▶ Bolt ──┤  Light                    LEFT 12 MANA
-                                             Bolt 12
-                                             Bolt needs Hatch,
-                                             Late Bloom or Fork next
-
- Left ──▶ Bolt ──▶ Hatch ──▶ Light
+ Primary ──▶ Bolt                           nothing behind it
+ Primary ──▶ Bolt ──┤  Light
+ Primary ──▶ Bolt ──▶ Hatch ──▶ Light
 ```
 
 ## Bind

@@ -83,11 +83,13 @@ Keep dark moving parts separate from the shell and pale cutting edges clear of t
 
 **Pouch items.** Build a small 3D object first. Derive the pickup, inspection view and inventory portrait from the same model. Keep the camera and lighting consistent across a set. Angle the object to expose its identifying feature, such as a cut end, liquid line or unfurling tip. Physical equipment can have bindings, a cork, a cast collar or brass fittings.
 
-**Spells.** Show a living process or natural structure that performs the action. Avoid manufactured tools, nautical anchors, scissors and other human-made pictograms. The wand can appear in the equipment dock. The cast types share one living symbol, told apart by a letter or a ring. Preserve mechanical names so the steps stay understandable.
+**Spells.** Show a living process or natural structure that performs the action. Avoid manufactured tools, nautical anchors, scissors and other human-made pictograms. The wand can appear in the equipment dock. The three cast types grow from the same seed and differ in outline. None looks stronger than another: that depends on the wand. Preserve mechanical names so the steps stay understandable.
 
 | Action | Proposed silhouette | Meaning |
 | --- | --- | --- |
-| Cast type | Germinating seed with two leaves. L, R, or a ring for Continuous | Begin a pulse |
+| Primary | Seed with one upright green blade | Begin a pulse with the first button |
+| Secondary | Seed with two ember red shoots that arch out and down. Never upright, or it looks like Fork | Begin a pulse with the second button |
+| Continuous | Seed with a pale teal vine grown into a ring | Begin a pulse by itself |
 | Fork | Branching coral with two bright tips | Copy to both arms |
 | Swift | Swept moth wing | Accelerate a shot |
 | Heavy | Stone cupped in roots | Double power and slow the recharge |
@@ -128,9 +130,11 @@ Keep each view's centre independent. Provide a way to focus a cell and return ho
 
 Both networks use the regular H² {7,3} tiling. In a Poincaré disk, three heptagons meet at 120 degrees. Geodesic edges follow diameters or circular arcs orthogonal to the boundary. The centre and first two rings contain 29 cells. Only shared edges connect. A heptagon has no directly opposite edge.
 
-In Living Weave, an arrow leads from a knot to the next one. It is gold, and its head lies inside the next cell, so a line reads from knot to knot. Where the next knot does not fit, as a spell behind a spell, the arrow is cut: duller, inside its own cell right behind the knot, and it ends in a bar. Where nothing follows there is no arrow. The knot you hold, the chosen one and the one under the cursor then show their direction with a short dull line, without a head or a bar. Closed cells are darker than open ones and take nothing. The wheel turns the knot under the cursor or the one you hold. Point at a cast type or a step to light its line.
+In Living Weave, an arrow leads from a knot to the next one. It is gold, and its head lies inside the next cell, so a line reads from knot to knot. Where the next knot does not fit, as a spell behind a spell or anything behind an empty knot, the arrow is cut: duller, inside its own cell right behind the knot, and it ends in a bar. Where nothing follows there is no arrow. The knot you hold, the chosen one and the one under the cursor then show their direction with a short dull line, without a head or a bar. Closed cells are darker than open ones and take nothing. The wheel turns the knot under the cursor or the one you hold. Point at a cast type or a step to light its line.
 
-The steps on the right come from the same rules as the cast: modifiers beside the spell they change, crossed out where they change nothing but the mana, arms and hatches indented and lettered, the mana of each spell and of the whole, and why each path ends. A loop shows its second round with the doubled cost. Everything must read in grey and at the smallest readable cell. Numbers and rules are in [the wand web](superpowers/specs/2026-12-28-wand-web-design.md).
+The steps on the right come from the same rules as the cast: modifiers beside the spell they change, crossed out where they change nothing but the mana, arms and hatches indented and lettered, and the mana of each spell and of the whole. A line that goes round ends in a small loop, one that is too long in three dots. A loop shows its second round with the doubled cost.
+
+**Show the rules, don't tell them.** No sentences about what fits, why a line ends or how to drag. Names, numbers, buttons, a short line on what a spell does and passing notices are enough. Choose a cast to see what this wand multiplies by. Everything must read in grey and at the smallest readable cell. Numbers and rules are in [the wand web](superpowers/specs/2026-12-28-wand-web-design.md).
 
 ### Menu
 

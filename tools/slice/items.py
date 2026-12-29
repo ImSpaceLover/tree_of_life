@@ -530,6 +530,52 @@ def graft_bloom(p):
     p.blob("sap", [.023, .433, .066], [.021, .036, .022], 5, 3, glow="FFCA75")
 
 
+# casts: where a line begins ----------------------------------------------------------------------
+# Three seeds of one size. They differ in what grows out of them, and none looks the stronger:
+# that is up to the wand.
+
+
+def cast_seed(p, mat, tone, y=.15, k=1.0):
+    p.blob(mat, [0, y, 0], vec([.105, .1, .1])*k, 8, 4, .05, tone=tone)
+    p.blob("sap", [-.01, y + .005, .097*k], [.03, .038, .018], 6, 3, glow="FFE58D")
+    for x, z in ((-1, .3), (.1, .8), (1, .1)):
+        p.tube("pale", [[x*.05, y - .07*k, z*.04], [x*.1, y - .13*k, z*.07], [x*.17, y - .16*k, z*.09]],
+               [.028, .02, 0], 5, tip=True, tone=.55)
+
+
+@item(seed=91)
+def cast_primary(p):
+    # One shoot, straight up: a single broad blade.
+    cast_seed(p, "amber", .58)
+    p.tube("leaf", [[0, .22, 0], [0, .3, 0]], [.036, .034], 6, tone=.5)
+    p.ring_loft("leaf", [([0, y, 0], r, r*.5) for y, r in
+                         [(.28, .035), (.36, .1), (.44, .115), (.53, .075), (.64, .004)]], 6, tone=.72)
+    p.tube("pale", [[0, .3, .035], [0, .42, .064], [0, .56, .035]], [.008, .013, 0], 4, tip=True, tone=.9)
+
+
+@item(seed=92)
+def cast_secondary(p):
+    # Two shoots that arch out and down, one to each side. Upright they would look like Fork.
+    cast_seed(p, "red", .5)
+    p.tube("coral", [[0, .22, 0], [0, .38, 0]], [.034, .036], 6, tone=.5)
+    for s in (-1, 1):
+        p.tube("coral", [[0, .36, 0], [s*.045, .52, .01], [s*.12, .59, .02], [s*.18, .5, .03], [s*.195, .35, .03]],
+               [.03, .044, .05, .043, 0], 6, tip=True, tone=.78)
+
+
+@item(seed=93)
+def cast_continuous(p):
+    # A vine that has grown round, back into its own seed.
+    cast_seed(p, "teal", .45, k=.85)
+    mid, r = vec([0, .39, 0]), .19
+    at = [mid + [r*math.sin(a), -r*math.cos(a), .015*math.sin(3*a)] for a in (math.tau*i/16 for i in range(17))]
+    p.tube("frost", at, [.042]*17, 6, tone=.7, caps=(False, False))
+    for a in (1.5, 2.7, 3.9, 5.1):
+        out = vec([math.sin(a), -math.cos(a), 0])
+        along = vec([math.cos(a), math.sin(a), 0])
+        p.leaf("frost", mid + out*(r + .025), mid + out*(r + .085) + along*.09, .05, tone=.9)
+
+
 # stations ---------------------------------------------------------------------------------------
 
 

@@ -461,7 +461,8 @@ impl Web {
                     continue;
                 };
                 let goes_on = [FRESH, AFTER_SPELL].into_iter().any(|how| {
-                    came[i] & how != 0
+                    p.knot != Knot::Empty
+                        && came[i] & how != 0
                         && fits(Self::leaves(p.knot, how) == AFTER_SPELL, target.knot)
                 });
                 arrows[2 * i + arm] = if goes_on {
@@ -896,6 +897,14 @@ mod tests {
         let swift = |knot| arrow(&[(2, M(Swift), 6), (3, knot, 3)], 2)[0];
         assert_eq!(swift(S(Light)), Arrow::Whole(3));
         assert_eq!(swift(Cast(Left)), Arrow::Cut);
+        // an empty knot ends the line, whatever is behind it
+        for knot in [S(Light), Hatch, Empty, Cast(Left)] {
+            assert_eq!(arrow(&[(2, Empty, 6), (3, knot, 3)], 2)[0], Arrow::Cut);
+        }
+        assert_eq!(
+            arrow(&[(1, Cast(Left), 6), (2, Empty, 3)], 1)[0],
+            Arrow::Whole(2)
+        );
         // bare, closed and off the web, with and without a line that comes there
         for side in 0..7 {
             assert_eq!(arrow(&[(2, S(Bolt), side)], 2)[0], Arrow::None);

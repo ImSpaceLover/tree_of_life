@@ -539,12 +539,9 @@ func _draw_pouch(c: Control) -> void:
 		_draw_building(c)
 	else:
 		_draw_pocket(c)
-	Pixels.box(c, HINT)
-	var hint := "Drag items or the web / Shift: half"
 	if not _carry.is_empty():
-		hint = "Drop" if _over_world(_over) else "Wheel: how many / Esc: put back"
-	Pixels.text(c, 434, 343, hint, Pixels.SILK if _carry.is_empty() else Pixels.COOL)
-	if not _carry.is_empty():
+		Pixels.box(c, HINT)
+		Pixels.text(c, 434, 343, "Drop" if _over_world(_over) else "Wheel: how many / Esc: put back", Pixels.COOL)
 		_icon(_item(_carry["id"]), _over.x, _over.y, 21)
 		var count := str(_carry["n"])
 		_notes.append([_over + Vector2(13 + Pixels.wide(count) / 2.0, 6), count])
@@ -669,7 +666,7 @@ const GRAFTS := Rect2(174, 296, 300, 26)
 
 
 ## The wand's knots in the order the steps come to them, then those of the line that the steps
-## are too long to show. A knot that two lines share has just one place in the list.
+## are too long to show, then loose ones. A knot that two lines share is listed once.
 func _wand_knots() -> Array:
 	var rows := []
 	var seen := {}
@@ -681,15 +678,10 @@ func _wand_knots() -> Array:
 		for cell in cells:
 			if not seen.has(cell) and info.web[cell] not in Loom.CAST:
 				seen[cell] = true
-				rows.append({"cell": cell, "title": Loom.CAST[cast.button]})
-	var heading := false
+				rows.append({"cell": cell, "cast": cast.button})
 	for cell in info.web.size():
-		if seen.has(cell) or info.sides[cell] < 0 or info.web[cell] in Loom.CAST:
-			continue
-		if not heading:
-			rows.append({"cell": -1, "title": "Not in a line"})
-			heading = true
-		rows.append({"cell": cell, "title": ""})
+		if not seen.has(cell) and info.sides[cell] >= 0 and info.web[cell] not in Loom.CAST:
+			rows.append({"cell": cell, "cast": ""})
 	return rows
 
 
@@ -720,35 +712,27 @@ func _draw_wand(c: Control) -> void:
 	var knots := _wand_knots()
 	_knot_first = mini(_knot_first, maxi(0, knots.size() - 4))
 	if knots.is_empty():
-		Pixels.text(c, 558, 252, "No knots to fill")
-		Pixels.text(c, 558, 266, "Add one at a loom", Pixels.DIM)
+		Pixels.text(c, 558, 259, "No knots", Pixels.DIM)
 		return
 	for i in mini(4, knots.size() - _knot_first):
 		var row: Dictionary = knots[_knot_first + i]
 		var at := Rect2(493, 235 + 15 * i, 129, 14)
 		var y := at.position.y + 4
 		var cell: int = row.cell
-		if cell < 0:
-			Pixels.text(c, 558, y, row.title, Pixels.GOLD)
-			continue
 		if cell == _knot or at.has_point(_over):
 			Pixels.box(c, at, cell == _knot)
 		var id: String = info.web[cell]
 		if id == "empty":
 			c.draw_circle(Vector2(502, y + 3), 4, Pixels.COPPER, false, 1)
 		else:
-			_icon(_item(id), 502, y + 3, 13)
-		Pixels.text_from(c, 512, y, "Empty knot" if id == "empty" else _label(id))
-		var label: String = "Cont." if row.title == "Continuous" else row.title
-		Pixels.text_from(c, 619 - Pixels.wide(label), y, label, Pixels.COOL)
+			_icon(_item(id), 502, y + 3, 13, Color(0.45, 0.4, 0.4) if row.cast == "" else Color.WHITE)
+		Pixels.text_from(c, 512, y, "Empty knot" if id == "empty" else _label(id), Color("866a5c") if row.cast == "" else Pixels.BONE)
+		if row.cast != "":
+			_icon(Loom.picture(row.cast), 613, y + 3, 13)
 		_hot.append([at, func(): _knot = cell])
 	if knots.size() > 4:
 		Pixels.px(c, 625, 235 + 60.0 * _knot_first / knots.size(), Pixels.COPPER, 2, 240.0 / knots.size())
-	if _knot < 0:
-		Pixels.text(c, 558, 304, "Pick a knot", Pixels.SILK)
-	elif info.web[_knot] == "empty":
-		Pixels.text(c, 558, 304, "Pick a graft", Pixels.SILK)
-	else:
+	if _knot >= 0 and info.web[_knot] != "empty":
 		_button(c, Rect2(494, 298, 128, 19), "Take it out", func(): _exchange(-1))
 
 
