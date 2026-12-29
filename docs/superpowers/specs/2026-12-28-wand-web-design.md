@@ -1,7 +1,9 @@
 # The wand web
 
 Status: approved on 2026-12-28. Built. See the
-[plan](../plans/2026-12-28-wand-web.md).
+[plan](../plans/2026-12-28-wand-web.md). Since 2026-12-29 only a path follows a spell, and
+Bind is an effect: see [one spell a line](2026-12-29-one-spell-a-line-design.md). The text
+below is brought up to date with it.
 
 "Decided" marks what the user chose. "My call" marks what was filled in while writing and
 can be changed. Numbers are starting values unless they are decided.
@@ -15,14 +17,14 @@ from how spells are ordered and connected.
 
 ## Goals
 
-- Any spell works anywhere on a wand (decided).
+- Any spell can begin a line, on any button (decided).
 - What a wand does can be read from the loom before casting it.
 - Where a spell is cast from changes it: button, range, power and cost (decided).
 - Old saves keep the same spells on the same buttons. Their numbers follow the new rules.
 
 ## Must not happen
 
-- A combination that is refused, or that does nothing without the screen showing why.
+- A knot that is refused, or a combination that does nothing without the screen showing why.
 - Spells that join up without the player having turned them (decided).
 - Chance in what a wand is or does (decided).
 - A web that freezes the game or never ends.
@@ -98,9 +100,10 @@ will have their own: that is what makes a wand good for Light and Glide (decided
 
 1. When a cast type is ready and its button is held, or it is Continuous, a pulse starts
    there and goes from knot to knot the way they point.
-2. **A spell** is cast with everything collected so far. 0.1 s later the pulse goes on.
-   Modifiers and paths take no time.
-3. The pulse ends at an empty or closed cell, at a cast type, or at the edge.
+2. **A spell** is cast with everything collected so far. After it only a path goes on, and
+   the next spell needs a Hatch or a Late Bloom before it. Modifiers and paths take no time.
+3. The pulse ends at an empty or closed cell, at a cast type, at the edge, or behind a
+   spell at anything but a path.
 4. When all its arms have ended, the cast type recharges: the wand's recharge time, times
    the cast type's. What hatches later doesn't delay that. Each cast type recharges alone,
    and all share the wand's mana.
@@ -110,7 +113,7 @@ will have their own: that is what makes a wand good for Light and Glide (decided
    sky, Sever that cuts nothing or finds the pouch full, Bind without wood or a foothold. It
    counts as cast, and hatches at the end of its range. Bind takes no wood then.
    **Only too little mana skips a spell.** Its modifiers are used up, nothing hatches from
-   it, and the pulse goes on. A notice says so, at most once a second. Continuous gives no
+   it, and the other arms go on. A notice says so, at most once a second. Continuous gives no
    notice, as it would never stop: the mana well shows it. The same goes for what else it
    can't do, such as Bind without wood or Sever with a full pouch.
 7. **One pulse** is one start of a cast type, with everything that hatches from it. Holding
@@ -124,10 +127,10 @@ will have their own: that is what makes a wand good for Light and Glide (decided
 ### Continuous
 
 Decided: it casts the whole line again after every recharge, effects included, and each cast
-costs mana. A line of one spell comes round about 5 times a second.
+costs mana. A line comes round about 5 times a second.
 
 - **An effect never fades while its line goes on** (decided). It stays at full strength until
-  its knot is cast again, however long the line takes. The new cast takes the place of the
+  its knot is cast again. The new cast takes the place of the
   old one, so nothing flickers and nothing adds up.
 - **It fades only when that stops:** the wand is put away, dropped or on the loom, you die,
   the web is changed, or the mana doesn't reach (decided). Then it lasts its own duration,
@@ -136,8 +139,7 @@ costs mana. A line of one spell comes round about 5 times a second.
   costs if that is more, at most a full wand. Otherwise an empty wand would blink (my call).
 - What hatches in Continuous isn't held. It runs out normally at its place.
 - For Late Bloom a held effect has only its own duration.
-- A longer line casts each of its spells less often, so each costs less a second. That is
-  wanted (my call).
+- Two effects at once, such as Light and Glide, take a Fork.
 
 ### Modifiers
 
@@ -186,7 +188,7 @@ They multiply the numbers of the next spell on their path. Several multiply toge
 
 ## Spells
 
-Categories say what happens, and never forbid anything (decided).
+Categories say what happens. The same rules hold for both.
 
 | Spell | Category | Mana | Numbers |
 | --- | --- | --- | --- |
@@ -198,7 +200,7 @@ Categories say what happens, and never forbid anything (decided).
 | Glide | Effect | 1 | Duration 4 s, cast range 3 m |
 | Silk | Effect | 15 | Duration 5 s on creatures and 7 s for your ride, range 32 m, cast range 3 m |
 | Gravity | Effect | 30 | Power 30, duration 4 s on creatures and 10 s for your pull, range 45 m, cast range 3 m |
-| Bind | Structure | 15 and 2 wood | Range 8 m |
+| Bind | Effect | 15 and 2 wood | Range 8 m |
 
 - **Wide** changes size and cast range. "Range" in the tables above changes how far a spell
   is aimed, and the active and cast range.
@@ -273,9 +275,9 @@ The picture is [Loom.png](../../visual/Loom.png), in the style of
 ```
  left panel          the web                       right panel
  wand and its        cells, closed ones dark       the chosen knot: picture, name,
- mana, recharge      an arrow out of every knot    what it does, its numbers here
- list of knots       lit: it points at a knot      < Turn    Turn >    Take it out
- in the pouch        dull: it points at nothing    what each button does, step by
+ mana, recharge      an arrow to the next knot     what it does, its numbers here
+ list of knots       cut: the next doesn't fit     < Turn    Turn >    Take it out
+ in the pouch        none: nothing is there        what each button does, step by
                                                    step, with the cost
 ```
 

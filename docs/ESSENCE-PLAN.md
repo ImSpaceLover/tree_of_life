@@ -86,13 +86,19 @@ that were caught in it.
 
 ## 4. The wand is a web (done)
 
-The full design is [the wand web](superpowers/specs/2026-12-28-wand-web-design.md).
+The full design is [the wand web](superpowers/specs/2026-12-28-wand-web-design.md)
+and, for what can follow a spell, [one spell a line](superpowers/specs/2026-12-29-one-spell-a-line-design.md).
 The picture is the [loom](visual/Loom.png). There are no sockets. Every spell has
 a direction of its own. You turn spells by hand to chain them; nothing joins by
 itself. A press of a
 button sends a pulse along the threads, from knot to knot, and it sets off
-what it meets: spells one after another with a short pause between them. Then
-the wand recharges.
+what it meets. Then the wand recharges.
+
+**One spell a line.** Any spell can begin a line. After it only a Hatch, a Late
+Bloom or a Fork goes on, and the first two make room for one more spell. A Fork
+only splits: behind a spell, each arm needs its own Hatch or Late Bloom. At
+anything else the line ends, what stands there costs nothing, and the loom shows
+the arrow cut. The loom never refuses a knot.
 
 **Cast types** begin a line. Each is bound to a button, and multiplies the
 numbers of everything after it. They have fixed places on a wand's grid, and
@@ -107,13 +113,13 @@ Light and Glide. As an example:
 
 **Spells** are Light, Sever, Bind, Bolt, Silk, Impulse, Gravity, Perception
 and Glide. Each is written once and does
-one thing, wherever it is. Any spell can go anywhere.
+one thing, wherever it is.
 
-**Categories** say how spells work together. They never forbid anything.
+**Categories** say how spells work together. The same rules hold for both.
 
 - **Projectiles:** Bolt, Sever and Impulse. It doesn't matter that one starts at
   the caster.
-- **Effects:** Light, Perception, Glide, Silk and Gravity. An effect that
+- **Effects:** Light, Perception, Glide, Silk, Gravity and Bind. An effect that
   creatures have goes to every creature in a small region.
   - **Cast range** is the size of that region.
   - **Active range** is how far the effect itself reaches.
@@ -121,7 +127,8 @@ one thing, wherever it is. Any spell can go anywhere.
     both: how far you see, and who gets it.
   - Silk and Gravity have only a cast range: they hold or lift every creature in
     it. Where there is none, they move you.
-- **Structures:** Bind, see [Building](#5-building-being-designed).
+  - Bind grows a bridge that stays. What it will do is in
+    [Building](#5-building-being-designed).
 - Modifiers, paths and cast types are the others.
 
 - Light costs 0.3 mana for 5 s and reaches 45 m, so 13 m in Continuous.
@@ -132,8 +139,8 @@ one thing, wherever it is. Any spell can go anywhere.
   An effect stays at full strength until it is cast again. It fades only when
   you put the wand away or its mana runs out.
 
-**Modifiers** multiply the numbers of the next spell. They are made from what
-you find on the bark.
+**Modifiers** multiply the numbers of the next spell. They stand before it, so
+behind the Hatch and not before it. They are made from what you find on the bark.
 
 | Modifier | Changes |
 | --- | --- |
@@ -156,7 +163,8 @@ A modifier costs its mana also on a spell it can't change, such as Swift on Ligh
 - Both can be chained, cost full mana and lose no strength.
 - **Loops** are allowed. Each time the pulse comes back to a spell, that costs
   twice as much as the last time: 1, 2, 4 and so on.
-- **Not enough mana:** the spell is skipped and the pulse goes on. A spell that
+- **Not enough mana:** the spell is skipped, nothing hatches from it, and the
+  other arms go on. A spell that
   achieves nothing, such as Silk at open sky, costs its full mana.
 
 **Wands**

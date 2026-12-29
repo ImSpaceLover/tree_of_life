@@ -103,7 +103,9 @@ bark fragments, dried roots, insect legs, tiny mushrooms.
 
 You start with a twig wand selected in place 1: Sever on the left button, Light on Continuous. Each wand keeps its own spells and mana even when dropped. Only a held wand casts. Sap and stations use the held wand or the first wand in the hotbar.
 
-**A wand is a web of knots.** Every knot has a direction, and you turn it by hand to point at the next one. A press sends a pulse from the button's knot along the arrows. Any spell can go anywhere. The whole design is [the wand web](superpowers/specs/2026-12-28-wand-web-design.md).
+**A wand is a web of knots.** Every knot has a direction, and you turn it by hand to point at the next one. A press sends a pulse from the button's knot along the arrows. Any spell can begin a line. The whole design is [the wand web](superpowers/specs/2026-12-28-wand-web-design.md).
+
+**One spell a line.** After a spell only a Hatch, a Late Bloom or a Fork goes on. Hatch and Late Bloom make room for one more spell, a Fork only splits. Two effects at once on Continuous, such as Light and Glide, take a Fork before them. A modifier goes right before the spell it changes, so behind the Hatch. At anything else the line ends, what stands there isn't cast and costs nothing. The loom refuses nothing: it cuts the arrow behind the spell, and the steps say what the spell needs next. See [one spell a line](superpowers/specs/2026-12-29-one-spell-a-line-design.md).
 
 | Cast type | When | What it does to the spells after it |
 | --- | --- | --- |

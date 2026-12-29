@@ -1,6 +1,6 @@
 # One spell a line
 
-Status: approved on 2026-12-29. Nothing here is built yet. See the
+Status: approved on 2026-12-29. Built. See the
 [plan](../plans/2026-12-29-one-spell-a-line.md). It changes
 [the wand web](2026-12-28-wand-web-design.md), which holds for everything else.
 
@@ -9,7 +9,7 @@ can be changed.
 
 ## Why
 
-Today spells can stand one after another, and all are cast. So the best wand is the one with
+Before this, spells could stand one after another, and all were cast. So the best wand was the one with
 the most spells in a row. Every further spell should be a choice: it happens where the last
 one ends up (Hatch), a while later (Late Bloom), or on an arm of its own (Fork). That is how
 I read the request.
