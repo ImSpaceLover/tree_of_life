@@ -27,6 +27,7 @@ pub struct Seen {
 /// What a creature knows when it thinks.
 #[derive(Clone, Debug, Default)]
 pub struct Senses {
+    pub keen: bool,
     pub tick: u64,
     /// How fast it goes (m/s).
     pub speed: f64,
@@ -216,6 +217,7 @@ impl Script {
             }
         };
         self.me.set("memory", memory)?;
+        self.me.set("keen", senses.keen)?;
         self.world.set("tick", senses.tick)?;
         *self.now.get() = Now {
             random: id.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ senses.tick,
@@ -465,6 +467,7 @@ mod tests {
     }
     fn senses() -> Senses {
         Senses {
+            keen: false,
             tick: 7,
             speed: 1.5,
             height: 3.0,

@@ -74,9 +74,10 @@ function weaver.think(self, world)
 		m.calm = world.tick + TEMPER
 	end
 	m.health = health
+	local range = if self.keen then 2 else 1
 	local angry = m.calm ~= nil and world.tick < m.calm
 	if m.target == nil then
-		for _, seen in world.nearby(if angry then ANGRY else NOTICE) do
+		for _, seen in world.nearby(range * (if angry then ANGRY else NOTICE)) do
 			if seen.kind == "player" then
 				m.target = seen
 				break
@@ -84,7 +85,7 @@ function weaver.think(self, world)
 		end
 	end
 	local at = if m.target then self:pos_of(m.target) else nil
-	if at and at.distance < (if angry then ANGRY else GIVE_UP) then
+	if at and at.distance < range * (if angry then ANGRY else GIVE_UP) then
 		local left = math.abs(math.atan2(-at.x, -at.z))
 		if at.distance < BITE or (at.distance < THROW and left < 0.4) then
 			self:bite()

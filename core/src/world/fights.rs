@@ -2,6 +2,7 @@
 //! and the beacon you come back to. All of it happens on the tick.
 
 use super::lights::{Glow, Source, LAMP_RANGE_M};
+use super::survival::{wand::From as Origin, web::Numbers};
 use super::*;
 use h3_engine::query::{dir_of, Probe, TerrainQuery};
 use h3_sim::walker::Walker;
@@ -56,6 +57,7 @@ struct Bolt {
     last: Frame,
     /// How far it has come (m).
     went: f64,
+    by: Numbers,
     /// None: it is yours. Otherwise what a creature shoots at you.
     shot: Option<&'static super::kinds::Shot>,
 }
@@ -90,7 +92,7 @@ pub(super) struct Fights {
     bite_at: u64,
     pub(super) wild: BTreeSet<Entity>,
     /// Where your bolts landed since the last tick, and in whom.
-    pub(super) landed: Vec<(Position, Option<Entity>)>,
+    pub(super) landed: Vec<(u64, Position, V4, Option<Entity>)>,
     /// Silk holds you until then.
     pub(super) bound: u64,
     next_wild: u64,
@@ -225,6 +227,7 @@ impl World {
             frame,
             last: frame.anchor,
             went: 0.0,
+            by: Numbers::default(),
             shot: Some(shot),
         });
     }
@@ -248,12 +251,41 @@ impl World {
     }
 
     /// Cast a bolt from your eyes. False if you can't, or not yet.
-    pub(super) fn cast_bolt(&mut self, caster: Entity) -> bool {
+    pub(super) fn sandbox_bolt(&mut self, caster: Entity) -> bool {
         let now = self.engine.now;
-        if caster != self.engine.body || self.is_dead() || now < self.fights.next_cast {
+        if self.survival.is_some()
+            || caster != self.engine.body
+            || self.is_dead()
+            || now < self.fights.next_cast
+        {
             return false;
         }
         self.fights.next_cast = now + BOLT_EVERY;
+        self.cast_bolt(&Origin::Wand, &Numbers::default());
+        true
+    }
+
+    pub(super) fn cast_bolt(&mut self, origin: &Origin, by: &Numbers) -> u64 {
+        let frame = match *origin {
+            Origin::Place { at, way, .. } => {
+                let up = complete_basis(&at.p, &[snorm(&way)])[1];
+                LocalFrame::upright(at, &up, &way, self.params.r_meters)
+            }
+            Origin::Wand => self.aim_bolt(BOLT_RANGE_M * by.reach),
+        };
+        let id = self.fights.new_id();
+        self.fights.bolts.push(Bolt {
+            id,
+            frame,
+            last: frame.anchor,
+            went: 0.,
+            by: *by,
+            shot: None,
+        });
+        id
+    }
+
+    fn aim_bolt(&self, reach: f64) -> LocalFrame {
         let r_m = self.params.r_meters;
         let anchor = Frame {
             cell: self.player.cell,
@@ -263,24 +295,15 @@ impl World {
         let ahead = scale(&anchor.m.col(2), -1.0);
         let at = anchor.pos();
         // it starts beside your eyes and meets your line of sight at what you look at
-        let sight = Ground(self.field()).probe(at, dir_of(&at.p, &ahead), BOLT_RANGE_M / r_m);
+        let sight = Ground(self.field()).probe(at, dir_of(&at.p, &ahead), reach / r_m);
         let to = match sight {
             Probe::Hit { point, .. } if point.dist(&at) * r_m > 2.0 => point,
-            _ => eyes.to_h([0.0, 0.0, -BOLT_RANGE_M]),
+            _ => eyes.to_h([0.0, 0.0, -reach]),
         };
         let from = eyes.to_h(BOLT_FROM_M);
         let up = chart_map(anchor.cell, from.cell).apply(&anchor.m.col(1));
         let way = toward(&from.p, &to.in_chart(from.cell));
-        let frame = LocalFrame::upright(from, &up, &way, r_m);
-        let id = self.fights.new_id();
-        self.fights.bolts.push(Bolt {
-            id,
-            frame,
-            last: frame.anchor,
-            went: 0.0,
-            shot: None,
-        });
-        true
+        LocalFrame::upright(from, &up, &way, r_m)
     }
 
     /// One tick of everything that fights but the creatures themselves.
@@ -302,10 +325,11 @@ impl World {
         let mut bolts = std::mem::take(&mut self.fights.bolts);
         bolts.retain_mut(|b| {
             b.last = b.frame.anchor;
-            let mut left = b.shot.map_or(BOLT_SPEED, |s| s.speed) * TICK_S;
-            let range = b.shot.map_or(BOLT_RANGE_M, |s| 1.5 * s.reach);
+            let mut left = b.shot.map_or(BOLT_SPEED * b.by.speed, |s| s.speed) * TICK_S;
+            let range = b.shot.map_or(BOLT_RANGE_M * b.by.reach, |s| 1.5 * s.reach);
             while left > 1e-9 {
-                let step = left.min(BOLT_STEP_M);
+                let step = left.min(BOLT_STEP_M).min(range - b.went);
+                let prev = b.frame.anchor.pos();
                 left -= step;
                 b.went += step;
                 b.frame.step([0.0, 0.0, -step]);
@@ -330,11 +354,34 @@ impl World {
                 }
                 match (b.shot, hit) {
                     (None, hit) => {
-                        if hit.is_some() || wood {
-                            self.fights.landed.push((b.frame.anchor.pos(), hit));
+                        if self.in_tree {
+                            let at = b.frame.anchor.pos();
+                            let ahead = scale(&b.frame.anchor.m.col(2), -1.);
+                            let way = if hit.is_some() {
+                                scale(&ahead, -1.)
+                            } else if wood {
+                                let dir = toward(&prev.p, &at.in_chart(prev.cell));
+                                match Ground(self.field()).probe(
+                                    prev,
+                                    dir_of(&prev.p, &dir),
+                                    (step + 0.01) / self.params.r_meters,
+                                ) {
+                                    Probe::Hit { normal, point, .. } => {
+                                        let out = h3_engine::query::tangent_of(&point.p, normal);
+                                        snorm(&tangent_at(
+                                            &at.p,
+                                            &chart_map(point.cell, at.cell).apply(&out),
+                                        ))
+                                    }
+                                    _ => scale(&ahead, -1.),
+                                }
+                            } else {
+                                ahead
+                            };
+                            self.fights.landed.push((b.id, at, way, hit));
                         }
                         if let Some(e) = hit {
-                            self.hurt(e, BOLT_DAMAGE);
+                            self.hurt(e, BOLT_DAMAGE * b.by.power);
                         }
                     }
                     (Some(s), Some(you)) => {

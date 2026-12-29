@@ -459,9 +459,9 @@ impl World {
             write_position(out, &b.to);
         }
         count(out, s.lit.len());
-        for (at, until) in &s.lit {
-            write_position(out, at);
-            out.extend_from_slice(&until.to_le_bytes());
+        for l in &s.lit {
+            write_position(out, &l.at);
+            out.extend_from_slice(&l.until.to_le_bytes());
         }
         count(out, s.growths.cut.len());
         for ((spot, index), back) in &s.growths.cut {
@@ -574,7 +574,17 @@ fn read_survival(
     }
     for _ in 0..r.u32()? {
         let at = place(r)?;
-        s.lit.push((at, r.u64()?));
+        s.light_id += 1;
+        if s.lit.len() >= 16 {
+            s.lit.remove(0);
+        }
+        s.lit.push(super::survival::wand::Lit {
+            id: s.light_id,
+            at,
+            until: r.u64()?,
+            lasts: 300,
+            range: 45.,
+        });
     }
     for _ in 0..r.u32()? {
         let (chain, ring, side) = (r.u64()?, int(r)?, int(r)?);

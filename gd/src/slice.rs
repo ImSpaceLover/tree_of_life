@@ -409,7 +409,11 @@ pub(crate) fn threads(w: &World) -> VarDictionary {
     d.set("bursts", &bursts);
     let mut life = PackedVector3Array::new();
     if s.perceives(w) {
-        life.extend(w.perceived(90.0).iter().map(|p| at(&p.0)));
+        life.extend(
+            w.perceived(s.effect_range(wand::Spell::Perception, now))
+                .iter()
+                .map(|p| at(&p.0)),
+        );
     }
     d.set("life", &life);
     d.set("perceives", s.perceives(w));

@@ -4,6 +4,7 @@
 
 use super::super::*;
 use super::growths::Spot;
+use super::web::{Button, Numbers};
 use super::{goods::POCKETS, Ride, Survival, Way};
 use h3_engine::query::{dir_of, Probe};
 use h3_game::items::Stack;
@@ -33,6 +34,7 @@ impl World {
         }
         if let Some(s) = &mut self.survival {
             s.selected = (s.selected != Some(place)).then_some(place);
+            s.worn.retain(|a| a.source.button != Button::Steady);
         }
     }
 
@@ -226,7 +228,7 @@ const IMPULSE_M: f64 = 26.0;
 const GRAVITY_M: f64 = 45.0;
 /// How long (ticks) silk holds a creature, and a strand can be seen.
 const HELD: u64 = 300;
-const STRAND_LASTS: u64 = 900;
+
 /// An impulse: how far around it reaches (m), how fast what it throws goes (m/s) and what
 /// it takes.
 const BLAST_M: f64 = 6.5;
@@ -235,17 +237,109 @@ const BLAST_HURTS: f64 = 15.0;
 /// Creatures hang in the air for so long (ticks) and are hurt when they fall.
 const LIFTED: u64 = 240;
 const FALL_HURTS: f64 = 30.0;
-/// How long (ticks) a sail stays spread, and how long before its end you can renew it.
-pub const SAILS: u64 = 600;
-const SAIL_AGAIN: u64 = 60;
-/// A light left where a bolt landed.
-const LEFT_LIGHT: u64 = 90 * 60;
+/// Base duration of Glide in ticks.
+pub const SAILS: u64 = 240;
 /// Wood for a Bind.
 pub const BIND_WOOD: u64 = 2;
 
 /// What is grown with Bind: how long and thick it is (m).
 const BRIDGE_M: f64 = 8.0;
 const BRIDGE_R_M: f64 = 0.9;
+
+#[derive(Clone, Copy, Debug)]
+pub enum From {
+    Wand,
+    Place {
+        at: Position,
+        way: V4,
+        on: Option<Entity>,
+    },
+}
+#[derive(Clone, Copy, Debug)]
+pub enum End {
+    Bolt(u64),
+    Light(u64),
+    On(Entity),
+    Place { at: Position, way: V4 },
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Source {
+    pub wand: u32,
+    pub button: Button,
+    pub cell: u16,
+}
+#[derive(Clone, Copy, Debug)]
+pub struct Worn {
+    pub spell: Spell,
+    pub source: Source,
+    pub range: f64,
+    pub lasts: u64,
+    pub until: u64,
+    pub held: bool,
+}
+#[derive(Clone, Copy, Debug)]
+pub struct Lit {
+    pub id: u64,
+    pub at: Position,
+    pub until: u64,
+    pub lasts: u64,
+    pub range: f64,
+}
+fn fade(until: u64, lasts: u64, now: u64) -> f64 {
+    (until.saturating_sub(now) as f64 / lasts.clamp(1, 30) as f64).min(1.)
+}
+impl Worn {
+    pub fn strength(&self, now: u64) -> f64 {
+        if self.held {
+            1.
+        } else {
+            fade(self.until, self.lasts, now)
+        }
+    }
+    pub fn release(&mut self, now: u64) {
+        if self.held {
+            self.held = false;
+            self.until = now + self.lasts;
+        }
+    }
+}
+impl Lit {
+    pub fn strength(&self, now: u64) -> f64 {
+        fade(self.until, self.lasts, now)
+    }
+}
+impl World {
+    fn in_radius(&self, at: &Position, radius: f64) -> Vec<(Entity, f64)> {
+        let store = &self.engine.store;
+        self.creatures
+            .walkers
+            .keys()
+            .copied()
+            .filter(|&e| store.alive(e) && store.is_active(e))
+            .filter_map(|e| {
+                let d = store.pos(e)?.dist(at) * self.params.r_meters;
+                (d <= radius).then_some((e, d))
+            })
+            .collect()
+    }
+    fn outward(&self, at: Position, incoming: V4) -> V4 {
+        let p = Position::new(
+            at.cell,
+            exp_map(&at.p, &incoming, -0.25 / self.params.r_meters),
+        );
+        let direction = toward(&p.p, &at.p);
+        match Ground(self.field()).probe(p, dir_of(&p.p, &direction), 0.6 / self.params.r_meters) {
+            Probe::Hit { point, normal, .. } => {
+                let n = h3_engine::query::tangent_of(&point.p, normal);
+                snorm(&tangent_at(
+                    &at.p,
+                    &chart_map(point.cell, at.cell).apply(&n),
+                ))
+            }
+            _ => scale(&incoming, -1.),
+        }
+    }
+}
 
 /// What the wand points at.
 #[derive(Clone, Copy, Debug)]
@@ -321,8 +415,8 @@ impl World {
 
 impl Survival {
     /// What Sever would cut now.
-    pub fn target(&self, w: &World) -> Option<Target> {
-        if let Some(e) = w.creature_ahead(REACH_M) {
+    fn target_at(&self, w: &World, reach: f64) -> Option<Target> {
+        if let Some(e) = w.creature_ahead(reach) {
             return Some(Target::Creature(e));
         }
         let eyes = w.eyes_now();
@@ -331,7 +425,7 @@ impl Survival {
         let near = |at: &Position, far: f64| at.dist(&from) * r_m < far;
         let mut best: Option<(f64, Target)> = None;
         for (spot, p) in self.growths.patches() {
-            if !near(&p.at, REACH_M + 6.0) {
+            if !near(&p.at, reach + 6.0) {
                 continue;
             }
             for g in &p.growths {
@@ -342,7 +436,7 @@ impl Survival {
                 let f = LocalFrame::new(g.frame, r_m);
                 let at = f.to_h([0.0, kind.middle * g.size as f64, 0.0]);
                 let [x, y, z] = eyes.to_m(&at);
-                if z > 0.0 || x * x + y * y + z * z > REACH_M * REACH_M {
+                if z > 0.0 || x * x + y * y + z * z > reach * reach {
                     continue;
                 }
                 // on banked ground you look past what lies there
@@ -356,7 +450,10 @@ impl Survival {
         best.map(|b| b.1)
     }
 
-    /// Cast what is in a socket, if it is time and there is mana for it.
+    pub fn target(&self, w: &World) -> Option<Target> {
+        self.target_at(w, REACH_M)
+    }
+    /// Adapter for the old four sockets until the web takes over.
     pub(super) fn cast(&mut self, w: &mut World, socket: usize) {
         let now = w.engine.now;
         let Some(own) = self.in_hand(w) else { return };
@@ -364,115 +461,298 @@ impl Survival {
         let Some(spell) = wand.sockets[socket] else {
             return;
         };
+        let about = spell.about();
         if now < wand.ready[socket] {
             return;
         }
-        let about = spell.about();
         if wand.mana < about.mana {
-            if spell != Spell::Sever || self.target(w).is_some() {
-                self.notice(w, "Not enough mana");
-            }
+            self.notice(w, "Not enough mana");
             return;
         }
-        let done = match spell {
-            Spell::Sever => self.sever(w),
-            Spell::Bolt => w.cast_bolt(w.engine.body),
-            Spell::Bind => self.bind(w),
-            Spell::Silk => match w.creature_ahead(SILK_M) {
-                Some(e) => self.tie(w, e),
-                None => match w.sight(SILK_M) {
-                    Some(at) => self.string(w, at),
-                    None => false,
-                },
+        let source = Source {
+            wand: own,
+            button: if socket == FIRST {
+                Button::Left
+            } else {
+                Button::Right
             },
-            Spell::Impulse => {
-                let at = w
-                    .creature_ahead(IMPULSE_M)
-                    .and_then(|e| w.engine.store.pos(e));
-                match at.or_else(|| w.sight(IMPULSE_M)) {
-                    Some(at) => self.blast(w, at),
-                    None => false,
-                }
-            }
-            Spell::Gravity => match w.creature_ahead(GRAVITY_M) {
-                Some(e) => self.lift(w, e),
-                None => match w.sight(GRAVITY_M) {
-                    Some(at) => self.fall_to(w, at),
-                    None => false,
-                },
-            },
-            Spell::Sail => self.spread(now),
-            Spell::Light | Spell::Perception => false,
+            cell: socket as u16,
         };
-        if done {
-            if spell == Spell::Bolt {
-                self.last_bolt = Some(own);
-            }
-            let wand = self.wands.get_mut(&own).unwrap();
-            wand.mana -= about.mana;
-            wand.ready[socket] = now + about.every;
-            self.swung = now;
+        if let End::Bolt(id) =
+            self.cast_spell(w, spell, &Numbers::default(), &From::Wand, source, false)
+        {
+            self.flying.insert(id, source);
         }
+        let wand = self.wands.get_mut(&own).unwrap();
+        wand.mana -= about.mana;
+        wand.ready[socket] = now + about.every;
+        self.swung = now;
     }
 
-    /// A bolt landed: do what the last socket says.
-    pub(super) fn landed(&mut self, w: &mut World, at: Position, hit: Option<Entity>) {
-        let Some(own) = self.last_bolt else { return };
-        let wand = &self.wands[&own];
+    pub(super) fn landed(
+        &mut self,
+        w: &mut World,
+        id: u64,
+        at: Position,
+        way: V4,
+        on: Option<Entity>,
+    ) {
+        let Some(mut source) = self.flying.remove(&id) else {
+            return;
+        };
+        let Some(wand) = self.wands.get_mut(&source.wand) else {
+            return;
+        };
         let Some(spell) = wand.sockets[ON_HIT] else {
             return;
         };
-        let mana = if spell == Spell::Light {
-            5.0
-        } else {
-            spell.about().mana
-        };
-        if wand.mana < mana {
+        if wand.mana < spell.about().mana {
             return;
         }
-        let hit = hit.filter(|&e| w.engine.store.alive(e));
-        let done = match spell {
-            Spell::Light => {
-                self.lit.push((at, w.engine.now + LEFT_LIGHT));
-                true
-            }
-            Spell::Sever => self.reap(w, &at),
-            Spell::Bind => self.sprout(w, &at),
-            Spell::Silk => match hit {
-                Some(e) => self.tie(w, e),
-                None => self.string(w, at),
-            },
-            Spell::Impulse => self.blast(w, at),
-            Spell::Gravity => match hit {
-                Some(e) => self.lift(w, e),
-                None => self.fall_to(w, at),
-            },
-            Spell::Bolt | Spell::Perception | Spell::Sail => false,
+        wand.mana -= spell.about().mana;
+        source.cell = ON_HIT as u16;
+        self.cast_spell(
+            w,
+            spell,
+            &Numbers::default(),
+            &From::Place { at, way, on },
+            source,
+            false,
+        );
+    }
+
+    fn wear(
+        &mut self,
+        w: &World,
+        spell: Spell,
+        source: Source,
+        range: f64,
+        lasts: u64,
+        held: bool,
+    ) {
+        if spell == Spell::Sail && !self.sails(w.now()) {
+            self.unfurled = true;
+        }
+        self.worn.retain(|a| a.source != source);
+        self.worn.push(Worn {
+            spell,
+            source,
+            range,
+            lasts,
+            held,
+            until: w.now() + lasts,
+        });
+    }
+
+    /// Payment and timing belong to the pulse. Even a miss has an endpoint.
+    pub(super) fn cast_spell(
+        &mut self,
+        w: &mut World,
+        s: Spell,
+        by: &Numbers,
+        from: &From,
+        source: Source,
+        holds: bool,
+    ) -> End {
+        let now = w.now();
+        let ticks = |n: u64| (n as f64 * by.duration).round() as u64;
+        let eyes = w.eyes_now();
+        let you = w.body_pos();
+        let forward = |at: Position| {
+            let v = chart_map(eyes.anchor.cell, at.cell).apply(&eyes.dir_to_h([0., 0., -1.]));
+            snorm(&tangent_at(&at.p, &v))
         };
-        if done {
-            self.wands.get_mut(&own).unwrap().mana -= mana;
-        }
-    }
-
-    /// Spread your sail. While it is, only its last second can be made longer: hold the
-    /// button and it stays.
-    fn spread(&mut self, now: u64) -> bool {
-        if self.sail > now + SAIL_AGAIN {
-            return false;
-        }
-        self.unfurled = !self.sails(now) || self.ride.is_none();
-        self.sail = now.max(self.sail) + SAILS;
-        true
-    }
-
-    fn sever(&mut self, w: &mut World) -> bool {
-        match self.target(w) {
-            Some(Target::Creature(e)) => {
-                w.hurt(e, SEVER_HURTS);
-                true
+        let miss = |d: f64| {
+            let at = eyes.to_h([0., 0., -d * by.reach]);
+            End::Place {
+                at,
+                way: forward(at),
             }
-            Some(Target::Growth(spot, index)) => self.cut(w, spot, index),
-            None => false,
+        };
+        let local = matches!(from, From::Wand);
+        let (origin, way) = match *from {
+            From::Wand => (you, forward(you)),
+            From::Place { at, way, .. } => (at, way),
+        };
+        match s {
+            Spell::Bolt => End::Bolt(w.cast_bolt(from, by)),
+            Spell::Light => {
+                let lasts = ticks(300);
+                let range = 45. * by.active;
+                self.light_id += 1;
+                let id = self.light_id;
+                if local {
+                    self.wear(w, s, source, range, lasts, holds);
+                } else {
+                    if self.lit.len() >= 16 {
+                        self.lit.remove(0);
+                    }
+                    self.lit.push(Lit {
+                        id,
+                        at: origin,
+                        until: now + lasts,
+                        lasts,
+                        range,
+                    });
+                }
+                End::Light(id)
+            }
+            Spell::Perception | Spell::Sail => {
+                let lasts = ticks(if s == Spell::Sail { SAILS } else { 300 });
+                let radius = 3. * by.cast;
+                let mut closest = None;
+                let d = origin.dist(&you) * w.params.r_meters;
+                if d <= radius {
+                    self.wear(w, s, source, 60. * by.active, lasts, holds);
+                    closest = Some((d, w.engine.body));
+                }
+                let effects = if s == Spell::Sail {
+                    &mut self.gliding
+                } else {
+                    &mut self.keen
+                };
+                for (e, d) in w.in_radius(&origin, radius) {
+                    effects.insert(e, now + lasts);
+                    if closest.is_none_or(|(best, _)| d < best) {
+                        closest = Some((d, e));
+                    }
+                }
+                closest.map_or(End::Place { at: origin, way }, |(_, e)| End::On(e))
+            }
+            Spell::Sever => {
+                if !local {
+                    self.reap(w, &origin, 2.2 * by.size);
+                    for (e, _) in w.in_radius(&origin, 2.2 * by.size) {
+                        w.hurt(e, SEVER_HURTS * by.power);
+                    }
+                    return End::Place { at: origin, way };
+                }
+                match self.target_at(w, REACH_M * by.reach) {
+                    Some(Target::Creature(e)) => {
+                        let at = w.engine.store.pos(e).unwrap();
+                        w.hurt(e, SEVER_HURTS * by.power);
+                        End::Place {
+                            at,
+                            way: scale(&forward(at), -1.),
+                        }
+                    }
+                    Some(Target::Growth(spot, i)) => {
+                        let patch = self.growths.get(&spot).unwrap();
+                        let g = patch.growths.iter().find(|g| g.index == i).unwrap();
+                        let at = g.frame.pos();
+                        let way = g.frame.m.col(1);
+                        if self.cut(w, spot, i) {
+                            End::Place { at, way }
+                        } else {
+                            miss(REACH_M)
+                        }
+                    }
+                    None => miss(REACH_M),
+                }
+            }
+            Spell::Bind => {
+                let length = BRIDGE_M * by.reach;
+                let along = if local {
+                    let look = w.player.cam_forward();
+                    w.body_frame().dir_to_h([0., look[1].max(0.), look[2]])
+                } else {
+                    way
+                };
+                if local && !w.player.grounded {
+                    self.notice(w, "Stand on something first");
+                } else if !w.pay(&[("piece_wood", BIND_WOOD)]) {
+                    self.notice(w, "Bind takes 2 wood");
+                } else {
+                    let dir = snorm(&along);
+                    let side = complete_basis(&origin.p, &[dir])[1];
+                    let frame = LocalFrame::upright(origin, &dir, &side, w.params.r_meters);
+                    let start = if local {
+                        w.body_frame().to_h([0., -0.9 - BRIDGE_R_M + 0.12, 0.6])
+                    } else {
+                        frame.to_h([0., -0.5, 0.])
+                    };
+                    w.grow_bridge(start, frame, [0., 1., 0.], length);
+                    let at = w.bridges.last().unwrap().to;
+                    let way = snorm(&toward(&at.p, &start.in_chart(at.cell)));
+                    return End::Place {
+                        at,
+                        way: scale(&way, -1.),
+                    };
+                }
+                if local {
+                    miss(BRIDGE_M)
+                } else {
+                    let mut frame = LocalFrame::upright(
+                        origin,
+                        &way,
+                        &complete_basis(&origin.p, &[way])[1],
+                        w.params.r_meters,
+                    );
+                    frame.step([0., length, 0.]);
+                    End::Place {
+                        at: frame.anchor.pos(),
+                        way: frame.anchor.m.col(1),
+                    }
+                }
+            }
+            Spell::Silk | Spell::Gravity | Spell::Impulse => {
+                let far = match s {
+                    Spell::Silk => SILK_M,
+                    Spell::Gravity => GRAVITY_M,
+                    _ => IMPULSE_M,
+                };
+                let (at, way) = if !local {
+                    (origin, way)
+                } else if let Some(at) = w
+                    .creature_ahead(far * by.reach)
+                    .and_then(|e| w.engine.store.pos(e))
+                {
+                    (at, scale(&forward(at), -1.))
+                } else if let Some(at) = w.sight(far * by.reach) {
+                    (at, w.outward(at, forward(at)))
+                } else {
+                    let end = miss(far);
+                    if let End::Place { at, .. } = end {
+                        if s == Spell::Impulse {
+                            self.blast(w, at, by);
+                        }
+                    }
+                    return end;
+                };
+                if s == Spell::Impulse {
+                    self.blast(w, at, by);
+                } else {
+                    let targets = w.in_radius(&at, 3. * by.cast);
+                    if targets.is_empty() {
+                        let strand = s == Spell::Silk;
+                        let until = now + ticks(if strand { 420 } else { 600 });
+                        if strand {
+                            self.strands.push((you, at, until));
+                        }
+                        self.ride = Some(Ride {
+                            way: if strand { Way::Strand } else { Way::Fall },
+                            from: you,
+                            to: at,
+                            until,
+                        });
+                    }
+                    for (e, _) in targets {
+                        if s == Spell::Silk {
+                            self.tied.insert(e, now + ticks(HELD));
+                        } else {
+                            self.shoved.insert(
+                                e,
+                                Shove {
+                                    by: [0., 1.1, 0.],
+                                    until: now + ticks(LIFTED),
+                                    hurts: FALL_HURTS * by.power,
+                                },
+                            );
+                        }
+                    }
+                }
+                End::Place { at, way }
+            }
         }
     }
 
@@ -506,9 +786,9 @@ impl Survival {
     }
 
     /// Sever where a bolt lands: everything ripe around it.
-    fn reap(&mut self, w: &mut World, at: &Position) -> bool {
+    fn reap(&mut self, w: &mut World, at: &Position, radius: f64) -> bool {
         let r_m = w.params.r_meters;
-        let near = |g: &super::growths::Growth| g.frame.pos().dist(at) * r_m < 2.2;
+        let near = |g: &super::growths::Growth| g.frame.pos().dist(at) * r_m <= radius;
         let all = self.growths.standing();
         let all = all.filter(|(_, _, g)| !g.prefab().gives.is_empty() && near(g));
         let all: Vec<_> = all.map(|(s, _, g)| (*s, g.index)).collect();
@@ -519,113 +799,40 @@ impl Survival {
         any
     }
 
-    /// Grow a branch from under your feet to where you look, or straight on if you look
-    /// down.
-    fn bind(&mut self, w: &mut World) -> bool {
-        if !w.player.grounded {
-            self.notice(w, "Stand on something first");
-            return false;
-        }
-        if !w.pay(&[("piece_wood", BIND_WOOD)]) {
-            self.notice(w, "Bind takes 2 wood");
-            return false;
-        }
-        let you = w.body_frame();
-        let look = w.player.cam_forward();
-        let way = [0.0, look[1].max(0.0), look[2]];
-        let foot = 0.9 + BRIDGE_R_M - 0.12;
-        let from = you.to_h([0.0, -foot, 0.6]);
-        w.grow_bridge(from, you, way);
-        true
-    }
-
-    /// Bind where a bolt lands: a branch straight up.
-    fn sprout(&mut self, w: &mut World, at: &Position) -> bool {
-        let g = Ground(w.field()).gravity(at);
-        if mdot(&g, &g) < 1e-24 || !w.pay(&[("piece_wood", BIND_WOOD)]) {
-            return false;
-        }
-        let up = scale(&g, -1.0);
-        let any = complete_basis(&at.p, &[snorm(&up)])[1];
-        let f = LocalFrame::upright(*at, &up, &any, w.params.r_meters);
-        w.grow_bridge(f.to_h([0.0, -0.5, 0.0]), f, [0.0, 1.0, 0.0]);
-        true
-    }
-
-    /// Hold a creature with silk.
-    fn tie(&mut self, w: &mut World, e: Entity) -> bool {
-        self.tied.insert(e, w.engine.now + HELD);
-        true
-    }
-
-    /// Glide along a strand to `to`.
-    fn string(&mut self, w: &mut World, to: Position) -> bool {
-        let from = w.body_pos();
-        let now = w.engine.now;
-        self.strands.push((from, to, now + STRAND_LASTS));
-        self.ride = Some(Ride {
-            way: Way::Strand,
-            from,
-            to,
-            until: now + 420,
-        });
-        true
-    }
-
-    fn fall_to(&mut self, w: &mut World, to: Position) -> bool {
-        self.ride = Some(Ride {
-            way: Way::Fall,
-            from: w.body_pos(),
-            to,
-            until: w.engine.now + 600,
-        });
-        true
-    }
-
-    fn lift(&mut self, w: &mut World, e: Entity) -> bool {
-        let shove = Shove {
-            by: [0.0, 1.1, 0.0],
-            until: w.engine.now + LIFTED,
-            hurts: FALL_HURTS,
-        };
-        self.shoved.insert(e, shove);
-        true
-    }
-
     /// Throw everything near `at` away from there, you too.
-    fn blast(&mut self, w: &mut World, at: Position) -> bool {
-        let r_m = w.params.r_meters;
-        let mut hurt = vec![];
-        for (&e, walker) in &w.creatures.walkers {
-            let f = &walker.frame;
+    fn blast(&mut self, w: &mut World, at: Position, by: &Numbers) {
+        let radius = BLAST_M * by.size;
+        let speed = BLAST_MS * by.power;
+        for (e, _) in w.in_radius(&at, radius) {
+            let f = &w.creatures.walkers[&e].frame;
             let [x, _, z] = f.to_m(&at);
-            if f.anchor.pos().dist(&at) * r_m > BLAST_M {
-                continue;
-            }
-            let flat = x.hypot(z).max(0.2);
-            let by = [-x / flat * BLAST_MS, 0.45 * BLAST_MS, -z / flat * BLAST_MS];
-            let shove = Shove {
-                by,
-                until: w.engine.now + 24,
-                hurts: 0.0,
+            let d = x.hypot(z);
+            let (x, z) = if d > 1e-6 { (-x / d, -z / d) } else { (0., 1.) };
+            let v = if self.gliding.get(&e).is_some_and(|&t| t > w.now()) {
+                speed * 2.
+            } else {
+                speed
             };
-            self.shoved.insert(e, shove);
-            hurt.push(e);
+            self.shoved.insert(
+                e,
+                Shove {
+                    by: [x * v, 0.45 * v, z * v],
+                    until: w.now() + 24,
+                    hurts: 0.,
+                },
+            );
+            w.hurt(e, BLAST_HURTS * by.power);
         }
-        for e in hurt {
-            w.hurt(e, BLAST_HURTS);
+        if w.body_pos().dist(&at) * w.params.r_meters <= radius {
+            let [x, _, z] = w.body_frame().to_m(&at);
+            let d = x.hypot(z);
+            let (x, z) = if d > 1e-6 { (-x / d, -z / d) } else { (0., 1.) };
+            for (i, k) in [x, 0.9, z].into_iter().enumerate() {
+                w.player.vel[i] += k * speed / w.params.r_meters;
+                w.player.fly_vel[i] += k * speed / w.params.r_meters;
+            }
         }
-        let you = w.body_frame();
-        let from = you.to_m(&at);
-        let far = (from[0] * from[0] + from[1] * from[1] + from[2] * from[2]).sqrt();
-        if far < BLAST_M {
-            let speed = BLAST_MS * (1.3 - far / BLAST_M);
-            w.throw(from.map(|x| -x), speed);
-            // off the ground, or your feet hold you
-            w.player.vel[1] += 0.45 * speed / r_m;
-        }
-        self.bursts.push((at, w.engine.now));
-        true
+        self.bursts.push((at, w.now()));
     }
 }
 
@@ -638,7 +845,7 @@ pub struct Bridge {
 
 impl World {
     /// Grow one from `from` in the direction `way` of the frame `f`.
-    fn grow_bridge(&mut self, from: Position, f: LocalFrame, way: [f64; 3]) {
+    fn grow_bridge(&mut self, from: Position, f: LocalFrame, way: [f64; 3], length: f64) {
         let r_m = self.params.r_meters;
         let long = (way[0] * way[0] + way[1] * way[1] + way[2] * way[2]).sqrt();
         let way = way.map(|x| x / long);
@@ -665,12 +872,12 @@ impl World {
             piece.step([
                 0.14 * (dice.next() - 0.5),
                 0.14 * (dice.next() - 0.5),
-                -(BRIDGE_M / 6.0) * (2 * i + 1) as f64,
+                -(length / 6.0) * (2 * i + 1) as f64,
             ]);
             let roll = rot([0.0, 0.0, 1.0], dice.range(0.0, 1.5));
             let bend = rot([0.0, 1.0, 0.0], 0.12 * (dice.next() - 0.5));
             let m = piece.anchor.m.mul(&bend).mul(&roll);
-            let half = [thick, thick, BRIDGE_M / 6.0 + 0.35].map(|x| x / r_m);
+            let half = [thick, thick, length / 6.0 + 0.35].map(|x| x / r_m);
             ops.push(EditOp::cuboid(
                 piece.anchor.cell,
                 m.col(3),
@@ -689,7 +896,7 @@ impl World {
         self.engine.bus.push(Event::TerrainChanged { at: from });
         self.bridges.push(Bridge {
             from: along.anchor.pos(),
-            to: along.to_h([0.0, 0.0, -BRIDGE_M]),
+            to: along.to_h([0.0, 0.0, -length]),
         });
         self.place_bridges();
     }

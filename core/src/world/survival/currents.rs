@@ -306,21 +306,29 @@ impl World {
     pub fn shown_currents(&self) -> Vec<Shown> {
         let r_m = self.params.r_meters;
         let you = self.body_pos();
-        let all = self.survival.iter().flat_map(|s| &s.currents);
+        let far = self
+            .survival
+            .as_ref()
+            .map_or(0., |s| s.current_range(self.now()));
+        let all = self
+            .survival
+            .iter()
+            .flat_map(|s| &s.currents)
+            .filter(move |c| c.near(&you).2 * r_m < far);
         let show = |c: &Current| {
             let (mid, long, off) = c.near(&you);
             let (at, way) = c.at(mid, self.render_cell());
             let way = snorm(&tangent_at(&at, &way));
             // what is square to a straight line somewhere is so everywhere on it
             let [_, x, y] = complete_basis(&at, &[way]);
-            let off = off * r_m / KNOWN_M;
+            let off = off * r_m / far;
             Shown {
                 at,
                 way,
                 aside: [x, y],
                 mid: mid * r_m,
                 long: long * r_m,
-                far: KNOWN_M * (1.0 - off * off).max(0.0).sqrt(),
+                far: far * (1.0 - off * off).max(0.0).sqrt(),
                 bright: 1.0 - 0.5 * off,
             }
         };
@@ -329,17 +337,28 @@ impl World {
 }
 
 impl Survival {
+    fn glide_until(&self) -> u64 {
+        self.worn
+            .iter()
+            .filter(|a| a.spell == super::Spell::Sail)
+            .map(|a| if a.held { u64::MAX } else { a.until })
+            .max()
+            .unwrap_or_default()
+    }
     pub fn sails(&self, now: u64) -> bool {
-        now < self.sail
+        now < self.glide_until()
     }
 
     /// Know the currents around you, and let one take you if you have just spread your
     /// sail in it, or come into it with your sail spread.
+    fn current_range(&self, now: u64) -> f64 {
+        self.effect_range(super::Spell::Perception, now) * KNOWN_M / 60.
+    }
     pub(super) fn currents(&mut self, w: &World) {
         let now = w.engine.now;
         let unfurled = std::mem::take(&mut self.unfurled);
         if unfurled || now.is_multiple_of(LOOK_EVERY) {
-            self.currents = w.currents_near(&w.body_pos(), KNOWN_M);
+            self.currents = w.currents_near(&w.body_pos(), KNOWN_M.max(self.current_range(now)));
         }
         let you = w.body_pos();
         let near = self.currents.first().copied();
@@ -380,7 +399,7 @@ impl Survival {
             way: Way::Current,
             from: you,
             to: if down { c.to } else { c.from },
-            until: self.sail,
+            until: self.glide_until(),
         });
         self.notice(w, "The current takes you. Jump to let go");
     }
@@ -431,8 +450,9 @@ impl Survival {
         w.moved.drag = Some((to, speed));
         self.riding = Some(r);
         // as long as the sail is spread
+        let until = self.glide_until();
         if let Some(ride) = &mut self.ride {
-            ride.until = self.sail;
+            ride.until = until;
         }
         true
     }

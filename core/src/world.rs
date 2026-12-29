@@ -1326,7 +1326,7 @@ impl World {
             Command::MoveItem { from, to, n } => self.move_item(from, to, n),
             Command::Throw { from, n } => self.throw_item(from, n),
             Command::Cast { caster, program } => {
-                if program != fights::BOLT || self.cast_bolt(caster) {
+                if program != fights::BOLT || self.sandbox_bolt(caster) {
                     self.engine.bus.push(Event::CastFired { caster });
                 }
             }

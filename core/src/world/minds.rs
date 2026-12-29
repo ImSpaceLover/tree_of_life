@@ -168,10 +168,18 @@ impl World {
 
     /// What the creature `e`, standing as `w`, notices.
     pub(super) fn senses(&self, e: Entity, w: &Walker) -> Senses {
+        let keen = self
+            .survival
+            .as_ref()
+            .and_then(|s| s.keen.get(&e))
+            .is_some_and(|&until| self.engine.now < until);
         let here = w.frame.anchor.pos();
         let store = &self.engine.store;
         let near = self
-            .nearby(&here, SIGHT / w.frame.r_meters)
+            .nearby(
+                &here,
+                (if keen { 2. * SIGHT } else { SIGHT }) / w.frame.r_meters,
+            )
             .into_iter()
             .filter(|&o| o != e)
             .filter_map(|o| {
@@ -200,6 +208,7 @@ impl World {
             }
         });
         Senses {
+            keen,
             current,
             tick: self.engine.now,
             speed: w.speed(),
@@ -349,5 +358,37 @@ mod tests {
         run(&mut w, 30);
         assert!(errors(&mut w).is_empty());
         assert!(w.minds.minds[&KIND_SPIDER].script.is_some());
+    }
+    #[test]
+    fn a_keen_spider_notices_and_pursues_twice_as_far() {
+        let mut w = small_branch(60.);
+        w.start_survival();
+        let e = spider(&mut w);
+        w.order_creatures(None);
+        let now = w.engine.now;
+        w.survival.as_mut().unwrap().keen.insert(e, now + 300);
+        for (distance, expected) in [
+            (60., false),
+            (45., true),
+            (72., true),
+            (85., false),
+            (45., true),
+        ] {
+            put(&mut w, e, 60., distance, 0.);
+            run(&mut w, 12);
+            let m = w.minds.minds.get(&KIND_SPIDER).unwrap();
+            assert_eq!(
+                m.script.as_ref().unwrap().remembers(e.0, "target"),
+                expected,
+                "{distance}"
+            );
+        }
+        w.survival.as_mut().unwrap().keen.clear();
+        run(&mut w, 12);
+        assert!(!w.minds.minds[&KIND_SPIDER]
+            .script
+            .as_ref()
+            .unwrap()
+            .remembers(e.0, "target"));
     }
 }

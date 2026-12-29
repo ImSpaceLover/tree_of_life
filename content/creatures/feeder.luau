@@ -12,7 +12,7 @@ local feeder = {}
 
 function feeder.think(self, world)
 	local m = self.memory
-	for _, seen in world.nearby(SHY) do
+	for _, seen in world.nearby(if self.keen then SHY * 2 else SHY) do
 		if seen.kind == "player" then
 			local at = self:pos_of(seen)
 			if at then

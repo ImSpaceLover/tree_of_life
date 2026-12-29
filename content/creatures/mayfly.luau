@@ -51,7 +51,7 @@ function mayfly.think(self, world)
 		flee(self, current)
 		return
 	end
-	for _, seen in world.nearby(SHY) do
+	for _, seen in world.nearby(if self.keen then SHY * 2 else SHY) do
 		if seen.kind == "player" then
 			m.hop = world.tick + HOP
 			-- away from you, a little to one side

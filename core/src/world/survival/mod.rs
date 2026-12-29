@@ -36,7 +36,6 @@ const KNOT: f64 = 0.22;
 const FEATHER: f64 = 0.22;
 const LENS: f64 = 0.4;
 /// How far (m) the wand shines, with Light and without.
-const LIGHT_M: f64 = 13.0;
 const EMBERS_M: f64 = 4.0;
 /// You reach a station from so far (m).
 pub const STATION_M: f64 = 3.4;
@@ -128,11 +127,12 @@ pub struct Survival {
     pub growths: Growths,
     pub(super) homes: BTreeMap<Region, Tenant>,
     /// Lights that bolts left, and until when they last.
-    pub lit: Vec<(Position, u64)>,
+    pub lit: Vec<wand::Lit>,
+    pub(super) light_id: u64,
     /// Where you woke up: a few things lie there that don't lie anywhere by chance.
     pub(super) woke: Option<Frame>,
     // none of the rest is saved
-    last_bolt: Option<u32>,
+    flying: BTreeMap<u64, wand::Source>,
     buttons: [bool; 2],
     /// When a spell was last cast.
     pub swung: u64,
@@ -143,8 +143,9 @@ pub struct Survival {
     pub bursts: Vec<(Position, u64)>,
     pub(super) tied: BTreeMap<Entity, u64>,
     pub(super) shoved: BTreeMap<Entity, Shove>,
-    /// Until when your sail is spread, and whether you have just spread it.
-    pub sail: u64,
+    pub worn: Vec<wand::Worn>,
+    pub(super) keen: BTreeMap<Entity, u64>,
+    pub(super) gliding: BTreeMap<Entity, u64>,
     unfurled: bool,
     /// The currents around you, the nearest first. Perception shows them.
     pub currents: Vec<Current>,
@@ -171,8 +172,9 @@ impl Default for Survival {
             growths: Growths::default(),
             homes: BTreeMap::new(),
             lit: vec![],
+            light_id: 0,
             woke: None,
-            last_bolt: None,
+            flying: BTreeMap::new(),
             buttons: [false; 2],
             swung: 0,
             ride: None,
@@ -180,7 +182,9 @@ impl Default for Survival {
             bursts: vec![],
             tied: BTreeMap::new(),
             shoved: BTreeMap::new(),
-            sail: 0,
+            worn: vec![],
+            keen: BTreeMap::new(),
+            gliding: BTreeMap::new(),
             unfurled: false,
             currents: vec![],
             riding: None,
@@ -231,19 +235,40 @@ impl Survival {
         self.notice.push_str(text);
         self.notice_until = w.engine.now + NOTICE;
     }
-    /// Whether you see what the others can't.
+    pub fn effect_range(&self, spell: Spell, now: u64) -> f64 {
+        self.worn
+            .iter()
+            .filter(|a| a.spell == spell)
+            .map(|a| a.range * a.strength(now))
+            .fold(0., f64::max)
+    }
     pub fn perceives(&self, w: &World) -> bool {
-        self.steady(w) == Some(Spell::Perception)
+        self.effect_range(Spell::Perception, w.now()) > 0.
     }
-    fn lights(&self, w: &World) -> bool {
-        self.steady(w) == Some(Spell::Light)
+    pub fn lights(&self, w: &World) -> bool {
+        self.effect_range(Spell::Light, w.now()) > 0.
     }
-    fn steady(&self, w: &World) -> Option<Spell> {
-        let wand = &self.wands[&self.in_hand(w)?];
-        if self.shines && wand.mana > 0.0 {
-            wand.sockets[STEADY]
-        } else {
-            None
+    /// Keep the steady socket live until webs replace sockets.
+    fn steady(&mut self, w: &mut World) {
+        self.worn.retain(|a| a.source.button != web::Button::Steady);
+        let Some(own) = self.in_hand(w) else { return };
+        let wand = &self.wands[&own];
+        if self.shines && wand.mana > 0. {
+            if let Some(spell) = wand.sockets[STEADY] {
+                let source = wand::Source {
+                    wand: own,
+                    button: web::Button::Steady,
+                    cell: STEADY as u16,
+                };
+                self.cast_spell(
+                    w,
+                    spell,
+                    &web::Numbers::default(),
+                    &wand::From::Wand,
+                    source,
+                    true,
+                );
+            }
         }
     }
     pub fn station(&self, kind: StationKind) -> impl Iterator<Item = &Station> {
@@ -261,7 +286,12 @@ impl Survival {
         let now = w.engine.now;
         self.growths_and_homes(w);
         self.strands.retain(|s| s.2 > now);
-        self.lit.retain(|l| l.1 > now);
+        self.lit.retain(|l| l.until > now);
+        self.worn.retain(|a| a.held || a.until > now);
+        self.keen
+            .retain(|&e, t| *t > now && w.engine.store.alive(e));
+        self.gliding
+            .retain(|&e, t| *t > now && w.engine.store.alive(e));
         self.bursts.retain(|b| b.1 + 40 > now);
         self.tied
             .retain(|&e, t| *t > now && w.engine.store.alive(e));
@@ -275,7 +305,8 @@ impl Survival {
             self.fell = true;
             self.ride = None;
             self.riding = None;
-            self.sail = 0;
+            self.worn.clear();
+            self.flying.clear();
             self.refill(w, true);
             self.buttons = [false; 2];
             return;
@@ -294,8 +325,9 @@ impl Survival {
         w.moved.pace = 1.0 + KNOT * b.quick;
         w.moved.weight = 1.0 - FEATHER * b.light;
         w.moved.bound = now < w.fights.bound;
-        for (at, hit) in landed {
-            self.landed(w, at, hit);
+        self.steady(w);
+        for (id, at, way, hit) in landed {
+            self.landed(w, id, at, way, hit);
         }
         let down = [w.digging.is_some(), w.fights.casting];
         let press =
@@ -781,8 +813,10 @@ impl World {
     pub(super) fn slice_sources(&self) -> impl Iterator<Item = lights::Source> + '_ {
         let r_m = self.params.r_meters;
         let all = self.survival.iter().flat_map(move |s| {
-            let wand = (!self.is_dead() && s.in_hand(self).is_some()).then(|| {
-                let far = if s.lights(self) { LIGHT_M } else { EMBERS_M };
+            let glow = s.effect_range(Spell::Light, self.now());
+            let held = s.in_hand(self).is_some();
+            let wand = (!self.is_dead() && (held || glow > 0.)).then(|| {
+                let far = if held { glow.max(EMBERS_M) } else { glow };
                 lights::Source {
                     at: self.wand_tip(),
                     color: WAND_COLOR,
@@ -803,10 +837,10 @@ impl World {
                 color: [0.75, 0.42, 0.18],
                 range: 7.0,
             });
-            let lit = s.lit.iter().map(|l| lights::Source {
-                at: l.0,
+            let lit = s.lit.iter().map(move |l| lights::Source {
+                at: l.at,
                 color: WAND_COLOR,
-                range: 11.0,
+                range: l.range * l.strength(self.now()),
             });
             wand.into_iter().chain(caps).chain(stations).chain(lit)
         });
@@ -814,11 +848,11 @@ impl World {
     }
 
     pub(super) fn slice_glows(&self) -> impl Iterator<Item = Glow> + '_ {
-        let all = self.survival.iter().flat_map(|s| s.lit.iter().enumerate());
-        all.map(|(i, l)| Glow {
-            id: LIT_ID | i as u64,
-            frame: LocalFrame::new(self.frame_at(&l.0), self.params.r_meters),
-            radius: 0.14,
+        let all = self.survival.iter().flat_map(|s| s.lit.iter());
+        all.map(move |l| Glow {
+            id: LIT_ID | l.id,
+            frame: LocalFrame::new(self.frame_at(&l.at), self.params.r_meters),
+            radius: 0.14 * l.strength(self.now()),
             color: WAND_COLOR,
         })
     }

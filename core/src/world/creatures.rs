@@ -131,7 +131,7 @@ impl World {
         });
         let r_m = self.params.r_meters;
         let now = self.engine.now;
-        let mut survival = self.survival.take();
+        let survival = self.survival.as_ref();
         let mut fell = vec![];
         let mut moved = vec![];
         let mut errors = vec![];
@@ -143,11 +143,12 @@ impl World {
                 match all.walkers.get_mut(&e) {
                     Some(w) => {
                         w.set_scale(r_m);
-                        if let Some(s) = &mut survival {
+                        if let Some(s) = survival {
                             if let Some(shove) = s.shoved.get(&e).copied() {
                                 if now >= shove.until {
-                                    s.shoved.remove(&e);
-                                    fell.push((e, shove.hurts));
+                                    let gliding =
+                                        s.gliding.get(&e).is_some_and(|&until| now < until);
+                                    fell.push((e, if gliding { 0. } else { shove.hurts }));
                                 } else {
                                     shift(w, gait, &ground, shove.by);
                                     moved.push((e, w.frame.anchor.pos()));
@@ -162,7 +163,6 @@ impl World {
                         }
                         let order = all.order.unwrap_or_else(|| {
                             let sense = || self.senses(e, w);
-                            let now = self.engine.now;
                             let (order, bite, error) = minds.order(e, kind, now, sense);
                             errors.extend(error);
                             if bite {
@@ -201,8 +201,10 @@ impl World {
         }
         self.creatures = all;
         self.minds = minds;
-        self.survival = survival;
         for (e, hurts) in fell {
+            if let Some(s) = &mut self.survival {
+                s.shoved.remove(&e);
+            }
             if hurts > 0.0 {
                 self.hurt(e, hurts);
             }
