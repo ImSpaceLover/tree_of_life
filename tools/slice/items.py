@@ -699,21 +699,20 @@ def loom(p):
                 grain=across,
                 marks=lambda w, m=m, d=d, half=half, rows=rows: -1.3 * (((w - m) @ d / (2 * half) * rows + 0.5) % 1 < 0.28),
             )
-    # turned brass knobs, each with its foot on the wood and its head out from the corner
-    prof = [(-0.16, 0.06), (-0.155, 0.105), (-0.115, 0.115), (-0.09, 0.075), (-0.05, 0.05), (0.03, 0.05), (0.07, 0.08), (0.1, 0.115), (0.145, 0.12), (0.18, 0.085), (0.198, 0.03)]
+    # turned brass knobs, square to the web: the foot on the wood, the hat toward you
+    prof = [(0, 0.07), (0.005, 0.12), (0.04, 0.13), (0.07, 0.085), (0.11, 0.06), (0.17, 0.06), (0.21, 0.1), (0.24, 0.14), (0.285, 0.14), (0.325, 0.1), (0.34, 0.045)]
     for x, y in LOOM_CORNERS:
-        out = unit([x, y, 0])
-        # the ones on the beam stand before it, the ones at the sides keep clear of the panels
-        q = at(x, y, 0.36 if y < -1 else 0.17) + out * (0.1 if y < -1 else -0.09 if y < 0 else -0.05 if x == 0 else 0.02) * u
-        aside = np.cross(out, [0, 0, 1])
-        aside = aside if aside @ [-1, 1, 0] > 0 else -aside  # the side the light comes from
+        q = at(x * 1.06, -1.2, 0.25) if y < -1 else at(x * 0.97, y, 0.115)
 
-        def shine(w, q=q, out=out, aside=aside):
-            h, x = (w - q) @ out / u, (w - q) @ aside / u
-            v = np.interp(h, [-0.16, -0.12, -0.09, -0.03, 0.05, 0.09, 0.14, 0.2], [-1.2, 0.9, -0.6, -1.4, -1.6, -0.4, 1.1, 0.6])
-            return v + 1.8 * (np.abs(x - 0.035) < 0.017) * (h > -0.09) + np.where(np.abs(x) > 0.07, -0.8, 0)
+        def shine(w, q=q):
+            x, y, h = np.moveaxis((w - q) / u, -1, 0)
+            r = np.hypot(x, y)
+            v = np.interp(h, [0, 0.05, 0.08, 0.17, 0.22, 0.27, 0.34], [0.3, 0.4, -1.3, -1.6, -0.6, 0.2, 0.5])
+            hat = h > 0.23
+            v = v + hat * (0.9 * np.clip((y - x) / 0.14, -1.4, 1) - 1.1 * (np.abs(r - 0.1) < 0.012))
+            return v + 2.2 * hat * (np.hypot(x + 0.045, y - 0.05) < 0.03)
 
-        p.tube("brass", [q + out * h * u for h, _ in prof], [r * u for _, r in prof], 10, tone=0.5, marks=shine)
+        p.tube("brass", [q + [0, 0, h * u] for h, _ in prof], [r * u for _, r in prof], 12, tone=0.5, marks=shine)
     # threads drawn from the frame to the hoop that the web hangs in
     def edge(a):
         d = vec([math.sin(a), math.cos(a)])

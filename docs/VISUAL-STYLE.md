@@ -125,7 +125,7 @@ Keep the centre clear. The round red health and amber mana wells share a copper 
 
 | [Rootpack · open pouch](visual/Pouch.png) | [Living Weave · spider loom](visual/Loom.png) |
 | --- | --- |
-| A loose leather mouth, visible lining and slack silk. Emphasise stacks, shared edges and the passive effect of moving an item. | Seven structural points follow the web. Use taut threads, visible tension and directed outputs. Webs are built only at a spider loom. The brass knobs stand out from the corners they grow from, not all upright as in the picture. |
+| A loose leather mouth, visible lining and slack silk. Emphasise stacks, shared edges and the passive effect of moving an item. | Seven structural points follow the web. Use taut threads, visible tension and directed outputs. Webs are built only at a spider loom. The brass knobs sit on the corners with their hats toward you, square to the web, not upright as in the picture. |
 | Drag an item to move it. Drag an empty pocket or the rim, or use the right button, to change the centre. | Drag a knot from the list or from cell to cell. Drag an empty cell or the rim, or use the right button, to change the centre. |
 
 Keep each view's centre independent. Provide a way to focus a cell and return home. Neither frame carries a spider logo. The silk and the geometry identify its maker.
