@@ -56,6 +56,11 @@ func _run() -> void:
 		if i > 60 and h["surface_m"] < 1.2 and h["voxel_nodes"] == h["voxel_targets"] and h["voxel_nodes"] > 0:
 			break
 	print("shown ", w.growths_shown())
+	if "--grafting" in OS.get_cmdline_user_args():
+		await _grafting(main.hud.living)
+		print("SMOKE OK")
+		quit()
+		return
 	if "--loom" in OS.get_cmdline_user_args():
 		await _loom(main.hud.living)
 		print("SMOKE OK")
@@ -178,3 +183,47 @@ func _loom(living: Living) -> void:
 	w.shift_pocket(29, w.living_info().bag.find(""), 1)
 	await _shot("no_wand")
 	w.set_held(false)
+
+
+# tools/screenshots.sh <dir> tests/living_shot.gd --grafting
+func _grafting(living: Living) -> void:
+	var w = main.world
+	for item in ["piece_wood", "piece_heartwood", "fibre", "piece_resin", "amber", "silk", "organ_silk"]:
+		w.console("give %s 12" % item)
+	print("grafting ", w.craft("grafting"), " ash ", w.craft("ash_wand"))
+	for id in living.goods:
+		if living.goods[id].knot:
+			w.console("give %s 1" % id)
+	living.go(Living.Mode.GRAFTING)
+	living._recipe = 2
+	living._knot = 3
+	await _shot("right")
+	print("bolt ", w.graft(3, w.living_info().bag.find("graft_bolt")))
+	living._recipe_first = 11
+	living._recipe = 24
+	living._graft_first = 8
+	living._over = Vector2(198, 310)
+	await _shot("scrolled")
+	var pocket = w.living_info().bag.find("")
+	w.shift_pocket(29, pocket, 1)
+	living._over = Vector2.ZERO
+	await _shot("no_wand")
+	w.shift_pocket(pocket, 29, 1)
+	living.go(Living.Mode.FIELD)
+	await _face_other()
+	print("loom ", w.craft("loom"))
+	for cell in 29:
+		living.info = w.living_info()
+		if living.info.web[cell] == "":
+			w.weave_put(cell, living._grafts()[0][0])
+	await _face_other()
+	living.go(Living.Mode.GRAFTING)
+	w.select_place(1)
+	living._knot_first = 3
+	living._recipe = 16
+	await _shot("unlinked")
+	w.console("give silk 2000")
+	living._knot_first = 0
+	living._knot = 3
+	print("take with full pouch ", w.graft(3, -1), w.living_info().notice)
+	await _shot("full_pouch")

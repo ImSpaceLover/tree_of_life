@@ -102,7 +102,12 @@ func _run() -> void:
 			break
 	for item in ["piece_wood", "piece_heartwood", "fibre", "piece_resin", "amber", "silk", "organ_silk"]:
 		world.console("give %s 12" % item)
-	_check(world.craft("grafting") and world.craft("ash_wand"), "make ash wand")
+	_check(world.craft("grafting"), "build grafting station")
+	await _grafting()
+	if failed:
+		quit(1)
+		return
+	_check(world.living_info().wand == "ash_wand", "make ash wand")
 	for i in 20:
 		world.inject_input({"yaw": PI / 20.0})
 	while world.injected_pending():
@@ -210,3 +215,59 @@ func _cast() -> void:
 			_check(t.strands.size() == 4 and t.bursts.size() == 1, "one strand and one burst")
 			return
 	_check(false, "the mouse-built web fired")
+
+
+func _settle() -> void:
+	await process_frame
+	await process_frame
+
+
+func _grafting() -> void:
+	await _settle()
+	_key(KEY_E)
+	_check(living.mode == Living.Mode.GRAFTING, "use opens grafting station")
+	if failed:
+		return
+	await _settle()
+	var recipes = living.recipes.filter(func(r): return not r.hand)
+	_check(recipes.size() == 25, "all station recipes")
+	for i in recipes.size():
+		var recipe = recipes[i]
+		var makes: String = recipe.makes
+		for j in recipe.needs.size():
+			var need: int = recipe.n[j] - _all().get(recipe.needs[j], 0)
+			if need > 0:
+				world.console("give %s %d" % [recipe.needs[j], need])
+		if i >= 14:
+			_mouse(MOUSE_BUTTON_WHEEL_DOWN, true, Vector2(70, 50))
+		await _settle()
+		_check(living._recipe_first == maxi(0, i - 13), "recipe scroll")
+		_click(Vector2(70, 43 + 19 * mini(i, 13)))
+		await _settle()
+		_check(living._recipe == i, "pick " + makes)
+		var before: int = _all().get(makes, 0)
+		_click(Vector2(558, 188))
+		await _settle()
+		_check(_all().get(makes, 0) == before + 1, "make " + makes)
+		if failed:
+			return
+		if makes == "graft_bolt":
+			var knots = living._wand_knots()
+			_check(knots.size() == 3 and knots[0].cell == 2 and knots[1].cell == 3 and knots[2].cell == 6, "only knots, in cast order")
+			var side = living.info.sides[3]
+			var all := _all()
+			_click(Vector2(549, 257))
+			await _settle()
+			_click(Vector2(199, 309))
+			await _settle()
+			_check(living.info.web[3] == makes and living.info.sides[3] == side and all == _all(), "Bolt in Right")
+			_click(Vector2(549, 257))
+			await _settle()
+			_click(Vector2(558, 308))
+			await _settle()
+			_check(living.info.web[3] == "empty" and living.info.sides[3] == side and living.info.bag.has(makes) and all == _all(), "take out Bolt")
+		# Keep room for the next recipe and leave the loom fixture unchanged.
+		if makes not in ["ash_wand", "refined_stone"]:
+			world.drop_pocket(living.info.bag.find(makes), 1)
+	_key(KEY_E)
+	_check(not living.is_open(), "leave grafting station")
