@@ -28,12 +28,14 @@ I read the request.
 ## The rule
 
 - Any spell can still begin a line, on any button.
-- **After a spell, the line goes on through modifiers and Forks, but ends at the next
-  spell.** That spell isn't cast, costs nothing, and its modifiers do nothing. Heavy doesn't
-  slow the recharge there.
+- **After a spell, only a Hatch, a Late Bloom or a Fork fits** (decided; that a modifier
+  doesn't fit is my call). At anything else the line ends right behind the spell: another
+  spell, a modifier, an empty knot. What stands there isn't cast and costs nothing.
+- **A modifier goes behind the Hatch,** next to the spell it changes. Bolt → Swift → Hatch →
+  Light did the same as Bolt → Hatch → Swift → Light, so nothing is lost.
 - **Hatch and Late Bloom make room for one more spell.** Then the same holds again.
 - **A Fork only splits** (decided). Before a spell, each arm casts its own. After one,
-  neither arm can cast until it comes to a Hatch or a Late Bloom.
+  only a Hatch, a Late Bloom or another Fork fits on each arm.
 - Projectiles and effects follow the same rule. No spell is an exception.
 - A spell that is skipped for lack of mana ends its arm too: nothing can hatch from it. The
   other arms go on.
@@ -42,6 +44,7 @@ I read the request.
 | --- | --- |
 | Left → Bolt → Light | Bolt |
 | Left → Bolt → Swift → Light | Bolt |
+| Left → Bolt → Swift → Hatch → Light | Bolt |
 | Left → Bolt → Hatch → Swift → Light | Bolt, then a Light where it hits |
 | Left → Fork → Bolt, Light | Both |
 | Left → Bolt → Fork → Light, and Hatch → Silk | Bolt, then Silk where it hits. No Light |
@@ -57,19 +60,23 @@ What follows from it:
 
 Only the mistake is marked. Working lines look as they do now (decided).
 
-- **The arrow into the spell that isn't cast is cut.** It looks like an arrow that points at
-  nothing: dull, inside its own cell, with a bar across its end (my call). Both mean "the
-  line ends here", so there is nothing new to learn, and it reads in grey.
-- **The steps say why,** where the line ends: "Light needs Hatch or Late Bloom first".
+- **The arrow out of the spell is cut,** not the one into the next spell (decided). It stays
+  as it is while it points at nothing: dull, inside its own cell, with a bar across its end.
+  **It becomes a whole arrow only when a knot that fits lies behind it** (decided). So there
+  is nothing new to learn, and it reads in grey.
+- **On a Fork after a spell,** each of its two arrows does the same.
+- **The steps say why,** where the line ends: "Bolt needs Hatch, Late Bloom or Fork next".
 - **It shows while you build,** also on knots that no button leads to yet (my call).
-- **If two lines come over the same arrow** and only one of them ends there, the arrow stays
-  whole. The steps show each line for itself (my call).
+- **A Fork that two lines come to,** one straight from a button and one after a spell, has
+  whole arrows where either line goes on. The steps show each line for itself (my call).
 
 ```
- Left ──▶ Bolt ──▶ Swift ──┤  Light          LEFT 12 MANA
+ Left ──▶ Bolt ──┤  Light                    LEFT 12 MANA
                                              Bolt 12
-                                             Light needs Hatch
-                                             or Late Bloom first
+                                             Bolt needs Hatch,
+                                             Late Bloom or Fork next
+
+ Left ──▶ Bolt ──▶ Hatch ──▶ Light
 ```
 
 ## Bind
