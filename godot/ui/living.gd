@@ -42,6 +42,7 @@ const HINT := Rect2(312, 337, 244, 18)
 const HOME := Rect2(92, 187, 74, 19)
 const CENTRE := Rect2(14, 187, 74, 19)
 const EAT := Rect2(14, 210, 74, 19)
+const IN_BAR := Rect2(92, 210, 153, 19)
 const CLOSE := Rect2(80, 13, 120, 19)
 const BUILD := Rect2(80, 36, 120, 19)
 const MASKS := {"bag": Vector2(267, 3), "dial": Vector2.ZERO, "bar": Vector2(0, 285)}
@@ -326,14 +327,13 @@ func _draw_field(c: Control) -> void:
 		var at := _well(i)
 		var chosen: bool = info["place"] == i
 		var well := Rect2(at.round() - Vector2(11, 11), Vector2(22, 22))
-		if _takes(cell) and _cell_at(_over) == cell:
-			var inside := well.grow(-1.0) if chosen else well
-			c.draw_rect(inside, Color("405352"))
-			c.draw_rect(inside, Pixels.COOL, false, 1.0)
-		if chosen or (mode == Mode.POUCH and selected == cell):
-			c.draw_rect(well, Pixels.GOLD if chosen else Pixels.SILK, false, 1.0)
 		if chosen:
-			Pixels.px(c, at.x - 1, 308, Pixels.GOLD, 3, 2)
+			c.draw_texture(_picture("place"), Vector2(floorf(at.x) - 12 - (i % 2), 303))
+		if _takes(cell) and _cell_at(_over) == cell:
+			c.draw_rect(well.grow(-1.0), Color("405352"))
+			c.draw_rect(well.grow(-1.0), Pixels.COOL, false, 1.0)
+		elif mode == Mode.POUCH and selected == cell:
+			c.draw_rect(well.grow(-1.0), Pixels.SILK, false, 1.0)
 		if id != "":
 			_icon(_item(id), at.x, at.y, 19 if id.ends_with("_wand") else 17, Color.WHITE if _left(cell) > 0 else Color(0.4, 0.35, 0.4))
 			if _left(cell) > 1:
@@ -582,7 +582,8 @@ func _draw_pocket(c: Control) -> void:
 		_button(c, CENTRE, "Centre", func(): _fly(_middles[selected]))
 	_button(c, HOME, "Home", func(): _fly(Vector2.ZERO))
 	if id != "":
-		Pixels.text(c, 167, 216, "1-4: put it in the hotbar", Pixels.SILK)
+		Pixels.box(c, IN_BAR)
+		Pixels.text(c, IN_BAR.get_center().x, 216, "1-4: to the hotbar", Pixels.SILK)
 	if _edible(id):
 		_button(c, EAT, "Eat" if goods[id]["health"] > 0.0 else "Drink", func(): world.eat_pocket(selected))
 
@@ -891,7 +892,7 @@ func _pouch_panels() -> void:
 		if _edible(_id(selected)):
 			_solid.append(EAT)
 		if _id(selected) != "":
-			_solid.append(Rect2(90, 210, 155, 19))
+			_solid.append(IN_BAR)
 	if info["notice"] != "":
 		var width := Pixels.wide(info["notice"])
 		_solid.append(Rect2(318 - width / 2.0, 72, width + 4, 11))

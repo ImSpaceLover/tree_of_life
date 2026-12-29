@@ -96,7 +96,21 @@ def bar(pic):
             w = 10 - max(0, 32 - yy) // 1 if i else 10
             im[yy, x - w:x + w + 1, :3] = hexes(ground)[0]
     im[57:61, 72:173, :3] = np.where((im[57:61, 72:173, :3].astype(int)[..., 1:2] > 90) & (im[57:61, 72:173, 3:] > 0), hexes("4a2c26")[0], im[57:61, 72:173, :3])
-    save(Image.fromarray(im), "bar")
+    plain, chosen = wells(im)
+    save(Image.fromarray(plain), "bar")
+    save(Image.fromarray(chosen), "place")
+
+
+def wells(im):
+    """The bar with four wells alike, and the gilded one as a picture of its own: the game
+    lays it over the place that is selected."""
+    plain = im.copy()
+    plain[18:25, 74:95] = im[18:25, 99:120]
+    plain[25:54, 72:97] = im[25:54, 97:122]
+    box = (slice(18, 54), slice(72, 97))
+    chosen = im[box].copy()
+    chosen[(im[box] == plain[box]).all(-1)] = 0
+    return plain, chosen
 
 
 def icon(path, size, **how):
