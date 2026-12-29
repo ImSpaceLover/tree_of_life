@@ -1128,3 +1128,76 @@ fn a_save_keeps_every_wand() {
     w.load(&saved).unwrap();
     assert_eq!(all(&w), before);
 }
+
+/// Put just one growth in reach and under the cursor.
+fn within_reach(w: &mut World, what: u8, index: u8) {
+    let mut f = w.eyes_now();
+    f.step([0.0, -PREFABS[what as usize].middle, -1.6]);
+    let growths = &mut w.survival.as_mut().unwrap().growths;
+    growths.arrange(Patch {
+        at: f.anchor.pos(),
+        open: 1.0,
+        light: ([0.0; 4], 1.0),
+        growths: vec![Growth {
+            what,
+            model: PREFABS[what as usize].models[0],
+            index,
+            size: 1.0,
+            frame: f.anchor,
+        }],
+    });
+}
+
+#[test]
+fn twigs_seeds_and_small_mushrooms_need_no_wand() {
+    let mut w = branch();
+    alone(&mut w);
+    let own = w.held().unwrap().own;
+    w.select_place(0);
+    for (i, (what, id)) in [
+        (TWIG, "piece_wood"),
+        (STUCK, "seed"),
+        (GLOWCAP, "glowcap"),
+        (FERN, ""),
+        (RESIN, ""),
+        (SPLINTER, ""),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        within_reach(&mut w, what, i as u8);
+        assert_eq!(w.pick_up_ahead(), !id.is_empty(), "{what}");
+        if !id.is_empty() {
+            assert_eq!(w.have(id), 1);
+            assert!(!w.pick_up_ahead());
+        }
+    }
+    assert_eq!(state(&w).wands[&own].mana, 100.0);
+}
+
+#[test]
+fn three_twigs_make_a_wand() {
+    let mut w = branch();
+    alone(&mut w);
+    w.drop_pocket(29, 1);
+    for i in 0..3 {
+        within_reach(&mut w, TWIG, i);
+        assert!(w.pick_up_ahead());
+    }
+    assert_eq!(w.have("piece_wood"), 3);
+    assert!(w.craft("twig_wand"));
+    run(&mut w, 1);
+    assert_eq!(w.pocket(0), Some(("twig_wand", 1)));
+    assert!(w.held().is_none());
+    w.shift_pocket(0, 29, 1);
+    assert_eq!(
+        wand(&w).sockets,
+        [Some(Spell::Sever), None, Some(Spell::Light), None]
+    );
+    give(&mut w, "piece_wood", 4);
+    give(&mut w, "silk", 28 * 40);
+    let before = w.containers().clone();
+    assert!(!w.craft("twig_wand"));
+    assert_eq!(notice(&w), "The pouch is full");
+    assert_eq!(&before, w.containers());
+}

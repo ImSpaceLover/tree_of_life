@@ -93,7 +93,7 @@ bark fragments, dried roots, insect legs, tiny mushrooms.
 - **Health and mana, nothing else.** Food heals, sap refills the wand. Wands refill only in the hotbar. An empty wand glows weakly while held.
 - **Moving:** walk, run, a short jump, and steps over small ledges, on any
   side of a branch.
-- **Keys.** Press 1–4 to select a place, or press the selected key again to free your hand. Left and right cast the held wand’s two spells. Either button eats or drinks one piece per press. F toggles the held wand’s continuous spell. E uses a station and I opens the pouch.
+- **Keys.** Press 1–4 to select a place, or press the selected key again to free your hand. Left and right cast the held wand’s two spells. Either button eats or drinks one piece per press. F toggles the held wand’s continuous spell. E uses a nearby station first. Otherwise it picks up a fallen twig, stuck seed or glowing mushroom in reach. I opens the pouch.
 - **Hotbar.** All four places accept any item. Select a stack in the pouch and press 1–4 to move it. Pickups top up hotbar stacks before filling pockets. Crafting spends from pockets first. Charms only work in pockets. Death leaves both containers intact.
 
 
@@ -101,8 +101,7 @@ bark fragments, dried roots, insect legs, tiny mushrooms.
 
 ## Wand and spells
 
-You start with a twig wand selected in place 1. It holds Light and Sever and cannot be changed. Each wand keeps its own spells and mana even when dropped. Only a held wand casts. Sap and stations use the held wand or the first wand in the hotbar. At the grafting
-station it becomes the **ash wand**, with four sockets that never move:
+You start with a twig wand selected in place 1. It holds Light and Sever and cannot be changed. Each wand keeps its own spells and mana even when dropped. Only a held wand casts. Sap and stations use the held wand or the first wand in the hotbar. If you lose your wand, pick up three twigs and make a replacement by hand in the pouch. At the grafting station a twig wand becomes the **ash wand**, with four sockets that never move:
 
 | Socket | When it acts |
 | --- | --- |
@@ -143,6 +142,7 @@ animal.
 
 | Made at the grafting station | From |
 | --- | --- |
+| Twig wand (by hand) | 3 wood |
 | Ash wand | 3 heartwood, 2 fibre, 1 amber |
 | Bind | 2 heartwood, 1 seed, 2 sap |
 | Bolt, Silk, Impulse, Perception, Gravity | The organ of its creature, 1 sap, 1 glowcap |

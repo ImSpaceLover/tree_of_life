@@ -292,6 +292,14 @@ pub(crate) fn info(w: &World) -> VarDictionary {
     d.set("notice", &GString::from(s.notice_at(now)));
     let near = w.station_near().map_or("", |k| k.name());
     d.set("station", &GString::from(near));
+    d.set(
+        "pick",
+        &GString::from(if near.is_empty() {
+            w.pickup_label()
+        } else {
+            ""
+        }),
+    );
     d.set("loom", s.station(StationKind::Loom).next().is_some());
     d.set(
         "grafting",

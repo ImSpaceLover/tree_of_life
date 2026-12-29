@@ -540,6 +540,39 @@ impl World {
         near.min_by(|a, b| a.0.total_cmp(&b.0)).map(|n| n.1)
     }
 
+    /// Small, loose growths can be taken without casting Sever.
+    fn within_reach(&self) -> Option<(growths::Spot, u8, &'static str)> {
+        if self.is_dead() {
+            return None;
+        }
+        let s = self.survival.as_ref()?;
+        let wand::Target::Growth(spot, i) = s.target(self)? else {
+            return None;
+        };
+        let g = s
+            .growths
+            .get(&spot)?
+            .growths
+            .iter()
+            .find(|g| g.index == i)?;
+        matches!(g.what, growths::TWIG | growths::STUCK | growths::GLOWCAP).then_some((
+            spot,
+            i,
+            g.prefab().label,
+        ))
+    }
+
+    pub fn pickup_label(&self) -> &'static str {
+        self.within_reach().map_or("", |(_, _, label)| label)
+    }
+
+    pub fn pick_up_ahead(&mut self) -> bool {
+        let Some((spot, i, _)) = self.within_reach() else {
+            return false;
+        };
+        self.with_survival(|s, w| s.cut(w, spot, i))
+    }
+
     /// Turn what goes on all the time on or off.
     pub fn toggle_steady(&mut self) {
         if self
@@ -629,13 +662,11 @@ impl World {
                 s.notice(w, "The ash wand takes grafts");
                 return true;
             }
+            // On failure, return ingredients to their exact cells, including the hotbar.
+            let before = w.items.containers.clone();
             w.pay(r.needs);
             if !w.fits(r.makes, 1) {
-                // it has just been taken out: there is room for it again
-                for &(id, n) in r.needs {
-                    let kind = w.good_kind(id);
-                    w.give(kind, n);
-                }
+                w.items.containers = before;
                 s.notice(w, "The pouch is full");
                 return false;
             }

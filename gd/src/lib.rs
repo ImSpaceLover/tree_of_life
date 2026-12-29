@@ -454,6 +454,11 @@ impl HyperWorld {
     }
 
     #[func]
+    fn pick_up_ahead(&mut self) -> bool {
+        self.world.pick_up_ahead()
+    }
+
+    #[func]
     fn select_place(&mut self, place: i64) {
         if let Ok(place) = u8::try_from(place) {
             self.world.select_place(place);

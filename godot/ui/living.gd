@@ -122,8 +122,13 @@ func key(event: InputEvent) -> bool:
 		go(Mode.FIELD)
 	elif event.is_action("pouch"):
 		go(Mode.FIELD if is_open() else Mode.POUCH)
-	elif event.is_action("use") and (is_open() or info["station"] != ""):
-		go(Mode.FIELD if is_open() else {"grafting": Mode.GRAFTING, "loom": Mode.LOOM}[info["station"]])
+	elif event.is_action("use"):
+		if is_open():
+			go(Mode.FIELD)
+		elif info["station"] != "":
+			go({"grafting": Mode.GRAFTING, "loom": Mode.LOOM}[info["station"]])
+		else:
+			world.pick_up_ahead()
 	else:
 		for i in 4:
 			if not event.is_action("hand_%d" % (i + 1)):
@@ -307,7 +312,7 @@ func _draw_field(c: Control) -> void:
 	var news := _news.slice(-5) if mode == Mode.FIELD else []
 	for i in news.size():
 		var n: Array = news[i]
-		var y := (296.0 if info["station"] == "" and info["ride"] != "current" else 250.0) - 15.0 * i
+		var y := (296.0 if info["station"] == "" and info["pick"] == "" and info["ride"] != "current" else 250.0) - 15.0 * i
 		var col := Pixels.BONE
 		col.a = clampf(n[2] * 2.0, 0.0, 1.0)
 		_icon(_item(n[0]), 252, y + 3, 13, Color(1, 1, 1, col.a))
@@ -319,8 +324,8 @@ func _draw_field(c: Control) -> void:
 		return
 	if info["held"] in ["twig_wand", "ash_wand"]:
 		_draw_sight(c)
-	if info["station"] != "" or info["ride"] == "current":
-		var what := "Grafting station" if info["station"] == "grafting" else "Spider loom"
+	if info["station"] != "" or info["pick"] != "" or info["ride"] == "current":
+		var what: String = info["pick"] if info["station"] == "" else "Grafting station" if info["station"] == "grafting" else "Spider loom"
 		var label: String = "%s  %s" % [Controls.key("use"), what]
 		if info["ride"] == "current":
 			label = "%s  let go" % Controls.key("up")
@@ -495,7 +500,7 @@ var _notes: Array = []
 
 func _draw_pouch(c: Control) -> void:
 	_button(c, Rect2(80, 13, 120, 19), "%s  Close pouch" % Controls.key("pouch"), func(): go(Mode.FIELD))
-	_button(c, Rect2(80, 36, 120, 19), "Look inside" if _build else "Build a station", func(): _build = not _build, _build)
+	_button(c, Rect2(80, 36, 120, 19), "Look inside" if _build else "Build or craft", func(): _build = not _build, _build)
 	if _build:
 		_draw_building(c)
 	else:
@@ -563,17 +568,18 @@ func _hand_recipes() -> Array:
 
 
 func _draw_building(c: Control) -> void:
-	Pixels.frame(c, Rect2(13, 77, 232, 196))
-	Pixels.text_from(c, 27, 87, "Build", Pixels.GOLD, 9)
-	Pixels.rule(c, 26, 99, 206)
-	var y := 108
+	Pixels.frame(c, Rect2(13, 59, 232, 222))
+	Pixels.text_from(c, 27, 69, "Build or craft", Pixels.GOLD, 9)
+	Pixels.rule(c, 26, 81, 206)
+	var y := 89
 	for r in _hand_recipes():
-		_icon(_item(r["makes"]), 42, y + 14, 34)
+		_icon(_item(r["makes"]), 42, y + 13, 30)
 		Pixels.text_from(c, 66, y, r["label"], Pixels.GOLD)
-		_draw_needs(c, r, Vector2(66, y + 12), 2, 88)
+		_draw_needs(c, r, Vector2(66, y + 14), 4, 42)
 		var can := _can(r)
-		_button(c, Rect2(24, y + 40, 210, 19), "Build it here" if can else "Something is missing", func(): _craft(r["makes"]), can)
-		y += 78
+		var label := "Make it" if r["makes"] == "twig_wand" else "Build it here"
+		_button(c, Rect2(24, y + 31, 210, 19), label if can else "Something is missing", func(): _craft(r["makes"]), can)
+		y += 62
 
 
 ## What it takes, and how much of that you have.

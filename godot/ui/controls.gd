@@ -33,7 +33,7 @@ const ACTIONS := [
 	["hand_3", "Hotbar, third place, third digging spell", [KEY_3]],
 	["hand_4", "Hotbar, fourth place, fourth digging spell", [KEY_4]],
 	["pouch", "Open the pouch", [KEY_I]],
-	["use", "Use a station", [KEY_E]],
+	["use", "Use a station, pick up", [KEY_E]],
 	["steady", "Wand's light on or off", [KEY_F]],
 	["cast", "Cast a bolt (hold)", [MOUSE_BUTTON_MIDDLE, KEY_B]],
 	["headlamp", "Headlamp", [KEY_T]],

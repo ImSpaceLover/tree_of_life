@@ -318,6 +318,12 @@ pub static RECIPES: &[Recipe] = &[
         at: At::Hand,
     },
     Recipe {
+        makes: "twig_wand",
+        label: "Twig wand",
+        needs: &[("piece_wood", 3)],
+        at: At::Hand,
+    },
+    Recipe {
         makes: "ash_wand",
         label: "Ash wand",
         needs: &[("piece_heartwood", 3), ("fibre", 2), ("amber", 1)],

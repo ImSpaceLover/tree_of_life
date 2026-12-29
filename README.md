@@ -60,8 +60,8 @@ These are the defaults. **Controls** in the settings panel (Tab) binds the keys 
 | W A S D, Shift, Space | Walk, sprint, a short jump. Space also lets go of a current. |
 | Left / right mouse | Cast the held wand’s first or second spell. Either button uses one piece of food or one sip of sap per press. |
 | F | The spell that goes on all the time, off and on: Light at first |
-| E | Use the station you face |
-| I | Pouch: what you carry, what it does for you, and building a station |
+| E | Use a nearby station or pick up a fallen twig, stuck seed or glowing mushroom |
+| I | Pouch: what you carry, what it does for you, building a station and making a twig wand from 3 wood |
 | 1–4 | Select a hotbar place. Press it again to free your hand. In the pouch, move the selected stack to that place. |
 
 The keys for settings, saving, pausing and the console below work there too.
