@@ -85,6 +85,8 @@ Keep dark moving parts separate from the shell and pale cutting edges clear of t
 
 **Stations.** The screen of a station always shows the station itself: the model that stands in the world, live in 3D and as sharp as the screen allows, never a picture of it. The loom is seen straight on, centred and still, and the cells of the wand's web lie on top of it, exactly in its hoop. The grafting station sways a little.
 
+**Splinter wand.** A pale shard of heartwood, jagged where it broke, with bark on its foot and one live green shoot wound around it. The loom shows only the two {7,3} cells it has, in the middle of the hoop with spider threads around them. Other wands show the cells they lack as dark ones.
+
 **Spells.** Show a living process or natural structure that performs the action. Avoid manufactured tools, nautical anchors, scissors and other human-made pictograms. The wand can appear in the equipment dock. The three cast types grow from the same seed and differ in outline. None looks stronger than another: that depends on the wand. Preserve mechanical names so the steps stay understandable.
 
 | Action | Proposed silhouette | Meaning |

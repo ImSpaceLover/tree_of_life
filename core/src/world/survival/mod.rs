@@ -9,6 +9,8 @@ pub mod homes;
 #[cfg(test)]
 mod play;
 mod pulse;
+#[cfg(test)]
+mod splinter_tests;
 mod start;
 #[cfg(test)]
 mod tests;
@@ -24,11 +26,8 @@ use std::collections::BTreeMap;
 use wand::{Shove, Spell, Wand};
 use web::{Knot, No, WandKind, Web};
 
-/// Mana you have without any charm, and what comes back in a second.
-const MANA: f64 = 100.0;
-const MANA_S: f64 = 3.0;
-/// What a sap heart of strength 1 adds to it.
-const HEART: f64 = 40.0;
+/// How much of a wand's own mana a sap heart of strength 1 adds to it.
+const HEART: f64 = 0.4;
 /// Health that comes back in a second by itself, and what an ember seed adds.
 pub(super) const HEAL_S: f64 = 0.25;
 const EMBER_S: f64 = 1.0;
@@ -225,8 +224,8 @@ pub(super) fn wand_input(i: &FrameInput, dead: bool) -> FrameInput {
 }
 
 impl Survival {
-    pub fn most_mana(&self) -> f64 {
-        MANA + HEART * self.boons.mana
+    pub fn most_mana(&self, kind: &WandKind) -> f64 {
+        kind.mana * (1.0 + HEART * self.boons.mana)
     }
     /// What just happened, in a few words, while it is news.
     pub fn notice_at(&self, now: u64) -> &str {
@@ -882,7 +881,8 @@ impl Survival {
         if w.is_dead() || g.feeds == (0.0, 0.0) || (self.ate > 0 && now < self.ate + EAT_EVERY) {
             return false;
         }
-        let most = self.most_mana();
+        let most = self.in_use(w).and_then(|(cell, _)| w.wand_kind(cell));
+        let most = most.map_or(0., |k| self.most_mana(k));
         let hurt = w.body_health().is_some_and(|h| h < 99.5);
         let wand = self.in_use(w).and_then(|(_, n)| self.wands.get_mut(&n));
         let empty = wand.as_ref().is_some_and(|a| a.mana < most - 0.5);

@@ -93,7 +93,7 @@ pub(super) fn hold(w: &mut World, button: web::Button, spell: Spell) {
     w.replace_stack(cell, stack);
     let s = w.survival.as_mut().unwrap();
     s.put_away(own, w.engine.now);
-    let mut a = Wand::new(s.most_mana());
+    let mut a = Wand::new(s.most_mana(web::kind("ash_wand").unwrap()));
     a.web.grow_into_ash();
     let i = match button {
         web::Button::Left => 2,
@@ -112,7 +112,7 @@ pub(super) fn notice(w: &World) -> String {
 }
 
 /// Let everything that lives near be gone, and nothing come.
-fn alone(w: &mut World) {
+pub(super) fn alone(w: &mut World) {
     w.drop_creatures();
     w.survival.as_mut().unwrap().homes.clear();
 }
@@ -570,7 +570,7 @@ fn charms_work_from_the_pouch_and_food_from_the_keys() {
     run(&mut w, 11);
     // they lie next to each other: it is fed
     assert!(w.boons().mana > 1.0, "{:?}", w.boons());
-    assert!(state(&w).most_mana() > 100.0 + HEART);
+    assert!(state(&w).most_mana(web::kind("twig_wand").unwrap()) > 140.);
     // raw organs do nothing
     let before = w.boons();
     give(&mut w, "organ_gravity", 1);

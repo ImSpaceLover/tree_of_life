@@ -197,10 +197,10 @@ crafting stations that you place. There is no hammer or other item for it.
   used up.
 - **Bind** makes the spectral pieces in an area real. That takes mana, and what
   they are made of from the pouch.
-- **Every heartwood splinter is a wand** with two knots: the cast type of the left
-  button, and Bind. You see that only at a grafting station or a loom. Breaking
-  one and picking it up is like the first tree in Minecraft, and unlocks the
-  build menu.
+- **Some heartwood splinters are a wand** (done) with two cells: Primary, and Bind,
+  which can be taken out. The chance is small, and higher until you have one. See
+  [the splinter wand](superpowers/specs/2026-12-29-splinter-wand-design.md). Finding
+  the first is like the first tree in Minecraft, and will unlock the build menu.
 - **Nothing drops only the first time,** and nothing you can lose is needed to get
   it back. Should you ever be without Sever, a fallen twig does what it does. This
   only prevents dead ends.
@@ -224,7 +224,7 @@ crafting stations that you place. There is no hammer or other item for it.
 3. Generator 3: size, distance, fruits, flowers, heat (done).
 4. Currents, the place they go through, the mayfly, Glide (done).
 5. The web (done).
-6. Several wands, splinters, health for what grows.
+6. Splinter wand (done). Then other wands, and health for what grows.
 7. Building.
 8. Base life: hiding, spawn points, creatures that attack walls, farming.
 

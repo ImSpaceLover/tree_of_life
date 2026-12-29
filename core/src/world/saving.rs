@@ -8,7 +8,7 @@ use super::spells::SavedSpells;
 use super::survival::growths::Spot;
 use super::survival::homes::{Region, Tenant};
 use super::survival::wand::{Bridge, Spell, Wand};
-use super::survival::web::{Knot, Placed, Web, KINDS as WANDS};
+use super::survival::web::{self, Knot, Placed, WandKind, Web, KINDS as WANDS};
 use super::survival::{goods, Station, StationKind, Survival};
 use super::*;
 use h3_engine::save::{self, read_position, write_position, Reader, SavedState};
@@ -521,16 +521,17 @@ fn read_survival(
     };
     let mut s = Survival::default();
     let kinds = items::kinds();
-    let ash = kinds.by_id("ash_wand").unwrap();
-    let ashes: std::collections::BTreeSet<_> = containers
+    let of_item = |item: &Stack| WANDS.iter().find(|k| kinds.get(item.kind).id == k.id);
+    let wands: std::collections::BTreeMap<_, _> = containers
         .iter()
         .flat_map(|(_, c)| c.slots().iter().flatten())
         .chain(lying.iter().map(|(_, l)| &l.stack))
-        .filter(|x| x.kind == ash)
-        .map(|x| x.own)
+        .filter_map(|x| Some((x.own, of_item(x)?)))
         .collect();
+    let twig = &WANDS[0];
+    let ash = web::kind("ash_wand").unwrap();
     let mut read_wand =
-        |r: &mut Reader<'_>, mana: f64, ash: bool| -> Result<Wand, save::LoadError> {
+        |r: &mut Reader<'_>, mana: f64, of: &WandKind| -> Result<Wand, save::LoadError> {
             there((0.0..=1000.0).contains(&mana))?;
             let mut wand = Wand::new(mana);
             if version < 12 {
@@ -538,7 +539,7 @@ fn read_survival(
                 for (i, x) in sockets.iter_mut().enumerate() {
                     *x = Spell::of_graft(&read_name(r)?).filter(|s| legacy_spell(*s, i));
                 }
-                let (mut web, extra) = Web::of_sockets(ash, sockets);
+                let (mut web, extra) = Web::of_sockets(of.id == ash.id, sockets);
                 if let Some(spell) = extra {
                     let kind = kinds.by_id(spell.about().graft).unwrap();
                     if !containers
@@ -554,11 +555,9 @@ fn read_survival(
                 wand.web = web;
             } else {
                 // Seed only the fixed cast types, including any missing from the file.
-                if ash {
-                    wand.web.grow_into_ash()
-                }
+                wand.web = Web::of_kind(of);
                 for cell in &mut wand.web.cells {
-                    if cell.is_some_and(|p| p.knot == Knot::Empty) {
+                    if cell.is_some_and(|p| !matches!(p.knot, Knot::Cast(_))) {
                         *cell = None
                     }
                 }
@@ -566,7 +565,7 @@ fn read_survival(
                     let i = r.take(1)?[0] as u16;
                     let side = r.take(1)?[0];
                     let id = read_name(r)?;
-                    if side > 6 || !WANDS[ash as usize].open.contains(&i) {
+                    if side > 6 || !of.open.contains(&i) {
                         continue;
                     }
                     let cell = &mut wand.web.cells[i as usize];
@@ -587,7 +586,10 @@ fn read_survival(
     if version == 10 {
         let mana = r.f64()?;
         let flags = r.take(1)?[0];
-        s.wands.insert(1, read_wand(r, mana, flags & 2 != 0)?);
+        s.wands.insert(
+            1,
+            read_wand(r, mana, if flags & 2 != 0 { ash } else { twig })?,
+        );
         let kinds = items::kinds();
         let kind = kinds
             .by_id(if flags & 2 != 0 {
@@ -631,7 +633,7 @@ fn read_survival(
         for _ in 0..r.u32()? {
             let own = r.u32()?;
             let mana = r.f64()?;
-            let wand = read_wand(r, mana, ashes.contains(&own))?;
+            let wand = read_wand(r, mana, wands.get(&own).unwrap_or(&twig))?;
             there(own != 0 && s.wands.insert(own, wand).is_none())?;
         }
     }

@@ -53,6 +53,21 @@ def twig_wand(p):
     p.leaf("leaf", [-0.1, 0.55, 0.02], [-0.17, 0.62, 0.05], 0.032, tone=0.55, parts=2)
 
 
+@item(rate=68, seed=61, size=0.74)
+def splinter_wand(p):
+    # a shard of heartwood, jagged where it broke, bark still on its foot, a live shoot wound around it
+    pts = [vec([0, 0, 0]), vec([0.012, 0.2, 0]), vec([-0.012, 0.44, 0.006]), vec([0.03, 0.8, 0])]
+    p.tube("pale", pts, [0.032, 0.046, 0.04, 0], 4, tip=True, tone=0.66)
+    p.tube("pale", [[0.03, 0.3, 0.01], [0.075, 0.47, 0.012], [0.12, 0.6, 0.01]], [0.024, 0.02, 0], 3, tip=True, tone=0.5)
+    p.tube("pale", [[-0.03, 0.22, -0.01], [-0.075, 0.36, 0], [-0.1, 0.47, 0]], [0.022, 0.017, 0], 3, tip=True, tone=0.8)
+    p.tube("wood", [[-0.002, -0.01, 0], [0.004, 0.07, 0], [0.012, 0.17, 0]], [0.04, 0.05, 0.05], 5, tone=0.4)
+    turns = [[0.068 * math.cos(a), 0.12 + 0.047 * a, 0.068 * math.sin(a)] for a in np.linspace(0.3, 8.2, 13)]
+    p.tube("leaf", turns, list(np.linspace(0.024, 0.013, 13)), 4, tip=True, tone=0.66)
+    end = vec(turns[-1])
+    for at, to, wide in ((end, [-0.15, 0.13, 0.02], 0.05), (end, [0.02, 0.17, 0.05], 0.042), (vec(turns[5]), [-0.13, 0.05, 0.03], 0.042)):
+        p.leaf("leaf", at, at + vec(to), wide, tone=0.75, parts=2)
+
+
 # raw materials ---------------------------------------------------------------------------
 
 

@@ -272,11 +272,13 @@ pub(crate) fn info(w: &World) -> VarDictionary {
     let used = w.wand_in_use();
     let wand = used.and_then(|(_, own)| s.wands.get(&own));
     d.set("mana", wand.map_or(0.0, |a| a.mana));
-    d.set("most_mana", wand.map_or(0.0, |_| s.most_mana()));
+    let kind = used.and_then(|(cell, _)| w.wand_kind(cell));
+    d.set("most_mana", kind.map_or(0.0, |k| s.most_mana(k)));
     let kind = used
         .and_then(|(cell, _)| w.pocket(cell as usize))
         .map_or("", |p| p.0);
     d.set("wand", &GString::from(kind));
+    d.set("bare", web::kind(kind).is_some_and(|k| k.bare));
     let mut names = ["closed"; 29];
     let mut sides = [-1i32; 29];
     // where each arrow leads, the second of a cell only for a Branch, and which are cut

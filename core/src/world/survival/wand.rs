@@ -1,8 +1,8 @@
 //! Wand ownership and spell effects. Pulses handle timing and payment.
 
 use super::super::*;
-use super::growths::Spot;
-use super::web::{Button, Numbers, Web};
+use super::growths::{Spot, SPLINTER};
+use super::web::{self, Button, Numbers, WandKind, Web};
 use super::{goods::POCKETS, Ride, Survival, Way};
 use h3_engine::query::{dir_of, Probe};
 use h3_game::items::Stack;
@@ -54,6 +54,10 @@ impl World {
         *self.items.containers.get(id)?.slots().get(slot as usize)?
     }
 
+    pub fn wand_kind(&self, cell: u16) -> Option<&'static WandKind> {
+        web::kind(self.pocket(cell as usize)?.0)
+    }
+
     pub(super) fn replace_stack(&mut self, cell: u16, stack: Stack) {
         let (id, slot) = super::goods::slot_of(cell).unwrap();
         let c = self.items.containers.get_mut(id).unwrap();
@@ -83,18 +87,16 @@ impl Survival {
 
     /// The console and older saves can supply wands without a number.
     pub(super) fn number_wands(&mut self, w: &mut World) {
-        let twig = w.good_kind("twig_wand");
-        let ash = w.good_kind("ash_wand");
+        let kinds = web::KINDS.each_ref().map(|k| (w.good_kind(k.id), k));
         let mut assign = |stack: &mut Stack| {
-            if (stack.kind == twig || stack.kind == ash) && !self.wands.contains_key(&stack.own) {
+            let kind = kinds.iter().find(|k| k.0 == stack.kind);
+            if let Some((_, kind)) = kind.filter(|_| !self.wands.contains_key(&stack.own)) {
                 let mut n = 1;
                 while self.wands.contains_key(&n) {
                     n += 1;
                 }
-                let mut wand = Wand::new(super::MANA);
-                if stack.kind == ash {
-                    wand.web.grow_into_ash()
-                }
+                let mut wand = Wand::new(kind.mana);
+                wand.web = Web::of_kind(kind);
                 self.wands.insert(n, wand);
                 stack.own = n;
             }
@@ -114,13 +116,16 @@ impl Survival {
     }
 
     pub(super) fn refill(&mut self, w: &World, dead: bool) {
-        let most = self.most_mana();
         for place in 0..items::PLACES as u8 {
-            let Some((_, n)) = self.on_bar(w, place) else {
+            let Some((cell, n)) = self.on_bar(w, place) else {
                 continue;
             };
+            let Some(kind) = w.wand_kind(cell) else {
+                continue;
+            };
+            let most = self.most_mana(kind);
             let wand = self.wands.get_mut(&n).unwrap();
-            let gain = super::MANA_S * (1.0 + 0.25 * self.boons.mana);
+            let gain = kind.mana_s * (1.0 + 0.25 * self.boons.mana);
             wand.mana = if dead {
                 most
             } else {
@@ -219,6 +224,9 @@ const LIFTED: u64 = 240;
 const FALL_HURTS: f64 = 30.0;
 /// Base duration of Glide in ticks.
 pub const SAILS: u64 = 240;
+/// The chance that a splinter is a wand: while you have none, and later.
+const WAND_FIRST: f64 = 0.5;
+const WAND_LATER: f64 = 0.05;
 /// Wood for a Bind.
 pub const BIND_WOOD: u64 = 2;
 
@@ -722,6 +730,27 @@ impl Survival {
         }
     }
 
+    /// Whether this splinter is a wand if you cut it now: rarely, but often for as long as you
+    /// have none.
+    pub(super) fn finds_wand(&self, w: &World, spot: Spot, index: u8) -> bool {
+        let kind = w.good_kind(web::SPLINTER);
+        let lies = w.items.lying.values().any(|l| l.stack.kind == kind);
+        let chance = if lies || w.have(web::SPLINTER) > 0 {
+            WAND_LATER
+        } else {
+            WAND_FIRST
+        };
+        let xs = [
+            w.engine.now as i64,
+            spot.chain as i64,
+            spot.ring.into(),
+            spot.side.into(),
+            index.into(),
+        ];
+        let dice = h3_space::rng::hash_n(w.params.seed ^ 0x5b1a_7e55, &xs);
+        f64::from(dice) < chance * f64::from(u32::MAX)
+    }
+
     /// Cut a growth and take what it gives. False if there is no room for it; `quiet` keeps
     /// that to itself.
     pub(super) fn cut(&mut self, w: &mut World, spot: Spot, index: u8, quiet: bool) -> bool {
@@ -731,12 +760,12 @@ impl Survival {
         let Some(g) = patch.growths.iter().find(|g| g.index == index) else {
             return false;
         };
-        let gives: Vec<_> = g
-            .prefab()
-            .gives
-            .iter()
-            .map(|g| (super::goods::id_of(g.0), g.1))
-            .collect();
+        let gives: Vec<_> = if g.what == SPLINTER && self.finds_wand(w, spot, index) {
+            vec![(web::SPLINTER, 1)]
+        } else {
+            let gives = g.prefab().gives.iter();
+            gives.map(|g| (super::goods::id_of(g.0), g.1)).collect()
+        };
         if !gives.iter().all(|&(id, n)| w.fits(id, n)) {
             if !quiet {
                 self.notice(w, "The pouch is full");

@@ -9,7 +9,7 @@ const STRIDE := 1.6
 ## The body rests this high above the ground (m).
 const HIGH := 0.9
 const SWING_S := 0.3
-const WANDS := ["twig_wand", "ash_wand"]
+const WANDS := ["twig_wand", "ash_wand", "splinter_wand"]
 
 var skeleton: Skeleton3D
 var _tree: AnimationTree

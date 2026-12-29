@@ -175,6 +175,7 @@ func _edit() -> void:
 		_check(living._carry.is_empty() and world.living_info().web == old, cancel)
 		living.go(Living.Mode.LOOM)
 	await _stands()
+	await _splinter()
 	_quiet()
 	_cast_numbers()
 	_click(_at(1))
@@ -215,6 +216,40 @@ func _stands() -> void:
 	for way in [Vector3.UP, Vector3.LEFT, Vector3.RIGHT, Vector3.DOWN]:
 		var far := stage.on_sheet(Stage.HUB + way * Stage.HOOP).distance_to(middle)
 		_check(absf(far - Living.PANE_R) < 0.6, "the web fits the hoop: %s" % far)
+
+
+## A splinter wand has two cells. The loom shows nothing of the others.
+func _splinter() -> void:
+	living.go(Living.Mode.FIELD)
+	world.console("give splinter_wand 1")
+	world.console("give graft_bolt 1")
+	var at: int = world.living_info().bag.find("splinter_wand")
+	_check(at >= 0, "a splinter wand in the pouch")
+	world.shift_pocket(at, 31, 1)
+	world.select_place(2)
+	for i in 5:
+		await process_frame
+	living.info = world.living_info()
+	living.go(Living.Mode.LOOM)
+	living._lay()
+	_check(living.info.wand == "splinter_wand" and living.info.most_mana == 30.0, "30 mana: %s" % living.info.most_mana)
+	var seen := range(29).filter(func(i): return not living.hidden(i))
+	_check(seen == [0, 1], "two cells: %s" % [seen])
+	var middle: Vector2 = (living._centers[0] + living._centers[1]) / 2.0
+	_check(middle.distance_to(living._middle) < 1.0, "in the middle: %s" % middle)
+	_check(living._cell_at(living._centers[2]) == -1, "nothing where it has no cell")
+	_check(living.info.aims[2] == 0 and living.info.web[0] == "graft_bind", "Primary leads to Bind")
+	_drag(_at(0), _at(3))
+	_check(living.info.web[0] == "" and living.info.bag.has("graft_bind"), "Bind comes out")
+	_drag(_row("graft_bolt"), _at(0))
+	_check(living.info.web[0] == "graft_bolt", "Bolt goes in: %s" % living.info.web[0])
+	living.go(Living.Mode.FIELD)
+	world.select_place(0)
+	for i in 5:
+		await process_frame
+	living.info = world.living_info()
+	living.go(Living.Mode.LOOM)
+	_check(range(29).all(func(i): return not living.hidden(i)), "other wands show their closed cells")
 
 
 ## The screen shows the rules, it doesn't tell them.

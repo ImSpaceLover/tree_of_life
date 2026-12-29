@@ -58,6 +58,8 @@ pub struct WandKind {
     pub mana: f64,
     pub mana_s: f64,
     pub casts: &'static [(Button, Times)],
+    /// The loom draws only the cells it has.
+    pub bare: bool,
 }
 const LEFT: (Button, Times) = (
     Button::Left,
@@ -89,7 +91,7 @@ const CONTINUOUS: (Button, Times) = (
         recharge: 0.25,
     },
 );
-pub static KINDS: [WandKind; 2] = [
+pub static KINDS: [WandKind; 3] = [
     WandKind {
         id: "twig_wand",
         open: &[0, 1, 2, 3, 4, 5, 6, 7],
@@ -97,6 +99,7 @@ pub static KINDS: [WandKind; 2] = [
         mana: 100.,
         mana_s: 3.,
         casts: &[LEFT, CONTINUOUS],
+        bare: false,
     },
     WandKind {
         id: "ash_wand",
@@ -105,8 +108,28 @@ pub static KINDS: [WandKind; 2] = [
         mana: 100.,
         mana_s: 3.,
         casts: &[LEFT, RIGHT, CONTINUOUS],
+        bare: false,
+    },
+    WandKind {
+        id: SPLINTER,
+        open: &[0, 1],
+        recharge: 60,
+        mana: 30.,
+        mana_s: 1.,
+        casts: &[(
+            Button::Left,
+            Times {
+                power: 0.5,
+                duration: 0.5,
+                range: 0.5,
+                mana: 1.,
+                recharge: 1.,
+            },
+        )],
+        bare: true,
     },
 ];
+pub const SPLINTER: &str = "splinter_wand";
 pub fn kind(id: &str) -> Option<&'static WandKind> {
     KINDS.iter().find(|k| k.id == id)
 }
@@ -156,6 +179,20 @@ impl Web {
     }
     pub fn handmade() -> Self {
         Self::of_sockets(false, [None; 4]).0
+    }
+    /// What is on a wand of this kind when you find or make it.
+    pub fn of_kind(kind: &WandKind) -> Self {
+        let mut w = Self::handmade();
+        match kind.id {
+            SPLINTER => {
+                w.cells = [None; 29];
+                w.set(1, Knot::Cast(Button::Left), 0);
+                w.set(0, Knot::Spell(Spell::Bind), 3);
+            }
+            "ash_wand" => w.grow_into_ash(),
+            _ => {}
+        }
+        w
     }
     pub fn grow_into_ash(&mut self) {
         let taken = self.cells[3].is_some();

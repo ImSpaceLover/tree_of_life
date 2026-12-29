@@ -86,7 +86,7 @@ impl Survival {
                     .0,
             )
             .unwrap();
-            let most = self.most_mana();
+            let most = self.most_mana(kind);
             let a = self.wands.get_mut(&own).unwrap();
             if a.mana + 1e-9 >= a.rests.min(most) {
                 a.rests = 0.
@@ -270,7 +270,7 @@ impl Pulses {
                     } else if steady {
                         p.dry = true;
                         s.release(own, now);
-                        let rest = mana.max(10.).min(s.most_mana());
+                        let rest = mana.max(10.).min(s.most_mana(p.kind));
                         if let Some(a) = s.wands.get_mut(&own) {
                             a.rests = a.rests.max(rest)
                         }

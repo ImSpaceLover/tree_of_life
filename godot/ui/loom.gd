@@ -234,6 +234,8 @@ func _web(c: Control, highlight: String, steps: Array) -> void:
 	sheet._draw_threads(c, true)
 	var shown := lit(highlight, steps)
 	for i in 29:
+		if sheet.hidden(i):
+			continue
 		var col := Color("382329")
 		if info.web[i] == "closed":
 			col = Color("0d090c")

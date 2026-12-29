@@ -82,6 +82,15 @@ pub static GOODS: &[Good] = &[
         most: 1,
         ..one("ash_wand", "Ash wand", "ash_wand", "Takes grafts")
     },
+    Good {
+        most: 1,
+        ..one(
+            "splinter_wand",
+            "Splinter wand",
+            "splinter_wand",
+            "Holds one spell",
+        )
+    },
     raw(
         "piece_wood",
         "Wood",

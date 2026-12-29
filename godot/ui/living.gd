@@ -139,7 +139,7 @@ func go(to: Mode) -> void:
 	if _flight:
 		_flight.kill()
 	_build = false
-	_focus = Vector2.ZERO
+	_focus = _between(0, 1) if loom and info.get("bare", false) else Vector2.ZERO
 	_middle = Vector2(320, 166) if to == Mode.LOOM else Vector2(435, 150)
 	selected = 1 if loom else 0
 	_hot.clear()
@@ -199,6 +199,17 @@ static func focus_for(z: Vector2, t: Vector2) -> Vector2:
 	var u := z.length_squared()
 	var v := t.length_squared()
 	return ((z * (1.0 - v) - t * (1.0 - u)) / (1.0 - u * v)).limit_length(0.815)
+
+
+## The point halfway between the middles of two cells.
+func _between(a: int, b: int) -> Vector2:
+	var z := project(_middles[b], _middles[a])
+	return project(z / (1.0 + sqrt(1.0 - z.length_squared())), -_middles[a])
+
+
+## Cells that the wand on the loom doesn't have and that aren't drawn either.
+func hidden(cell: int) -> bool:
+	return loom != null and info.get("bare", false) and info.web[cell] == "closed"
 
 
 func _on_screen(z: Vector2) -> Vector2:
@@ -268,7 +279,7 @@ func _shade() -> Color:
 
 
 func _item(id: String) -> String:
-	if id in ["grafting", "loom", "ash_wand", "twig_wand"]:
+	if id in ["grafting", "loom"]:
 		return "items/" + id
 	return "items/" + goods[id]["model"] if goods.has(id) else ""
 
@@ -357,7 +368,7 @@ func _draw_field(c: Control) -> void:
 	if mode == Mode.POUCH:
 		_draw_pouch(c)
 		return
-	if info["held"] in ["twig_wand", "ash_wand"]:
+	if info["held"].ends_with("_wand"):
 		_draw_sight(c)
 	if info["station"] != "" or info["pick"] != "" or info["ride"] == "current":
 		var what: String = info["pick"] if info["station"] == "" else "Grafting station" if info["station"] == "grafting" else "Spider loom"
@@ -453,14 +464,16 @@ func _draw_board(c: Control) -> void:
 
 func _edges(c: Control, target: int, edge: Color) -> void:
 	for i in _paths.size():
+		if hidden(i):
+			continue
 		for k in 7:
 			var n := _next[7 * i + k]
-			if n >= 0 and n < i:
+			if n >= 0 and n < i and not hidden(n):
 				continue
 			Pixels.chain(c, _sides[i][k], Pixels.DEEP, 1.0)
 			Pixels.chain(c, _sides[i][k], edge)
 	for i in _paths.size():
-		if _radii[i] > 8.0:
+		if _radii[i] > 8.0 and not hidden(i):
 			for k in 7:
 				Pixels.knot(c, _sides[i][k][0])
 	if selected >= 0 and selected < 29:
@@ -476,8 +489,11 @@ func _edges(c: Control, target: int, edge: Color) -> void:
 func _draw_threads(c: Control, loom: bool) -> void:
 	var free := PackedFloat32Array()
 	for i in _paths.size():
+		if hidden(i):
+			continue
 		for k in 7:
-			if _next[7 * i + k] < 0:
+			var n := _next[7 * i + k]
+			if n < 0 or hidden(n):
 				free.append((_sides[i][k][0] - _middle).angle())
 	free.sort()
 	var under := Color("493537") if loom else Color("39222a")
@@ -814,7 +830,7 @@ func _cell_at(at: Vector2) -> int:
 		_lay()
 		for i in _paths.size():
 			if Geometry2D.is_point_in_polygon(at, _paths[i]):
-				return i
+				return -1 if hidden(i) else i
 	return -1
 
 
