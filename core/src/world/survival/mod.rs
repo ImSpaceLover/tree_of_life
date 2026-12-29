@@ -12,6 +12,7 @@ mod start;
 #[cfg(test)]
 mod tests;
 pub mod wand;
+pub mod web;
 
 use super::*;
 use currents::Current;

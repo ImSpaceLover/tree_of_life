@@ -148,8 +148,9 @@ pub struct About {
     /// Its name in saves is that of its graft.
     pub graft: &'static str,
     pub label: &'static str,
-    /// For one cast, or for a second of it.
+    /// Base cost of one cast.
     pub mana: f64,
+    pub has_power: bool,
     /// Ticks from one cast to the next.
     pub every: u64,
 }
@@ -168,24 +169,31 @@ impl Spell {
     ];
 
     pub fn about(self) -> &'static About {
-        const fn a(graft: &'static str, label: &'static str, mana: f64, every: u64) -> About {
+        const fn a(
+            graft: &'static str,
+            label: &'static str,
+            mana: f64,
+            every: u64,
+            has_power: bool,
+        ) -> About {
             About {
                 graft,
                 label,
                 mana,
                 every,
+                has_power,
             }
         }
         static ALL: [About; 9] = [
-            a("graft_light", "Light", 0.6, 1),
-            a("graft_sever", "Sever", 4.0, 22),
-            a("graft_bind", "Bind", 15.0, 40),
-            a("graft_bolt", "Bolt", 12.0, 24),
-            a("graft_silk", "Silk strand", 15.0, 40),
-            a("graft_impulse", "Impulse", 20.0, 45),
-            a("graft_perception", "Perception", 3.0, 1),
-            a("graft_gravity", "Gravity", 30.0, 60),
-            a("graft_sail", "Sail", 4.0, 20),
+            a("graft_light", "Light", 0.3, 1, false),
+            a("graft_sever", "Sever", 4.0, 22, true),
+            a("graft_bind", "Bind", 15.0, 40, false),
+            a("graft_bolt", "Bolt", 12.0, 24, true),
+            a("graft_silk", "Silk strand", 15.0, 40, false),
+            a("graft_impulse", "Impulse", 20.0, 45, true),
+            a("graft_perception", "Perception", 5.0, 1, false),
+            a("graft_gravity", "Gravity", 30.0, 60, true),
+            a("graft_sail", "Sail", 1.0, 20, false),
         ];
         &ALL[self as usize]
     }
