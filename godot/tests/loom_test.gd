@@ -174,6 +174,7 @@ func _edit() -> void:
 			"blur": living.notification(NOTIFICATION_APPLICATION_FOCUS_OUT)
 		_check(living._carry.is_empty() and world.living_info().web == old, cancel)
 		living.go(Living.Mode.LOOM)
+	await _stands()
 	_quiet()
 	_cast_numbers()
 	_click(_at(1))
@@ -198,6 +199,22 @@ func _edit() -> void:
 	_check(not living.info.bag.has(""), "full pouch")
 	_drag(_at(6), away)
 	_check(living.info.web[6] == "graft_light" and living.info.notice == "The pouch is full", "failed take")
+
+
+## The loom on the screen is the model that stands in the world. It is centred and stays still,
+## and the web lies right in its hoop.
+func _stands() -> void:
+	var stage: Stage = living.stage
+	_check(stage.shown == "loom" and stage.model != null, "the loom's model")
+	var before := [stage.model.transform, stage.camera.global_transform]
+	for i in 20:
+		await process_frame
+	_check(before == [stage.model.transform, stage.camera.global_transform], "it stays still")
+	var middle := stage.on_sheet(Stage.HUB)
+	_check(middle.distance_to(living._middle) < 0.5, "centred: %s" % middle)
+	for way in [Vector3.UP, Vector3.LEFT, Vector3.RIGHT, Vector3.DOWN]:
+		var far := stage.on_sheet(Stage.HUB + way * Stage.HOOP).distance_to(middle)
+		_check(absf(far - Living.PANE_R) < 0.6, "the web fits the hoop: %s" % far)
 
 
 ## The screen shows the rules, it doesn't tell them.
@@ -379,6 +396,7 @@ func _grafting() -> void:
 	if failed:
 		return
 	await _settle()
+	_check(living.stage.shown == "grafting" and living.stage.model != null, "the station's model")
 	var recipes = living.recipes.filter(func(r): return not r.hand)
 	_check(recipes.size() == 25, "all station recipes")
 	for i in recipes.size():

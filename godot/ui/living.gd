@@ -47,6 +47,7 @@ const MASKS := {"bag": Vector2(267, 3), "dial": Vector2.ZERO, "bar": Vector2(0, 
 var _last_tap := [-1, 0]
 var selected := 0
 var loom: Loom
+var stage := Stage.new()
 var _build := false
 var _recipe := 0
 var _recipe_first := 0
@@ -62,6 +63,7 @@ var _age := 0.0
 
 func _ready() -> void:
 	_make_sheet(_draw_frames)
+	add_child(stage)
 	goods = world.goods()
 	recipes = world.recipes()
 	var web: Dictionary = world.pockets()
@@ -77,6 +79,7 @@ func _process(delta: float) -> void:
 		_put_back()
 		return
 	_age += delta
+	stage.turn(delta)
 	if mode != Mode.FIELD and (info["health"] <= 0.0 or (mode == Mode.GRAFTING and info["station"] != "grafting") or (mode == Mode.LOOM and info["station"] != "loom")):
 		go(Mode.FIELD)
 	_check_source()
@@ -130,6 +133,7 @@ func go(to: Mode) -> void:
 		_knot_first = 0
 		_graft_first = 0
 	mode = to
+	stage.present({Mode.LOOM: "loom", Mode.GRAFTING: "grafting"}.get(to, ""))
 	_put_back()
 	_last_tap = [-1, 0]
 	if _flight:
@@ -253,6 +257,10 @@ func _fly(to: Vector2) -> void:
 
 
 # drawing ---------------------------------------------------------------------------------
+
+
+func _draw_behind(corner: Vector2, k: float) -> void:
+	stage.draw(self, corner, k)
 
 
 func _shade() -> Color:
@@ -772,7 +780,6 @@ func _draw_grafting(c: Control) -> void:
 		_icon(_item(r["makes"]), 30, at.position.y + 9, 17, Color.WHITE if _can(r) or i == _recipe else Color(0.55, 0.5, 0.55))
 		Pixels.text_from(c, 45, at.position.y + 6, r["label"], col)
 		_hot.append([at, func(): _recipe = i])
-	c.draw_texture_rect(_picture("grafting"), Rect2(174, 0, 300, 300), false)
 	var r: Dictionary = all[_recipe]
 	var makes: String = r["makes"]
 	Pixels.frame(c, Rect2(486, 10, 144, 196))

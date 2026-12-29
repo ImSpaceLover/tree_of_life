@@ -624,42 +624,210 @@ def grafting(p):
     p.leaf("leaf", [-0.35, 0.86, 0.32], [-0.18, 0.88, 0.42], 0.05)
 
 
-@item("stations", 35, 51, None)
+# The loom's web has its middle at LOOM_HUB and is held by a hoop of LOOM_U metres. The
+# interface lays its cells into that hoop: godot/ui/stage.gd has the same numbers.
+LOOM_U = 0.6
+LOOM_HUB = vec([0, 0.92, 0])
+LOOM_CORNERS = [(0, 1.31), (1.04, .87), (1.44, -.17), (1.02, -1.02), (-1.02, -1.02), (-1.44, -.17), (-1.04, .87)]
+
+
+@item("stations", 100, 51, None)
 def loom(p):
-    """A seven-sided frame of dark wood with brass knobs, wound silk and a web in it."""
-    n, r, mid = 7, 0.82, vec([0, 1.12, 0])
+    """A seven-sided frame of dark timber with copper straps and brass knobs, on a beam with a
+    shuttle. Its threads run to a hoop with the web in it. After the painting of the
+    interface in docs/visual/Loom.png; the interface shows this model."""
+    u = LOOM_U
 
-    def at(i, k=1.0, z=0.0):
-        a = math.tau * i / n
-        return mid + [r * k * math.sin(a), r * k * math.cos(a), z]
+    def at(x, y, z=0.0):
+        return LOOM_HUB + vec([x * u, y * u, z * u])
 
+    def bar(mat, a, b, w, d, cut=0.35, **how):
+        """A timber with its edges cut off."""
+        a, b = vec(a), vec(b)
+        along = unit(b - a)
+        side = unit(np.cross([0, 0, 1], along))
+        up = vec([0, 0, 1])
+        w, d = w * u, d * u
+        c = min(w, d) * cut
+        out = [(w, -d + c), (w, d - c), (w - c, d), (-w + c, d), (-w, d - c), (-w, -d + c), (-w + c, -d), (w - c, -d)]
+        # against the clock seen from the end
+        ring = lambda q: [q + side * x + up * z for x, z in out]
+        r0, r1 = ring(a), ring(b)
+        if np.dot(np.cross(r0[1] - r0[0], r0[2] - r0[1]), along) < 0:
+            r0, r1 = r0[::-1], r1[::-1]
+        if mat == "timber":  # dark along both edges, worn on the ridge
+
+            def worn(q, a=a, side=side, w=w):
+                x = np.abs((q - a) @ side) / w
+                return np.where(x > 0.8, -1.1, 0) + np.where(np.abs(x - 0.45) < 0.07, 0.5, 0)
+
+            how["marks"] = worn
+        p.skin(mat, [r0, r1], grain=how.pop("grain", along), **how)
+
+    def rivet(q):
+        p.blob("copper", q, [0.018 * u * 1.4] * 2 + [0.02 * u], 6, 3, 0, turn=0, tone=0.95)
+
+    n = 7
     for i in range(n):
-        a, b = at(i), at(i + 1)
-        over = unit(b - a) * 0.09
-        z = 0.03 if i % 2 else -0.03
-        p.tube("wood", [a - over + [0, 0, z], (a + b) / 2 * 1.0 + [0, 0, z], b + over + [0, 0, z]], [0.062, 0.075, 0.062], 6, tone=0.4, rough=0.06)
-        p.blob("amber", at(i, 1.0, 0.075), [0.075, 0.075, 0.05], 7, 3, tone=0.68)
-        m = (a + b) / 2
-        for d in (-0.07, 0.0, 0.07):  # silk wound round the bars
-            u = unit(b - a)
-            ring = [m + u * d + [0, 0, z] + (unit(m - mid) * math.cos(t) + vec([0, 0, 1]) * math.sin(t)) * 0.092 for t in (math.tau * j / 7 for j in range(8))]
-            p.tube("silk", ring, [0.024] * 8, 4, tone=0.7, caps=(False, False))
-    for k in (0.34, 0.62):  # the web
-        p.tube("silk", [at(i, k) for i in range(n + 1)], [0.011] * (n + 1), 4, tone=0.95, caps=(False, False))
-    for i in range(n):
-        p.limb("silk", at(i, 0.95), at(i, 0.12), 0.012, 0.012, 4, tone=0.9, caps=(False, False))
-    p.blob("silk", mid, [0.09, 0.09, 0.05], 7, 3, tone=0.6)
-    p.blob("silk", mid + [0, 0, 0.05], [0.04, 0.04, 0.025], 6, 2, glow="94DAC9")
-    # it stands on two roots, with spools hanging from an arm
+        if i == 3:
+            continue  # the foot of the frame is the beam
+        a, b = at(*LOOM_CORNERS[i]), at(*LOOM_CORNERS[(i + 1) % n])
+        d = unit(b - a)
+        long = np.linalg.norm(b - a)
+        bar("timber", a - d * 0.05 * u, b + d * 0.05 * u, 0.105, 0.12, tone=0.44)
+        across = np.cross([0, 0, 1], d)
+        for q, s in ((a, 1), (b, -1)):  # copper straps by the corners
+            m = q + d * s * 0.2 * u
+            bar("copper", m - d * 0.05 * u, m + d * 0.05 * u, 0.13, 0.145, tone=0.46, grain=across)
+            for k in (-1, 1):
+                rivet(m + across * k * 0.075 * u + vec([0, 0, 0.15 * u]))
+        if i in (0, 6):  # silk wound round the upper two
+            m = (a + b) / 2
+            half = 0.215 * long
+            rows = 14
+            pts = []
+            rad = []
+            for k in range(rows * 2 + 1):
+                pts.append(m + d * (-half + 2 * half * k / (rows * 2)))
+                rad.append((0.168 if k % 2 else 0.152) * u)
+            p.tube(
+                "thread",
+                pts,
+                rad,
+                10,
+                tone=0.74,
+                grain=across,
+                marks=lambda w, m=m, d=d, half=half, rows=rows: -1.3 * (((w - m) @ d / (2 * half) * rows + 0.5) % 1 < 0.28),
+            )
+    # turned brass knobs, each with its foot on the wood and its head out from the corner
+    prof = [(-0.16, 0.06), (-0.155, 0.105), (-0.115, 0.115), (-0.09, 0.075), (-0.05, 0.05), (0.03, 0.05), (0.07, 0.08), (0.1, 0.115), (0.145, 0.12), (0.18, 0.085), (0.198, 0.03)]
+    for x, y in LOOM_CORNERS:
+        out = unit([x, y, 0])
+        # the ones on the beam stand before it, the ones at the sides keep clear of the panels
+        q = at(x, y, 0.36 if y < -1 else 0.17) + out * (0.1 if y < -1 else -0.09 if y < 0 else -0.05 if x == 0 else 0.02) * u
+        aside = np.cross(out, [0, 0, 1])
+        aside = aside if aside @ [-1, 1, 0] > 0 else -aside  # the side the light comes from
+
+        def shine(w, q=q, out=out, aside=aside):
+            h, x = (w - q) @ out / u, (w - q) @ aside / u
+            v = np.interp(h, [-0.16, -0.12, -0.09, -0.03, 0.05, 0.09, 0.14, 0.2], [-1.2, 0.9, -0.6, -1.4, -1.6, -0.4, 1.1, 0.6])
+            return v + 1.8 * (np.abs(x - 0.035) < 0.017) * (h > -0.09) + np.where(np.abs(x) > 0.07, -0.8, 0)
+
+        p.tube("brass", [q + out * h * u for h, _ in prof], [r * u for _, r in prof], 10, tone=0.5, marks=shine)
+    # threads drawn from the frame to the hoop that the web hangs in
+    def edge(a):
+        d = vec([math.sin(a), math.cos(a)])
+        best = 9
+        ring = [vec(c) for c in LOOM_CORNERS]
+        for i in range(n):
+            u, v = ring[i], ring[(i + 1) % n]
+            e = v - u
+            det = d[0] * -e[1] + d[1] * e[0]
+            if abs(det) < 1e-9:
+                continue
+            t = (u[0] * -e[1] + u[1] * e[0]) / det
+            s = (d[0] * u[1] - d[1] * u[0]) / det
+            if t > 0 and -1e-6 <= s <= 1 + 1e-6:
+                best = min(best, t)
+        return d * (best - 0.03)
+
+    count = 150
+    for i in range(count):
+        a = math.tau * (i + 0.5) / count
+        s = 1 if a < math.pi else -1
+        far = edge(a - s * 0.3) if abs(math.sin(a)) > 0.3 or math.cos(a) < 0 else edge(a - s * min(0.3, abs(math.sin(a))))
+        near = vec([math.sin(a), math.cos(a)]) * 1.0
+        p.limb("thread", at(*far, 0.0), at(*near, 0.03), 0.0095 * u, 0.0095 * u, 3, tone=0.6 if i % 2 else 0.95, caps=(False, False))
+    hoop = [at(math.sin(math.tau * i / 28), math.cos(math.tau * i / 28), 0.03) for i in range(29)]
+    p.tube("thread", hoop, [0.014 * u] * 29, 4, tone=0.75, caps=(False, False))
+    # the web itself
+    for k in (0.36, 0.68):
+        ring = [at(k * math.sin(math.tau * i / 7), k * math.cos(math.tau * i / 7), 0.03) for i in range(8)]
+        p.tube("thread", ring, [0.012 * u] * 8, 4, tone=0.85, caps=(False, False))
+    for i in range(7):
+        a = math.tau * i / 7
+        p.limb(
+            "thread",
+            at(math.sin(a), math.cos(a), 0.03),
+            at(0.1 * math.sin(a), 0.1 * math.cos(a), 0.03),
+            0.012 * u,
+            0.012 * u,
+            4,
+            tone=0.85,
+            caps=(False, False),
+        )
+    p.blob("silk", at(0, 0, 0.03), [0.1 * u, 0.1 * u, 0.06 * u], 7, 3, tone=0.6)
+    p.blob("silk", at(0, 0, 0.09), [0.045 * u, 0.045 * u, 0.03 * u], 6, 2, glow="94DAC9")
+    # spools on hooks
     for s in (-1, 1):
-        p.tube("wood", [[0.4 * s, 0.42, 0], [0.5 * s, 0.2, 0.04], [0.62 * s, 0.03, 0.22], [0.72 * s, -0.08, 0.42]], [0.09, 0.09, 0.075, 0.03], 6, tone=0.36, rough=0.08)
-        p.tube("wood", [[0.46 * s, 0.3, 0], [0.56 * s, 0.08, -0.2], [0.62 * s, -0.08, -0.4]], [0.075, 0.065, 0.03], 6, tone=0.36)
-    p.tube("wood", [[0.72, 1.55, 0], [0.98, 1.6, 0.04], [1.14, 1.5, 0.05]], [0.05, 0.042, 0.03], 5, tone=0.45)
-    for x, y, m in ((0.94, 1.36, "coral"), (1.12, 1.27, "frost")):
-        p.limb("silk", [x, 1.56, 0.04], [x, y + 0.08, 0.04], 0.009, 0.009, 4, tone=0.9, caps=(False, False))
-        p.limb("wood", [x, y + 0.08, 0.04], [x, y + 0.05, 0.04], 0.07, 0.07, 7, tone=0.6)
-        p.limb(m, [x, y + 0.05, 0.04], [x, y - 0.07, 0.04], 0.052, 0.052, 7, tone=0.55)
-        p.limb("wood", [x, y - 0.07, 0.04], [x, y - 0.1, 0.04], 0.07, 0.07, 7, tone=0.6)
+        x = 1.115 * s
+        z = 0.17
+        ring = [at(x + 0.05 * math.sin(t), 0.43 + 0.055 * math.cos(t), z) for t in (math.tau * i / 8 for i in range(9))]
+        p.tube("copper", ring, [0.016 * u] * 9, 5, tone=0.7, caps=(False, False))
+        p.limb("copper", at(x, 0.56, z - 0.06), at(x, 0.48, z), 0.018 * u, 0.018 * u, 5, tone=0.6)
+        prof = [
+            ("copper", [(-0.37, 0.004), (-0.3, 0.045), (-0.25, 0.028), (-0.2, 0.05), (-0.17, 0.05)]),
+            ("copper", [(-0.185, 0.1), (-0.13, 0.108)]),
+            ("thread", [(-0.13, 0.088), (-0.02, 0.096), (0.1, 0.096), (0.21, 0.088)]),
+            ("copper", [(0.21, 0.108), (0.255, 0.1)]),
+            ("copper", [(0.25, 0.05), (0.3, 0.035), (0.37, 0.022), (0.39, 0.02)]),
+        ]
+        for mat, rows in prof:
+            p.ring_loft(
+                mat,
+                [(at(x, h, z), r * u, r * u) for h, r in rows],
+                8,
+                tone=0.72 if mat == "thread" else 0.55,
+                **({"grain": (1, 0, 0)} if mat == "thread" else {})
+            )
+    # the beam it stands on, and what holds it
+    bar("timber", at(-1.17, -1.25), at(1.17, -1.25), 0.18, 0.25, 0.2, tone=0.44)
+    for s in (-1, 1):
+        full = [(0.18, -0.25), (0.18, 0.25), (-0.18, 0.25), (-0.18, -0.25)]
+        r0 = [at(1.17 * s, -1.25 + y, z) for y, z in full]
+        r1 = [at(1.26 * s, -1.25 + y * 0.68, z * 0.85) for y, z in full]
+        if s > 0:
+            r0, r1 = r0[::-1], r1[::-1]
+        p.skin("timber", [r0, r1], caps=(False, True), grain=(1, 0, 0), tone=0.42)
+    for s in (-1, 1):
+        x = 0.87 * s
+        bar("copper", at(x - 0.06, -1.25), at(x + 0.06, -1.25), 0.2, 0.27, 0.25, tone=0.55, grain=(0, 1, 0))
+        for y in (-1.14, -1.25, -1.36):
+            rivet(at(x, y, 0.275))
+        for z in (-1, 1):
+            p.tube(
+                "timber",
+                [at(1.05 * s, -1.32, 0.1 * z), at(1.16 * s, -1.47, 0.2 * z), at(1.27 * s, -1.68, 0.34 * z)],
+                [0.1 * u, 0.085 * u, 0.03 * u],
+                6,
+                tone=0.4,
+                rough=0.08,
+            )
+
+    # the shuttle
+    def lens(k, z, h=1.0):
+        return [
+            at(k * 0.56 * x, -1.14 + k * h * y, z)
+            for x, y in (
+                (-1, 0),
+                (-0.72, -0.062),
+                (-0.35, -0.1),
+                (0, -0.112),
+                (0.35, -0.1),
+                (0.72, -0.062),
+                (1, 0),
+                (0.72, 0.062),
+                (0.35, 0.1),
+                (0, 0.112),
+                (-0.35, 0.1),
+                (-0.72, 0.062),
+            )
+        ]
+
+    p.skin("copper", [lens(0.8, 0.24), lens(1, 0.31), lens(0.97, 0.36), lens(0.72, 0.36, 0.92)], caps=(False, False), grain=(1, 0, 0), tone=0.5)
+    p.skin("timber", [lens(0.72, 0.36, 0.92), lens(0.68, 0.3, 0.9)], caps=(False, True), grain=(1, 0, 0), tone=0.12)
+    p.limb("brass", at(-0.3, -1.14, 0.34), at(0.3, -1.14, 0.34), 0.02 * u, 0.02 * u, 6, tone=0.6)
+    p.tube("sap", [at(-0.14, -1.14, 0.34), at(0, -1.14, 0.34), at(0.14, -1.14, 0.34)], [0.05 * u, 0.056 * u, 0.05 * u], 8, tone=0.46, grain=(0, 1, 0))
 
 
 if __name__ == "__main__":

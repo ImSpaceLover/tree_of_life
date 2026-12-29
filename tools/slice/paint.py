@@ -31,6 +31,10 @@ ROWS = {
     "chitin": "120E1C 1F1A33 2E2C4A 44506C 6A8290 A5BFBC",
     "mush": "6A3A30 96583C C08152 DFAE77 F5D7A4 FFF0CF",
     "dirt": "1E1420 32202A 4A2F2F 64423A 7F5A45",
+    "timber": "180C10 311815 4E281A 743D20 A25C2A D08A40",
+    "copper": "3E1410 762A1A A8431F D0622C F08E4C FFD09A",
+    "brass": "2C1A0C 5E3A10 96641A CC952A F2C64E FFF6B8",
+    "thread": "5A4028 93744C C9A873 EBD3A0 FFF0CC",
     "wing": "6A5A68 95808A C3AFA0 E8D8B0 FFF2CE",
 }
 ROWS = {k: np.array([[int(c[i:i + 2], 16) for i in (0, 2, 4)] for c in v.split()], float) for k, v in ROWS.items()}
@@ -39,6 +43,7 @@ FEEL = {
     "wood": (1.5, 0.7, 0.5, 9), "bark": (1.5, 0.9, 0.6, 7), "limb": (1.1, 0.8, 0.5, 6), "pale": (1.3, 0.5, 0.5, 10),
     "silk": (1.4, 0.4, 0.4, 9), "leaf": (0.7, 0.8, 0.5, 4), "moss": (0.8, 1.1, 0.8, 2), "lichen": (0.6, 0.9, 0.6, 2),
     "stone": (0.4, 1.2, 0.5, 2), "sap": (0.3, 1.1, 0.3, 2), "amber": (0.4, 1.1, 0.4, 2), "frost": (0.8, 0.7, 0.4, 5),
+    "timber": (1.5, 0.7, 0.5, 9), "thread": (0.6, 0.3, 0.4, 6), "copper": (0.5, 1.1, 0.5, 2), "brass": (0.3, 0.8, 0.3, 2),
 }
 
 

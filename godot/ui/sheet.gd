@@ -79,11 +79,17 @@ func _shade() -> Color:
 	return Color.TRANSPARENT
 
 
+## What lies between the darkened world and the sheet.
+func _draw_behind(_corner_at: Vector2, _k: float) -> void:
+	pass
+
+
 func _draw() -> void:
 	var k := _scale()
 	var o := _corner()
 	if _shade().a > 0.0:
 		draw_rect(Rect2(Vector2.ZERO, size), _shade())
+	_draw_behind(o, k)
 	draw_texture_rect(_port.get_texture(), Rect2(o, SIZE * k), false)
 	for a in _art:
 		var at: Rect2 = a[1]

@@ -1,4 +1,4 @@
-"""The interface's pictures, for godot/ui/art: the frames of the supplied pouch and loom,
+"""The interface's pictures, for godot/ui/art: the frame of the supplied pouch,
 the compass without its needle and the bar with empty orbs (the game draws what moves),
 and an icon of every model that can be carried.
 
@@ -40,8 +40,8 @@ def disc(size, middle, r):
 
 
 def frames(pic):
-    """Pouch and loom at the size they are drawn, cleaned of faint pixels in the middle."""
-    for name, box, size in (("bag", (0, 0, 874, 887), (336, 332)), ("loom", (875, 0, 1774, 887), (346, 340))):
+    """The pouch at the size it is drawn, cleaned of faint pixels in the middle."""
+    for name, box, size in (("bag", (0, 0, 874, 887), (336, 332)),):
         im = np.array(pic["frames"].crop(box).resize(size, Image.LANCZOS))
         im[..., 3] = np.where(im[..., 3] > 110, 255, 0)
         save(Image.fromarray(im), name)
@@ -135,7 +135,6 @@ def icons():
     for f in ("grafting", "loom"):
         path = os.path.join(ROOT, f"godot/models/stations/{f}.glb")
         save(icon(path, 72, yaw=0.45, pitch=0.25), "items/" + f)
-    save(icon(os.path.join(ROOT, "godot/models/stations/grafting.glb"), 300, yaw=0.3, pitch=0.3), "grafting")
 
 
 if __name__ == "__main__":

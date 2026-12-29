@@ -230,7 +230,6 @@ func _web(c: Control, highlight: String, steps: Array) -> void:
 	if target >= 0 and (info.web[target] == "closed" or info.web[target] in CAST):
 		target = -1
 	sheet._lay()
-	c.draw_texture(sheet._picture("loom"), Vector2(149, 3))
 	c.draw_circle(sheet._middle, Living.PANE_R, Color("170f14"))
 	sheet._draw_threads(c, true)
 	var shown := lit(highlight, steps)
