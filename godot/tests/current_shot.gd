@@ -48,18 +48,18 @@ func _run() -> void:
 	for i in 20:
 		w.inject_input({"yaw": PI / 20.0})
 	print(w.craft("grafting"), w.craft("ash_wand"))
-	print(w.graft(1, _pocket("graft_sail")))
+	print(w.graft(3, _pocket("graft_sail")))
 	for i in 12:
 		w.inject_input({"yaw": TAU / 12.0})
 		await _frames(20)
 		if w.craft("loom"):
 			break
 	for i in 300:
-		if w.graft(2, _pocket("graft_perception")):
+		if w.weave_put(2, _pocket("graft_perception")) and w.weave_turn(2, 3):
 			break
 		w.inject_input({"forward": 1.0})
 		await process_frame
-	print("sockets ", w.living_info()["sockets"])
+	print("web ", w.living_info()["web"])
 	if OS.get_environment("ONLY") != "ride":
 		await _places()
 	# the current, seen with Perception from beside it, and from in it
@@ -67,9 +67,8 @@ func _run() -> void:
 	await _loaded()
 	w.console("current")
 	await _loaded()
-	Input.action_press("steady")
+	w.inject_input({"dig": true})
 	await _frames(3)
-	Input.action_release("steady")
 	w.inject_input({"pitch": 0.5})
 	await _frames(60)
 	var t: Dictionary = w.threads()
@@ -94,9 +93,8 @@ func _run() -> void:
 	await _frames(3)
 	print("let go: ", w.living_info()["ride"] == "")
 	w.console("fly")
-	Input.action_press("steady")
+	w.inject_input({"dig": true})
 	await _frames(3)
-	Input.action_release("steady")
 	w.inject_input({"yaw": PI / 2.0})
 	for i in 300:
 		w.inject_input({"forward": 1.0})

@@ -76,7 +76,7 @@ func _run() -> void:
 	print("ash ", w.craft("ash_wand"))
 	await process_frame
 	print(hud.living.info["station"], hud.living._grafts())
-	print("bolt ", w.graft(1, hud.living._grafts()[0][0]))
+	print("bolt ", w.graft(3, w.living_info()["bag"].find("graft_bolt")))
 	await _shot("grafting")
 	hud.living.go(Living.Mode.FIELD)
 	await _shot("station")

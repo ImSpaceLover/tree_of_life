@@ -7,7 +7,7 @@ const PATH := "user://controls.cfg"
 
 ## What only the living tree has, and what only the open worlds have: the two can share
 ## a key.
-const LIVING := ["pouch", "use", "steady"]
+const LIVING := ["pouch", "use"]
 const OPEN := ["fly", "grapple", "reel_fast", "brake", "down", "brush_size", "cast", "headlamp", "lamp",
 	"carry_lamp", "sun", "set_home", "spectator", "collision_view"]
 
@@ -34,7 +34,6 @@ const ACTIONS := [
 	["hand_4", "Hotbar, fourth place, fourth digging spell", [KEY_4]],
 	["pouch", "Open the pouch", [KEY_I]],
 	["use", "Use a station, pick up", [KEY_E]],
-	["steady", "Wand's light on or off", [KEY_F]],
 	["cast", "Cast a bolt (hold)", [MOUSE_BUTTON_MIDDLE, KEY_B]],
 	["headlamp", "Headlamp", [KEY_T]],
 	["lamp", "Place or remove a lamp", [KEY_L]],

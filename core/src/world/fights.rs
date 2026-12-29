@@ -285,6 +285,13 @@ impl World {
         id
     }
 
+    pub(super) fn bolt_frame(&self, id: u64) -> Option<Frame> {
+        self.fights
+            .bolts
+            .iter()
+            .find(|b| b.id == id)
+            .map(|b| b.frame.anchor)
+    }
     fn aim_bolt(&self, reach: f64) -> LocalFrame {
         let r_m = self.params.r_meters;
         let anchor = Frame {
@@ -301,8 +308,13 @@ impl World {
             _ => eyes.to_h([0.0, 0.0, -reach]),
         };
         let from = eyes.to_h(BOLT_FROM_M);
-        let up = chart_map(anchor.cell, from.cell).apply(&anchor.m.col(1));
         let way = toward(&from.p, &to.in_chart(from.cell));
+        // Keep the aim from the offset tip to the crosshair, including its pitch.
+        let up = if self.in_tree {
+            complete_basis(&from.p, &[snorm(&way)])[1]
+        } else {
+            chart_map(anchor.cell, from.cell).apply(&anchor.m.col(1))
+        };
         LocalFrame::upright(from, &up, &way, r_m)
     }
 

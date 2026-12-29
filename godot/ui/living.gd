@@ -7,8 +7,6 @@ extends Sheet
 enum Mode { FIELD, POUCH, GRAFTING, LOOM }
 
 const PANE_R := 107.0
-## The sockets of the wand, as the core numbers them.
-const SOCKETS := ["Primary", "Secondary", "Continuous", "On hit"]
 const FEEDS := {"ember_seed": "silk", "sap_heart": "moss", "quick_knot": "fibre", "clear_lens": "glowcap", "feather_stone": "piece_heartwood"}
 const NEWS_S := 3.5
 
@@ -48,10 +46,10 @@ const BUILD := Rect2(80, 36, 120, 19)
 const MASKS := {"bag": Vector2(267, 3), "dial": Vector2.ZERO, "bar": Vector2(0, 285)}
 var _last_tap := [-1, 0]
 var selected := 0
-var _moving := -1
+var _rest := ""
+var _rest_until := 0
 var _build := false
 var _recipe := 0
-var _socket := 1
 # what came into the pouch lately: [id, how many, seconds left]
 var _news: Array = []
 var _had := {}
@@ -126,11 +124,10 @@ func go(to: Mode) -> void:
 	_last_tap = [-1, 0]
 	if _flight:
 		_flight.kill()
-	_moving = -1
 	_build = false
 	_focus = Vector2.ZERO
 	_middle = Vector2(320, 166) if to == Mode.LOOM else Vector2(435, 150)
-	selected = _knot(_socket) if to == Mode.LOOM else 0
+	selected = 0
 	mouse_filter = Control.MOUSE_FILTER_STOP if is_open() else Control.MOUSE_FILTER_IGNORE
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if is_open() else Input.MOUSE_MODE_CAPTURED
 	_opened = _opened or to == Mode.POUCH
@@ -151,7 +148,8 @@ func key(event: InputEvent) -> bool:
 		if is_open():
 			go(Mode.FIELD)
 		elif info["station"] != "":
-			go({"grafting": Mode.GRAFTING, "loom": Mode.LOOM}[info["station"]])
+			_rest = "The loom rests" if info["station"] == "loom" else "The station rests"
+			_rest_until = Time.get_ticks_msec() + 1800
 		else:
 			world.pick_up_ahead()
 	else:
@@ -242,18 +240,6 @@ func _fly(to: Vector2) -> void:
 	_flight.tween_property(self, "_focus", to, 0.235).set_trans(Tween.TRANS_SINE)
 
 
-## The pocket a socket of the wand is drawn in on the loom, around the wand in the middle.
-func _knot(socket: int) -> int:
-	return _next[[5, 1, 3, 0][socket]]
-
-
-func _socket_at(cell: int) -> int:
-	for s in 4:
-		if _knot(s) == cell:
-			return s
-	return -1
-
-
 # drawing ---------------------------------------------------------------------------------
 
 
@@ -299,16 +285,9 @@ func _draw_frames(c: Control) -> void:
 	_art.clear()
 	if info.is_empty():
 		return
-	match mode:
-		Mode.GRAFTING:
-			_draw_grafting(c)
-		Mode.LOOM:
-			_draw_board(c)
-			_draw_loom(c)
-		_:
-			if mode == Mode.POUCH:
-				_draw_board(c)
-			_draw_field(c)
+	if mode == Mode.POUCH:
+		_draw_board(c)
+	_draw_field(c)
 
 
 func _draw_field(c: Control) -> void:
@@ -347,7 +326,9 @@ func _draw_field(c: Control) -> void:
 		col.a = clampf(n[2] * 2.0, 0.0, 1.0)
 		_icon(_item(n[0]), 252, y + 3, 13, Color(1, 1, 1, col.a))
 		Pixels.text_from(c, 264, y, "+%d %s" % [n[1], _label(n[0])], col)
-	if info["notice"] != "":
+	if Time.get_ticks_msec() < _rest_until:
+		Pixels.text(c, 320, 74, _rest, Pixels.GOLD)
+	elif info["notice"] != "":
 		Pixels.text(c, 320, 74, info["notice"], Pixels.GOLD)
 	if mode == Mode.POUCH:
 		_draw_pouch(c)
@@ -363,7 +344,7 @@ func _draw_field(c: Control) -> void:
 		Pixels.box(c, Rect2(320 - w / 2, 258, w, 19))
 		Pixels.text(c, 320, 264, label)
 	elif not _opened and _age > 2.0 and _age < 60.0:
-		var label := "%s cut   %s light   %s pouch" % [Controls.key("dig"), Controls.key("steady"), Controls.key("pouch")]
+		var label := "%s cut   %s pouch" % [Controls.key("dig"), Controls.key("pouch")]
 		var w := Pixels.wide(label) + 24
 		Pixels.box(c, Rect2(434 - w / 2, 335, w, 19))
 		Pixels.text(c, 434, 341, label, Pixels.SILK)
@@ -430,9 +411,9 @@ func _draw_board(c: Control) -> void:
 	for i in _paths.size():
 		if _radii[i] < 1.0:
 			continue
-		var full := _id(i) != "" if not loom else i == 0 or _socket_at(i) >= 0
+		var full := _id(i) != ""
 		var col := Color("1c1219")
-		if _moving == i or target == i:
+		if target == i:
 			col = Color("405352")
 		elif i == selected:
 			col = Color("63321e")
@@ -461,10 +442,7 @@ func _draw_board(c: Control) -> void:
 	if target >= 0 and target < 29:
 		for side in _sides[target]:
 			Pixels.chain(c, side, Pixels.COOL)
-	if loom:
-		_draw_knots(c)
-	else:
-		_draw_pockets(c)
+	_draw_pockets(c)
 
 
 ## Threads from the web's free corners to the rim, crossed by others like a spider's.
@@ -604,7 +582,7 @@ func _status(id: String) -> Array:
 	if FEEDS.has(id) and selected < 29:
 		var n := _feeding(selected).size()
 		return ["Works alone" if n == 0 else "Fed by %d next to it" % n, Pixels.COOL if n else Pixels.SILK]
-	if goods.has(id) and goods[id]["fits"].has(1):
+	if goods.has(id) and goods[id]["knot"]:
 		return ["Goes into a wand at a station", Pixels.DIM]
 	return ["", Pixels.DIM]
 
@@ -660,176 +638,10 @@ func _grafts() -> Array:
 	var seen := []
 	for i in 33:
 		var id := _id(i)
-		if goods.has(id) and goods[id]["fits"].has(1) and id not in seen:
+		if goods.has(id) and goods[id]["knot"] and id not in seen:
 			seen.append(id)
 			out.append([i, id])
 	return out
-
-
-func _draw_grafting(c: Control) -> void:
-	var all := recipes.filter(func(r): return not r["hand"])
-	_recipe = mini(_recipe, all.size() - 1)
-	Pixels.frame(c, Rect2(10, 10, 152, 312))
-	Pixels.text(c, 86, 19, "Grafting", Pixels.GOLD, 8)
-	Pixels.rule(c, 20, 31, 132)
-	for i in all.size():
-		var r: Dictionary = all[i]
-		var at := Rect2(16, 34 + 19 * i, 140, 18)
-		if i == _recipe:
-			Pixels.box(c, at, true)
-		var col := Pixels.GOLD if i == _recipe else Pixels.BONE if _can(r) else Pixels.DIM.darkened(0.25)
-		_icon(_item(r["makes"]), 30, at.position.y + 9, 17, Color.WHITE if _can(r) or i == _recipe else Color(0.55, 0.5, 0.55))
-		Pixels.text_from(c, 45, at.position.y + 6, r["label"], col)
-		_hot.append([at, func(): _recipe = i])
-	c.draw_texture_rect(_picture("grafting"), Rect2(174, 0, 300, 300), false)
-	var r: Dictionary = all[_recipe]
-	var makes: String = r["makes"]
-	Pixels.frame(c, Rect2(486, 10, 144, 196))
-	Pixels.text(c, 558, 19, r["label"], Pixels.GOLD, 7)
-	Pixels.rule(c, 496, 31, 124)
-	_icon(_item(makes), 558, 56, 40)
-	var y := 82
-	for line in Pixels.wrap(_about(makes), 21):
-		Pixels.text(c, 558, y, line)
-		y += 10
-	_draw_needs(c, r, Vector2(502, 122), 2, 60)
-	var can := _can(r)
-	var word := "You need a twig wand" if makes == "ash_wand" and _have("twig_wand") == 0 else "Make it" if can else "Something is missing"
-	_button(c, Rect2(494, 178, 128, 19), word, func(): _craft(makes), can)
-	# the wand, with the one socket this station opens
-	Pixels.frame(c, Rect2(486, 214, 144, 108))
-	_icon(_item(info["wand"]), 504, 231, 24)
-	Pixels.text(c, 570, 224, _label(info["wand"]) if info["wand"] != "" else "No wand", Pixels.GOLD)
-	Pixels.text(c, 570, 235, "Pick a graft" if (info["wand"] == "ash_wand") else "Takes no grafts", Pixels.DIM)
-	for s in 3:
-		var at := Rect2(494, 247 + 23 * s, 128, 21)
-		var id: String = info["sockets"][s]
-		var open: bool = s == 1 and (info["wand"] == "ash_wand")
-		if open:
-			Pixels.box(c, at, true)
-			if id != "":
-				_hot.append([at, func(): world.ungraft(1)])
-		if id != "":
-			_icon(_item(id), 506, at.position.y + 10.5, 17)
-		Pixels.text_from(c, 519, at.position.y + 7, _label(id) if id != "" else "Empty", Pixels.GOLD if open else Pixels.SILK)
-		Pixels.text_from(c, 604, at.position.y + 7, _short(["dig", "fill", "steady"][s]), Pixels.DIM)
-	var grafts := _grafts()
-	Pixels.box(c, Rect2(174, 296, 300, 26))
-	if grafts.is_empty():
-		Pixels.text(c, 324, 306, "No grafts in the pouch", Pixels.DIM)
-	for i in grafts.size():
-		var g: Array = grafts[i]
-		var at := Rect2(182 + 36 * i, 298, 34, 22)
-		if at.has_point(_over):
-			Pixels.box(c, at, true)
-			Pixels.text(c, 324, 284, "Graft %s" % _label(g[1]), Pixels.GOLD)
-		_icon(_item(g[1]), at.get_center().x, at.get_center().y, 20)
-		_hot.append([at, func(): world.graft(1, g[0])])
-	if info["notice"] != "":
-		Pixels.text(c, 324, 14, info["notice"], Pixels.GOLD)
-	_button(c, Rect2(244, 332, 160, 19), "%s  Leave" % Controls.key("use"), func(): go(Mode.FIELD))
-
-
-## A key's name when there is room for a few letters only.
-func _short(action: String) -> String:
-	return Controls.key(action).get_slice(" ", 0).left(3)
-
-
-## The four sockets where they always are: the wand's pulse goes out from its middle.
-func _draw_knots(c: Control) -> void:
-	for way in [[0, 0], [0, 1], [0, 2], [1, 3], [2, 3]]:
-		# from the middle to three sockets, and from the first two to what a hit sets off
-		var from := 0 if way[1] < 3 else _knot(way[0] - 1)
-		var to := _knot(way[1])
-		var col := Color("ffa44e") if way[1] < 2 else Pixels.COOL
-		var a := _centers[from]
-		var b := _centers[to]
-		var d := (b - a).normalized()
-		var p := a + d * _radii[from] * 0.66
-		var q := b - d * _radii[to] * 0.72
-		if (q - p).dot(d) < 3.0:
-			continue
-		Pixels.chain(c, [p, q], Pixels.DEEP, 1.0)
-		Pixels.chain(c, [p, q], col)
-		var s := d.orthogonal() * 3.0
-		var mid := (p + q) / 2.0
-		c.draw_colored_polygon(PackedVector2Array([mid + d * 4.0, mid - d * 2.0 + s, mid - d * 2.0 - s]), col)
-	for i in _centers.size():
-		var s := _socket_at(i)
-		var at := _centers[i]
-		var id: String = info["wand"] if i == 0 else info["sockets"][s] if s >= 0 else ""
-		if id == "":
-			if _radii[i] > 3.0:
-				var col := Pixels.GOLD if s >= 0 else Color("6b4c3c")
-				Pixels.px(c, at.x - 1, at.y, col, 3)
-				Pixels.px(c, at.x, at.y - 1, col, 1, 3)
-			continue
-		if _radii[i] > 2.0:
-			_icon(_item(id), at.x, at.y, _radii[i] * 1.25)
-
-
-func _draw_loom(c: Control) -> void:
-	Pixels.frame(c, Rect2(10, 12, 134, 279))
-	Pixels.text(c, 77, 23, "Spider loom", Pixels.GOLD, 8)
-	Pixels.rule(c, 20, 36, 114)
-	_icon(_item(info["wand"]), 34, 57, 31)
-	Pixels.text(c, 94, 49, _label(info["wand"]) if info["wand"] != "" else "No wand")
-	Pixels.text(c, 94, 62, "Docked" if (info["wand"] == "ash_wand") else "Cannot be woven", Pixels.COOL if (info["wand"] == "ash_wand") else Pixels.SPARK)
-	Pixels.rule(c, 20, 77, 114)
-	Pixels.text(c, 77, 86, "Pick a graft" if (info["wand"] == "ash_wand") else "Make an ash wand", Pixels.DIM)
-	var grafts := _grafts()
-	for i in mini(grafts.size(), 7):
-		var g: Array = grafts[i]
-		var fits: bool = goods[g[1]]["fits"][_socket] == 1
-		var at := Rect2(18, 100 + 26 * i, 118, 24)
-		if at.has_point(_over) and fits:
-			Pixels.box(c, at, true)
-		else:
-			Pixels.px(c, 23, at.end.y, Pixels.EDGE, 109)
-		_icon(_item(g[1]), 35, at.get_center().y, 21, Color.WHITE if fits else Color(0.5, 0.45, 0.5))
-		Pixels.text(c, 88, at.position.y + 9, _label(g[1]), Pixels.BONE if fits else Pixels.DIM.darkened(0.3))
-		_hot.append([at, func(): world.graft(_socket, g[0])])
-	if grafts.is_empty():
-		Pixels.text(c, 77, 150, "None in", Pixels.DIM)
-		Pixels.text(c, 77, 161, "the pouch", Pixels.DIM)
-	_button(c, Rect2(10, 301, 134, 19), "%s  Leave loom" % Controls.key("use"), func(): go(Mode.FIELD))
-	_button(c, Rect2(10, 324, 134, 19), "Home", func(): _fly(Vector2.ZERO))
-	var id: String = info["sockets"][_socket]
-	Pixels.frame(c, Rect2(496, 12, 134, 116))
-	Pixels.text(c, 563, 23, SOCKETS[_socket], Pixels.GOLD, 8)
-	Pixels.rule(c, 506, 36, 114)
-	if id == "":
-		Pixels.text(c, 563, 60, "+", Pixels.DIM)
-		Pixels.text(c, 563, 82, "Empty knot", Pixels.DIM)
-	else:
-		_icon(_item(id), 563, 57, 33)
-		Pixels.text(c, 563, 79, _label(id), Pixels.GOLD, 7)
-		var y := 92
-		for line in Pixels.wrap(_about(id).trim_prefix("Graft. "), 20):
-			Pixels.text(c, 563, y, line)
-			y += 10
-	_button(c, Rect2(496, 134, 134, 19), "Take it out" if id != "" else "Nothing in it", func(): world.ungraft(_socket))
-	Pixels.frame(c, Rect2(496, 160, 134, 126))
-	Pixels.text(c, 563, 171, "What it does", Pixels.GOLD, 7)
-	var y := 188
-	for s in 3:
-		var spell: String = info["sockets"][s]
-		var col := Pixels.SILK if s < 2 else Pixels.COOL
-		_trace(c, y, _short(["dig", "fill", "steady"][s]), spell, col)
-		y += 17
-		if s < 2 and spell in ["graft_bolt"] and info["sockets"][3] != "":
-			_trace(c, y, " >", info["sockets"][3], Pixels.COOL)
-			y += 17
-	_button(c, Rect2(496, 292, 134, 19), "Clear choice" if _moving >= 0 else "Swap with", func(): _moving = -1 if _moving >= 0 else selected, _moving >= 0)
-	Pixels.box(c, Rect2(179, 337, 282, 18))
-	Pixels.text(c, 320, 343, info["notice"] if info["notice"] != "" else "Pick the other knot" if _moving >= 0 else "Drag to pan / Pick a knot and a graft", Pixels.GOLD if info["notice"] != "" else Pixels.SILK)
-
-
-func _trace(c: Control, y: float, key: String, spell: String, col: Color) -> void:
-	Pixels.text_from(c, 506, y, key, Pixels.DIM)
-	if spell != "":
-		_icon(_item(spell), 536, y + 3, 14)
-	Pixels.text_from(c, 547, y, _label(spell) if spell != "" else "-", col)
 
 
 # the mouse ------------------------------------------------------------------------------------
@@ -957,14 +769,6 @@ func _motion(at: Vector2) -> void:
 
 
 func pick(cell: int) -> void:
-	if mode == Mode.LOOM:
-		var s := _socket_at(cell)
-		if s < 0:
-			return
-		if _moving >= 0:
-			world.swap_sockets(_socket_at(_moving), s)
-			_moving = -1
-		_socket = s
 	selected = cell
 
 

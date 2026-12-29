@@ -46,7 +46,7 @@ unsafe impl ExtensionLibrary for TreeOfLife {}
 pub(crate) const KLEIN_SCALE: f32 = 1000.0;
 
 /// The input actions `read_input` knows; `ui/controls.gd` makes and binds them.
-const ACTIONS: [&str; 29] = [
+const ACTIONS: [&str; 28] = [
     "forward",
     "back",
     "left",
@@ -67,7 +67,6 @@ const ACTIONS: [&str; 29] = [
     "hand_4",
     "cast",
     "headlamp",
-    "steady",
     "lamp",
     "carry_lamp",
     "sun",
@@ -322,9 +321,6 @@ impl HyperWorld {
         f.carry_lamp = self.key_edge("carry_lamp");
         f.move_sun = self.key_edge("sun");
         if self.world.survival.is_some() {
-            if self.key_edge("steady") {
-                self.world.toggle_steady();
-            }
             f.dig = self.key_down("dig");
             f.fill = self.key_down("fill");
             self.mouse = Vector2::ZERO;
@@ -437,20 +433,39 @@ impl HyperWorld {
         self.world.craft(&makes.to_string())
     }
 
-    /// Put the graft in a pocket into a socket of the wand.
     #[func]
-    fn graft(&mut self, socket: i64, pocket: i64) -> bool {
-        self.world.graft(socket as usize, pocket as usize)
+    fn weave_put(&mut self, cell: u16, pocket: i64) -> bool {
+        match pocket {
+            -1 => self.world.weave_put(cell, None),
+            i => u16::try_from(i).is_ok_and(|p| self.world.weave_put(cell, Some(p))),
+        }
     }
-
     #[func]
-    fn ungraft(&mut self, socket: i64) -> bool {
-        self.world.ungraft(socket as usize)
+    fn weave_move(&mut self, from: u16, to: u16) -> bool {
+        self.world.weave_move(from, to)
     }
-
     #[func]
-    fn swap_sockets(&mut self, a: i64, b: i64) -> bool {
-        self.world.swap_sockets(a as usize, b as usize)
+    fn weave_take(&mut self, cell: u16) -> bool {
+        self.world.weave_take(cell)
+    }
+    #[func]
+    fn weave_turn(&mut self, cell: u16, by: i64) -> bool {
+        self.world.weave_turn(cell, (by % 7) as i8)
+    }
+    #[func]
+    fn graft(&mut self, cell: u16, pocket: i64) -> bool {
+        match pocket {
+            -1 => self.world.graft(cell, None),
+            i => u16::try_from(i).is_ok_and(|p| self.world.graft(cell, Some(p))),
+        }
+    }
+    #[func]
+    fn set_weaving(&mut self, on: bool) {
+        self.world.set_weaving(on)
+    }
+    #[func]
+    fn wand_steps(&self) -> Array<VarDictionary> {
+        slice::steps(&self.world)
     }
 
     #[func]

@@ -8,6 +8,7 @@ use super::spells::SavedSpells;
 use super::survival::growths::Spot;
 use super::survival::homes::{Region, Tenant};
 use super::survival::wand::{Bridge, Spell, Wand};
+use super::survival::web::{Knot, Placed, Web, KINDS as WANDS};
 use super::survival::{goods, Station, StationKind, Survival};
 use super::*;
 use h3_engine::save::{self, read_position, write_position, Reader, SavedState};
@@ -24,7 +25,8 @@ use h3_space::local::LocalFrame;
 /// ground; at the end, what creatures have in mind. 8: digging spells, after the items.
 /// 9 had the first sketch of the living tree. 10: the living tree (see `write_survival`).
 /// 11: numbered stacks and the hotbar.
-const VERSION: u32 = 11;
+/// 12: directed webs and the duration and range of placed lights.
+const VERSION: u32 = 12;
 const SANDBOX_VERSION: u32 = 8;
 /// No creature has more parts than this.
 const MAX_PARTS: u32 = 64;
@@ -434,14 +436,18 @@ impl World {
     /// Spells, stations and food by name, everything else by number.
     fn write_survival(&self, out: &mut Vec<u8>, s: &Survival) {
         let count = |out: &mut Vec<u8>, n: usize| out.extend_from_slice(&(n as u32).to_le_bytes());
-        out.push(s.shines as u8);
+
         out.push(s.selected.unwrap_or(u8::MAX));
         count(out, s.wands.len());
         for (own, wand) in &s.wands {
             out.extend_from_slice(&own.to_le_bytes());
             out.extend_from_slice(&wand.mana.to_le_bytes());
-            for x in wand.sockets {
-                write_name(out, x.map_or("", |x| x.about().graft));
+            count(out, wand.web.cells.iter().flatten().count());
+            for (i, p) in wand.web.cells.iter().enumerate() {
+                if let Some(p) = p {
+                    out.extend_from_slice(&[i as u8, p.side]);
+                    write_name(out, p.knot.id());
+                }
             }
         }
         count(out, s.woke.iter().count());
@@ -462,6 +468,8 @@ impl World {
         for l in &s.lit {
             write_position(out, &l.at);
             out.extend_from_slice(&l.until.to_le_bytes());
+            out.extend_from_slice(&l.lasts.to_le_bytes());
+            out.extend_from_slice(&l.range.to_le_bytes());
         }
         count(out, s.growths.cut.len());
         for ((spot, index), back) in &s.growths.cut {
@@ -486,10 +494,21 @@ impl World {
     }
 }
 
+/// Restrictions of versions 10 and 11 only.
+pub(super) fn legacy_spell(spell: Spell, i: usize) -> bool {
+    let steady = matches!(spell, Spell::Light | Spell::Perception);
+    match i {
+        2 => steady,
+        3 => !matches!(spell, Spell::Bolt | Spell::Perception | Spell::Sail),
+        _ => !steady,
+    }
+}
+
 fn read_survival(
     r: &mut Reader<'_>,
     version: u32,
     containers: &mut Containers,
+    lying: &[(Entity, Lying)],
     is_creature: impl Fn(Entity) -> bool,
 ) -> Result<Tree, save::LoadError> {
     use save::LoadError::Corrupt;
@@ -501,19 +520,74 @@ fn read_survival(
         (on && known(&at)).then_some(at).ok_or(Corrupt)
     };
     let mut s = Survival::default();
-    let read_wand = |r: &mut Reader<'_>, mana: f64| -> Result<Wand, save::LoadError> {
-        there((0.0..=1000.0).contains(&mana))?;
-        let mut wand = Wand::new(mana);
-        for (i, x) in wand.sockets.iter_mut().enumerate() {
-            *x = Spell::of_graft(&read_name(r)?).filter(|x| x.fits(i));
-        }
-        Ok(wand)
-    };
+    let kinds = items::kinds();
+    let ash = kinds.by_id("ash_wand").unwrap();
+    let ashes: std::collections::BTreeSet<_> = containers
+        .iter()
+        .flat_map(|(_, c)| c.slots().iter().flatten())
+        .chain(lying.iter().map(|(_, l)| &l.stack))
+        .filter(|x| x.kind == ash)
+        .map(|x| x.own)
+        .collect();
+    let mut read_wand =
+        |r: &mut Reader<'_>, mana: f64, ash: bool| -> Result<Wand, save::LoadError> {
+            there((0.0..=1000.0).contains(&mana))?;
+            let mut wand = Wand::new(mana);
+            if version < 12 {
+                let mut sockets = [None; 4];
+                for (i, x) in sockets.iter_mut().enumerate() {
+                    *x = Spell::of_graft(&read_name(r)?).filter(|s| legacy_spell(*s, i));
+                }
+                let (mut web, extra) = Web::of_sockets(ash, sockets);
+                if let Some(spell) = extra {
+                    let kind = kinds.by_id(spell.about().graft).unwrap();
+                    if !containers
+                        .get_mut(items::SATCHEL)
+                        .is_some_and(|c| c.add(&kinds, kind, 1) == 0)
+                    {
+                        web.cells[7] = Some(Placed {
+                            knot: Knot::Spell(spell),
+                            side: 3,
+                        });
+                    }
+                }
+                wand.web = web;
+            } else {
+                // Seed only the fixed cast types, including any missing from the file.
+                if ash {
+                    wand.web.grow_into_ash()
+                }
+                for cell in &mut wand.web.cells {
+                    if cell.is_some_and(|p| p.knot == Knot::Empty) {
+                        *cell = None
+                    }
+                }
+                for _ in 0..r.u32()? {
+                    let i = r.take(1)?[0] as u16;
+                    let side = r.take(1)?[0];
+                    let id = read_name(r)?;
+                    if side > 6 || !WANDS[ash as usize].open.contains(&i) {
+                        continue;
+                    }
+                    let cell = &mut wand.web.cells[i as usize];
+                    let knot = match *cell {
+                        Some(p) if matches!(p.knot, Knot::Cast(_)) => {
+                            (p.knot.id() == id).then_some(p.knot)
+                        }
+                        _ if id == "empty" => Some(Knot::Empty),
+                        _ => Knot::of_graft(&id),
+                    };
+                    if let Some(knot) = knot {
+                        *cell = Some(Placed { knot, side })
+                    }
+                }
+            }
+            Ok(wand)
+        };
     if version == 10 {
         let mana = r.f64()?;
         let flags = r.take(1)?[0];
-        s.shines = flags & 1 != 0;
-        s.wands.insert(1, read_wand(r, mana)?);
+        s.wands.insert(1, read_wand(r, mana, flags & 2 != 0)?);
         let kinds = items::kinds();
         let kind = kinds
             .by_id(if flags & 2 != 0 {
@@ -549,13 +623,15 @@ fn read_survival(
         }
         containers.insert(items::HOTBAR, bar);
     } else {
-        s.shines = r.take(1)?[0] != 0;
+        if version == 11 {
+            r.take(1)?;
+        }
         let place = r.take(1)?[0];
         s.selected = (place < items::PLACES as u8).then_some(place);
         for _ in 0..r.u32()? {
             let own = r.u32()?;
             let mana = r.f64()?;
-            let wand = read_wand(r, mana)?;
+            let wand = read_wand(r, mana, ashes.contains(&own))?;
             there(own != 0 && s.wands.insert(own, wand).is_none())?;
         }
     }
@@ -582,8 +658,14 @@ fn read_survival(
             id: s.light_id,
             at,
             until: r.u64()?,
-            lasts: 300,
-            range: 45.,
+            lasts: if version >= 12 { r.u64()? } else { 300 },
+            range: if version >= 12 {
+                let range = r.f64()?;
+                there(range.is_finite() && range >= 0.)?;
+                range
+            } else {
+                45.
+            },
         });
     }
     for _ in 0..r.u32()? {
@@ -727,6 +809,7 @@ fn read(bytes: &[u8], kept: &mut Kept) -> Result<Living, save::LoadError> {
             &mut r,
             version,
             &mut kept.containers,
+            &kept.lying,
             is_creature,
         )?),
         _ => None,

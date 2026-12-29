@@ -54,7 +54,7 @@ func _run() -> void:
 	print(w.craft("loom"))
 	await _frames(10)
 	var bag: Array = w.living_info()["bag"]
-	print(w.living_info()["station"], w.graft(1, bag.find("graft_bind")))
+	print(w.living_info()["station"], w.weave_put(3, bag.find("graft_bind")) and w.weave_turn(3, 3))
 	for i in 15:
 		w.inject_input({"yaw": PI / 30.0})
 	w.inject_input({"pitch": 0.45})
@@ -65,12 +65,12 @@ func _run() -> void:
 	await _frames(20)
 	await _shot("bridge")
 	# a bolt on its way
-	print("bolt ", w.graft(1, _pocket("graft_bolt")))
+	print("bolt ", _change("graft_bolt"))
 	w.inject_input({"fill": true})
 	await _frames(4)
 	await _shot("bolt")
 	# a strand over the bark
-	print("silk ", w.graft(1, _pocket("graft_silk")))
+	print("silk ", _change("graft_silk"))
 	for i in 20:
 		w.inject_input({"yaw": PI / 20.0})
 	await _look(-0.25)
@@ -81,13 +81,12 @@ func _run() -> void:
 	for i in 20:
 		w.inject_input({"yaw": PI / 20.0})
 	for i in 200:
-		if w.graft(2, _pocket("graft_perception")):
+		if w.weave_put(2, _pocket("graft_perception")) and w.weave_turn(2, 3):
 			break
 		w.inject_input({"forward": 1.0})
 		await process_frame
-	Input.action_press("steady")
+	w.inject_input({"dig": true})
 	await _frames(3)
-	Input.action_release("steady")
 	var t: Dictionary = w.threads()
 	print("strands ", t["strands"].size(), " life ", t["life"].size(), " perceives ", t["perceives"])
 	await _frames(30)
@@ -105,3 +104,9 @@ func _look(pitch: float) -> void:
 func _frames(n: int) -> void:
 	for i in n:
 		await process_frame
+
+func _change(id: String) -> bool:
+	var w = main.world
+	if w.living_info()["station"] == "loom":
+		return w.weave_put(3, _pocket(id)) and w.weave_turn(3, 3)
+	return w.graft(3, _pocket(id))

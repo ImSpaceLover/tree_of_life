@@ -228,6 +228,7 @@ func _run() -> void:
 		hud._console.remove_meta("seen")
 	hud._bind_ui["dig"].pressed.emit()
 	await _tap(KEY_F)
+	_check(not InputMap.has_action("steady"), "the wand no longer binds F")
 	_check(hud._toast.text.contains("Free flight"), "a shared key is mentioned: " + hud._toast.text)
 	# they are read again at the next start
 	InputMap.erase_action("forward")

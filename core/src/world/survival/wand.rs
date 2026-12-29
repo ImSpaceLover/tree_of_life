@@ -1,10 +1,8 @@
-//! The wand and its nine spells. A wand has four sockets that never move: what the first
-//! button does, what the second does, what goes on all the time, and what happens where a
-//! bolt lands. Mana is the only limit.
+//! Wand ownership and spell effects. Pulses handle timing and payment.
 
 use super::super::*;
 use super::growths::Spot;
-use super::web::{Button, Numbers};
+use super::web::{Button, Numbers, Web};
 use super::{goods::POCKETS, Ride, Survival, Way};
 use h3_engine::query::{dir_of, Probe};
 use h3_game::items::Stack;
@@ -13,16 +11,18 @@ use h3_game::items::Stack;
 #[derive(Clone, Debug)]
 pub struct Wand {
     pub mana: f64,
-    pub sockets: [Option<Spell>; 4],
-    pub(super) ready: [u64; 4],
+    pub web: Web,
+    pub(super) rests: f64,
+    pub(super) ready: [u64; 3],
 }
 
 impl Wand {
     pub fn new(mana: f64) -> Self {
         Self {
             mana,
-            sockets: [Some(Spell::Sever), None, Some(Spell::Light), None],
-            ready: [0; 4],
+            web: Web::handmade(),
+            rests: 0.,
+            ready: [0; 3],
         }
     }
 }
@@ -32,9 +32,12 @@ impl World {
         if place as usize >= items::PLACES || self.is_dead() {
             return;
         }
+        let old = self.held();
         if let Some(s) = &mut self.survival {
             s.selected = (s.selected != Some(place)).then_some(place);
-            s.worn.retain(|a| a.source.button != Button::Steady);
+            if let Some(stack) = old {
+                s.put_away(stack.own, self.engine.now)
+            }
         }
     }
 
@@ -88,7 +91,11 @@ impl Survival {
                 while self.wands.contains_key(&n) {
                     n += 1;
                 }
-                self.wands.insert(n, Wand::new(super::MANA));
+                let mut wand = Wand::new(super::MANA);
+                if stack.kind == ash {
+                    wand.web.grow_into_ash()
+                }
+                self.wands.insert(n, wand);
                 stack.own = n;
             }
         };
@@ -113,25 +120,15 @@ impl Survival {
                 continue;
             };
             let wand = self.wands.get_mut(&n).unwrap();
-            let drain = match wand.sockets[STEADY] {
-                Some(spell) if self.selected == Some(place) && self.shines => spell.about().mana,
-                _ => 0.0,
-            };
             let gain = super::MANA_S * (1.0 + 0.25 * self.boons.mana);
             wand.mana = if dead {
                 most
             } else {
-                (wand.mana + (gain - drain) * TICK_S).clamp(0.0, most)
+                (wand.mana + gain * TICK_S).clamp(0.0, most)
             };
         }
     }
 }
-
-/// The sockets.
-pub const FIRST: usize = 0;
-pub const SECOND: usize = 1;
-pub const STEADY: usize = 2;
-pub const ON_HIT: usize = 3;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Spell {
@@ -153,8 +150,6 @@ pub struct About {
     /// Base cost of one cast.
     pub mana: f64,
     pub has_power: bool,
-    /// Ticks from one cast to the next.
-    pub every: u64,
 }
 
 impl Spell {
@@ -171,51 +166,31 @@ impl Spell {
     ];
 
     pub fn about(self) -> &'static About {
-        const fn a(
-            graft: &'static str,
-            label: &'static str,
-            mana: f64,
-            every: u64,
-            has_power: bool,
-        ) -> About {
+        const fn a(graft: &'static str, label: &'static str, mana: f64, has_power: bool) -> About {
             About {
                 graft,
                 label,
                 mana,
-                every,
+
                 has_power,
             }
         }
         static ALL: [About; 9] = [
-            a("graft_light", "Light", 0.3, 1, false),
-            a("graft_sever", "Sever", 4.0, 22, true),
-            a("graft_bind", "Bind", 15.0, 40, false),
-            a("graft_bolt", "Bolt", 12.0, 24, true),
-            a("graft_silk", "Silk strand", 15.0, 40, false),
-            a("graft_impulse", "Impulse", 20.0, 45, true),
-            a("graft_perception", "Perception", 5.0, 1, false),
-            a("graft_gravity", "Gravity", 30.0, 60, true),
-            a("graft_sail", "Glide", 1.0, 20, false),
+            a("graft_light", "Light", 0.3, false),
+            a("graft_sever", "Sever", 4.0, true),
+            a("graft_bind", "Bind", 15.0, false),
+            a("graft_bolt", "Bolt", 12.0, true),
+            a("graft_silk", "Silk strand", 15.0, false),
+            a("graft_impulse", "Impulse", 20.0, true),
+            a("graft_perception", "Perception", 5.0, false),
+            a("graft_gravity", "Gravity", 30.0, true),
+            a("graft_sail", "Glide", 1.0, false),
         ];
         &ALL[self as usize]
     }
 
     pub fn of_graft(id: &str) -> Option<Spell> {
         Spell::ALL.into_iter().find(|s| s.about().graft == id)
-    }
-
-    /// Whether it goes on all the time instead of being cast.
-    pub fn steady(self) -> bool {
-        matches!(self, Spell::Light | Spell::Perception)
-    }
-
-    pub fn fits(self, socket: usize) -> bool {
-        match socket {
-            STEADY => self.steady(),
-            // a bolt that casts a bolt would never end
-            ON_HIT => !matches!(self, Spell::Bolt | Spell::Perception | Spell::Sail),
-            _ => !self.steady(),
-        }
     }
 }
 
@@ -453,74 +428,6 @@ impl Survival {
     pub fn target(&self, w: &World) -> Option<Target> {
         self.target_at(w, REACH_M)
     }
-    /// Adapter for the old four sockets until the web takes over.
-    pub(super) fn cast(&mut self, w: &mut World, socket: usize) {
-        let now = w.engine.now;
-        let Some(own) = self.in_hand(w) else { return };
-        let wand = &self.wands[&own];
-        let Some(spell) = wand.sockets[socket] else {
-            return;
-        };
-        let about = spell.about();
-        if now < wand.ready[socket] {
-            return;
-        }
-        if wand.mana < about.mana {
-            self.notice(w, "Not enough mana");
-            return;
-        }
-        let source = Source {
-            wand: own,
-            button: if socket == FIRST {
-                Button::Left
-            } else {
-                Button::Right
-            },
-            cell: socket as u16,
-        };
-        if let End::Bolt(id) =
-            self.cast_spell(w, spell, &Numbers::default(), &From::Wand, source, false)
-        {
-            self.flying.insert(id, source);
-        }
-        let wand = self.wands.get_mut(&own).unwrap();
-        wand.mana -= about.mana;
-        wand.ready[socket] = now + about.every;
-        self.swung = now;
-    }
-
-    pub(super) fn landed(
-        &mut self,
-        w: &mut World,
-        id: u64,
-        at: Position,
-        way: V4,
-        on: Option<Entity>,
-    ) {
-        let Some(mut source) = self.flying.remove(&id) else {
-            return;
-        };
-        let Some(wand) = self.wands.get_mut(&source.wand) else {
-            return;
-        };
-        let Some(spell) = wand.sockets[ON_HIT] else {
-            return;
-        };
-        if wand.mana < spell.about().mana {
-            return;
-        }
-        wand.mana -= spell.about().mana;
-        source.cell = ON_HIT as u16;
-        self.cast_spell(
-            w,
-            spell,
-            &Numbers::default(),
-            &From::Place { at, way, on },
-            source,
-            false,
-        );
-    }
-
     fn wear(
         &mut self,
         w: &World,
@@ -928,11 +835,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn every_spell_has_a_socket() {
+    fn every_spell_has_a_graft() {
         for s in Spell::ALL {
             assert_eq!(Spell::of_graft(s.about().graft), Some(s));
-            assert!((0..4).any(|k| s.fits(k)), "{s:?}");
         }
-        assert!(!Spell::Bolt.fits(ON_HIT) && !Spell::Light.fits(FIRST));
     }
 }

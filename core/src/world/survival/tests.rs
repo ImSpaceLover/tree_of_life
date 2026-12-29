@@ -54,7 +54,7 @@ fn a_sandbox_gives_way_to_a_new_living_tree() {
 }
 
 /// Turn so that the middle of your view is at `to`.
-fn look_at(w: &mut World, to: &Position) {
+pub(super) fn look_at(w: &mut World, to: &Position) {
     for _ in 0..3 {
         let d = w.eyes_now().to_m(to);
         w.player.look(&Input {
@@ -85,18 +85,26 @@ pub(super) fn state(w: &World) -> &Survival {
     w.survival.as_ref().unwrap()
 }
 
-/// Put a spell right into a socket, with all the mana there is.
-pub(super) fn hold(w: &mut World, socket: usize, spell: Spell) {
+/// A single outward-pointing spell on the chosen button.
+pub(super) fn hold(w: &mut World, button: web::Button, spell: Spell) {
     let (cell, own) = w.wand_in_use().unwrap();
     let mut stack = w.held().unwrap();
     stack.kind = w.good_kind("ash_wand");
     w.replace_stack(cell, stack);
     let s = w.survival.as_mut().unwrap();
-    let mana = s.most_mana();
-    let wand = s.wands.get_mut(&own).unwrap();
-    wand.sockets[socket] = Some(spell);
-    wand.ready = [0; 4];
-    wand.mana = mana;
+    s.put_away(own, w.engine.now);
+    let mut a = Wand::new(s.most_mana());
+    a.web.grow_into_ash();
+    let i = match button {
+        web::Button::Left => 2,
+        web::Button::Right => 3,
+        web::Button::Steady => 6,
+    };
+    a.web.cells[i] = Some(web::Placed {
+        knot: Knot::Spell(spell),
+        side: 3,
+    });
+    s.wands.insert(own, a);
 }
 
 pub(super) fn notice(w: &World) -> String {
@@ -255,22 +263,21 @@ fn you_make_a_station_a_wand_and_a_graft() {
     give(&mut w, "graft_bolt", 1);
     let pocket = |w: &World, id: &str| (0..29).find(|&i| w.pocket(i).is_some_and(|p| p.0 == id));
     let bolt = pocket(&w, "graft_bolt").unwrap();
-    assert!(!w.graft(SECOND, bolt), "the first wand never changes");
+    assert!(!w.graft(3, Some(bolt as u16)), "a bare cell needs the loom");
+    assert!(w.graft(2, None), "the first wand can be changed");
+    assert!(w.graft(2, Some(pocket(&w, "graft_sever").unwrap() as u16)));
     give(&mut w, "piece_heartwood", 3);
     give(&mut w, "amber", 1);
     assert!(w.craft("ash_wand"), "{}", notice(&w));
-    assert!(w.graft(SECOND, bolt), "{}", notice(&w));
+    assert!(w.graft(3, Some(bolt as u16)), "{}", notice(&w));
     assert_eq!(w.have("graft_bolt"), 0);
-    assert!(!w.ungraft(FIRST), "only a loom does that");
-    assert_eq!(
-        wand(&w).sockets,
-        [
-            Some(Spell::Sever),
-            Some(Spell::Bolt),
-            Some(Spell::Light),
-            None
-        ]
-    );
+    assert!(!w.weave_take(2), "only the loom removes a knot");
+    let mut expected = Web::first();
+    expected.grow_into_ash();
+    expected
+        .exchange(3, Some(Knot::Spell(Spell::Bolt)))
+        .unwrap();
+    assert_eq!(wand(&w).web, expected);
     // a loom changes all of it
     for (id, n) in [
         ("piece_wood", 6),
@@ -304,15 +311,15 @@ fn you_make_a_station_a_wand_and_a_graft() {
         .pos();
     go_to(&mut w, &loom);
     assert_eq!(w.station_near(), Some(StationKind::Loom));
-    assert!(w.swap_sockets(FIRST, SECOND), "{}", notice(&w));
-    assert!(!w.swap_sockets(FIRST, ON_HIT), "no bolt out of a bolt");
-    assert!(w.swap_sockets(SECOND, ON_HIT));
-    assert!(w.ungraft(ON_HIT));
+    assert!(w.weave_move(2, 3), "{}", notice(&w));
+    assert!(w.weave_move(2, 7), "a Bolt can follow another Bolt");
+    assert!(w.weave_move(3, 2));
+    assert!(w.weave_take(2));
     assert_eq!(w.have("graft_sever"), 1);
     let saved = w.save();
-    let sockets = wand(&w).sockets;
+    let web = wand(&w).web.clone();
     w.load(&saved).unwrap();
-    assert_eq!((wand(&w).sockets, state(&w).stations.len()), (sockets, 2));
+    assert_eq!((wand(&w).web.clone(), state(&w).stations.len()), (web, 2));
 }
 
 #[test]
@@ -353,8 +360,8 @@ fn you_walk_around_what_is_hard() {
 fn a_bridge_grows_and_holds_you() {
     let mut w = branch();
     alone(&mut w);
-    hold(&mut w, SECOND, Spell::Bind);
-    press(&mut w, false);
+    hold(&mut w, web::Button::Left, Spell::Bind);
+    press(&mut w, true);
     assert!(notice(&w).contains("wood"));
     give(&mut w, "piece_wood", 2);
     let own = w.held().unwrap().own;
@@ -364,9 +371,9 @@ fn a_bridge_grows_and_holds_you() {
         .wands
         .get_mut(&own)
         .unwrap()
-        .ready = [0; 4];
+        .ready = [0; 3];
     w.player.pitch = 0.75;
-    press(&mut w, false);
+    press(&mut w, true);
     assert_eq!((w.bridges.len(), w.have("piece_wood")), (1, 0));
     for _ in 0..20 {
         w.sync_streamer();
@@ -395,13 +402,13 @@ fn silk_and_gravity_carry_you() {
     for spell in [Spell::Silk, Spell::Gravity] {
         let mut w = branch();
         alone(&mut w);
-        hold(&mut w, SECOND, spell);
+        hold(&mut w, web::Button::Left, spell);
         // along the branch, up a little
         w.player.pitch = -0.12;
         let to = w.sight(30.0).expect("the ground ahead");
         let far = |w: &World| w.body_pos().dist(&to) * w.params.r_meters;
         assert!(far(&w) > 6.0, "{}", far(&w));
-        press(&mut w, false);
+        press(&mut w, true);
         assert!(state(&w).ride.is_some(), "{spell:?}");
         for _ in 0..500 {
             run(&mut w, 1);
@@ -426,20 +433,20 @@ fn spells_move_creatures() {
     let health = |w: &World| w.engine.store.health(e).unwrap();
     let r_m = w.params.r_meters;
     // silk holds it where it is
-    hold(&mut w, SECOND, Spell::Silk);
+    hold(&mut w, web::Button::Left, Spell::Silk);
     let there = place(&w);
     look_at(&mut w, &there);
-    press(&mut w, false);
+    press(&mut w, true);
     assert!(state(&w).tied.contains_key(&e), "{}", notice(&w));
     let at = place(&w);
     run(&mut w, 120);
     assert!(at.dist(&place(&w)) * r_m < 0.4);
     // an impulse throws it away from you
-    hold(&mut w, SECOND, Spell::Impulse);
+    hold(&mut w, web::Button::Left, Spell::Impulse);
     let there = place(&w);
     look_at(&mut w, &there);
     let (at, had) = (place(&w), health(&w));
-    press(&mut w, false);
+    press(&mut w, true);
     run(&mut w, 26);
     assert!(
         at.dist(&place(&w)) * r_m > 0.8,
@@ -448,11 +455,11 @@ fn spells_move_creatures() {
     );
     assert!(health(&w) < had);
     // gravity lifts it and lets it fall
-    hold(&mut w, SECOND, Spell::Gravity);
+    hold(&mut w, web::Button::Left, Spell::Gravity);
     let there = place(&w);
     look_at(&mut w, &there);
     let (at, had) = (place(&w), health(&w));
-    press(&mut w, false);
+    press(&mut w, true);
     run(&mut w, 200);
     assert!(at.dist(&place(&w)) * r_m > 1.5);
     run(&mut w, 120);
@@ -512,11 +519,21 @@ fn a_dead_creature_leaves_its_organ() {
 }
 
 #[test]
-fn a_bolt_does_what_the_last_socket_says() {
+fn a_bolt_hatches_a_light() {
     let mut w = branch();
     alone(&mut w);
-    hold(&mut w, FIRST, Spell::Bolt);
-    hold(&mut w, ON_HIT, Spell::Light);
+    hold(&mut w, web::Button::Left, Spell::Bolt);
+    let id = w.held().unwrap().own;
+    let web = &mut w.survival.as_mut().unwrap().wands.get_mut(&id).unwrap().web;
+    web.turn(2, -3).unwrap();
+    web.cells[0] = Some(web::Placed {
+        knot: Knot::Hatch,
+        side: 6,
+    });
+    web.cells[7] = Some(web::Placed {
+        knot: Knot::Spell(Spell::Light),
+        side: 3,
+    });
     w.player.pitch = -0.3;
     press(&mut w, true);
     run(&mut w, 60);
@@ -651,14 +668,14 @@ fn a_sail_lets_you_fall_slowly() {
     let falls = |sails: bool| {
         let mut w = branch();
         alone(&mut w);
-        hold(&mut w, SECOND, Spell::Sail);
+        hold(&mut w, web::Button::Left, Spell::Sail);
         let mut f = w.body_frame();
         f.step([0.0, 40.0, 0.0]);
         w.teleport_to(f.anchor.pos());
         let (mut ticks, mut most) = (0, 0.0f64);
         while ticks < 5 || !w.player.grounded && ticks < 3000 {
             let input = FrameInput {
-                fill: sails,
+                dig: sails,
                 ..Default::default()
             };
             w.update(TICK_S, &input);
@@ -887,7 +904,7 @@ fn crafting_pays_from_the_pouch_first() {
 fn grafting_spends_the_actual_stack() {
     let mut w = branch();
     alone(&mut w);
-    hold(&mut w, FIRST, Spell::Sever);
+    hold(&mut w, web::Button::Left, Spell::Sever);
     let frame = w.traveller_frame().anchor;
     w.survival.as_mut().unwrap().stations.push(Station {
         kind: StationKind::Loom,
@@ -895,7 +912,7 @@ fn grafting_spends_the_actual_stack() {
     });
     give(&mut w, "graft_bolt", 2);
     w.shift_pocket(0, 31, 1);
-    assert!(w.graft(SECOND, 31), "{}", notice(&w));
+    assert!(w.weave_put(3, Some(31)), "{}", notice(&w));
     assert_eq!(w.pocket(31), None);
     assert_eq!(w.pocket(0), Some(("graft_bolt", 1)));
     assert_eq!(w.have("graft_bolt"), 1);
@@ -923,10 +940,7 @@ fn you_start_with_a_wand_in_your_hand() {
     assert_eq!(state(&w).selected, Some(0));
     assert_ne!(w.held().unwrap().own, 0);
     assert_eq!(wand(&w).mana, 100.0);
-    assert_eq!(
-        wand(&w).sockets,
-        [Some(Spell::Sever), None, Some(Spell::Light), None]
-    );
+    assert_eq!(wand(&w).web, Web::first());
 }
 
 #[test]
@@ -938,12 +952,14 @@ fn only_what_you_hold_acts() {
     let lights = w.slice_sources().count();
     w.select_place(1);
     assert!(w.held().is_none());
+    assert!(state(&w).lights(&w));
+    run(&mut w, 30);
     assert!(!state(&w).lights(&w) && !state(&w).perceives(&w));
     assert_eq!(w.slice_sources().count() + 1, lights);
-    w.toggle_steady();
+
     press(&mut w, true);
     assert!(!state(&w).growths.is_cut(&spot, i));
-    assert!(state(&w).shines);
+    assert!(!state(&w).lights(&w));
     w.select_place(0);
     press(&mut w, true);
     assert!(state(&w).growths.is_cut(&spot, i));
@@ -995,7 +1011,7 @@ fn wands_fill_in_the_hotbar_only() {
 fn it_may_go_while_you_use_it() {
     let mut w = branch();
     alone(&mut w);
-    hold(&mut w, FIRST, Spell::Bolt);
+    hold(&mut w, web::Button::Left, Spell::Bolt);
     press(&mut w, true);
     let own = w.held().unwrap().own;
     let mana = wand(&w).mana;
@@ -1032,8 +1048,12 @@ fn the_last_save_before_the_hotbar_opens() {
     assert_eq!(w.pocket(29), Some(("ash_wand", 1)));
     assert_eq!(wand(&w).mana, 61.0);
     assert_eq!(
-        wand(&w).sockets,
-        [Spell::Sever, Spell::Bolt, Spell::Light, Spell::Silk].map(Some)
+        wand(&w).web,
+        Web::of_sockets(
+            true,
+            [Spell::Sever, Spell::Bolt, Spell::Light, Spell::Silk].map(Some)
+        )
+        .0
     );
     assert_eq!(w.pocket(30), Some(("sap", 12)));
     assert_eq!(w.pocket(31), None);
@@ -1057,11 +1077,12 @@ fn an_ash_wand_grows_from_a_twig_wand() {
     run(&mut w, 1);
     set_mana(&mut w, 37.0);
     let own = w.held().unwrap().own;
-    let sockets = wand(&w).sockets;
+    let mut web = wand(&w).web.clone();
+    web.grow_into_ash();
     assert!(w.craft("ash_wand"));
     assert_eq!(w.pocket(29), Some(("ash_wand", 1)));
     assert_eq!(w.held().unwrap().own, own);
-    assert_eq!((wand(&w).mana, wand(&w).sockets), (37.0, sockets));
+    assert_eq!((wand(&w).mana, wand(&w).web.clone()), (37.0, web));
     assert!(w.craft("ash_wand"));
     assert_eq!(w.have("ash_wand"), 2);
     assert!(!w.craft("ash_wand"));
@@ -1073,7 +1094,7 @@ fn an_ash_wand_grows_from_a_twig_wand() {
 fn a_dropped_wand_keeps_what_it_is() {
     let mut w = branch();
     alone(&mut w);
-    hold(&mut w, FIRST, Spell::Bolt);
+    hold(&mut w, web::Button::Left, Spell::Bolt);
     set_mana(&mut w, 40.0);
     let own = w.held().unwrap().own;
     give(&mut w, "ash_wand", 1);
@@ -1097,14 +1118,17 @@ fn a_dropped_wand_keeps_what_it_is() {
     assert_ne!(bag[0].unwrap().own, bag[1].unwrap().own);
     assert!(bag.iter().flatten().any(|a| a.own == own));
     assert_eq!(state(&w).wands[&own].mana, 40.0);
-    assert_eq!(state(&w).wands[&own].sockets[FIRST], Some(Spell::Bolt));
+    assert_eq!(
+        state(&w).wands[&own].web.cells[2].unwrap().knot,
+        Knot::Spell(Spell::Bolt)
+    );
 }
 
 #[test]
 fn a_save_keeps_every_wand() {
     let mut w = branch();
     alone(&mut w);
-    hold(&mut w, SECOND, Spell::Bolt);
+    hold(&mut w, web::Button::Left, Spell::Bolt);
     give(&mut w, "twig_wand", 2);
     run(&mut w, 1);
     for (&id, wand) in &mut w.survival.as_mut().unwrap().wands {
@@ -1116,7 +1140,7 @@ fn a_save_keeps_every_wand() {
         let wands: Vec<_> = state(w)
             .wands
             .iter()
-            .map(|(&id, a)| (id, a.mana, a.sockets))
+            .map(|(&id, a)| (id, a.mana, a.web.clone()))
             .collect();
         let ground: Vec<_> = w.items.lying.values().map(|l| l.stack).collect();
         (wands, ground, w.containers().clone(), state(w).selected)
@@ -1190,10 +1214,7 @@ fn three_twigs_make_a_wand() {
     assert_eq!(w.pocket(0), Some(("twig_wand", 1)));
     assert!(w.held().is_none());
     w.shift_pocket(0, 29, 1);
-    assert_eq!(
-        wand(&w).sockets,
-        [Some(Spell::Sever), None, Some(Spell::Light), None]
-    );
+    assert_eq!(wand(&w).web, Web::handmade());
     give(&mut w, "piece_wood", 4);
     give(&mut w, "silk", 28 * 40);
     let before = w.containers().clone();

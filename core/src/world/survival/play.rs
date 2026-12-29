@@ -112,7 +112,7 @@ impl Bot {
             let bag: Vec<_> = (0..33).map(|i| w.pocket(i)).collect();
             format!(
                 "{:?} {} {:?} {bag:?}",
-                wand(w).sockets,
+                wand(w).web,
                 s.stations.len(),
                 s.selected
             )
@@ -184,15 +184,15 @@ impl Bot {
     /// One tick of a fight: close in, and cut or shoot.
     fn fight(&mut self, at: &Position) {
         let d = self.far(at);
-        let [first, second] = [FIRST, SECOND].map(|i| {
-            let s = wand(&self.w);
-            s.sockets[i] == Some(Spell::Bolt)
+        let [first, second] = [2, 3].map(|i| {
+            wand(&self.w).web.cells[i].is_some_and(|p| p.knot == Knot::Spell(Spell::Bolt))
         });
         let bolts = first || second;
+        let cost = Spell::Bolt.about().mana * if first { 1. } else { 2.5 };
         let mana = wand(&self.w).mana;
         let from = self.w.eyes_now().anchor.pos();
         let clear = self.w.clear_between(&from, at);
-        let range = if bolts && mana > 12.0 { 12.0 } else { 3.0 };
+        let range = if bolts && mana >= cost { 12.0 } else { 3.0 };
         let mut act = if d > range || !clear {
             self.toward(at)
         } else {
@@ -207,7 +207,7 @@ impl Bot {
                 ..Default::default()
             }
         };
-        let shoot = clear && d < range && mana > 12.0;
+        let shoot = clear && d < range && mana >= cost;
         act.first = if first { shoot } else { d < 3.6 };
         act.second = second && shoot;
         self.step(Some(at), act);
@@ -431,18 +431,24 @@ impl Bot {
         self.say(&format!("has {organ}"));
     }
 
-    /// Put a spell into a socket, and what is there back into the pouch, at the loom.
-    fn weave(&mut self, socket: usize, graft: &str) {
+    /// Put a spell into a cell, and what is there back into the pouch, at the loom.
+    fn weave(&mut self, cell: u16, graft: &str) {
         self.go_to_station(StationKind::Loom);
         let pocket = (0..29).find(|&i| self.w.pocket(i).is_some_and(|p| p.0 == graft));
-        assert!(self.w.graft(socket, pocket.unwrap()), "{}", notice(&self.w));
+        assert!(
+            self.w.weave_put(cell, Some(pocket.unwrap() as u16)),
+            "{}",
+            notice(&self.w)
+        );
+        assert!(self.w.weave_turn(cell, 3));
         self.say(&format!("weaves {graft}"));
     }
 
     /// The way along the limbs to `goal`, with falls across gaps for who has Gravity.
     /// Empty if there is none.
     fn route(&self, goal: &Position) -> Vec<Leg> {
-        let gravity = wand(&self.w).sockets[SECOND] == Some(Spell::Gravity);
+        let gravity =
+            wand(&self.w).web.cells[2].is_some_and(|p| p.knot == Knot::Spell(Spell::Gravity));
         let most = if gravity { 34.0 } else { 0.0 };
         let snap = &self.w.snap;
         let r_m = self.w.params.r_meters;
@@ -591,7 +597,7 @@ impl Bot {
             if !sees {
                 act = self.toward(&l.at);
             }
-            act.second = cast;
+            act.first = cast;
             self.step(Some(&l.at), act);
         }
         false
@@ -601,7 +607,7 @@ impl Bot {
 /// You stand where the current leaves the trunk, or where it goes in, with Sail in hand.
 fn at_mouth(seed: u32, out: bool) -> (Bot, currents::Current) {
     let mut b = Bot::new(seed);
-    hold(&mut b.w, SECOND, Spell::Sail);
+    hold(&mut b.w, web::Button::Left, Spell::Sail);
     let at = b.w.mouth(spawn_slot(), out).expect("a way out");
     let near = b.w.currents_near(&at, 50.0);
     let c = near
@@ -611,12 +617,12 @@ fn at_mouth(seed: u32, out: bool) -> (Bot, currents::Current) {
     (b, c.unwrap())
 }
 
-/// Hold the second button until you stand on something again, and say how fast (m/s) you went
+/// Hold the first button until you stand on something again, and say how fast (m/s) you went
 /// at most. You look at `to`.
 fn sail(b: &mut Bot, to: &Position) -> f64 {
     let (from, mut most) = (b.ticks, 0.0f64);
     let act = Act {
-        second: true,
+        first: true,
         ..Default::default()
     };
     loop {
@@ -675,7 +681,7 @@ fn a_sail_takes_you_along_the_current() {
         b.step(Some(&c.to), Act::default());
     }
     let act = Act {
-        second: true,
+        first: true,
         ..Default::default()
     };
     b.step(Some(&c.to), act);
@@ -694,7 +700,7 @@ fn a_sail_takes_you_along_the_current() {
 fn a_jump_lets_go_of_the_current() {
     let (mut b, c) = at_mouth(2, true);
     let spread = Act {
-        second: true,
+        first: true,
         ..Default::default()
     };
     // far from any wood
@@ -736,7 +742,11 @@ fn play(seed: u32) {
     b.hunt(KIND_THREADLING);
     b.make("graft_bolt");
     let pocket = (0..29).find(|&i| b.w.pocket(i).is_some_and(|p| p.0 == "graft_bolt"));
-    assert!(b.w.graft(SECOND, pocket.unwrap()), "{}", notice(&b.w));
+    assert!(
+        b.w.graft(3, Some(pocket.unwrap() as u16)),
+        "{}",
+        notice(&b.w)
+    );
     b.say("casts bolts");
     // 4: a Weaver, and the loom
     b.gather("mushroom", 6);
@@ -748,10 +758,10 @@ fn play(seed: u32) {
     b.gather("sap", 8);
     b.hunt(KIND_FEEDER);
     b.make("graft_perception");
-    b.weave(STEADY, "graft_perception");
     b.hunt(KIND_BEETLE);
+    b.weave(3, "graft_perception");
     b.make("graft_gravity");
-    b.weave(SECOND, "graft_gravity");
+    b.weave(2, "graft_gravity");
     let minutes = b.ticks as f64 / 3600.0;
     println!(
         "seed {seed}: played in {minutes:.0} minutes, {} deaths",

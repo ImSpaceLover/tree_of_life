@@ -12,7 +12,11 @@ use godot::prelude::*;
 use h3core::local::LocalFrame;
 use h3core::world::items::{PLACES, SATCHEL};
 use h3core::world::survival::growths::{Growth, Patch, Spot, KNOWN_M, MODELS, MOSS_FAR, NEAR_M};
-use h3core::world::survival::{goods, wand, StationKind, Way};
+use h3core::world::survival::{
+    goods, wand,
+    web::{self, Knot, Why},
+    StationKind, Way,
+};
 use h3core::world::World;
 use std::collections::HashMap;
 
@@ -269,15 +273,33 @@ pub(crate) fn info(w: &World) -> VarDictionary {
     let wand = used.and_then(|(_, own)| s.wands.get(&own));
     d.set("mana", wand.map_or(0.0, |a| a.mana));
     d.set("most_mana", wand.map_or(0.0, |_| s.most_mana()));
-    d.set("shines", s.shines);
     let kind = used
         .and_then(|(cell, _)| w.pocket(cell as usize))
         .map_or("", |p| p.0);
     d.set("wand", &GString::from(kind));
-    let sockets = wand
-        .map_or([None; 4], |a| a.sockets)
-        .map(|x| x.map_or("", |x| x.about().graft));
-    d.set("sockets", &strings(sockets));
+    let mut names = ["closed"; 29];
+    let mut sides = [-1i32; 29];
+    let mut aims = [-1i32; 58];
+    if let (Some(a), Some(k)) = (wand, web::kind(kind)) {
+        d.set("recharge", k.recharge as f64 / 60.);
+        d.set("refill", k.mana_s * (1. + 0.25 * s.boons.mana));
+        for &cell in k.open {
+            let i = cell as usize;
+            names[i] = "";
+            if let Some(p) = a.web.cells[i] {
+                names[i] = p.knot.id();
+                sides[i] = i32::from(p.side);
+                let next = goods::pockets().slots[i].next;
+                aims[2 * i] = next[p.side as usize].map_or(-1, i32::from);
+                if p.knot == Knot::Fork {
+                    aims[2 * i + 1] = next[(p.side as usize + 3) % 7].map_or(-1, i32::from)
+                }
+            }
+        }
+    }
+    d.set("web", &strings(names));
+    d.set("sides", &PackedInt32Array::from(sides.as_slice()));
+    d.set("aims", &PackedInt32Array::from(aims.as_slice()));
     let bar = std::array::from_fn::<_, PLACES, _>(|i| {
         w.pocket(goods::POCKETS as usize + i).unwrap_or(("", 0))
     });
@@ -453,9 +475,7 @@ pub(crate) fn all_goods() -> VarDictionary {
         one.set("health", g.feeds.0);
         one.set("mana", g.feeds.1);
         let spell = wand::Spell::of_graft(g.id);
-        let fits = |i| spell.is_some_and(|s| s.fits(i));
-        let fits: Vec<u8> = (0..4).map(|i| fits(i) as u8).collect();
-        one.set("fits", &PackedByteArray::from(fits));
+        one.set("knot", Knot::of_graft(g.id).is_some());
         one.set("cost", spell.map_or(0.0, |s| s.about().mana));
         d.set(g.id, &one);
     }
@@ -474,4 +494,74 @@ pub(crate) fn recipes() -> Array<VarDictionary> {
         d
     };
     goods::RECIPES.iter().map(one).collect()
+}
+
+/// Keep the expensive walk off the per-frame HUD path.
+pub(crate) fn steps(w: &World) -> Array<VarDictionary> {
+    let Some((cell, own)) = w.wand_in_use() else {
+        return Array::new();
+    };
+    let Some(kind) = w.pocket(cell as usize).and_then(|p| web::kind(p.0)) else {
+        return Array::new();
+    };
+    let a = &w.survival.as_ref().unwrap().wands[&own];
+    kind.casts
+        .iter()
+        .map(|&(button, times)| {
+            let t = web::trace(&a.web, kind, button);
+            let mut d = VarDictionary::new();
+            d.set("button", Knot::Cast(button).id());
+            d.set("mana", t.mana);
+            d.set("seconds", t.every as f64 / 60.);
+            let lines: Array<VarDictionary> = t
+                .lines
+                .into_iter()
+                .map(|line| {
+                    let mut l = VarDictionary::new();
+                    l.set("depth", i64::from(line.depth));
+                    l.set(
+                        "branch",
+                        &GString::from(line.branch.to_ascii_lowercase().to_string().trim()),
+                    );
+                    l.set("cell", i64::from(line.cell));
+                    l.set("id", line.knot.id());
+                    l.set(
+                        "modifiers",
+                        &strings(line.modifiers.iter().map(|&m| Knot::Modifier(m).id())),
+                    );
+                    l.set("mana", line.mana);
+                    if let Knot::Spell(spell) = line.knot {
+                        let n = web::Numbers::for_spell(times, &line.modifiers, spell);
+                        l.set("power", n.power);
+                        l.set("duration", n.duration);
+                        l.set("reach", n.reach);
+                        l.set("active", n.active);
+                        l.set("size", n.size);
+                        l.set("speed", n.speed);
+                        l.set("cast", n.cast);
+                    }
+                    l.set(
+                        "end",
+                        match line.end {
+                            None => "",
+                            Some(Why::Open) => "Points at an empty cell",
+                            Some(Why::Closed) => "Points at a closed cell",
+                            Some(Why::Edge) => "Points off the web",
+                            Some(Why::CastType) => match line.knot.id() {
+                                "left" => "Ends at Left",
+                                "right" => "Ends at Right",
+                                _ => "Ends at Continuous",
+                            },
+                            Some(Why::Loop) => "Goes in a circle",
+                            Some(Why::Limit) => "Too long",
+                            Some(Why::NothingToHatch) => "Nothing hatches",
+                        },
+                    );
+                    l
+                })
+                .collect();
+            d.set("lines", &lines);
+            d
+        })
+        .collect()
 }

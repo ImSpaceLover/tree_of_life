@@ -8,6 +8,7 @@ pub mod growths;
 pub mod homes;
 #[cfg(test)]
 mod play;
+mod pulse;
 mod start;
 #[cfg(test)]
 mod tests;
@@ -20,7 +21,8 @@ use goods::Boons;
 use growths::Growths;
 use homes::{Region, Tenant};
 use std::collections::BTreeMap;
-use wand::{Shove, Spell, Wand, FIRST, ON_HIT, SECOND, STEADY};
+use wand::{Shove, Spell, Wand};
+use web::{Knot, No, WandKind, Web};
 
 /// Mana you have without any charm, and what comes back in a second.
 const MANA: f64 = 100.0;
@@ -122,7 +124,7 @@ impl Default for Moved {
 pub struct Survival {
     pub wands: BTreeMap<u32, Wand>,
     pub selected: Option<u8>,
-    pub shines: bool,
+
     pub stations: Vec<Station>,
     pub growths: Growths,
     pub(super) homes: BTreeMap<Region, Tenant>,
@@ -132,7 +134,8 @@ pub struct Survival {
     /// Where you woke up: a few things lie there that don't lie anywhere by chance.
     pub(super) woke: Option<Frame>,
     // none of the rest is saved
-    flying: BTreeMap<u64, wand::Source>,
+    pulses: pulse::Pulses,
+    weaving: bool,
     buttons: [bool; 2],
     /// When a spell was last cast.
     pub swung: u64,
@@ -157,7 +160,7 @@ pub struct Survival {
     pub boons: Boons,
     /// The tree you were on a moment ago.
     tree: Option<u64>,
-    pub(super) toggle: bool,
+
     /// You were dead in the last tick.
     fell: bool,
 }
@@ -167,14 +170,15 @@ impl Default for Survival {
         Survival {
             wands: BTreeMap::new(),
             selected: Some(0),
-            shines: true,
+
             stations: vec![],
             growths: Growths::default(),
             homes: BTreeMap::new(),
             lit: vec![],
             light_id: 0,
             woke: None,
-            flying: BTreeMap::new(),
+            pulses: Default::default(),
+            weaving: false,
             buttons: [false; 2],
             swung: 0,
             ride: None,
@@ -194,7 +198,7 @@ impl Default for Survival {
             notice_until: 0,
             boons: Boons::default(),
             tree: None,
-            toggle: false,
+
             fell: false,
         }
     }
@@ -248,29 +252,6 @@ impl Survival {
     pub fn lights(&self, w: &World) -> bool {
         self.effect_range(Spell::Light, w.now()) > 0.
     }
-    /// Keep the steady socket live until webs replace sockets.
-    fn steady(&mut self, w: &mut World) {
-        self.worn.retain(|a| a.source.button != web::Button::Steady);
-        let Some(own) = self.in_hand(w) else { return };
-        let wand = &self.wands[&own];
-        if self.shines && wand.mana > 0. {
-            if let Some(spell) = wand.sockets[STEADY] {
-                let source = wand::Source {
-                    wand: own,
-                    button: web::Button::Steady,
-                    cell: STEADY as u16,
-                };
-                self.cast_spell(
-                    w,
-                    spell,
-                    &web::Numbers::default(),
-                    &wand::From::Wand,
-                    source,
-                    true,
-                );
-            }
-        }
-    }
     pub fn station(&self, kind: StationKind) -> impl Iterator<Item = &Station> {
         self.stations.iter().filter(move |s| s.kind == kind)
     }
@@ -296,18 +277,13 @@ impl Survival {
         self.tied
             .retain(|&e, t| *t > now && w.engine.store.alive(e));
         self.number_wands(w);
-        if std::mem::take(&mut self.toggle) && self.in_hand(w).is_some() {
-            self.shines = !self.shines;
-        }
         w.moved = Moved::default();
-        let landed = std::mem::take(&mut w.fights.landed);
+
         if w.is_dead() {
             self.fell = true;
             self.ride = None;
             self.riding = None;
-            self.worn.clear();
-            self.flying.clear();
-            self.refill(w, true);
+            self.tick_pulses(w, false, false);
             self.buttons = [false; 2];
             return;
         }
@@ -321,26 +297,18 @@ impl Survival {
         w.engine
             .store
             .heal(w.engine.body, (HEAL_S + EMBER_S * b.heal) * TICK_S);
-        self.refill(w, false);
+
         w.moved.pace = 1.0 + KNOT * b.quick;
         w.moved.weight = 1.0 - FEATHER * b.light;
         w.moved.bound = now < w.fights.bound;
-        self.steady(w);
-        for (id, at, way, hit) in landed {
-            self.landed(w, id, at, way, hit);
-        }
         let down = [w.digging.is_some(), w.fights.casting];
-        let press =
-            (down[FIRST] && !self.buttons[FIRST]) || (down[SECOND] && !self.buttons[SECOND]);
+        let press = down
+            .iter()
+            .zip(self.buttons)
+            .any(|(&held, was)| held && !was);
         self.buttons = down;
-        if self.in_hand(w).is_some() {
-            if down[FIRST] {
-                self.cast(w, FIRST);
-            }
-            if down[SECOND] {
-                self.cast(w, SECOND);
-            }
-        } else if let Some(i) = self.selected.filter(|_| press) {
+        self.tick_pulses(w, down[0], down[1]);
+        if let Some(i) = self.selected.filter(|_| press && self.in_hand(w).is_none()) {
             let cell = goods::POCKETS + i as u16;
             if let Some(g) = w.pocket(cell as usize).and_then(|(id, _)| goods::good(id)) {
                 self.consume(w, g, goods::slot_of(cell));
@@ -512,12 +480,19 @@ impl World {
         if let Some(bag) = self.items.containers.get_mut(items::SATCHEL) {
             bag.grow(goods::RINGS);
         }
-        if self.items.containers.get(items::HOTBAR).is_none() {
+        let first = self.items.containers.get(items::HOTBAR).is_none();
+        if first {
             let mut bar = h3_game::container::Container::row(items::PLACES);
             bar.put(0, h3_game::items::Stack::of(self.good_kind("twig_wand"), 1));
             self.items.containers.insert(items::HOTBAR, bar);
         }
-        self.with_survival(|s, w| s.number_wands(w));
+        self.with_survival(|s, w| {
+            s.number_wands(w);
+            if first {
+                let own = w.stack_at(goods::POCKETS).unwrap().own;
+                s.wands.get_mut(&own).unwrap().web = Web::first();
+            }
+        });
     }
 
     pub fn traveller_frame(&self) -> LocalFrame {
@@ -606,26 +581,13 @@ impl World {
         self.with_survival(|s, w| s.cut(w, spot, i))
     }
 
-    /// Turn what goes on all the time on or off.
-    pub fn toggle_steady(&mut self) {
-        if self
-            .survival
-            .as_ref()
-            .and_then(|s| s.in_hand(self))
-            .is_none()
-        {
-            return;
-        }
-        if let Some(s) = &mut self.survival {
-            s.toggle = !s.toggle;
-        }
-    }
-
     /// Move a stack or part of it between pouch and hotbar cells.
     pub fn shift_pocket(&mut self, from: u16, to: u16, n: u64) {
         if self.in_tree && !self.is_dead() {
             if let (Some(a), Some(b)) = (goods::slot_of(from), goods::slot_of(to)) {
+                let old = self.held();
                 self.move_item(a, b, n);
+                self.check_hand(old);
             }
         }
     }
@@ -639,7 +601,9 @@ impl World {
         };
         let count = |w: &World| w.pocket(from as usize).map_or(0, |p| p.1);
         let before = count(self);
+        let old = self.held();
         self.throw_item(slot, n);
+        self.check_hand(old);
         before - count(self)
     }
 
@@ -692,7 +656,9 @@ impl World {
                 stack.kind = w.good_kind("ash_wand");
                 w.pay(r.needs);
                 w.replace_stack(cell, stack);
-                s.notice(w, "The ash wand takes grafts");
+                s.put_away(stack.own, w.now());
+                s.wands.get_mut(&stack.own).unwrap().web.grow_into_ash();
+                s.notice(w, "The wand grew into ash");
                 return true;
             }
             // On failure, return ingredients to their exact cells, including the hotbar.
@@ -709,85 +675,98 @@ impl World {
         })
     }
 
-    /// Put the graft in a pocket into a socket of the wand. What was in there goes back
-    /// into the pouch.
-    pub fn graft(&mut self, socket: usize, pocket: usize) -> bool {
-        let Some((container, slot)) = u16::try_from(pocket).ok().and_then(goods::slot_of) else {
+    fn check_hand(&mut self, old: Option<h3_game::items::Stack>) {
+        if let Some(item) = old.filter(|_| old != self.held()) {
+            if let Some(s) = &mut self.survival {
+                s.put_away(item.own, self.engine.now)
+            }
+        }
+    }
+
+    pub fn set_weaving(&mut self, on: bool) {
+        let now = self.now();
+        let held = self.held();
+        if let Some(s) = &mut self.survival {
+            s.weaving = on;
+            if let Some(item) = held.filter(|_| on) {
+                s.put_away(item.own, now)
+            }
+        }
+    }
+
+    /// Edit a copy and commit both the web and the inventory together.
+    fn edit_web(
+        &mut self,
+        station: StationKind,
+        pocket: Option<u16>,
+        edit: impl FnOnce(&mut Web, &WandKind, Option<Knot>) -> Result<Option<Knot>, No>,
+    ) -> bool {
+        if self.is_dead() || self.station_near() != Some(station) {
             return false;
-        };
-        let Some(spell) = self.pocket(pocket).and_then(|p| Spell::of_graft(p.0)) else {
-            return false;
-        };
-        let near = self.station_near();
+        }
         self.with_survival(|s, w| {
-            let Some(own) = s.opens(w, near, socket) else {
+            let Some((cell, own)) = s.in_use(w) else {
+                s.notice(w, "Put a wand in the hotbar");
                 return false;
             };
-            let wand = s.wands.get_mut(&own).unwrap();
-            if !spell.fits(socket) {
-                s.notice(w, "It doesn't fit there");
+            let Some(kind) = w.pocket(cell as usize).and_then(|p| web::kind(p.0)) else {
                 return false;
-            }
-            let source = w.items.containers.get_mut(container).unwrap();
-            let before = source.clone();
-            source.take_from(slot as usize, 1);
-            if let Some(old) = wand.sockets[socket].replace(spell) {
-                let kind = w.good_kind(old.about().graft);
-                if w.give(kind, 1) > 0 {
-                    // no room for the old one: all stays as it was
-                    wand.sockets[socket] = Some(old);
-                    w.items.containers.insert(container, before);
+            };
+            let mut web = s.wands[&own].web.clone();
+            let mut bags = w.items.containers.clone();
+            let knot = if let Some(i) = pocket {
+                let Some(k) = w.pocket(i as usize).and_then(|p| Knot::of_graft(p.0)) else {
+                    return false;
+                };
+                let (bag, slot) = goods::slot_of(i).unwrap();
+                bags.get_mut(bag).unwrap().take_from(slot as usize, 1);
+                Some(k)
+            } else {
+                None
+            };
+            let Ok(old) = edit(&mut web, kind, knot) else {
+                return false;
+            };
+            if let Some(id) = old.and_then(|k| k.graft()) {
+                let bag = bags.get_mut(items::SATCHEL).unwrap();
+                if bag.add(&w.items.kinds, w.good_kind(id), 1) != 0 {
                     s.notice(w, "The pouch is full");
                     return false;
                 }
             }
-            wand.ready[socket] = 0;
+            w.items.containers = bags;
+            s.put_away(own, w.now());
+            let a = s.wands.get_mut(&own).unwrap();
+            a.web = web;
+            a.rests = 0.;
             true
         })
     }
-
-    /// Take a graft out of a socket.
-    pub fn ungraft(&mut self, socket: usize) -> bool {
-        let near = self.station_near();
-        self.with_survival(|s, w| {
-            let Some(own) = s.opens(w, near, socket) else {
-                return false;
-            };
-            let wand = s.wands.get_mut(&own).unwrap();
-            let Some(spell) = wand.sockets[socket] else {
-                return false;
-            };
-            if !w.fits(spell.about().graft, 1) {
-                s.notice(w, "The pouch is full");
-                return false;
-            }
-            wand.sockets[socket] = None;
-            s.gain(w, spell.about().graft, 1);
-            true
+    pub fn weave_put(&mut self, cell: u16, pocket: Option<u16>) -> bool {
+        self.edit_web(StationKind::Loom, pocket, |web, kind, k| {
+            web.put(kind, cell, k.unwrap_or(Knot::Empty))
         })
     }
-
-    /// Swap what is in two sockets, at the loom.
-    pub fn swap_sockets(&mut self, a: usize, b: usize) -> bool {
-        let near = self.station_near();
-        self.with_survival(|s, w| {
-            let Some(own) = s.opens(w, near, a) else {
-                return false;
-            };
-            if s.opens(w, near, b).is_none() {
-                return false;
-            }
-            let wand = s.wands.get_mut(&own).unwrap();
-            let fits = |x: Option<Spell>, i: usize| x.is_none_or(|x| x.fits(i));
-            if !fits(wand.sockets[a], b) || !fits(wand.sockets[b], a) {
-                s.notice(w, "It doesn't fit there");
-                return false;
-            }
-            wand.sockets.swap(a, b);
-            true
+    pub fn weave_move(&mut self, from: u16, to: u16) -> bool {
+        self.edit_web(StationKind::Loom, None, |web, kind, _| {
+            web.move_to(kind, from, to).map(|_| None)
         })
     }
-
+    pub fn weave_take(&mut self, cell: u16) -> bool {
+        self.edit_web(StationKind::Loom, None, |web, _, _| {
+            web.take(cell).map(Some)
+        })
+    }
+    pub fn weave_turn(&mut self, cell: u16, by: i8) -> bool {
+        self.edit_web(StationKind::Loom, None, |web, _, _| {
+            web.turn(cell, by).map(|_| None)
+        })
+    }
+    pub fn graft(&mut self, cell: u16, pocket: Option<u16>) -> bool {
+        self.edit_web(StationKind::Grafting, pocket, |web, _, k| {
+            web.exchange(cell, k)
+        })
+    }
     pub fn eat_good(&mut self, id: &str) -> bool {
         self.consume(id, None)
     }
@@ -815,8 +794,12 @@ impl World {
         let all = self.survival.iter().flat_map(move |s| {
             let glow = s.effect_range(Spell::Light, self.now());
             let held = s.in_hand(self).is_some();
-            let wand = (!self.is_dead() && (held || glow > 0.)).then(|| {
-                let far = if held { glow.max(EMBERS_M) } else { glow };
+            let wand = ((!self.is_dead() && held && !s.weaving) || glow > 0.).then(|| {
+                let far = if held && !s.weaving && !self.is_dead() {
+                    glow.max(EMBERS_M)
+                } else {
+                    glow
+                };
                 lights::Source {
                     at: self.wand_tip(),
                     color: WAND_COLOR,
@@ -916,25 +899,6 @@ impl Survival {
         }
         self.ate = now;
         true
-    }
-
-    /// The wand this station can change.
-    fn opens(&mut self, w: &World, near: Option<StationKind>, socket: usize) -> Option<u32> {
-        let Some((cell, own)) = self.in_use(w) else {
-            self.notice(w, "Put a wand in the hotbar");
-            return None;
-        };
-        let text = match near {
-            None => "You need a station",
-            Some(_) if w.pocket(cell as usize) != Some(("ash_wand", 1)) => {
-                "The first wand can't be changed"
-            }
-            Some(StationKind::Loom) if socket <= ON_HIT => return Some(own),
-            Some(_) if socket == SECOND => return Some(own),
-            Some(_) => "Only a loom changes that socket",
-        };
-        self.notice(w, text);
-        None
     }
 
     fn build(&mut self, w: &mut World, kind: StationKind, r: &goods::Recipe) -> bool {

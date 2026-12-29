@@ -121,6 +121,15 @@ const EXTRA_GRAFTS: &[(Knot, &str)] = &[
     (Knot::LateBloom, "graft_bloom"),
 ];
 impl Knot {
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Cast(Button::Left) => "left",
+            Self::Cast(Button::Right) => "right",
+            Self::Cast(Button::Steady) => "steady",
+            Self::Empty => "empty",
+            _ => self.graft().unwrap(),
+        }
+    }
     pub fn of_graft(id: &str) -> Option<Self> {
         Spell::of_graft(id).map(Self::Spell).or_else(|| {
             EXTRA_GRAFTS
@@ -920,7 +929,12 @@ mod tests {
     #[test]
     fn sockets_become_webs() {
         let options = |i| {
-            std::iter::once(None).chain(Spell::ALL.into_iter().filter(move |s| s.fits(i)).map(Some))
+            std::iter::once(None).chain(
+                Spell::ALL
+                    .into_iter()
+                    .filter(move |s| crate::world::saving::legacy_spell(*s, i))
+                    .map(Some),
+            )
         };
         for a in options(0) {
             for b in options(1) {
