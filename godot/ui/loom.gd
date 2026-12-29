@@ -91,7 +91,7 @@ func let_go(at: Vector2) -> void:
 	var hand := sheet._carry
 	var cell := sheet._cell_at(at)
 	if cell < 0:
-		if hand.kind == "knot":
+		if hand.kind == "knot" and LIST.has_point(at):
 			_take(hand.cell)
 		return
 	var placed: bool
@@ -389,8 +389,6 @@ func _details(c: Control, steps: Array) -> void:
 			Pixels.text(c, 563, 105 + i * 10, numbers[i], Pixels.SILK)
 	sheet._button(c, Rect2(496, 144, 65, 19), "< Turn", func(): _turn(cell, -1))
 	sheet._button(c, Rect2(565, 144, 65, 19), "Turn >", func(): _turn(cell, 1))
-	if id not in CAST:
-		sheet._button(c, Rect2(496, 167, 134, 19), "Take out", func(): _take(cell))
 
 
 ## What a cast type multiplies by on this wand, but for what it leaves alone.

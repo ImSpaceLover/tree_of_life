@@ -49,7 +49,7 @@ func let_go(at: Vector2) -> void:
 	var hand := sheet._carry
 	var cell := sheet._cell_at(at)
 	if hand.kind == "knot":
-		if cell < 0:
+		if STRIP.has_point(at):
 			_take(hand.cell)
 	elif cell >= 0 and takes(cell) and sheet.world.graft(cell, hand.cell):
 		sheet.selected = cell
@@ -79,8 +79,6 @@ func _chosen(c: Control) -> void:
 	var id: String = info.web[cell]
 	_icon(c, id, Vector2(558, 255), 34)
 	Pixels.text(c, 558, 280, _name(id), Pixels.GOLD)
-	if id != "empty" and id not in CAST:
-		sheet._button(c, Rect2(494, 298, 128, 19), "Take out", func(): _take(cell))
 
 
 func _strip(c: Control) -> void:

@@ -134,7 +134,7 @@ func _run() -> void:
 
 
 func _edit() -> void:
-	var away := Vector2(450, 160)
+	var inventory := Loom.LIST.get_center()
 	_mouse(MOUSE_BUTTON_WHEEL_DOWN, true, Vector2(70, 120))
 	_check(living.loom.first == 1, "list scrolls")
 	_mouse(MOUSE_BUTTON_WHEEL_UP, true, _at(0))
@@ -153,12 +153,18 @@ func _edit() -> void:
 	_check(living.info.web[0] == "graft_sever" and living.info.sides[0] == 3 and living.info.sides[2] == 1, "swap keeps sides")
 	_drag(_at(2), _at(7))
 	_check(living.info.web[2] == "" and living.info.web[7] == "graft_wide" and living.info.sides[7] == 1, "move keeps side")
-	_drag(_at(7), away)
-	_check(living.info.bag.has("graft_wide") and living.info.web[7] == "", "off web")
+	_drag(_at(7), Vector2(450, 160))
+	_check(living.info.web[7] == "graft_wide", "missing the list cancels the drop")
+	_click(_at(7))
+	await _settle()
+	_click(Vector2(558, 176))
+	_check(world.living_info().web[7] == "graft_wide", "no removal button at loom")
+	_drag(_at(7), inventory)
+	_check(living.info.bag.has("graft_wide") and living.info.web[7] == "", "back to the list")
 	_drag(_row("empty"), _at(7))
 	_check(living.info.web[7] == "empty", "place empty knot")
 	var bag = living.info.bag
-	_drag(_at(7), away)
+	_drag(_at(7), inventory)
 	_check(bag == living.info.bag and living.info.web[7] == "", "free empty knot")
 	_drag(_at(1), _at(1) + Vector2(10, -5))
 	_check(living._focus.length() > 0.01 and living.info.web[1] == "left", "slide by cast")
@@ -198,7 +204,7 @@ func _edit() -> void:
 	world.console("give silk 2000")
 	living.info = world.living_info()
 	_check(not living.info.bag.has(""), "full pouch")
-	_drag(_at(6), away)
+	_drag(_at(6), inventory)
 	_check(living.info.web[6] == "graft_light" and living.info.notice == "The pouch is full", "failed take")
 
 
@@ -241,6 +247,8 @@ func _splinter() -> void:
 	_check(living._cell_at(living._centers[2]) == -1, "nothing where it has no cell")
 	_check(living.info.aims[2] == 0 and living.info.web[0] == "graft_bind", "Primary leads to Bind")
 	_drag(_at(0), _at(3))
+	_check(living.info.web[0] == "graft_bind", "a hidden cell does not remove Bind")
+	_drag(_at(0), Loom.LIST.get_center())
 	_check(living.info.web[0] == "" and living.info.bag.has("graft_bind"), "Bind comes out")
 	_drag(_row("graft_bolt"), _at(0))
 	_check(living.info.web[0] == "graft_bolt", "Bolt goes in: %s" % living.info.web[0])
@@ -315,8 +323,8 @@ func _arrows() -> void:
 
 ## The arrow is cut right behind a spell, and whole again when something that fits follows.
 func _cuts() -> void:
-	var away := Vector2(450, 160)
-	_drag(_at(3), away)
+	var inventory := Loom.LIST.get_center()
+	_drag(_at(3), inventory)
 	var a: Dictionary = living.loom.arrow(2, 0)
 	_check(a.to == -1 and not a.cut, "no arrow with nothing behind Bolt")
 	_drag(_at(7), _at(3))
@@ -343,7 +351,7 @@ func _cuts() -> void:
 	_check(living.loom.lit("right", living.loom._steps()).has(4), "Right does")
 	world.weave_turn(2, -1)
 	living.info = world.living_info()
-	_drag(_at(3), away)
+	_drag(_at(3), inventory)
 	_drag(_row("graft_hatch"), _at(3))
 	a = living.loom.arrow(2, 0)
 	_check(a.to == 3 and not a.cut, "whole again")
@@ -482,6 +490,8 @@ func _exchanges() -> void:
 	_mouse(MOUSE_BUTTON_WHEEL_UP, true, _at(3))
 	_check(living.info.sides == sides, "or turn")
 	_drag(_at(3), nowhere)
+	_check(living.info.web == web, "missing the strip cancels the drop")
+	_drag(_at(3), Grafting.STRIP.get_center())
 	_check(living.info.web[3] == "empty" and living.info.sides == sides and living.info.bag.has("graft_bolt"), "Bolt comes out")
 	_check(not living.hidden(3), "and leaves its ring")
 	_drag(_in_strip("graft_bolt"), _at(2))
@@ -493,4 +503,6 @@ func _exchanges() -> void:
 	_click(_at(3))
 	await _settle()
 	_click(Vector2(558, 308))
+	_check(world.living_info().web[3] == "graft_bolt", "no removal button at grafting station")
+	_drag(_at(3), Vector2(190, 310))
 	_check(world.living_info().web[3] == "empty" and living._grafts().any(func(g): return g[1] == "graft_bolt"), "take out Bolt")

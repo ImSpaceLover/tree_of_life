@@ -277,13 +277,13 @@ The picture is [Loom.png](../../visual/Loom.png), in the style of
  left panel          the web                       right panel
  wand and its        cells, closed ones dark       the chosen knot: picture, name,
  mana, recharge      an arrow to the next knot     what it does, its numbers here
- list of knots       cut: the next doesn't fit     < Turn    Turn >    Take it out
+ list of knots       cut: the next doesn't fit     < Turn    Turn >
  in the pouch        none: nothing is there        what each button does, step by
                                                    step, with the cost
 ```
 
-- **Drag** from the list to a cell to place, from cell to cell to move or swap, off the web
-  to take out. A click selects. Dragging an empty cell or with the right button slides the
+- **Drag** from the list to a cell to place, from cell to cell to move or swap, and back
+  to the list to take out. A drop on the background cancels. A click selects. Dragging an empty cell or with the right button slides the
   web, and holding something near the rim slides it too. This is the carrying from the
   [pouch](2026-12-28-pouch-and-loom-dragging-design.md), whose loom part this replaces.
 - **Turning:** the wheel turns what you hold, or else the knot under the cursor, by one
