@@ -7,7 +7,7 @@ use super::lights::Ideal;
 use super::spells::SavedSpells;
 use super::survival::growths::Spot;
 use super::survival::homes::{Region, Tenant};
-use super::survival::wand::{Bridge, Spell};
+use super::survival::wand::{Bridge, Spell, Wand};
 use super::survival::{goods, Station, StationKind, Survival};
 use super::*;
 use h3_engine::save::{self, read_position, write_position, Reader, SavedState};
@@ -221,9 +221,9 @@ impl World {
         self.survival = None;
         self.bridges.clear();
         if let Some(tree) = l.survival {
+            self.live_here();
             self.survival = Some(tree.survival);
             self.bridges = tree.bridges;
-            self.live_here();
         }
         self.place_bridges();
         self.engine = Engine {
@@ -433,15 +433,17 @@ struct Tree {
 impl World {
     /// Spells, stations and food by name, everything else by number.
     fn write_survival(&self, out: &mut Vec<u8>, s: &Survival) {
-        out.extend_from_slice(&s.mana.to_le_bytes());
-        out.push(s.shines as u8 | (s.ash as u8) << 1);
-        for x in s.sockets {
-            write_name(out, x.map_or("", |x| x.about().graft));
-        }
-        for x in s.quick {
-            write_name(out, x.unwrap_or(""));
-        }
         let count = |out: &mut Vec<u8>, n: usize| out.extend_from_slice(&(n as u32).to_le_bytes());
+        out.push(s.shines as u8);
+        out.push(s.selected.unwrap_or(u8::MAX));
+        count(out, s.wands.len());
+        for (own, wand) in &s.wands {
+            out.extend_from_slice(&own.to_le_bytes());
+            out.extend_from_slice(&wand.mana.to_le_bytes());
+            for x in wand.sockets {
+                write_name(out, x.map_or("", |x| x.about().graft));
+            }
+        }
         count(out, s.woke.iter().count());
         if let Some(f) = &s.woke {
             write_frame(out, f);
@@ -486,6 +488,8 @@ impl World {
 
 fn read_survival(
     r: &mut Reader<'_>,
+    version: u32,
+    containers: &mut Containers,
     is_creature: impl Fn(Entity) -> bool,
 ) -> Result<Tree, save::LoadError> {
     use save::LoadError::Corrupt;
@@ -497,16 +501,63 @@ fn read_survival(
         (on && known(&at)).then_some(at).ok_or(Corrupt)
     };
     let mut s = Survival::default();
-    s.mana = r.f64()?;
-    there((0.0..=1000.0).contains(&s.mana))?;
-    let flags = r.take(1)?[0];
-    (s.shines, s.ash) = (flags & 1 != 0, flags & 2 != 0);
-    for (i, x) in s.sockets.iter_mut().enumerate() {
-        // a spell there no longer is leaves its socket empty
-        *x = Spell::of_graft(&read_name(r)?).filter(|x| x.fits(i));
-    }
-    for x in &mut s.quick {
-        *x = goods::good(&read_name(r)?).map(|g| g.id);
+    let read_wand = |r: &mut Reader<'_>, mana: f64| -> Result<Wand, save::LoadError> {
+        there((0.0..=1000.0).contains(&mana))?;
+        let mut wand = Wand::new(mana);
+        for (i, x) in wand.sockets.iter_mut().enumerate() {
+            *x = Spell::of_graft(&read_name(r)?).filter(|x| x.fits(i));
+        }
+        Ok(wand)
+    };
+    if version == 10 {
+        let mana = r.f64()?;
+        let flags = r.take(1)?[0];
+        s.shines = flags & 1 != 0;
+        s.wands.insert(1, read_wand(r, mana)?);
+        let kinds = items::kinds();
+        let kind = kinds
+            .by_id(if flags & 2 != 0 {
+                "ash_wand"
+            } else {
+                "twig_wand"
+            })
+            .unwrap();
+        let mut bar = Container::row(items::PLACES);
+        bar.put(0, Stack { kind, n: 1, own: 1 });
+        // Quick keys named foods. Move the first matching stack, never a copy.
+        let mut quick = Vec::new();
+        for _ in 1..items::PLACES {
+            quick.push(read_name(r)?);
+        }
+        for (i, id) in quick.iter().enumerate() {
+            let Some(g) = goods::good(id).filter(|g| g.feeds != (0.0, 0.0)) else {
+                continue;
+            };
+            let Some(bag) = containers.get_mut(items::SATCHEL) else {
+                continue;
+            };
+            let Some(slot) = bag
+                .slots()
+                .iter()
+                .position(|x| x.is_some_and(|item| kinds.get(item.kind).id == g.id))
+            else {
+                continue;
+            };
+            let stack = bag.slots()[slot].unwrap();
+            bag.take_from(slot, stack.n);
+            bar.put(i + 1, stack);
+        }
+        containers.insert(items::HOTBAR, bar);
+    } else {
+        s.shines = r.take(1)?[0] != 0;
+        let place = r.take(1)?[0];
+        s.selected = (place < items::PLACES as u8).then_some(place);
+        for _ in 0..r.u32()? {
+            let own = r.u32()?;
+            let mana = r.f64()?;
+            let wand = read_wand(r, mana)?;
+            there(own != 0 && s.wands.insert(own, wand).is_none())?;
+        }
     }
     if r.u32()? > 0 {
         s.woke = Some(read_frame(r)?);
@@ -662,7 +713,12 @@ fn read(bytes: &[u8], kept: &mut Kept) -> Result<Living, save::LoadError> {
     }
     let survival = match version {
         9 => Some(skip_sketch(&mut r)?),
-        10.. => Some(read_survival(&mut r, is_creature)?),
+        10.. => Some(read_survival(
+            &mut r,
+            version,
+            &mut kept.containers,
+            is_creature,
+        )?),
         _ => None,
     };
     Ok(Living {

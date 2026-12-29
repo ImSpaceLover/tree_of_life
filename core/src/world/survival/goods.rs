@@ -69,6 +69,19 @@ const fn one(
 }
 
 pub static GOODS: &[Good] = &[
+    Good {
+        most: 1,
+        ..one(
+            "twig_wand",
+            "Twig wand",
+            "twig_wand",
+            "Casts Sever and Light",
+        )
+    },
+    Good {
+        most: 1,
+        ..one("ash_wand", "Ash wand", "ash_wand", "Takes grafts")
+    },
     raw(
         "piece_wood",
         "Wood",

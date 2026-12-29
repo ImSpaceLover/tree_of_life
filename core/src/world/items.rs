@@ -754,6 +754,7 @@ impl World {
         for e in empty {
             self.take_away(e);
         }
+        self.prepare_pockets();
     }
 }
 

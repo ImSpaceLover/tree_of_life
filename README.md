@@ -58,12 +58,11 @@ These are the defaults. **Controls** in the settings panel (Tab) binds the keys 
 | Input | Action |
 |---|---|
 | W A S D, Shift, Space | Walk, sprint, a short jump. Space also lets go of a current. |
-| Left / right mouse | The first and second spell of your wand: Sever, and later what you graft onto it |
+| Left / right mouse | Cast the held wand’s first or second spell. Either button uses one piece of food or one sip of sap per press. |
 | F | The spell that goes on all the time, off and on: Light at first |
 | E | Use the station you face |
 | I | Pouch: what you carry, what it does for you, and building a station |
-| 1 | The wand is always in your hand |
-| 2 / 3 / 4 | Eat or drink what you put there from the pouch |
+| 1–4 | Select a hotbar place. Press it again to free your hand. In the pouch, move the selected stack to that place. |
 
 The keys for settings, saving, pausing and the console below work there too.
 

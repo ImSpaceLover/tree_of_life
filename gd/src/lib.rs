@@ -453,16 +453,11 @@ impl HyperWorld {
         self.world.swap_sockets(a as usize, b as usize)
     }
 
-    /// What one of the quick keys eats: what is in this pocket, or nothing for -1.
     #[func]
-    fn set_quick(&mut self, place: i64, pocket: i64) {
-        let pocket = usize::try_from(pocket).ok();
-        self.world.set_quick(place as usize, pocket);
-    }
-
-    #[func]
-    fn eat(&mut self, place: i64) -> bool {
-        self.world.eat(place as usize)
+    fn select_place(&mut self, place: i64) {
+        if let Ok(place) = u8::try_from(place) {
+            self.world.select_place(place);
+        }
     }
 
     /// Eat or drink one piece from this cell.

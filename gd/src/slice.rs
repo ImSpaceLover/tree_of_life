@@ -10,7 +10,7 @@ use godot::classes::{
 };
 use godot::prelude::*;
 use h3core::local::LocalFrame;
-use h3core::world::items::SATCHEL;
+use h3core::world::items::{PLACES, SATCHEL};
 use h3core::world::survival::growths::{Growth, Patch, Spot, KNOWN_M, MODELS, MOSS_FAR, NEAR_M};
 use h3core::world::survival::{goods, wand, StationKind, Way};
 use h3core::world::World;
@@ -265,15 +265,30 @@ pub(crate) fn info(w: &World) -> VarDictionary {
     };
     let now = w.now();
     d.set("health", w.body_health().unwrap_or(0.0));
-    d.set("mana", s.mana);
-    d.set("most_mana", s.most_mana());
+    let used = w.wand_in_use();
+    let wand = used.and_then(|(_, own)| s.wands.get(&own));
+    d.set("mana", wand.map_or(0.0, |a| a.mana));
+    d.set("most_mana", wand.map_or(0.0, |_| s.most_mana()));
     d.set("shines", s.shines);
-    d.set("ash", s.ash);
-    let sockets = s.sockets.map(|x| x.map_or("", |x| x.about().graft));
+    let kind = used
+        .and_then(|(cell, _)| w.pocket(cell as usize))
+        .map_or("", |p| p.0);
+    d.set("wand", &GString::from(kind));
+    let sockets = wand
+        .map_or([None; 4], |a| a.sockets)
+        .map(|x| x.map_or("", |x| x.about().graft));
     d.set("sockets", &strings(sockets));
-    d.set("quick", &strings(s.quick.map(|q| q.unwrap_or(""))));
-    let counts = s.quick.map(|q| q.map_or(0, |q| w.have(q) as i32));
-    d.set("quick_n", &PackedInt32Array::from(counts.as_slice()));
+    let bar = std::array::from_fn::<_, PLACES, _>(|i| {
+        w.pocket(goods::POCKETS as usize + i).unwrap_or(("", 0))
+    });
+    d.set("bar", &strings(bar.map(|p| p.0)));
+    d.set(
+        "bar_n",
+        &PackedInt32Array::from(bar.map(|p| p.1 as i32).as_slice()),
+    );
+    d.set("place", s.selected.map_or(-1, i64::from));
+    let held = s.selected.map_or("", |i| bar[i as usize].0);
+    d.set("held", &GString::from(held));
     d.set("notice", &GString::from(s.notice_at(now)));
     let near = w.station_near().map_or("", |k| k.name());
     d.set("station", &GString::from(near));
@@ -323,7 +338,7 @@ pub(crate) fn info(w: &World) -> VarDictionary {
         Way::Current => "current",
     });
     d.set("ride", &GString::from(ride));
-    d.set("perceives", s.perceives());
+    d.set("perceives", s.perceives(w));
     let (down, _) = w.gravity_camera();
     d.set("down", Vector2::new(down[0] as f32, -down[1] as f32));
     // home, from where you stand: right, up and back (m)
@@ -358,7 +373,7 @@ pub(crate) fn threads(w: &World) -> VarDictionary {
     // each current in the camera's own hyperboloid: a place, its way, two directions aside,
     // and how far along that place is, its length, how far it is seen and how bright
     let mut currents = PackedVector4Array::new();
-    if s.perceives() {
+    if s.perceives(w) {
         let view = w.view();
         let v4 = |v: &h3core::lorentz::V4| {
             let v = view.apply(v);
@@ -385,11 +400,11 @@ pub(crate) fn threads(w: &World) -> VarDictionary {
     }
     d.set("bursts", &bursts);
     let mut life = PackedVector3Array::new();
-    if s.perceives() {
+    if s.perceives(w) {
         life.extend(w.perceived(90.0).iter().map(|p| at(&p.0)));
     }
     d.set("life", &life);
-    d.set("perceives", s.perceives());
+    d.set("perceives", s.perceives(w));
     d.set("tick", now as i64);
     d
 }
@@ -421,6 +436,7 @@ pub(crate) fn all_goods() -> VarDictionary {
         let mut one = VarDictionary::new();
         one.set("label", g.label);
         one.set("model", g.model);
+        one.set("most", g.most as i64);
         one.set("about", g.about);
         one.set("health", g.feeds.0);
         one.set("mana", g.feeds.1);

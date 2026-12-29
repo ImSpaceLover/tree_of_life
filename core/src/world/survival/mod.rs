@@ -19,7 +19,7 @@ use goods::Boons;
 use growths::Growths;
 use homes::{Region, Tenant};
 use std::collections::BTreeMap;
-use wand::{Shove, Spell, FIRST, ON_HIT, SECOND, STEADY};
+use wand::{Shove, Spell, Wand, FIRST, ON_HIT, SECOND, STEADY};
 
 /// Mana you have without any charm, and what comes back in a second.
 const MANA: f64 = 100.0;
@@ -120,14 +120,9 @@ impl Default for Moved {
 }
 
 pub struct Survival {
-    pub mana: f64,
-    /// Whether what goes on all the time does so now.
+    pub wands: BTreeMap<u32, Wand>,
+    pub selected: Option<u8>,
     pub shines: bool,
-    /// Whether the wand is the one that takes grafts.
-    pub ash: bool,
-    pub sockets: [Option<Spell>; 4],
-    /// What the keys 2 to 4 eat or drink.
-    pub quick: [Option<&'static str>; 3],
     pub stations: Vec<Station>,
     pub growths: Growths,
     pub(super) homes: BTreeMap<Region, Tenant>,
@@ -136,7 +131,8 @@ pub struct Survival {
     /// Where you woke up: a few things lie there that don't lie anywhere by chance.
     pub(super) woke: Option<Frame>,
     // none of the rest is saved
-    pub(super) ready: [u64; 4],
+    last_bolt: Option<u32>,
+    buttons: [bool; 2],
     /// When a spell was last cast.
     pub swung: u64,
     pub ride: Option<Ride>,
@@ -167,17 +163,16 @@ pub struct Survival {
 impl Default for Survival {
     fn default() -> Survival {
         Survival {
-            mana: MANA,
+            wands: BTreeMap::new(),
+            selected: Some(0),
             shines: true,
-            ash: false,
-            sockets: [Some(Spell::Sever), None, Some(Spell::Light), None],
-            quick: [None; 3],
             stations: vec![],
             growths: Growths::default(),
             homes: BTreeMap::new(),
             lit: vec![],
             woke: None,
-            ready: [0; 4],
+            last_bolt: None,
+            buttons: [false; 2],
             swung: 0,
             ride: None,
             strands: vec![],
@@ -236,24 +231,26 @@ impl Survival {
         self.notice_until = w.engine.now + NOTICE;
     }
     /// Whether you see what the others can't.
-    pub fn perceives(&self) -> bool {
-        self.shines && self.sockets[STEADY] == Some(Spell::Perception) && self.mana > 0.0
+    pub fn perceives(&self, w: &World) -> bool {
+        self.steady(w) == Some(Spell::Perception)
     }
-    fn lights(&self) -> bool {
-        self.shines && self.sockets[STEADY] == Some(Spell::Light) && self.mana > 0.0
+    fn lights(&self, w: &World) -> bool {
+        self.steady(w) == Some(Spell::Light)
+    }
+    fn steady(&self, w: &World) -> Option<Spell> {
+        let wand = &self.wands[&self.in_hand(w)?];
+        if self.shines && wand.mana > 0.0 {
+            wand.sockets[STEADY]
+        } else {
+            None
+        }
     }
     pub fn station(&self, kind: StationKind) -> impl Iterator<Item = &Station> {
         self.stations.iter().filter(move |s| s.kind == kind)
     }
 
-    /// Put `n` of something into the pouch. Food finds its way to a free quick place.
+    /// Top up an existing stack in the hotbar before the pouch.
     fn gain(&mut self, w: &mut World, id: &'static str, n: u64) -> u64 {
-        let feeds = goods::good(id).is_some_and(|g| g.feeds != (0.0, 0.0));
-        if feeds && !self.quick.contains(&Some(id)) {
-            if let Some(free) = self.quick.iter_mut().find(|q| q.is_none()) {
-                *free = Some(id);
-            }
-        }
         let kind = w.good_kind(id);
         w.give(kind, n)
     }
@@ -267,7 +264,8 @@ impl Survival {
         self.bursts.retain(|b| b.1 + 40 > now);
         self.tied
             .retain(|&e, t| *t > now && w.engine.store.alive(e));
-        if std::mem::take(&mut self.toggle) {
+        self.number_wands(w);
+        if std::mem::take(&mut self.toggle) && self.in_hand(w).is_some() {
             self.shines = !self.shines;
         }
         w.moved = Moved::default();
@@ -277,7 +275,8 @@ impl Survival {
             self.ride = None;
             self.riding = None;
             self.sail = 0;
-            self.mana = self.most_mana();
+            self.refill(w, true);
+            self.buttons = [false; 2];
             return;
         }
         if std::mem::take(&mut self.fell) {
@@ -290,24 +289,29 @@ impl Survival {
         w.engine
             .store
             .heal(w.engine.body, (HEAL_S + EMBER_S * b.heal) * TICK_S);
-        // the wand always takes a little back
-        let drain = match self.sockets[STEADY] {
-            Some(s) if self.shines => s.about().mana,
-            _ => 0.0,
-        };
-        self.mana = (self.mana + (MANA_S * (1.0 + 0.25 * b.mana) - drain) * TICK_S)
-            .clamp(0.0, self.most_mana());
+        self.refill(w, false);
         w.moved.pace = 1.0 + KNOT * b.quick;
         w.moved.weight = 1.0 - FEATHER * b.light;
         w.moved.bound = now < w.fights.bound;
         for (at, hit) in landed {
             self.landed(w, at, hit);
         }
-        if w.digging.is_some() {
-            self.cast(w, FIRST);
-        }
-        if w.fights.casting {
-            self.cast(w, SECOND);
+        let down = [w.digging.is_some(), w.fights.casting];
+        let press =
+            (down[FIRST] && !self.buttons[FIRST]) || (down[SECOND] && !self.buttons[SECOND]);
+        self.buttons = down;
+        if self.in_hand(w).is_some() {
+            if down[FIRST] {
+                self.cast(w, FIRST);
+            }
+            if down[SECOND] {
+                self.cast(w, SECOND);
+            }
+        } else if let Some(i) = self.selected.filter(|_| press) {
+            let cell = goods::POCKETS + i as u16;
+            if let Some(g) = w.pocket(cell as usize).and_then(|(id, _)| goods::good(id)) {
+                self.consume(w, g, goods::slot_of(cell));
+            }
         }
         if self.sails(now) && !w.player.grounded {
             w.moved.weight *= SAIL_WEIGHT;
@@ -433,10 +437,11 @@ impl World {
 
     /// A living tree from here on: the wand is all you have.
     pub fn start_survival(&mut self) {
+        let new = self.survival.is_none();
+        self.survival.get_or_insert_with(Survival::default);
         self.live_here();
-        if self.survival.is_none() {
+        if new {
             self.player.pitch = -0.2;
-            self.survival = Some(Survival::default());
             self.settle_at_start();
         }
     }
@@ -458,20 +463,28 @@ impl World {
     pub(super) fn live_here(&mut self) {
         self.camera.shoulder = true;
         self.third_person = true;
-        if let Some(bag) = self.items.containers.get_mut(items::SATCHEL) {
-            bag.grow(goods::RINGS);
-        }
-        if self.items.containers.get(items::HOTBAR).is_none() {
-            self.items.containers.insert(
-                items::HOTBAR,
-                h3_game::container::Container::row(items::PLACES),
-            );
-        }
+        self.prepare_pockets();
         self.wild = false;
         self.headlamp = false;
         self.free_building = false;
         self.in_tree = true;
         self.drop_beacon();
+    }
+
+    /// Also used after a load, once the saved containers and dropped items are back.
+    pub(super) fn prepare_pockets(&mut self) {
+        if self.survival.is_none() {
+            return;
+        }
+        if let Some(bag) = self.items.containers.get_mut(items::SATCHEL) {
+            bag.grow(goods::RINGS);
+        }
+        if self.items.containers.get(items::HOTBAR).is_none() {
+            let mut bar = h3_game::container::Container::row(items::PLACES);
+            bar.put(0, h3_game::items::Stack::of(self.good_kind("twig_wand"), 1));
+            self.items.containers.insert(items::HOTBAR, bar);
+        }
+        self.with_survival(|s, w| s.number_wands(w));
     }
 
     pub fn traveller_frame(&self) -> LocalFrame {
@@ -529,6 +542,14 @@ impl World {
 
     /// Turn what goes on all the time on or off.
     pub fn toggle_steady(&mut self) {
+        if self
+            .survival
+            .as_ref()
+            .and_then(|s| s.in_hand(self))
+            .is_none()
+        {
+            return;
+        }
         if let Some(s) = &mut self.survival {
             s.toggle = !s.toggle;
         }
@@ -589,12 +610,22 @@ impl World {
                 return s.build(w, kind, r);
             }
             if r.makes == "ash_wand" {
-                if s.ash {
-                    s.notice(w, "You hold an ash wand already");
+                s.number_wands(w);
+                let twig = w.good_kind("twig_wand");
+                let is_twig = |&cell: &u16| w.stack_at(cell).is_some_and(|item| item.kind == twig);
+                let cell = s
+                    .in_use(w)
+                    .map(|p| p.0)
+                    .filter(is_twig)
+                    .or_else(|| (0..goods::POCKETS + items::PLACES as u16).find(is_twig));
+                let Some(cell) = cell else {
+                    s.notice(w, "You need a twig wand");
                     return false;
-                }
+                };
+                let mut stack = w.stack_at(cell).unwrap();
+                stack.kind = w.good_kind("ash_wand");
                 w.pay(r.needs);
-                s.ash = true;
+                w.replace_stack(cell, stack);
                 s.notice(w, "The ash wand takes grafts");
                 return true;
             }
@@ -625,9 +656,10 @@ impl World {
         };
         let near = self.station_near();
         self.with_survival(|s, w| {
-            if !s.opens(w, near, socket) {
+            let Some(own) = s.opens(w, near, socket) else {
                 return false;
-            }
+            };
+            let wand = s.wands.get_mut(&own).unwrap();
             if !spell.fits(socket) {
                 s.notice(w, "It doesn't fit there");
                 return false;
@@ -635,17 +667,17 @@ impl World {
             let source = w.items.containers.get_mut(container).unwrap();
             let before = source.clone();
             source.take_from(slot as usize, 1);
-            if let Some(old) = s.sockets[socket].replace(spell) {
+            if let Some(old) = wand.sockets[socket].replace(spell) {
                 let kind = w.good_kind(old.about().graft);
                 if w.give(kind, 1) > 0 {
                     // no room for the old one: all stays as it was
-                    s.sockets[socket] = Some(old);
+                    wand.sockets[socket] = Some(old);
                     w.items.containers.insert(container, before);
                     s.notice(w, "The pouch is full");
                     return false;
                 }
             }
-            s.ready[socket] = 0;
+            wand.ready[socket] = 0;
             true
         })
     }
@@ -654,17 +686,18 @@ impl World {
     pub fn ungraft(&mut self, socket: usize) -> bool {
         let near = self.station_near();
         self.with_survival(|s, w| {
-            let Some(spell) = s.sockets.get(socket).copied().flatten() else {
+            let Some(own) = s.opens(w, near, socket) else {
                 return false;
             };
-            if !s.opens(w, near, socket) {
+            let wand = s.wands.get_mut(&own).unwrap();
+            let Some(spell) = wand.sockets[socket] else {
                 return false;
-            }
+            };
             if !w.fits(spell.about().graft, 1) {
                 s.notice(w, "The pouch is full");
                 return false;
             }
-            s.sockets[socket] = None;
+            wand.sockets[socket] = None;
             s.gain(w, spell.about().graft, 1);
             true
         })
@@ -674,40 +707,21 @@ impl World {
     pub fn swap_sockets(&mut self, a: usize, b: usize) -> bool {
         let near = self.station_near();
         self.with_survival(|s, w| {
-            if a > ON_HIT || b > ON_HIT || !s.opens(w, near, a) || !s.opens(w, near, b) {
+            let Some(own) = s.opens(w, near, a) else {
+                return false;
+            };
+            if s.opens(w, near, b).is_none() {
                 return false;
             }
+            let wand = s.wands.get_mut(&own).unwrap();
             let fits = |x: Option<Spell>, i: usize| x.is_none_or(|x| x.fits(i));
-            if !fits(s.sockets[a], b) || !fits(s.sockets[b], a) {
+            if !fits(wand.sockets[a], b) || !fits(wand.sockets[b], a) {
                 s.notice(w, "It doesn't fit there");
                 return false;
             }
-            s.sockets.swap(a, b);
+            wand.sockets.swap(a, b);
             true
         })
-    }
-
-    /// What one of the keys 2 to 4 eats: what is in this pocket.
-    pub fn set_quick(&mut self, place: usize, pocket: Option<usize>) {
-        let id = pocket.and_then(|p| Some(self.pocket(p)?.0.to_string()));
-        let Some(s) = &mut self.survival else { return };
-        let good = id.and_then(|id| goods::good(&id));
-        let good = good.filter(|g| g.feeds != (0.0, 0.0)).map(|g| g.id);
-        if place >= s.quick.len() || (pocket.is_some() && good.is_none()) {
-            return;
-        }
-        for q in &mut s.quick {
-            if *q == good {
-                *q = None;
-            }
-        }
-        s.quick[place] = good;
-    }
-
-    /// Eat or drink what is in a quick place.
-    pub fn eat(&mut self, place: usize) -> bool {
-        let quick = self.survival.as_ref().and_then(|s| *s.quick.get(place)?);
-        quick.is_some_and(|id| self.eat_good(id))
     }
 
     pub fn eat_good(&mut self, id: &str) -> bool {
@@ -728,46 +742,15 @@ impl World {
         let Some(g) = goods::good(id).filter(|g| g.feeds != (0.0, 0.0)) else {
             return false;
         };
-        let now = self.engine.now;
-        if self.is_dead() {
-            return false;
-        }
-        self.with_survival(|s, w| {
-            if now < s.ate + EAT_EVERY && s.ate > 0 {
-                return false;
-            }
-            let (health, mana) = g.feeds;
-            let hurt = w.body_health().is_some_and(|h| h < 99.5);
-            let empty = s.mana < s.most_mana() - 0.5;
-            if !(health > 0.0 && hurt || mana > 0.0 && empty) {
-                s.notice(w, "You don't need it now");
-                return false;
-            }
-            let paid = match source {
-                Some((container, slot)) => w
-                    .items
-                    .containers
-                    .get_mut(container)
-                    .is_some_and(|c| c.take_from(slot as usize, 1) == 1),
-                None => w.pay(&[(g.id, 1)]),
-            };
-            if !paid {
-                s.notice(w, &format!("No {} left", g.label.to_lowercase()));
-                return false;
-            }
-            w.engine.store.heal(w.engine.body, health);
-            s.mana = (s.mana + mana).min(s.most_mana());
-            s.ate = now;
-            true
-        })
+        self.with_survival(|s, w| s.consume(w, g, source))
     }
 
     /// The lights of the living tree besides its fruits.
     pub(super) fn slice_sources(&self) -> impl Iterator<Item = lights::Source> + '_ {
         let r_m = self.params.r_meters;
         let all = self.survival.iter().flat_map(move |s| {
-            let wand = (!self.is_dead()).then(|| {
-                let far = if s.lights() { LIGHT_M } else { EMBERS_M };
+            let wand = (!self.is_dead() && s.in_hand(self).is_some()).then(|| {
+                let far = if s.lights(self) { LIGHT_M } else { EMBERS_M };
                 lights::Source {
                     at: self.wand_tip(),
                     color: WAND_COLOR,
@@ -835,17 +818,57 @@ const WAND_COLOR: [f32; 3] = [0.95, 0.66, 0.34];
 const LIT_ID: u64 = 1 << 40;
 
 impl Survival {
-    /// Whether the station at hand can change this socket.
-    fn opens(&mut self, w: &World, near: Option<StationKind>, socket: usize) -> bool {
+    fn consume(&mut self, w: &mut World, g: &goods::Good, source: Option<(u32, u16)>) -> bool {
+        let now = w.engine.now;
+        let (health, mana) = g.feeds;
+        if w.is_dead() || g.feeds == (0.0, 0.0) || (self.ate > 0 && now < self.ate + EAT_EVERY) {
+            return false;
+        }
+        let most = self.most_mana();
+        let hurt = w.body_health().is_some_and(|h| h < 99.5);
+        let wand = self.in_use(w).and_then(|(_, n)| self.wands.get_mut(&n));
+        let empty = wand.as_ref().is_some_and(|a| a.mana < most - 0.5);
+        if !(health > 0.0 && hurt || mana > 0.0 && empty) {
+            self.notice(w, "You don't need it now");
+            return false;
+        }
+        let paid = match source {
+            Some((container, slot)) => w
+                .items
+                .containers
+                .get_mut(container)
+                .is_some_and(|c| c.take_from(slot as usize, 1) == 1),
+            None => w.pay(&[(g.id, 1)]),
+        };
+        if !paid {
+            self.notice(w, &format!("No {} left", g.label.to_lowercase()));
+            return false;
+        }
+        w.engine.store.heal(w.engine.body, health);
+        if let Some(wand) = wand {
+            wand.mana = (wand.mana + mana).min(most);
+        }
+        self.ate = now;
+        true
+    }
+
+    /// The wand this station can change.
+    fn opens(&mut self, w: &World, near: Option<StationKind>, socket: usize) -> Option<u32> {
+        let Some((cell, own)) = self.in_use(w) else {
+            self.notice(w, "Put a wand in the hotbar");
+            return None;
+        };
         let text = match near {
             None => "You need a station",
-            Some(_) if !self.ash => "The first wand can't be changed",
-            Some(StationKind::Loom) if socket <= ON_HIT => return true,
-            Some(_) if socket == SECOND => return true,
+            Some(_) if w.pocket(cell as usize) != Some(("ash_wand", 1)) => {
+                "The first wand can't be changed"
+            }
+            Some(StationKind::Loom) if socket <= ON_HIT => return Some(own),
+            Some(_) if socket == SECOND => return Some(own),
             Some(_) => "Only a loom changes that socket",
         };
         self.notice(w, text);
-        false
+        None
     }
 
     fn build(&mut self, w: &mut World, kind: StationKind, r: &goods::Recipe) -> bool {

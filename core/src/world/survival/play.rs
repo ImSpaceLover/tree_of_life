@@ -58,7 +58,7 @@ impl Bot {
 
     fn say(&self, what: &str) {
         if self.tell {
-            let s = state(&self.w);
+            let s = wand(&self.w);
             println!(
                 "{:6.1} s  {what}  (health {:.0}, mana {:.0}, deaths {})",
                 self.ticks as f64 / 60.0,
@@ -109,8 +109,13 @@ impl Bot {
         let saved = self.w.save();
         let all = |w: &World| {
             let s = state(w);
-            let bag: Vec<_> = (0..29).map(|i| w.pocket(i)).collect();
-            format!("{:?} {} {} {bag:?}", s.sockets, s.stations.len(), s.ash)
+            let bag: Vec<_> = (0..33).map(|i| w.pocket(i)).collect();
+            format!(
+                "{:?} {} {:?} {bag:?}",
+                wand(w).sockets,
+                s.stations.len(),
+                s.selected
+            )
         };
         let had = all(&self.w);
         self.w.load(&saved).unwrap();
@@ -133,7 +138,7 @@ impl Bot {
         if self.w.body_health().unwrap_or(0.0) < 60.0 && self.w.have("mushroom") > 0 {
             self.w.eat_good("mushroom");
         }
-        if state(&self.w).mana < 25.0 && self.w.have("sap") > 2 {
+        if wand(&self.w).mana < 25.0 && self.w.have("sap") > 2 {
             self.w.eat_good("sap");
         }
     }
@@ -180,11 +185,11 @@ impl Bot {
     fn fight(&mut self, at: &Position) {
         let d = self.far(at);
         let [first, second] = [FIRST, SECOND].map(|i| {
-            let s = state(&self.w);
+            let s = wand(&self.w);
             s.sockets[i] == Some(Spell::Bolt)
         });
         let bolts = first || second;
-        let mana = state(&self.w).mana;
+        let mana = wand(&self.w).mana;
         let from = self.w.eyes_now().anchor.pos();
         let clear = self.w.clear_between(&from, at);
         let range = if bolts && mana > 12.0 { 12.0 } else { 3.0 };
@@ -437,7 +442,7 @@ impl Bot {
     /// The way along the limbs to `goal`, with falls across gaps for who has Gravity.
     /// Empty if there is none.
     fn route(&self, goal: &Position) -> Vec<Leg> {
-        let gravity = state(&self.w).sockets[SECOND] == Some(Spell::Gravity);
+        let gravity = wand(&self.w).sockets[SECOND] == Some(Spell::Gravity);
         let most = if gravity { 34.0 } else { 0.0 };
         let snap = &self.w.snap;
         let r_m = self.w.params.r_meters;
@@ -581,7 +586,7 @@ impl Bot {
             // up to the edge first, until the other limb is what it sees
             let sees = self.w.sight(42.0);
             let sees = sees.is_some_and(|p| p.dist(&l.at) * r_m - l.thick * r_m < 8.0);
-            let cast = sees && s.mana > 31.0;
+            let cast = sees && wand(&self.w).mana > 31.0;
             let mut act = Act::default();
             if !sees {
                 act = self.toward(&l.at);

@@ -71,15 +71,15 @@ func _process(delta: float) -> void:
 ## Say what has come into the pouch.
 func _count(delta: float) -> void:
 	var have := {}
-	for i in info["bag"].size():
-		if info["bag"][i] != "":
-			have[info["bag"][i]] = have.get(info["bag"][i], 0) + info["bag_n"][i]
+	for i in 33:
+		var id := _id(i)
+		if id != "":
+			have[id] = have.get(id, 0) + _n(i)
 	if not _had.is_empty() or _age > 1.0:
 		for id in have:
 			var more: int = have[id] - _had.get(id, 0)
 			if more <= 0 or not goods.has(id):
 				continue
-			_keep_at_hand(id)
 			var known := _news.filter(func(n): return n[0] == id)
 			if known.is_empty():
 				_news.append([id, more, NEWS_S])
@@ -90,17 +90,6 @@ func _count(delta: float) -> void:
 	for n in _news:
 		n[2] -= delta
 	_news = _news.filter(func(n): return n[2] > 0.0)
-
-
-## The first of each thing to eat or drink goes to a free key.
-func _keep_at_hand(id: String) -> void:
-	if _had.has(id) or not _edible(id) or id in info["quick"]:
-		return
-	for j in 3:
-		if info["quick"][j] == "":
-			world.set_quick(j, info["bag"].find(id))
-			info["quick"][j] = id
-			return
 
 
 # modes ---------------------------------------------------------------------------------
@@ -135,13 +124,18 @@ func key(event: InputEvent) -> bool:
 		go(Mode.FIELD if is_open() else Mode.POUCH)
 	elif event.is_action("use") and (is_open() or info["station"] != ""):
 		go(Mode.FIELD if is_open() else {"grafting": Mode.GRAFTING, "loom": Mode.LOOM}[info["station"]])
-	elif event.is_action("hand_2") or event.is_action("hand_3") or event.is_action("hand_4"):
-		var place := 0 if event.is_action("hand_2") else 1 if event.is_action("hand_3") else 2
-		if mode == Mode.POUCH and _edible(_id(selected)):
-			world.set_quick(place, selected)
-		elif not is_open():
-			world.eat(place)
 	else:
+		for i in 4:
+			if not event.is_action("hand_%d" % (i + 1)):
+				continue
+			if mode == Mode.POUCH and _id(selected) != "":
+				var to := 29 + i
+				world.shift_pocket(selected, to, _n(selected))
+				info = world.living_info()
+				selected = to
+			elif mode == Mode.FIELD:
+				world.select_place(i)
+			return true
 		return false
 	return true
 
@@ -248,7 +242,17 @@ func _label(id: String) -> String:
 
 
 func _id(cell: int) -> String:
-	return info["bag"][cell] if cell >= 0 and cell < info["bag"].size() else ""
+	if cell < 0 or cell >= 33:
+		return ""
+	return info["bag"][cell] if cell < 29 else info["bar"][cell - 29]
+
+
+func _n(cell: int) -> int:
+	return info["bag_n"][cell] if cell < 29 else info["bar_n"][cell - 29]
+
+
+func _well(i: int) -> Vector2:
+	return Vector2(84.5 + 25.5 * i, 321)
 
 
 func _edible(id: String) -> bool:
@@ -283,18 +287,23 @@ func _draw_field(c: Control) -> void:
 	_draw_needle(c)
 	c.draw_texture(_picture("bar"), Vector2(0, 285))
 	_draw_orb(c, "health", Vector2(26, 305), info["health"] / 100.0)
-	_draw_orb(c, "mana", Vector2(180, 305), info["mana"] / info["most_mana"])
+	_draw_orb(c, "mana", Vector2(180, 305), info["mana"] / maxf(1.0, info["most_mana"]))
 	Pixels.text(c, 46, 321, "%d" % ceilf(info["health"]))
 	Pixels.text(c, 200, 321, "%d" % info["mana"])
-	_icon(_item("ash_wand" if info["ash"] else "twig_wand"), 84.5, 321, 19)
-	Pixels.text(c, 85, 334, "1", Pixels.GOLD)
-	for j in 3:
-		var id: String = info["quick"][j]
-		var x := 84.5 + 25.5 * (j + 1)
+	for i in 4:
+		var cell := 29 + i
+		var id := _id(cell)
+		var at := _well(i)
+		var chosen: bool = info["place"] == i
+		if chosen or (mode == Mode.POUCH and selected == cell):
+			c.draw_rect(Rect2(at.round() - Vector2(11, 11), Vector2(22, 22)), Pixels.GOLD if chosen else Pixels.SILK, false, 1.0)
+		if chosen:
+			Pixels.px(c, at.x - 1, 308, Pixels.GOLD, 3, 2)
 		if id != "":
-			var none: bool = info["quick_n"][j] == 0
-			_icon(_item(id), x, 321, 17, Color(0.4, 0.35, 0.4) if none else Color.WHITE)
-		Pixels.text(c, x, 334, str(j + 2), Pixels.SILK)
+			_icon(_item(id), at.x, at.y, 19 if id.ends_with("_wand") else 17)
+			if _n(cell) > 1:
+				Pixels.text(c, at.x + 7, at.y + 6, str(_n(cell)))
+		Pixels.text(c, at.x, 334, str(i + 1), Pixels.GOLD if chosen else Pixels.SILK)
 	var news := _news.slice(-5) if mode == Mode.FIELD else []
 	for i in news.size():
 		var n: Array = news[i]
@@ -308,7 +317,8 @@ func _draw_field(c: Control) -> void:
 	if mode == Mode.POUCH:
 		_draw_pouch(c)
 		return
-	_draw_sight(c)
+	if info["held"] in ["twig_wand", "ash_wand"]:
+		_draw_sight(c)
 	if info["station"] != "" or info["ride"] == "current":
 		var what := "Grafting station" if info["station"] == "grafting" else "Spider loom"
 		var label: String = "%s  %s" % [Controls.key("use"), what]
@@ -377,7 +387,7 @@ func _draw_board(c: Control) -> void:
 	c.draw_texture(_picture("loom" if loom else "bag"), Vector2(149, 3) if loom else Vector2(267, 3))
 	c.draw_circle(_middle, PANE_R, Color("170f14"))
 	_draw_threads(c, loom)
-	var near := _next.slice(7 * selected, 7 * selected + 7)
+	var near := _next.slice(7 * selected, 7 * selected + 7) if selected < 29 else PackedInt32Array()
 	var fed := _feeding(selected)
 	for i in _paths.size():
 		if _radii[i] < 1.0:
@@ -406,9 +416,10 @@ func _draw_board(c: Control) -> void:
 		if _radii[i] > 8.0:
 			for k in 7:
 				Pixels.knot(c, _sides[i][k][0])
-	for k in 7:
-		Pixels.chain(c, _sides[selected][k], Pixels.COPPER, -1.0)
-		Pixels.chain(c, _sides[selected][k], Pixels.GOLD)
+	if selected < 29:
+		for k in 7:
+			Pixels.chain(c, _sides[selected][k], Pixels.COPPER, -1.0)
+			Pixels.chain(c, _sides[selected][k], Pixels.GOLD)
 	if loom:
 		_draw_knots(c)
 	else:
@@ -510,7 +521,7 @@ func _draw_pocket(c: Control) -> void:
 		Pixels.text(c, 156, 127, "Empty pocket", Pixels.DIM)
 	else:
 		_icon(_item(id), 48.5, 130.5, 42)
-		var n: int = info["bag_n"][selected]
+		var n := _n(selected)
 		Pixels.text(c, 156, 107, _label(id) + (" x%d" % n if n > 1 else ""), Pixels.GOLD)
 		var y := 121
 		for line in Pixels.wrap(_about(id), 25):
@@ -519,13 +530,11 @@ func _draw_pocket(c: Control) -> void:
 		var last := _status(id)
 		Pixels.text(c, 130, 165, last[0], last[1])
 	_button(c, Rect2(14, 187, 74, 19), "Cancel" if _moving >= 0 else "Move", _move, _moving >= 0)
-	_button(c, Rect2(92, 187, 74, 19), "Centre", func(): _fly(_middles[selected]))
+	if selected < 29:
+		_button(c, Rect2(92, 187, 74, 19), "Centre", func(): _fly(_middles[selected]))
 	_button(c, Rect2(170, 187, 74, 19), "Home", func(): _fly(Vector2.ZERO))
 	if _edible(id):
 		_button(c, Rect2(14, 210, 74, 19), "Eat" if goods[id]["health"] > 0.0 else "Drink", func(): world.eat_pocket(selected))
-		for j in 3:
-			var on: bool = info["quick"][j] == id
-			_button(c, Rect2(92 + 52 * j, 210, 48, 19), "Key %d" % (j + 2), func(): world.set_quick(j, -1 if on else selected), on)
 
 
 func _about(id: String) -> String:
@@ -541,7 +550,7 @@ func _status(id: String) -> Array:
 		if goods[id]["mana"] > 0.0:
 			gives.append("+%d mana" % goods[id]["mana"])
 		return ["  ".join(gives), Pixels.COOL]
-	if FEEDS.has(id):
+	if FEEDS.has(id) and selected < 29:
 		var n := _feeding(selected).size()
 		return ["Works alone" if n == 0 else "Fed by %d next to it" % n, Pixels.COOL if n else Pixels.SILK]
 	if goods.has(id) and goods[id]["fits"].has(1):
@@ -582,7 +591,7 @@ func _can(r: Dictionary) -> bool:
 	for i in r["needs"].size():
 		if _have(r["needs"][i]) < r["n"][i]:
 			return false
-	return r["makes"] != "ash_wand" or not info["ash"]
+	return r["makes"] != "ash_wand" or _have("twig_wand") > 0
 
 
 func _craft(what: String) -> void:
@@ -597,8 +606,8 @@ func _craft(what: String) -> void:
 func _grafts() -> Array:
 	var out := []
 	var seen := []
-	for i in info["bag"].size():
-		var id: String = info["bag"][i]
+	for i in 33:
+		var id := _id(i)
 		if goods.has(id) and goods[id]["fits"].has(1) and id not in seen:
 			seen.append(id)
 			out.append([i, id])
@@ -633,17 +642,17 @@ func _draw_grafting(c: Control) -> void:
 		y += 10
 	_draw_needs(c, r, Vector2(502, 122), 2, 60)
 	var can := _can(r)
-	var word := "You hold one" if makes == "ash_wand" and info["ash"] else "Make it" if can else "Something is missing"
+	var word := "You need a twig wand" if makes == "ash_wand" and _have("twig_wand") == 0 else "Make it" if can else "Something is missing"
 	_button(c, Rect2(494, 178, 128, 19), word, func(): _craft(makes), can)
 	# the wand, with the one socket this station opens
 	Pixels.frame(c, Rect2(486, 214, 144, 108))
-	_icon(_item("ash_wand" if info["ash"] else "twig_wand"), 504, 231, 24)
-	Pixels.text(c, 570, 224, "Ash wand" if info["ash"] else "Twig wand", Pixels.GOLD)
-	Pixels.text(c, 570, 235, "Pick a graft" if info["ash"] else "Takes no grafts", Pixels.DIM)
+	_icon(_item(info["wand"]), 504, 231, 24)
+	Pixels.text(c, 570, 224, _label(info["wand"]) if info["wand"] != "" else "No wand", Pixels.GOLD)
+	Pixels.text(c, 570, 235, "Pick a graft" if (info["wand"] == "ash_wand") else "Takes no grafts", Pixels.DIM)
 	for s in 3:
 		var at := Rect2(494, 247 + 23 * s, 128, 21)
 		var id: String = info["sockets"][s]
-		var open: bool = s == 1 and info["ash"]
+		var open: bool = s == 1 and (info["wand"] == "ash_wand")
 		if open:
 			Pixels.box(c, at, true)
 			if id != "":
@@ -696,7 +705,7 @@ func _draw_knots(c: Control) -> void:
 	for i in _centers.size():
 		var s := _socket_at(i)
 		var at := _centers[i]
-		var id: String = ("ash_wand" if info["ash"] else "twig_wand") if i == 0 else info["sockets"][s] if s >= 0 else ""
+		var id: String = info["wand"] if i == 0 else info["sockets"][s] if s >= 0 else ""
 		if id == "":
 			if _radii[i] > 3.0:
 				var col := Pixels.GOLD if s >= 0 else Color("6b4c3c")
@@ -711,11 +720,11 @@ func _draw_loom(c: Control) -> void:
 	Pixels.frame(c, Rect2(10, 12, 134, 279))
 	Pixels.text(c, 77, 23, "Spider loom", Pixels.GOLD, 8)
 	Pixels.rule(c, 20, 36, 114)
-	_icon(_item("ash_wand" if info["ash"] else "twig_wand"), 34, 57, 31)
-	Pixels.text(c, 94, 49, "Ash wand" if info["ash"] else "Twig wand")
-	Pixels.text(c, 94, 62, "Docked" if info["ash"] else "Cannot be woven", Pixels.COOL if info["ash"] else Pixels.SPARK)
+	_icon(_item(info["wand"]), 34, 57, 31)
+	Pixels.text(c, 94, 49, _label(info["wand"]) if info["wand"] != "" else "No wand")
+	Pixels.text(c, 94, 62, "Docked" if (info["wand"] == "ash_wand") else "Cannot be woven", Pixels.COOL if (info["wand"] == "ash_wand") else Pixels.SPARK)
 	Pixels.rule(c, 20, 77, 114)
-	Pixels.text(c, 77, 86, "Pick a graft" if info["ash"] else "Make an ash wand", Pixels.DIM)
+	Pixels.text(c, 77, 86, "Pick a graft" if (info["wand"] == "ash_wand") else "Make an ash wand", Pixels.DIM)
 	var grafts := _grafts()
 	for i in mini(grafts.size(), 7):
 		var g: Array = grafts[i]
@@ -789,7 +798,7 @@ func pick(cell: int) -> void:
 			_moving = -1
 		_socket = s
 	elif _moving >= 0:
-		world.shift_pocket(_moving, cell, info["bag_n"][_moving])
+		world.shift_pocket(_moving, cell, _n(_moving))
 		_moving = -1
 	selected = cell
 

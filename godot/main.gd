@@ -87,7 +87,7 @@ func _process(delta: float) -> void:
 	if world == null or not world.is_living():
 		return
 	var s: Dictionary = world.living_info()
-	wick.hold("ash_wand" if s["ash"] else "twig_wand")
+	wick.hold(s["held"])
 	wick.pose(s["pace"], s["grounded"], s["swung"], delta)
 
 

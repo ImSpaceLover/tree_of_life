@@ -4,8 +4,126 @@
 
 use super::super::*;
 use super::growths::Spot;
-use super::{Ride, Survival, Way};
+use super::{goods::POCKETS, Ride, Survival, Way};
 use h3_engine::query::{dir_of, Probe};
+use h3_game::items::Stack;
+
+/// A wand keeps its spells and mana wherever the stack goes.
+#[derive(Clone, Debug)]
+pub struct Wand {
+    pub mana: f64,
+    pub sockets: [Option<Spell>; 4],
+    pub(super) ready: [u64; 4],
+}
+
+impl Wand {
+    pub fn new(mana: f64) -> Self {
+        Self {
+            mana,
+            sockets: [Some(Spell::Sever), None, Some(Spell::Light), None],
+            ready: [0; 4],
+        }
+    }
+}
+
+impl World {
+    pub fn select_place(&mut self, place: u8) {
+        if place as usize >= items::PLACES || self.is_dead() {
+            return;
+        }
+        if let Some(s) = &mut self.survival {
+            s.selected = (s.selected != Some(place)).then_some(place);
+        }
+    }
+
+    pub fn held(&self) -> Option<Stack> {
+        self.stack_at(POCKETS + self.survival.as_ref()?.selected? as u16)
+    }
+
+    pub fn wand_in_use(&self) -> Option<(u16, u32)> {
+        self.survival.as_ref()?.in_use(self)
+    }
+
+    pub(super) fn stack_at(&self, cell: u16) -> Option<Stack> {
+        let (id, slot) = super::goods::slot_of(cell)?;
+        *self.items.containers.get(id)?.slots().get(slot as usize)?
+    }
+
+    pub(super) fn replace_stack(&mut self, cell: u16, stack: Stack) {
+        let (id, slot) = super::goods::slot_of(cell).unwrap();
+        let c = self.items.containers.get_mut(id).unwrap();
+        c.take_from(slot as usize, u64::MAX);
+        c.put(slot as usize, stack);
+    }
+}
+
+impl Survival {
+    fn on_bar(&self, w: &World, i: u8) -> Option<(u16, u32)> {
+        let cell = POCKETS + i as u16;
+        let stack = w.stack_at(cell)?;
+        self.wands
+            .contains_key(&stack.own)
+            .then_some((cell, stack.own))
+    }
+
+    pub(super) fn in_hand(&self, w: &World) -> Option<u32> {
+        Some(self.on_bar(w, self.selected?)?.1)
+    }
+
+    pub(super) fn in_use(&self, w: &World) -> Option<(u16, u32)> {
+        self.selected
+            .and_then(|i| self.on_bar(w, i))
+            .or_else(|| (0..items::PLACES as u8).find_map(|i| self.on_bar(w, i)))
+    }
+
+    /// The console and older saves can supply wands without a number.
+    pub(super) fn number_wands(&mut self, w: &mut World) {
+        let twig = w.good_kind("twig_wand");
+        let ash = w.good_kind("ash_wand");
+        let mut assign = |stack: &mut Stack| {
+            if (stack.kind == twig || stack.kind == ash) && !self.wands.contains_key(&stack.own) {
+                let mut n = 1;
+                while self.wands.contains_key(&n) {
+                    n += 1;
+                }
+                self.wands.insert(n, Wand::new(super::MANA));
+                stack.own = n;
+            }
+        };
+        for cell in 0..POCKETS + items::PLACES as u16 {
+            if let Some(mut item) = w.stack_at(cell) {
+                let old = item.own;
+                assign(&mut item);
+                if old != item.own {
+                    w.replace_stack(cell, item);
+                }
+            }
+        }
+        for item in w.items.lying.values_mut() {
+            assign(&mut item.stack);
+        }
+    }
+
+    pub(super) fn refill(&mut self, w: &World, dead: bool) {
+        let most = self.most_mana();
+        for place in 0..items::PLACES as u8 {
+            let Some((_, n)) = self.on_bar(w, place) else {
+                continue;
+            };
+            let wand = self.wands.get_mut(&n).unwrap();
+            let drain = match wand.sockets[STEADY] {
+                Some(spell) if self.selected == Some(place) && self.shines => spell.about().mana,
+                _ => 0.0,
+            };
+            let gain = super::MANA_S * (1.0 + 0.25 * self.boons.mana);
+            wand.mana = if dead {
+                most
+            } else {
+                (wand.mana + (gain - drain) * TICK_S).clamp(0.0, most)
+            };
+        }
+    }
+}
 
 /// The sockets.
 pub const FIRST: usize = 0;
@@ -233,14 +351,16 @@ impl Survival {
     /// Cast what is in a socket, if it is time and there is mana for it.
     pub(super) fn cast(&mut self, w: &mut World, socket: usize) {
         let now = w.engine.now;
-        let Some(spell) = self.sockets[socket] else {
+        let Some(own) = self.in_hand(w) else { return };
+        let wand = &self.wands[&own];
+        let Some(spell) = wand.sockets[socket] else {
             return;
         };
-        if now < self.ready[socket] {
+        if now < wand.ready[socket] {
             return;
         }
         let about = spell.about();
-        if self.mana < about.mana {
+        if wand.mana < about.mana {
             if spell != Spell::Sever || self.target(w).is_some() {
                 self.notice(w, "Not enough mana");
             }
@@ -277,15 +397,21 @@ impl Survival {
             Spell::Light | Spell::Perception => false,
         };
         if done {
-            self.mana -= about.mana;
-            self.ready[socket] = now + about.every;
+            if spell == Spell::Bolt {
+                self.last_bolt = Some(own);
+            }
+            let wand = self.wands.get_mut(&own).unwrap();
+            wand.mana -= about.mana;
+            wand.ready[socket] = now + about.every;
             self.swung = now;
         }
     }
 
     /// A bolt landed: do what the last socket says.
     pub(super) fn landed(&mut self, w: &mut World, at: Position, hit: Option<Entity>) {
-        let Some(spell) = self.sockets[ON_HIT] else {
+        let Some(own) = self.last_bolt else { return };
+        let wand = &self.wands[&own];
+        let Some(spell) = wand.sockets[ON_HIT] else {
             return;
         };
         let mana = if spell == Spell::Light {
@@ -293,7 +419,7 @@ impl Survival {
         } else {
             spell.about().mana
         };
-        if self.mana < mana {
+        if wand.mana < mana {
             return;
         }
         let hit = hit.filter(|&e| w.engine.store.alive(e));
@@ -316,7 +442,7 @@ impl Survival {
             Spell::Bolt | Spell::Perception | Spell::Sail => false,
         };
         if done {
-            self.mana -= mana;
+            self.wands.get_mut(&own).unwrap().mana -= mana;
         }
     }
 

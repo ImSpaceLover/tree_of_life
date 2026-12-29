@@ -87,10 +87,16 @@ pub(super) fn state(w: &World) -> &Survival {
 
 /// Put a spell right into a socket, with all the mana there is.
 pub(super) fn hold(w: &mut World, socket: usize, spell: Spell) {
+    let (cell, own) = w.wand_in_use().unwrap();
+    let mut stack = w.held().unwrap();
+    stack.kind = w.good_kind("ash_wand");
+    w.replace_stack(cell, stack);
     let s = w.survival.as_mut().unwrap();
-    (s.sockets[socket], s.ash) = (Some(spell), true);
-    s.ready = [0; 4];
-    s.mana = s.most_mana();
+    let mana = s.most_mana();
+    let wand = s.wands.get_mut(&own).unwrap();
+    wand.sockets[socket] = Some(spell);
+    wand.ready = [0; 4];
+    wand.mana = mana;
 }
 
 pub(super) fn notice(w: &World) -> String {
@@ -207,9 +213,9 @@ fn sever_takes_a_growth_once_and_a_save_keeps_it() {
     let (spot, index, at) = nearest(&w, "twig");
     go_to(&mut w, &at);
     assert!(state(&w).target(&w).is_some());
-    let mana = state(&w).mana;
+    let mana = wand(&w).mana;
     press(&mut w, true);
-    assert!(state(&w).mana < mana - 3.0);
+    assert!(wand(&w).mana < mana - 3.0);
     let wood = w.have("piece_wood");
     assert!(wood > 0, "{:?}", notice(&w));
     assert!(state(&w).growths.is_cut(&spot, index));
@@ -257,7 +263,7 @@ fn you_make_a_station_a_wand_and_a_graft() {
     assert_eq!(w.have("graft_bolt"), 0);
     assert!(!w.ungraft(FIRST), "only a loom does that");
     assert_eq!(
-        state(&w).sockets,
+        wand(&w).sockets,
         [
             Some(Spell::Sever),
             Some(Spell::Bolt),
@@ -304,9 +310,9 @@ fn you_make_a_station_a_wand_and_a_graft() {
     assert!(w.ungraft(ON_HIT));
     assert_eq!(w.have("graft_sever"), 1);
     let saved = w.save();
-    let sockets = state(&w).sockets;
+    let sockets = wand(&w).sockets;
     w.load(&saved).unwrap();
-    assert_eq!((state(&w).sockets, state(&w).stations.len()), (sockets, 2));
+    assert_eq!((wand(&w).sockets, state(&w).stations.len()), (sockets, 2));
 }
 
 #[test]
@@ -351,7 +357,14 @@ fn a_bridge_grows_and_holds_you() {
     press(&mut w, false);
     assert!(notice(&w).contains("wood"));
     give(&mut w, "piece_wood", 2);
-    w.survival.as_mut().unwrap().ready = [0; 4];
+    let own = w.held().unwrap().own;
+    w.survival
+        .as_mut()
+        .unwrap()
+        .wands
+        .get_mut(&own)
+        .unwrap()
+        .ready = [0; 4];
     w.player.pitch = 0.75;
     press(&mut w, false);
     assert_eq!((w.bridges.len(), w.have("piece_wood")), (1, 0));
@@ -549,12 +562,12 @@ fn charms_work_from_the_pouch_and_food_from_the_keys() {
     w.engine.store.damage(body, 40.0);
     give(&mut w, "fruit", 2);
     let pocket = (0..29).find(|&i| w.pocket(i).is_some_and(|p| p.0 == "fruit"));
-    w.set_quick(1, pocket);
+    w.shift_pocket(pocket.unwrap() as u16, 30, 2);
     let had = w.body_health().unwrap();
-    assert!(w.eat(1), "{}", notice(&w));
+    assert!(w.eat_pocket(30), "{}", notice(&w));
     assert!(w.body_health().unwrap() > had + 20.0);
     assert_eq!(w.have("fruit"), 1);
-    assert!(!w.eat(1), "not twice in one bite");
+    assert!(!w.eat_pocket(30), "not twice in one bite");
 }
 
 #[test]
@@ -862,12 +875,12 @@ fn crafting_pays_from_the_pouch_first() {
     let wood = (0..29)
         .find(|&i| w.pocket(i) == Some(("piece_wood", 6)))
         .unwrap();
-    w.shift_pocket(wood as u16, 29, 3);
+    w.shift_pocket(wood as u16, 30, 3);
     assert_eq!(w.pocket(wood), Some(("piece_wood", 3)));
-    assert_eq!(w.pocket(29), Some(("piece_wood", 3)));
+    assert_eq!(w.pocket(30), Some(("piece_wood", 3)));
     assert!(w.pay(&[("piece_wood", 4)]));
     assert_eq!(w.pocket(wood), None);
-    assert_eq!(w.pocket(29), Some(("piece_wood", 2)));
+    assert_eq!(w.pocket(30), Some(("piece_wood", 2)));
 }
 
 #[test]
@@ -886,4 +899,232 @@ fn grafting_spends_the_actual_stack() {
     assert_eq!(w.pocket(31), None);
     assert_eq!(w.pocket(0), Some(("graft_bolt", 1)));
     assert_eq!(w.have("graft_bolt"), 1);
+}
+
+pub(super) fn wand(w: &World) -> &Wand {
+    &state(w).wands[&w.held().unwrap().own]
+}
+
+fn set_mana(w: &mut World, mana: f64) {
+    let own = w.held().unwrap().own;
+    w.survival
+        .as_mut()
+        .unwrap()
+        .wands
+        .get_mut(&own)
+        .unwrap()
+        .mana = mana;
+}
+
+#[test]
+fn you_start_with_a_wand_in_your_hand() {
+    let w = branch();
+    assert_eq!(w.pocket(29), Some(("twig_wand", 1)));
+    assert_eq!(state(&w).selected, Some(0));
+    assert_ne!(w.held().unwrap().own, 0);
+    assert_eq!(wand(&w).mana, 100.0);
+    assert_eq!(
+        wand(&w).sockets,
+        [Some(Spell::Sever), None, Some(Spell::Light), None]
+    );
+}
+
+#[test]
+fn only_what_you_hold_acts() {
+    let mut w = branch();
+    alone(&mut w);
+    let (spot, i, at) = nearest(&w, "twig");
+    go_to(&mut w, &at);
+    let lights = w.slice_sources().count();
+    w.select_place(1);
+    assert!(w.held().is_none());
+    assert!(!state(&w).lights(&w) && !state(&w).perceives(&w));
+    assert_eq!(w.slice_sources().count() + 1, lights);
+    w.toggle_steady();
+    press(&mut w, true);
+    assert!(!state(&w).growths.is_cut(&spot, i));
+    assert!(state(&w).shines);
+    w.select_place(0);
+    press(&mut w, true);
+    assert!(state(&w).growths.is_cut(&spot, i));
+    w.select_place(0);
+    assert_eq!(state(&w).selected, None);
+    assert!(w.held().is_none());
+}
+
+#[test]
+fn a_press_eats_one() {
+    let mut w = branch();
+    alone(&mut w);
+    w.hurt(w.engine.body, 40.0);
+    give(&mut w, "mushroom", 3);
+    w.shift_pocket(0, 30, 3);
+    w.select_place(1);
+    for _ in 0..120 {
+        press(&mut w, true);
+    }
+    assert_eq!(w.have("mushroom"), 2);
+    run(&mut w, 1);
+    press(&mut w, true);
+    assert_eq!(w.have("mushroom"), 1);
+    run(&mut w, 32);
+    press(&mut w, false);
+    assert!(w.held().is_none());
+}
+
+#[test]
+fn wands_fill_in_the_hotbar_only() {
+    let mut w = branch();
+    alone(&mut w);
+    give(&mut w, "ash_wand", 1);
+    run(&mut w, 1);
+    for item in w.survival.as_mut().unwrap().wands.values_mut() {
+        item.mana = 10.0;
+    }
+    let first = w.held().unwrap().own;
+    w.select_place(1);
+    run(&mut w, 60);
+    assert_eq!(state(&w).wands.len(), 2);
+    for (&id, item) in &state(&w).wands {
+        let expected = if id == first { 13.0 } else { 10.0 };
+        assert!((item.mana - expected).abs() < 1e-8);
+    }
+}
+
+#[test]
+fn it_may_go_while_you_use_it() {
+    let mut w = branch();
+    alone(&mut w);
+    hold(&mut w, FIRST, Spell::Bolt);
+    press(&mut w, true);
+    let own = w.held().unwrap().own;
+    let mana = wand(&w).mana;
+    w.shift_pocket(29, 0, 1);
+    for _ in 0..60 {
+        press(&mut w, true);
+    }
+    assert!(w.held().is_none());
+    assert_eq!(state(&w).wands[&own].mana, mana);
+}
+
+#[test]
+fn sap_fills_the_wand_in_use() {
+    let mut w = branch();
+    alone(&mut w);
+    set_mana(&mut w, 30.0);
+    give(&mut w, "sap", 3);
+    w.shift_pocket(0, 30, 2);
+    w.select_place(1);
+    press(&mut w, true);
+    assert_eq!(w.pocket(30), Some(("sap", 1)));
+    assert_eq!(w.pocket(0), Some(("sap", 1)));
+    let (cell, own) = w.wand_in_use().unwrap();
+    assert_eq!(cell, 29);
+    assert!((state(&w).wands[&own].mana - 50.0).abs() < 0.1);
+}
+
+#[test]
+fn the_last_save_before_the_hotbar_opens() {
+    let mut w = branch();
+    w.load(include_bytes!("../../../tests/data/world-living10.sav"))
+        .unwrap();
+    assert_eq!(state(&w).selected, Some(0));
+    assert_eq!(w.pocket(29), Some(("ash_wand", 1)));
+    assert_eq!(wand(&w).mana, 61.0);
+    assert_eq!(
+        wand(&w).sockets,
+        [Spell::Sever, Spell::Bolt, Spell::Light, Spell::Silk].map(Some)
+    );
+    assert_eq!(w.pocket(30), Some(("sap", 12)));
+    assert_eq!(w.pocket(31), None);
+    assert_eq!(w.pocket(32), Some(("mushroom", 3)));
+    assert_eq!((w.pocket(3), w.pocket(9)), (None, None));
+}
+
+#[test]
+fn an_ash_wand_grows_from_a_twig_wand() {
+    let mut w = branch();
+    alone(&mut w);
+    let frame = w.traveller_frame().anchor;
+    w.survival.as_mut().unwrap().stations.push(Station {
+        kind: StationKind::Grafting,
+        frame,
+    });
+    for &(id, n) in goods::recipe("ash_wand").unwrap().needs {
+        give(&mut w, id, 3 * n);
+    }
+    give(&mut w, "twig_wand", 1);
+    run(&mut w, 1);
+    set_mana(&mut w, 37.0);
+    let own = w.held().unwrap().own;
+    let sockets = wand(&w).sockets;
+    assert!(w.craft("ash_wand"));
+    assert_eq!(w.pocket(29), Some(("ash_wand", 1)));
+    assert_eq!(w.held().unwrap().own, own);
+    assert_eq!((wand(&w).mana, wand(&w).sockets), (37.0, sockets));
+    assert!(w.craft("ash_wand"));
+    assert_eq!(w.have("ash_wand"), 2);
+    assert!(!w.craft("ash_wand"));
+    assert_eq!(notice(&w), "You need a twig wand");
+    assert_eq!(w.have("amber"), 1);
+}
+
+#[test]
+fn a_dropped_wand_keeps_what_it_is() {
+    let mut w = branch();
+    alone(&mut w);
+    hold(&mut w, FIRST, Spell::Bolt);
+    set_mana(&mut w, 40.0);
+    let own = w.held().unwrap().own;
+    give(&mut w, "ash_wand", 1);
+    run(&mut w, 1);
+    set_mana(&mut w, 40.0);
+    assert_eq!(w.drop_pocket(29, 1), 1);
+    assert_eq!(w.drop_pocket(0, 1), 1);
+    assert!(w.wand_in_use().is_none());
+    press(&mut w, true);
+    assert_eq!(w.items.lying.len(), 2);
+    let body = w.body_at();
+    for l in w.items.lying.values_mut() {
+        l.thrown = false;
+        l.frame.anchor = body;
+        l.still = true;
+    }
+    run(&mut w, 10);
+    assert_eq!(w.have("ash_wand"), 2);
+    assert!(w.wand_in_use().is_none());
+    let bag = w.items.satchel().unwrap().slots();
+    assert_ne!(bag[0].unwrap().own, bag[1].unwrap().own);
+    assert!(bag.iter().flatten().any(|a| a.own == own));
+    assert_eq!(state(&w).wands[&own].mana, 40.0);
+    assert_eq!(state(&w).wands[&own].sockets[FIRST], Some(Spell::Bolt));
+}
+
+#[test]
+fn a_save_keeps_every_wand() {
+    let mut w = branch();
+    alone(&mut w);
+    hold(&mut w, SECOND, Spell::Bolt);
+    give(&mut w, "twig_wand", 2);
+    run(&mut w, 1);
+    for (&id, wand) in &mut w.survival.as_mut().unwrap().wands {
+        wand.mana = 30.0 + f64::from(id);
+    }
+    w.select_place(0);
+    assert_eq!(w.drop_pocket(0, 1), 1);
+    let all = |w: &World| {
+        let wands: Vec<_> = state(w)
+            .wands
+            .iter()
+            .map(|(&id, a)| (id, a.mana, a.sockets))
+            .collect();
+        let ground: Vec<_> = w.items.lying.values().map(|l| l.stack).collect();
+        (wands, ground, w.containers().clone(), state(w).selected)
+    };
+    let before = all(&w);
+    assert_eq!(before.0.len(), 3);
+    assert_eq!(before.3, None);
+    let saved = w.save();
+    w.load(&saved).unwrap();
+    assert_eq!(all(&w), before);
 }

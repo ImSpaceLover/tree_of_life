@@ -8,7 +8,7 @@ const PATH := "user://controls.cfg"
 ## What only the living tree has, and what only the open worlds have: the two can share
 ## a key.
 const LIVING := ["pouch", "use", "steady"]
-const OPEN := ["fly", "grapple", "reel_fast", "brake", "down", "brush_size", "hand_1", "cast", "headlamp", "lamp",
+const OPEN := ["fly", "grapple", "reel_fast", "brake", "down", "brush_size", "cast", "headlamp", "lamp",
 	"carry_lamp", "sun", "set_home", "spectator", "collision_view"]
 
 # action, label, default keys and mouse buttons. The extension reads most of them
@@ -28,10 +28,10 @@ const ACTIONS := [
 	["dig", "First spell of the wand, dig (hold)", [MOUSE_BUTTON_LEFT]],
 	["fill", "Second spell of the wand, build up (hold)", [MOUSE_BUTTON_RIGHT]],
 	["brush_size", "Wheel changes the digging spell (hold)", [KEY_CTRL]],
-	["hand_1", "First digging spell", [KEY_1]],
-	["hand_2", "Eat or drink, second digging spell", [KEY_2]],
-	["hand_3", "Eat or drink, third digging spell", [KEY_3]],
-	["hand_4", "Eat or drink, fourth digging spell", [KEY_4]],
+	["hand_1", "Hotbar, first place, first digging spell", [KEY_1]],
+	["hand_2", "Hotbar, second place, second digging spell", [KEY_2]],
+	["hand_3", "Hotbar, third place, third digging spell", [KEY_3]],
+	["hand_4", "Hotbar, fourth place, fourth digging spell", [KEY_4]],
 	["pouch", "Open the pouch", [KEY_I]],
 	["use", "Use a station", [KEY_E]],
 	["steady", "Wand's light on or off", [KEY_F]],

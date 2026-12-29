@@ -90,19 +90,18 @@ bark fragments, dried roots, insect legs, tiny mushrooms.
 
 ## You
 
-- **Health and mana, nothing else.** Food heals, sap refills the wand. Mana
-  always comes back a little, and an empty wand still glows weakly.
+- **Health and mana, nothing else.** Food heals, sap refills the wand. Wands refill only in the hotbar. An empty wand glows weakly while held.
 - **Moving:** walk, run, a short jump, and steps over small ledges, on any
   side of a branch.
-- **Keys:** left mouse is the primary spell, right mouse the secondary, `F`
-  turns the continuous one on and off, `E` uses a station, `I` opens the
-  pouch, `1` is the wand, `2`–`4` eat or drink what you put there.
+- **Keys.** Press 1–4 to select a place, or press the selected key again to free your hand. Left and right cast the held wand’s two spells. Either button eats or drinks one piece per press. F toggles the held wand’s continuous spell. E uses a station and I opens the pouch.
+- **Hotbar.** All four places accept any item. Select a stack in the pouch and press 1–4 to move it. Pickups top up hotbar stacks before filling pockets. Crafting spends from pockets first. Charms only work in pockets. Death leaves both containers intact.
+
 
 ---
 
 ## Wand and spells
 
-The first wand holds Light and Sever and can't be changed. At the grafting
+You start with a twig wand selected in place 1. It holds Light and Sever and cannot be changed. Each wand keeps its own spells and mana even when dropped. Only a held wand casts. Sap and stations use the held wand or the first wand in the hotbar. At the grafting
 station it becomes the **ash wand**, with four sockets that never move:
 
 | Socket | When it acts |
