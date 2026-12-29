@@ -518,6 +518,84 @@ pub fn trace(web: &Web, kind: &WandKind, button: Button) -> Trace {
     t.every = longest + shot.recharge(kind);
     t
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum No {
+    Closed,
+    CastType,
+    Nothing,
+    PouchFull,
+}
+
+impl Web {
+    fn placed(&mut self, cell: u16) -> Result<&mut Placed, No> {
+        self.cells
+            .get_mut(cell as usize)
+            .ok_or(No::Closed)?
+            .as_mut()
+            .ok_or(No::Nothing)
+    }
+
+    fn movable(&self, kind: &WandKind, cell: u16) -> Result<usize, No> {
+        if !kind.open.contains(&cell) {
+            return Err(No::Closed);
+        }
+        let i = cell as usize;
+        if matches!(
+            self.cells[i],
+            Some(Placed {
+                knot: Knot::Cast(_),
+                ..
+            })
+        ) {
+            return Err(No::CastType);
+        }
+        Ok(i)
+    }
+
+    pub fn put(&mut self, kind: &WandKind, cell: u16, knot: Knot) -> Result<Option<Knot>, No> {
+        let i = self.movable(kind, cell)?;
+        if matches!(knot, Knot::Cast(_)) {
+            return Err(No::CastType);
+        }
+        Ok(self.cells[i]
+            .replace(Placed { knot, side: 0 })
+            .map(|old| old.knot))
+    }
+
+    pub fn move_to(&mut self, kind: &WandKind, from: u16, to: u16) -> Result<(), No> {
+        let a = self.movable(kind, from)?;
+        let b = self.movable(kind, to)?;
+        self.cells[a].ok_or(No::Nothing)?;
+        self.cells.swap(a, b);
+        Ok(())
+    }
+
+    pub fn take(&mut self, cell: u16) -> Result<Knot, No> {
+        let knot = self.placed(cell)?.knot;
+        if matches!(knot, Knot::Cast(_)) {
+            return Err(No::CastType);
+        }
+        self.cells[cell as usize] = None;
+        Ok(knot)
+    }
+
+    pub fn turn(&mut self, cell: u16, by: i8) -> Result<(), No> {
+        let p = self.placed(cell)?;
+        p.side = (i16::from(p.side) + i16::from(by)).rem_euclid(7) as u8;
+        Ok(())
+    }
+
+    /// The grafting station keeps the knot's direction, even when emptied.
+    pub fn exchange(&mut self, cell: u16, knot: Option<Knot>) -> Result<Option<Knot>, No> {
+        let p = self.placed(cell)?;
+        if matches!(p.knot, Knot::Cast(_)) || matches!(knot, Some(Knot::Cast(_))) {
+            return Err(No::CastType);
+        }
+        let old = std::mem::replace(&mut p.knot, knot.unwrap_or(Knot::Empty));
+        Ok((old != Knot::Empty).then_some(old))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -877,5 +955,95 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_new_knot_points_inward() {
+        let mut w = Web::first();
+        assert_eq!(w.put(&KINDS[0], 3, Fork), Ok(None));
+        assert_eq!(
+            w.cells[3],
+            Some(Placed {
+                knot: Fork,
+                side: 0
+            })
+        );
+        assert_eq!(w.put(&KINDS[0], 2, M(Heavy)), Ok(Some(S(Sever))));
+        assert_eq!(
+            w.cells[2],
+            Some(Placed {
+                knot: M(Heavy),
+                side: 0
+            })
+        );
+    }
+    #[test]
+    fn moving_keeps_the_side() {
+        let mut w = web(&[(2, S(Sever), 3), (0, Fork, 6)]);
+        let old = w.clone();
+        w.move_to(&KINDS[0], 2, 4).unwrap();
+        assert_eq!(w.cells[4], old.cells[2]);
+        assert_eq!(w.cells[2], None);
+        w.move_to(&KINDS[0], 0, 4).unwrap();
+        assert_eq!(w.cells[4], old.cells[0]);
+        assert_eq!(w.cells[0], old.cells[2]);
+    }
+    #[test]
+    fn cast_types_only_turn() {
+        let mut w = Web::first();
+        w.grow_into_ash();
+        for cell in [1, 5, 17] {
+            let before = w.clone();
+            assert_eq!(w.put(&KINDS[1], cell, Empty), Err(No::CastType));
+            assert_eq!(w.move_to(&KINDS[1], cell, 2), Err(No::CastType));
+            assert_eq!(w.move_to(&KINDS[1], 2, cell), Err(No::CastType));
+            assert_eq!(w.take(cell), Err(No::CastType));
+            assert_eq!(w.exchange(cell, None), Err(No::CastType));
+            assert_eq!(w, before);
+            w.turn(cell, 1).unwrap();
+            assert_ne!(w, before);
+        }
+    }
+    #[test]
+    fn closed_cells_take_nothing() {
+        let mut w = Web::first();
+        for (i, c) in [(1, 12), (0, 8), (1, 29), (0, u16::MAX)] {
+            assert_eq!(w.put(&KINDS[i], c, Hatch), Err(No::Closed));
+            assert_eq!(w.move_to(&KINDS[i], 2, c), Err(No::Closed));
+            assert_eq!(w, Web::first());
+        }
+    }
+    #[test]
+    fn turning_goes_round() {
+        let mut w = web(&[(0, Empty, 0)]);
+        for _ in 0..7 {
+            w.turn(0, 1).unwrap();
+        }
+        assert_eq!(w.cells[0].unwrap().side, 0);
+        w.turn(0, -1).unwrap();
+        assert_eq!(w.cells[0].unwrap().side, 6);
+    }
+    #[test]
+    fn exchange_keeps_place_and_side() {
+        let mut w = Web::first();
+        assert_eq!(w.exchange(2, None), Ok(Some(S(Sever))));
+        assert_eq!(
+            w.cells[2],
+            Some(Placed {
+                knot: Empty,
+                side: 3
+            })
+        );
+        assert_eq!(w.exchange(2, Some(Fork)), Ok(None));
+        assert_eq!(
+            w.cells[2],
+            Some(Placed {
+                knot: Fork,
+                side: 3
+            })
+        );
+        assert_eq!(w.exchange(3, Some(Hatch)), Err(No::Nothing));
+        assert_eq!(w.take(2), Ok(Fork));
+        assert_eq!(w.cells[2], None);
     }
 }
