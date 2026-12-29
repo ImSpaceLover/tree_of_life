@@ -1,6 +1,6 @@
 //! What grows and lies on the bark: every patch of it, about 4 m wide, has growths of its
-//! own, worked out from its branch and the seed. They need no memory. Only what you cut is
-//! remembered, until it has grown back.
+//! own, worked out from its branch and the seed. They need no memory. Only damage and cuts
+//! are remembered until healing or regrowth.
 
 use super::super::*;
 use super::currents::{Streams, GREENER};
@@ -321,6 +321,15 @@ impl Hurt {
     }
 }
 
+/// Damage to show on a loaded growth, with the time since impact in seconds.
+pub struct Wound {
+    pub spot: Spot,
+    pub index: u8,
+    pub model: u8,
+    pub share: f32,
+    pub since: f32,
+}
+
 /// A growth was hit.
 #[derive(Clone, Copy, Debug)]
 pub struct Hit {
@@ -375,6 +384,30 @@ impl Growths {
     pub fn lost(&self, spot: Spot, index: u8, now: u64) -> f64 {
         self.hurt.get(&(spot, index)).map_or(0.0, |h| h.left(now))
     }
+    /// Newest first so each model can keep its most recent hits.
+    pub fn wounds(&self, now: u64) -> Vec<Wound> {
+        let mut wounds: Vec<_> = self
+            .hurt
+            .iter()
+            .filter_map(|(&(spot, index), hurt)| {
+                let lost = hurt.left(now);
+                if lost <= 0. && now >= hurt.at + SHOWN {
+                    return None;
+                }
+                let g = self.get(&spot)?.growths.iter().find(|g| g.index == index)?;
+                Some(Wound {
+                    spot,
+                    index,
+                    model: g.model,
+                    share: (lost / g.prefab().health) as f32,
+                    since: (now.saturating_sub(hurt.at) as f64 * TICK_S) as f32,
+                })
+            })
+            .collect();
+        wounds.sort_by(|a, b| a.since.total_cmp(&b.since));
+        wounds
+    }
+
     /// Remember what it has lost now, and show the hit.
     pub(super) fn wound(&mut self, spot: Spot, index: u8, taken: f64, now: u64) {
         self.hurt.insert((spot, index), Hurt { taken, at: now });
@@ -476,7 +509,8 @@ impl World {
         let now = self.engine.now;
         let before = g.cut.len();
         g.cut.retain(|_, back| *back > now);
-        g.hurt.retain(|_, h| h.left(now) > 0.0);
+        g.hurt
+            .retain(|_, h| h.at + SHOWN > now || h.left(now) > 0.0);
         g.hits.retain(|h| h.at + SHOWN > now);
         if g.cut.len() != before {
             g.version += 1;

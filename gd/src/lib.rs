@@ -237,6 +237,7 @@ impl INode3D for HyperWorld {
         self.update_glows();
         self.update_items();
         self.update_growths();
+        self.update_wounds();
         self.update_stations();
         self.cull();
         if self.world.survival.is_some() && self.slice.wick.is_some() {
@@ -399,6 +400,11 @@ impl HyperWorld {
     #[func]
     fn living_info(&self) -> VarDictionary {
         slice::info(&self.world)
+    }
+
+    #[func]
+    fn growth_wounds(&self) -> PackedVector4Array {
+        self.sent_wounds()
     }
 
     /// What grows around you as drawn: instances and triangles.

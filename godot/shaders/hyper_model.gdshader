@@ -38,6 +38,9 @@ uniform bool painted = false;
 // Many of them in one mesh: each has its own light, as fruit_light but in the frame of all,
 // and how open to the sky it stands in the alpha of its color.
 uniform bool many = false;
+uniform int struck_n = 0;
+uniform vec4 struck[16]; // foot in the shared frame, seconds since impact
+uniform float struck_share[16];
 // So many texels are on an item from end to end.
 const float ITEM_TEXELS = 24.0;
 
@@ -64,8 +67,24 @@ void vertex() {
 		float t = TIME * 1.1 + dot(root, vec3(0.31, 0.17, 0.27));
 		at += UV2.x * (normalize(MODEL_MATRIX[0].xyz) * sin(t) + normalize(MODEL_MATRIX[2].xyz) * 0.6 * sin(1.37 * t + 1.0));
 	}
-	vec3 v = at / hyp_r_meters;
 	vec3 n = normalize(mat3(MODEL_MATRIX) * NORMAL);
+	if (many && struck_n > 0) {
+		vec3 foot = MODEL_MATRIX[3].xyz;
+		for (int i = 0; i < struck_n; i++) {
+			if (distance(foot, struck[i].xyz) < 0.02) {
+				float age = struck[i].w;
+				float a = 0.22 * struck_share[i] + 0.25 * exp(-6.0 * age) * sin(38.0 * age);
+				vec3 axis = normalize(cross(MODEL_MATRIX[1].xyz, MODEL_MATRIX[0].xyz));
+				vec3 offset = at - foot;
+				float ca = cos(a);
+				float sa = sin(a);
+				at = foot + ca * offset + sa * cross(axis, offset) + (1.0 - ca) * axis * dot(axis, offset);
+				n = ca * n + sa * cross(axis, n) + (1.0 - ca) * axis * dot(axis, n);
+				break;
+			}
+		}
+	}
+	vec3 v = at / hyp_r_meters;
 	vec4 h;
 	vec4 hn;
 	float s = length(v);

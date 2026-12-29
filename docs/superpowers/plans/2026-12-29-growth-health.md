@@ -82,18 +82,18 @@ At the start of every test world three splinters, a sapling and a beetle shell s
 - Shader uniforms: `int struck_n = 0`, `vec4 struck[16]` (place in the frame of all, seconds since), `float struck_share[16]`
 - `#[func] fn growth_wounds(&self) -> PackedVector4Array` in `lib.rs`: what was last sent to the shader, for the test
 
-- [ ] **Step 1: Failing test in `health_tests.rs`,** `wounds_are_listed_latest_first`: hit a splinter with 30, 60 ticks later a twig with 10. Two wounds: the twig with share 0.25 and since 0, then the splinter with share 0.25 and since 1. 600 ticks later the twig is gone from the list.
-- [ ] **Step 2: Implement `wounds`,** run, pass.
-- [ ] **Step 3: Failing Godot test.** Copy the start of `godot/tests/drag_test.gd` (waiting for the ground). Walk or aim until `living_info().target` is true, send `inject_input({"dig": true})`, and wait up to 60 frames for `growth_wounds()` to have an entry with `w < 1.0`. End with `SMOKE OK`. Add it to `checks.yml` like the others.
-- [ ] **Step 4: Send the wounds.** Keep the `ShaderMaterial` in `Many`. Take each place from the floats 3, 7 and 11 in `slice.laid[spot]`, not from a new sum: then it equals `MODEL_MATRIX[3].xyz` exactly. Set the uniforms of a model only while it has wounds, and once more when the last is gone.
-- [ ] **Step 5: Move them in the shader,** after the sway, only if `many && struck_n > 0`. The matching entry has its place within 0.02 m of `MODEL_MATRIX[3].xyz`. Turn `at` and the normal around the foot, in the plane of the instance's up and x axes, by
+- [x] **Step 1: Failing test in `health_tests.rs`,** `wounds_are_listed_latest_first`: hit a splinter with 30, 60 ticks later a twig with 10. Two wounds: the twig with share 0.25 and since 0, then the splinter with share 0.25 and since 1. 600 ticks later the twig is gone from the list.
+- [x] **Step 2: Implement `wounds`,** run, pass.
+- [x] **Step 3: Failing Godot test.** Copy the start of `godot/tests/drag_test.gd` (waiting for the ground). Walk or aim until `living_info().target` is true, send `inject_input({"dig": true})`, and wait up to 60 frames for `growth_wounds()` to have an entry with `w < 1.0`. End with `SMOKE OK`. Add it to `checks.yml` like the others.
+- [x] **Step 4: Send the wounds.** Keep the `ShaderMaterial` in `Many`. Take each place from the floats 3, 7 and 11 in `slice.laid[spot]`, not from a new sum: then it equals `MODEL_MATRIX[3].xyz` exactly. Set the uniforms of a model only while it has wounds, and once more when the last is gone.
+- [x] **Step 5: Move them in the shader,** after the sway, only if `many && struck_n > 0`. The matching entry has its place within 0.02 m of `MODEL_MATRIX[3].xyz`. Turn `at` and the normal around the foot, in the plane of the instance's up and x axes, by
 
 ```glsl
 float a = 0.22 * share + 0.25 * exp(-6.0 * since) * sin(38.0 * since);
 ```
 
-- [ ] **Step 6: Let it vanish at once.** `update_growths` waits up to 12 frames (`EVERY`) before it lays out anew. Don't wait when the newest entry in `growths.hits` has `broke`.
-- [ ] **Step 7: Run** `tools/smoke.sh tests/growth_test.gd`, then the Rust tests. **Commit** "A hit growth shakes and leans"
+- [x] **Step 6: Let it vanish at once.** `update_growths` waits up to 12 frames (`EVERY`) before it lays out anew. Don't wait when the newest entry in `growths.hits` has `broke`.
+- [x] **Step 7: Run** `tools/smoke.sh tests/growth_test.gd`, then the Rust tests. **Commit** "A hit growth shakes and leans"
 
 ### Task 3: Pieces fly off
 

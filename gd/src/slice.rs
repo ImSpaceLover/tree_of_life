@@ -6,7 +6,7 @@ use crate::{HyperWorld, KLEIN_SCALE};
 use godot::classes::geometry_instance_3d::ShadowCastingSetting;
 use godot::classes::multi_mesh::TransformFormat;
 use godot::classes::{
-    Mesh, MeshInstance3D, MultiMesh, MultiMeshInstance3D, Node, Node3D, PackedScene,
+    Mesh, MeshInstance3D, MultiMesh, MultiMeshInstance3D, Node, Node3D, PackedScene, ShaderMaterial,
 };
 use godot::prelude::*;
 use h3core::local::LocalFrame;
@@ -32,6 +32,9 @@ const EVERY: u32 = 12;
 struct Many {
     id: i64,
     mesh: Gd<MultiMesh>,
+    material: Gd<ShaderMaterial>,
+    struck: Vec<Vector4>,
+    shares: Vec<f32>,
     /// How many triangles one of them has.
     faces: usize,
 }
@@ -130,6 +133,9 @@ impl HyperWorld {
             self.slice.many[model] = Some(Many {
                 id,
                 mesh: mm,
+                material: ours,
+                struck: Vec::new(),
+                shares: Vec::new(),
                 faces: mesh.get_faces().len() / 3,
             });
         }
@@ -144,6 +150,7 @@ impl HyperWorld {
             }
             self.slice.laid.clear();
             self.slice.anchor = None;
+            self.slice.at = None;
             return;
         };
         let you = self.world.body_frame();
@@ -153,7 +160,8 @@ impl HyperWorld {
             a.as_ref().map_or(f64::MAX, far)
         };
         self.slice.waited += 1;
-        let changed = s.growths.version != self.slice.seen && self.slice.waited >= EVERY;
+        let broke = s.growths.hits.last().is_some_and(|hit| hit.broke);
+        let changed = s.growths.version != self.slice.seen && (broke || self.slice.waited >= EVERY);
         if !changed && off(&self.slice.at) < STEP_M {
             return;
         }
@@ -208,6 +216,68 @@ impl HyperWorld {
             }
         }
         self.slice.shown = shown;
+    }
+
+    /// Reuse the exact translation in the instance buffer, even after changing anchors.
+    pub(crate) fn update_wounds(&mut self) {
+        let Some(s) = &self.world.survival else {
+            return;
+        };
+        let slice = &mut self.slice;
+        for m in slice.many.iter_mut().flatten() {
+            m.shares.clear();
+        }
+        for wound in s.growths.wounds(self.world.now()) {
+            let Some(Some(m)) = slice.many.get_mut(wound.model as usize) else {
+                continue;
+            };
+            let n = m.shares.len();
+            if n == 16 {
+                continue;
+            }
+            let Some((_, _, _, at)) = slice
+                .laid
+                .get(&wound.spot)
+                .and_then(|patch| patch.iter().find(|g| g.0 == wound.index))
+            else {
+                continue;
+            };
+            let pos = Vector4::new(at[3], at[7], at[11], wound.since);
+            if n < m.struck.len() {
+                m.struck[n] = pos;
+            } else {
+                m.struck.push(pos);
+            }
+            m.shares.push(wound.share);
+        }
+        for m in slice.many.iter_mut().flatten() {
+            if m.struck.is_empty() {
+                continue;
+            }
+            let n = m.shares.len();
+            m.struck.truncate(n);
+            m.material
+                .set_shader_parameter("struck_n", &(n as i32).to_variant());
+            if n > 0 {
+                m.material.set_shader_parameter(
+                    "struck",
+                    &PackedVector4Array::from(m.struck.as_slice()).to_variant(),
+                );
+                m.material.set_shader_parameter(
+                    "struck_share",
+                    &PackedFloat32Array::from(m.shares.as_slice()).to_variant(),
+                );
+            }
+        }
+    }
+
+    pub(crate) fn sent_wounds(&self) -> PackedVector4Array {
+        self.slice
+            .many
+            .iter()
+            .flatten()
+            .flat_map(|m| m.struck.iter().copied())
+            .collect()
     }
 
     /// The model of you stands where your body is, and turns with it.

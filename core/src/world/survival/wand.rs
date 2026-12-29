@@ -777,7 +777,8 @@ impl Survival {
         let broke = self.cut(w, spot, index, quiet);
         if broke {
             self.growths.show(spot, index, now, true);
-        } else if had > 0.0 {
+        } else {
+            // No room. Show the impact even when the first hit would have broken it.
             self.growths.wound(spot, index, had, now);
         }
         broke

@@ -66,6 +66,9 @@ jobs:
       - name: Items test (what lies on the ground, picking up, a full satchel)
         run: tools/smoke.sh tests/items_test.gd
 
+      - name: Growth test (hits on heartwood)
+        run: tools/smoke.sh tests/growth_test.gd
+
       - name: Drag test (pouch and hotbar)
         run: tools/smoke.sh tests/drag_test.gd
 

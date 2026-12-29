@@ -224,3 +224,40 @@ fn it_is_forgotten_with_its_patch() {
     w.with_survival(|s, w| s.growths_and_homes(w));
     assert!(state(&w).growths.hurt.is_empty());
 }
+
+#[test]
+fn wounds_are_listed_latest_first() {
+    let mut w = fresh();
+    let (a, i, _) = nearest(&w, "heartwood");
+    let (b, j, _) = nearest(&w, "twig");
+    assert!(hit(&mut w, (a, i), 30.));
+    w.engine.now += 60;
+    assert!(hit(&mut w, (b, j), 10.));
+    let wounds = state(&w).growths.wounds(w.now());
+    assert_eq!(wounds.len(), 2);
+    for (wound, spot, index, since) in [(&wounds[0], b, j, 0.), (&wounds[1], a, i, 1.)] {
+        assert_eq!((wound.spot, wound.index), (spot, index));
+        assert_eq!((wound.share, wound.since), (0.25, since));
+    }
+    w.engine.now += 600;
+    let wounds = state(&w).growths.wounds(w.now());
+    assert_eq!(wounds.len(), 1);
+    assert_eq!((wounds[0].spot, wounds[0].index), (a, i));
+    w.survival.as_mut().unwrap().growths.forget();
+    assert!(state(&w).growths.wounds(w.now()).is_empty());
+}
+
+#[test]
+fn even_an_unhurt_growth_shakes_when_the_pouch_is_full() {
+    let mut w = fresh();
+    let (spot, i, _) = nearest(&w, "moss_tuft");
+    w.give(w.good_kind("silk"), 5000);
+    assert!(!hit(&mut w, (spot, i), SEVER));
+    assert!(stands(&w, (spot, i)));
+    assert_eq!(lost(&w, (spot, i)), 0.);
+    let wounds = state(&w).growths.wounds(w.now());
+    assert_eq!(wounds.len(), 1);
+    assert_eq!((wounds[0].share, wounds[0].since), (0., 0.));
+    w.engine.now += 60;
+    assert!(state(&w).growths.wounds(w.now()).is_empty());
+}
