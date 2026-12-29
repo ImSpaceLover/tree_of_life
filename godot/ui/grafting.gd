@@ -80,7 +80,7 @@ func _chosen(c: Control) -> void:
 	_icon(c, id, Vector2(558, 255), 34)
 	Pixels.text(c, 558, 280, _name(id), Pixels.GOLD)
 	if id != "empty" and id not in CAST:
-		sheet._button(c, Rect2(494, 298, 128, 19), "Take it out", func(): _take(cell))
+		sheet._button(c, Rect2(494, 298, 128, 19), "Take out", func(): _take(cell))
 
 
 func _strip(c: Control) -> void:

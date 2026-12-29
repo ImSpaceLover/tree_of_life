@@ -390,7 +390,7 @@ func _details(c: Control, steps: Array) -> void:
 	sheet._button(c, Rect2(496, 144, 65, 19), "< Turn", func(): _turn(cell, -1))
 	sheet._button(c, Rect2(565, 144, 65, 19), "Turn >", func(): _turn(cell, 1))
 	if id not in CAST:
-		sheet._button(c, Rect2(496, 167, 134, 19), "Take it out", func(): _take(cell))
+		sheet._button(c, Rect2(496, 167, 134, 19), "Take out", func(): _take(cell))
 
 
 ## What a cast type multiplies by on this wand, but for what it leaves alone.

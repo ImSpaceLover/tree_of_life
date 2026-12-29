@@ -11,7 +11,7 @@ drawn nor take the mouse. An empty knot stays visible as a ring, because a graft
 **What you do.**
 
 - Drag a graft from the bar onto a cell. It goes in, and what was there comes to the pouch.
-- Drag a spell off its cell, or choose it and press "Take it out". It leaves an empty knot.
+- Drag a spell off its cell, or choose it and press "Take out". It leaves an empty knot.
 - Cast types can't be exchanged. Letting go over another cell with something in it does nothing.
 - Spells can't be moved or turned here. That is the loom's work.
 
