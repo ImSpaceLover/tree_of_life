@@ -1566,3 +1566,121 @@ mod numbered_spells {
         assert_eq!(state(&w).lit.last().unwrap().id - state(&w).lit[0].id, 15);
     }
 }
+
+#[test]
+fn wood_in_the_hand_strikes() {
+    use super::super::creatures::tests::{put, spider};
+    for first in [true, false] {
+        let mut w = branch();
+        alone(&mut w);
+        let id = w.held().unwrap().own;
+        w.shift_pocket(29, 0, 1);
+        give(&mut w, "piece_wood", 1);
+        w.shift_pocket(1, 29, 1);
+        let e = spider(&mut w);
+        let mana = state(&w).wands[&id].mana;
+        for (d, damage) in [(2., 30.), (2.5, 0.)] {
+            put(&mut w, e, 60., d, 0.);
+            run(&mut w, 1); // set_down queues the walker for its first tick
+            let at = w.engine.store.pos(e).unwrap();
+            look_at(&mut w, &at);
+            let before = w.engine.store.health(e).unwrap();
+            for _ in 0..61 {
+                press(&mut w, first)
+            }
+            assert_eq!(
+                before - w.engine.store.health(e).unwrap(),
+                damage,
+                "{d} m, left: {first}"
+            );
+            assert_eq!(w.pocket(29), Some(("piece_wood", 1)));
+            assert_eq!(state(&w).wands[&id].mana, mana);
+        }
+    }
+}
+
+#[test]
+fn never_without_sever() {
+    let mut w = branch();
+    alone(&mut w);
+    // Start with no items, even on the ground.
+    w.items
+        .containers
+        .get_mut(items::HOTBAR)
+        .unwrap()
+        .take_from(0, 1);
+    w.survival.as_mut().unwrap().wands.clear();
+    assert!((0..33).all(|i| w.pocket(i).is_none()));
+    for i in 0..7 {
+        let (_, _, at) = nearest(&w, "twig");
+        go_to(&mut w, &at);
+        assert!(w.pick_up_ahead(), "twig {i}");
+    }
+    w.shift_pocket(0, 29, 7);
+    assert_eq!(w.pocket(29), Some(("piece_wood", 7)));
+    for (id, good) in [
+        ("bast", "fibre"),
+        ("bast", "fibre"),
+        ("resin_drop", "piece_resin"),
+        ("resin_drop", "piece_resin"),
+        ("shell", "chitin"),
+        ("sap_blister", "sap"),
+    ] {
+        let (spot, i, at) = nearest(&w, id);
+        go_to(&mut w, &at);
+        for _ in 0..12 {
+            w.update(
+                TICK_S,
+                &FrameInput {
+                    player: Input {
+                        forward: 1.,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
+            );
+        }
+        let g = state(&w)
+            .growths
+            .get(&spot)
+            .unwrap()
+            .growths
+            .iter()
+            .find(|g| g.index == i)
+            .unwrap();
+        let middle = LocalFrame::new(g.frame, w.params.r_meters).to_h([
+            0.,
+            g.prefab().middle * g.size as f64,
+            0.,
+        ]);
+        look_at(&mut w, &middle);
+        let before = w.have(good);
+        press(&mut w, true);
+        assert!(
+            w.have(good) > before,
+            "{id} at {:?}: {}",
+            w.eyes_now().to_m(&middle),
+            notice(&w)
+        );
+    }
+    assert!(w.craft("grafting"), "{}", notice(&w));
+    assert!(w.craft("twig_wand"), "{}", notice(&w));
+    assert!(w.craft("graft_sever"), "{}", notice(&w));
+    run(&mut w, 1);
+    let pocket = |w: &World, id: &str| {
+        (0..29u16)
+            .find(|&i| w.pocket(i as usize).is_some_and(|p| p.0 == id))
+            .unwrap()
+    };
+    w.shift_pocket(pocket(&w, "twig_wand"), 29, 1);
+    assert!(
+        w.graft(2, Some(pocket(&w, "graft_sever"))),
+        "{}",
+        notice(&w)
+    );
+    assert_eq!(
+        wand(&w).web.cells[2].unwrap().knot,
+        Knot::Spell(Spell::Sever)
+    );
+    assert_eq!(w.have("graft_sever"), 0);
+}

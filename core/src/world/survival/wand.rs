@@ -194,6 +194,11 @@ impl Spell {
     }
 }
 
+/// A piece of wood can cut the materials for a replacement wand.
+pub const STRIKE_POWER: f64 = 10.;
+pub const STRIKE_M: f64 = 2.2;
+pub const STRIKE_EVERY: u64 = 30;
+
 /// How far Sever reaches, and what it takes from a creature.
 pub const REACH_M: f64 = 3.8;
 const SEVER_HURTS: f64 = 25.0;
@@ -358,7 +363,7 @@ impl World {
     }
 
     /// The creature nearest to the line of sight, no farther than `far` (m).
-    fn creature_ahead(&self, far: f64) -> Option<Entity> {
+    fn creature_ahead(&self, far: f64, melee: bool) -> Option<Entity> {
         let eyes = self.eyes_now();
         let from = eyes.anchor.pos();
         let mut best = None;
@@ -372,6 +377,9 @@ impl World {
             }
             for part in w.body() {
                 let at = part.to_h([0.0, kind.middle, 0.0]);
+                if melee && self.body_pos().dist(&at) * self.params.r_meters > far {
+                    continue;
+                }
                 let [x, y, z] = eyes.to_m(&at);
                 if z > 0.0 || -z > far + kind.hit {
                     continue;
@@ -389,11 +397,24 @@ impl World {
 }
 
 impl Survival {
+    pub(super) fn strike(&mut self, w: &mut World) {
+        self.swung = w.now();
+        self.strike_ready = self.swung + STRIKE_EVERY;
+        if let Some(e) = w.creature_ahead(STRIKE_M, true) {
+            w.hurt(e, STRIKE_POWER);
+        } else if let Some(Target::Growth(spot, i)) = self.growth_ahead(w, STRIKE_M) {
+            self.cut(w, spot, i);
+        }
+    }
+
     /// What Sever would cut now.
     fn target_at(&self, w: &World, reach: f64) -> Option<Target> {
-        if let Some(e) = w.creature_ahead(reach) {
+        if let Some(e) = w.creature_ahead(reach, false) {
             return Some(Target::Creature(e));
         }
+        self.growth_ahead(w, reach)
+    }
+    fn growth_ahead(&self, w: &World, reach: f64) -> Option<Target> {
         let eyes = w.eyes_now();
         let from = eyes.anchor.pos();
         let r_m = w.params.r_meters;
@@ -611,7 +632,7 @@ impl Survival {
                 let (at, way) = if !local {
                     (origin, way)
                 } else if let Some(at) = w
-                    .creature_ahead(far * by.reach)
+                    .creature_ahead(far * by.reach, false)
                     .and_then(|e| w.engine.store.pos(e))
                 {
                     (at, scale(&forward(at), -1.))

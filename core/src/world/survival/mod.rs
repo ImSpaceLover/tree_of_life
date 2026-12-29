@@ -139,6 +139,7 @@ pub struct Survival {
     buttons: [bool; 2],
     /// When a spell was last cast.
     pub swung: u64,
+    strike_ready: u64,
     pub ride: Option<Ride>,
     /// Strands of silk: from, to, and until when they can be seen.
     pub strands: Vec<(Position, Position, u64)>,
@@ -181,6 +182,7 @@ impl Default for Survival {
             weaving: false,
             buttons: [false; 2],
             swung: 0,
+            strike_ready: 0,
             ride: None,
             strands: vec![],
             bursts: vec![],
@@ -308,10 +310,17 @@ impl Survival {
             .any(|(&held, was)| held && !was);
         self.buttons = down;
         self.tick_pulses(w, down[0], down[1]);
-        if let Some(i) = self.selected.filter(|_| press && self.in_hand(w).is_none()) {
+        if let Some(i) = self
+            .selected
+            .filter(|_| down.contains(&true) && self.in_hand(w).is_none())
+        {
             let cell = goods::POCKETS + i as u16;
             if let Some(g) = w.pocket(cell as usize).and_then(|(id, _)| goods::good(id)) {
-                self.consume(w, g, goods::slot_of(cell));
+                if g.id == "piece_wood" && now >= self.strike_ready {
+                    self.strike(w);
+                } else if press {
+                    self.consume(w, g, goods::slot_of(cell));
+                }
             }
         }
         if self.sails(now) && !w.player.grounded {

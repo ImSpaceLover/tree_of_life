@@ -1,6 +1,6 @@
 class_name Wick
 extends Node3D
-## You, as you see yourself: the wizard walking, and the wand in the right hand. The
+## You, as you see yourself: the wizard walking, and wood or a wand in the right hand. The
 ## world places the root (`HyperWorld.set_traveller`); all here is in the model's metres.
 
 const MODEL := preload("res://models/creatures/wick.glb")
@@ -63,15 +63,23 @@ func _init() -> void:
 		wand.add_child(load("res://models/items/%s.glb" % item).instantiate())
 		wand.visible = false
 		_held.add_child(wand)
+	# Wood is centred on its length along Z. Stand it up in the same grip.
+	var twig: Node3D = preload("res://models/items/wood.glb").instantiate()
+	twig.name = "piece_wood"
+	twig.rotation.x = -PI / 2.0
+	twig.scale = Vector3.ONE * (0.5 / 0.36)
+	twig.position = Vector3(0, 0.1, 0.11)
+	twig.visible = false
+	_held.add_child(twig)
 
 
-## Hold this one of `WANDS`.
+## Only tools with a model in the fist are shown.
 func hold(item: String) -> void:
 	for c in _held.get_children():
 		c.visible = c.name == item
 
 
-## `swung` ticks ago the wand was used.
+## `swung` ticks ago the wand or twig was swung.
 func pose(speed: float, grounded: bool, swung: int, delta: float) -> void:
 	_pace = lerpf(_pace, clampf(speed / STRIDE, 0.0, 1.0) if grounded else 0.0, minf(10.0 * delta, 1.0))
 	_tree.set("parameters/mix/blend_amount", _pace)
