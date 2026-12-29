@@ -1,7 +1,8 @@
 class_name Stage
 extends SubViewport
 ## The station you are at, as the model that stands in the world, for the screen behind the
-## panels. It is as sharp as the screen allows.
+## panels. It is as sharp as the screen allows. Its colours are already multiplied by how much
+## of a pixel they cover, see Sheet._back.
 
 ## The middle of the loom's web and the hoop that holds it (m), as in tools/slice/items.py.
 const HUB := Vector3(0, 0.92, 0.018)
@@ -29,7 +30,8 @@ func _init() -> void:
 	camera.far = 12.0
 	var air := Environment.new()
 	air.background_mode = Environment.BG_COLOR
-	air.background_color = Color.TRANSPARENT
+	# Color.TRANSPARENT is white, and would shine through at every edge
+	air.background_color = Color(0, 0, 0, 0)
 	air.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	air.ambient_light_color = Color("b9a4b4")
 	air.ambient_light_energy = 0.5

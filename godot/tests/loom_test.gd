@@ -207,6 +207,7 @@ func _edit() -> void:
 func _stands() -> void:
 	var stage: Stage = living.stage
 	_check(stage.shown == "loom" and stage.model != null, "the loom's model")
+	_check(stage.camera.environment.background_color == Color(0, 0, 0, 0), "nothing light around its edges")
 	var before := [stage.model.transform, stage.camera.global_transform]
 	for i in 20:
 		await process_frame

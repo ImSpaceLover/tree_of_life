@@ -6,6 +6,8 @@ const SIZE := Vector2(640, 360)
 const ART := "res://ui/art/"
 
 var _frames: Control
+## Under the sheet: the shade on the world, and models.
+var _back: Control
 var _pictures := {}
 ## What can be pressed: [place, what it does].
 var _hot: Array = []
@@ -38,10 +40,18 @@ func _make_sheet(draw: Callable) -> void:
 	_frames.size = SIZE
 	_port.add_child(_frames)
 	texture_filter = CanvasItem.TEXTURE_FILTER_NEAREST
+	_back = Layer.new()
+	_back.drawn = _draw_back
+	_back.show_behind_parent = true
+	_back.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_back.material = CanvasItemMaterial.new()
+	_back.material.blend_mode = CanvasItemMaterial.BLEND_MODE_PREMULT_ALPHA
+	add_child(_back)
 
 
 func _redraw() -> void:
 	_frames.queue_redraw()
+	_back.queue_redraw()
 	queue_redraw()
 
 
@@ -79,17 +89,21 @@ func _shade() -> Color:
 	return Color.TRANSPARENT
 
 
+func _draw_back(c: Control) -> void:
+	var s := _shade()
+	if s.a > 0.0:
+		c.draw_rect(Rect2(Vector2.ZERO, size), Color(s.r * s.a, s.g * s.a, s.b * s.a, s.a))
+	_draw_behind(c, _corner(), _scale())
+
+
 ## What lies between the darkened world and the sheet.
-func _draw_behind(_corner_at: Vector2, _k: float) -> void:
+func _draw_behind(_c: Control, _corner_at: Vector2, _k: float) -> void:
 	pass
 
 
 func _draw() -> void:
 	var k := _scale()
 	var o := _corner()
-	if _shade().a > 0.0:
-		draw_rect(Rect2(Vector2.ZERO, size), _shade())
-	_draw_behind(o, k)
 	draw_texture_rect(_port.get_texture(), Rect2(o, SIZE * k), false)
 	for a in _art:
 		var at: Rect2 = a[1]

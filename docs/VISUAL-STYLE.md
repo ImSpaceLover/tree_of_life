@@ -83,7 +83,7 @@ Keep dark moving parts separate from the shell and pale cutting edges clear of t
 
 **Pouch items.** Build a small 3D object first. Derive the pickup, inspection view and inventory portrait from the same model. Keep the camera and lighting consistent across a set. Angle the object to expose its identifying feature, such as a cut end, liquid line or unfurling tip. Physical equipment can have bindings, a cork, a cast collar or brass fittings.
 
-**Stations.** The screen of a station always shows the station itself: the model that stands in the world, live in 3D and as sharp as the screen allows, never a picture of it. The loom is seen straight on, centred and still, and the cells of the wand's web lie on top of it, exactly in its hoop. The grafting station sways a little.
+**Stations.** The screen of a station always shows the station itself: the model that stands in the world, live in 3D and as sharp as the screen allows, never a picture of it. No light border may show around it: its empty background is black, not Godot's white `Color.TRANSPARENT`. The loom is seen straight on, centred and still, and the cells of the wand's web lie on top of it, exactly in its hoop. The grafting station sways a little.
 
 **Splinter wand.** A pale shard of heartwood, jagged where it broke, with bark on its foot and one live green shoot wound around it. The loom shows only the two {7,3} cells it has, in the middle of the hoop with spider threads around them. Other wands show the cells they lack as dark ones.
 

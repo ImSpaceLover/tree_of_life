@@ -270,8 +270,8 @@ func _fly(to: Vector2) -> void:
 # drawing ---------------------------------------------------------------------------------
 
 
-func _draw_behind(corner: Vector2, k: float) -> void:
-	stage.draw(self, corner, k)
+func _draw_behind(c: Control, corner: Vector2, k: float) -> void:
+	stage.draw(c, corner, k)
 
 
 func _shade() -> Color:
