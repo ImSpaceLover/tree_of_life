@@ -204,7 +204,7 @@ pub const STRIKE_POWER: f64 = 10.;
 pub const STRIKE_M: f64 = 2.2;
 pub const STRIKE_EVERY: u64 = 30;
 
-/// How far Sever reaches, and what it takes from a creature.
+/// How far Sever reaches, and what it takes.
 pub const REACH_M: f64 = 3.8;
 const SEVER_HURTS: f64 = 25.0;
 /// How far the others can be aimed (m).
@@ -219,6 +219,11 @@ const HELD: u64 = 300;
 const BLAST_M: f64 = 6.5;
 const BLAST_MS: f64 = 9.0;
 const BLAST_HURTS: f64 = 15.0;
+/// What grows loses only this part of what an impulse or a bolt takes from a creature, and a
+/// bolt hurts what is so near to where it lands (m).
+const BLAST_CUTS: f64 = 0.5;
+const BOLT_CUTS: f64 = 0.3;
+const BOLT_M: f64 = 1.2;
 /// Creatures hang in the air for so long (ticks) and are hurt when they fall.
 const LIFTED: u64 = 240;
 const FALL_HURTS: f64 = 30.0;
@@ -435,7 +440,7 @@ impl Survival {
         if let Some(e) = w.creature_ahead(&w.player, STRIKE_M, true) {
             w.hurt(e, STRIKE_POWER);
         } else if let Some(Target::Growth(spot, i)) = self.growth_ahead(w, &w.player, STRIKE_M) {
-            self.cut(w, spot, i, false);
+            self.hit(w, spot, i, STRIKE_POWER, false);
         }
     }
 
@@ -588,7 +593,8 @@ impl Survival {
             }
             Spell::Sever => {
                 if !local {
-                    self.reap(w, &origin, 2.2 * by.size, quiet);
+                    let hurts = SEVER_HURTS * by.power;
+                    self.reap(w, &origin, 2.2 * by.size, hurts, quiet);
                     for (e, _) in w.in_radius(&origin, 2.2 * by.size) {
                         w.hurt(e, SEVER_HURTS * by.power);
                     }
@@ -608,7 +614,7 @@ impl Survival {
                         let g = patch.growths.iter().find(|g| g.index == i).unwrap();
                         let at = g.frame.pos();
                         let way = g.frame.m.col(1);
-                        if self.cut(w, spot, i, quiet) {
+                        if self.hit(w, spot, i, SEVER_HURTS * by.power, quiet) {
                             End::Place { at, way }
                         } else {
                             miss(REACH_M)
@@ -688,13 +694,13 @@ impl Survival {
                     let end = miss(far);
                     if let End::Place { at, .. } = end {
                         if s == Spell::Impulse {
-                            self.blast(w, at, by);
+                            self.blast(w, at, by, quiet);
                         }
                     }
                     return end;
                 };
                 if s == Spell::Impulse {
-                    self.blast(w, at, by);
+                    self.blast(w, at, by, quiet);
                 } else {
                     let targets = w.in_radius(&at, 3. * by.cast);
                     if targets.is_empty() {
@@ -751,6 +757,36 @@ impl Survival {
         f64::from(dice) < chance * f64::from(u32::MAX)
     }
 
+    /// Take `amount` of a growth's health, and what it gives if that was the last of it. False
+    /// if nothing came of it.
+    pub(super) fn hit(
+        &mut self,
+        w: &mut World,
+        spot: Spot,
+        index: u8,
+        amount: f64,
+        quiet: bool,
+    ) -> bool {
+        let patch = self.growths.get(&spot);
+        let Some(g) = patch.and_then(|p| p.growths.iter().find(|g| g.index == index)) else {
+            return false;
+        };
+        let now = w.engine.now;
+        let health = g.prefab().health;
+        let had = self.growths.lost(spot, index, now);
+        if had + amount < health - 1e-6 {
+            self.growths.wound(spot, index, had + amount, now);
+            return true;
+        }
+        let broke = self.cut(w, spot, index, quiet);
+        if broke {
+            self.growths.show(spot, index, now, true);
+        } else if had > 0.0 {
+            self.growths.wound(spot, index, had, now);
+        }
+        broke
+    }
+
     /// Cut a growth and take what it gives. False if there is no room for it; `quiet` keeps
     /// that to itself.
     pub(super) fn cut(&mut self, w: &mut World, spot: Spot, index: u8, quiet: bool) -> bool {
@@ -783,23 +819,32 @@ impl Survival {
         true
     }
 
-    /// Sever where a bolt lands: everything ripe around it.
-    fn reap(&mut self, w: &mut World, at: &Position, radius: f64, quiet: bool) -> bool {
+    /// A bolt of yours lands at `at`.
+    pub(in crate::world) fn bolt_lands(&mut self, w: &mut World, at: &Position, hurts: f64) {
+        self.reap(w, at, BOLT_M, BOLT_CUTS * hurts, false);
+    }
+
+    /// Hit everything that gives something around `at`.
+    fn reap(&mut self, w: &mut World, at: &Position, radius: f64, hurts: f64, quiet: bool) {
         let r_m = w.params.r_meters;
-        let near = |g: &super::growths::Growth| g.frame.pos().dist(at) * r_m <= radius;
+        let near = |g: &super::growths::Growth| {
+            let middle = [0.0, g.prefab().middle * g.size as f64, 0.0];
+            let middle = LocalFrame::new(g.frame, r_m).to_h(middle);
+            g.frame.pos().dist(at).min(middle.dist(at)) * r_m <= radius
+        };
         let all = self.growths.standing();
         let all = all.filter(|(_, _, g)| !g.prefab().gives.is_empty() && near(g));
         let all: Vec<_> = all.map(|(s, _, g)| (*s, g.index)).collect();
-        let mut any = false;
         for (spot, index) in all {
-            any |= self.cut(w, spot, index, quiet);
+            self.hit(w, spot, index, hurts, quiet);
         }
-        any
     }
 
     /// Throw everything near `at` away from there, you too.
-    fn blast(&mut self, w: &mut World, at: Position, by: &Numbers) {
+    fn blast(&mut self, w: &mut World, at: Position, by: &Numbers, quiet: bool) {
         let radius = BLAST_M * by.size;
+        let hurts = BLAST_CUTS * BLAST_HURTS * by.power;
+        self.reap(w, &at, radius, hurts, quiet);
         let speed = BLAST_MS * by.power;
         for (e, _) in w.in_radius(&at, radius) {
             let f = &w.creatures.walkers[&e].frame;

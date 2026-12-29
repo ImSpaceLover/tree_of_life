@@ -5,6 +5,8 @@
 pub mod currents;
 pub mod goods;
 pub mod growths;
+#[cfg(test)]
+mod health_tests;
 pub mod homes;
 #[cfg(test)]
 mod play;
@@ -616,7 +618,10 @@ impl World {
     }
 
     /// Run `f` on what survival remembers, and keep the notice it wants to give.
-    fn with_survival<T: Default>(&mut self, f: impl FnOnce(&mut Survival, &mut World) -> T) -> T {
+    pub(super) fn with_survival<T: Default>(
+        &mut self,
+        f: impl FnOnce(&mut Survival, &mut World) -> T,
+    ) -> T {
         let Some(mut s) = self.survival.take() else {
             return T::default();
         };

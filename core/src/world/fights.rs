@@ -341,6 +341,16 @@ impl World {
             b.last = b.frame.anchor;
             let mut left = b.shot.map_or(BOLT_SPEED * b.by.speed, |s| s.speed) * TICK_S;
             let range = b.shot.map_or(BOLT_RANGE_M * b.by.reach, |s| 1.5 * s.reach);
+            // your bolts stop at what you can't walk through
+            let growths = self.survival.as_ref().filter(|_| b.shot.is_none());
+            let r_m = self.params.r_meters;
+            let hard = growths.map_or(vec![], |s| {
+                s.growths.hard_near(&b.last.pos(), r_m, left + 2.0)
+            });
+            let within = |at: &Position, (foot, wide, high): &(LocalFrame, f64, f64)| {
+                let [x, y, z] = foot.to_m(at);
+                x.hypot(z) < *wide && (0.0..*high).contains(&y)
+            };
             while left > 1e-9 {
                 let step = left.min(BOLT_STEP_M).min(range - b.went);
                 let prev = b.frame.anchor.pos();
@@ -354,10 +364,12 @@ impl World {
                 // where nothing is known (in a small world that is near) it flies on
                 let ground = Ground(self.field()).sample(&b.frame.anchor.pos());
                 let wood = ground.is_some_and(|g| g <= 0.0);
-                if hit.is_none() && !wood && b.went < range {
+                let at = b.frame.anchor.pos();
+                let stem = hard.iter().any(|g| within(&at, g) && !within(&prev, g));
+                if hit.is_none() && !wood && !stem && b.went < range {
                     continue;
                 }
-                if hit.is_some() || wood {
+                if hit.is_some() || wood || stem {
                     let id = self.fights.new_id();
                     self.fights.flashes.push(Flash {
                         id,
@@ -369,9 +381,8 @@ impl World {
                 match (b.shot, hit) {
                     (None, hit) => {
                         if self.in_tree {
-                            let at = b.frame.anchor.pos();
                             let ahead = scale(&b.frame.anchor.m.col(2), -1.);
-                            let way = if hit.is_some() {
+                            let way = if hit.is_some() || (stem && !wood) {
                                 scale(&ahead, -1.)
                             } else if wood {
                                 let dir = toward(&prev.p, &at.in_chart(prev.cell));
@@ -396,6 +407,9 @@ impl World {
                         }
                         if let Some(e) = hit {
                             self.hurt(e, BOLT_DAMAGE * b.by.power);
+                        } else if wood || stem {
+                            let hurts = BOLT_DAMAGE * b.by.power;
+                            self.with_survival(|s, w| s.bolt_lands(w, &at, hurts));
                         }
                     }
                     (Some(s), Some(you)) => {

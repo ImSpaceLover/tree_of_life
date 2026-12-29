@@ -118,7 +118,7 @@ pub(super) fn alone(w: &mut World) {
 }
 
 /// Something that can be cut and what it is, nearest to you.
-fn nearest(w: &World, id: &str) -> (Spot, u8, Position) {
+pub(super) fn nearest(w: &World, id: &str) -> (Spot, u8, Position) {
     let you = w.body_pos();
     let all = state(w).growths.standing();
     let all = all.filter(|(_, _, g)| g.prefab().id == id);

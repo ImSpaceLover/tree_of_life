@@ -52,6 +52,8 @@ pub struct Prefab {
     pub hard: f64,
     /// Too small to draw from afar.
     pub small: bool,
+    /// What it takes to break it.
+    pub health: f64,
 }
 
 /// The models, in the order that `Prefab::models` counts them in.
@@ -98,48 +100,48 @@ pub const MOSS_FAR: u8 = 32;
 
 macro_rules! prefabs {
     ($($name:ident: $id:literal, $label:literal, $models:expr, $gives:expr,
-       $middle:literal, $wide:literal, $hard:literal, $small:literal;)*) => {
+       $middle:literal, $wide:literal, $hard:literal, $small:literal, $health:literal;)*) => {
         #[allow(non_camel_case_types, clippy::upper_case_acronyms)]
         #[repr(u8)]
         enum Index { $($name),* }
         $(pub const $name: u8 = Index::$name as u8;)*
         pub static PREFABS: &[Prefab] = &[$(Prefab {
             id: $id, label: $label, models: &$models, gives: &$gives,
-            middle: $middle, wide: $wide, hard: $hard, small: $small,
+            middle: $middle, wide: $wide, hard: $hard, small: $small, health: $health,
         }),*];
     };
 }
 
 prefabs! {
-    TWIG: "twig", "Fallen twig", [0, 1], [("wood", 1)], 0.2, 0.9, 0.0, false;
-    FLAKE: "bark_flake", "Bark flake", [2, 3], [("bark", 1)], 0.2, 0.8, 0.0, false;
-    BAST: "bast", "Exposed bast", [4], [("fibre", 2)], 0.2, 0.9, 0.0, false;
-    SPLINTER: "heartwood", "Heartwood splinter", [5], [("heartwood", 1)], 0.7, 0.8, 0.35, false;
-    SAPLING: "sapling", "Small sapling", [6], [("wood", 3), ("seed", 1)], 0.8, 0.9, 0.2, false;
-    RESIN: "resin_drop", "Resin droplet", [7], [("resin", 1)], 0.3, 0.7, 0.0, false;
-    AMBER: "amber", "Amber piece", [8], [("amber", 1)], 0.18, 0.4, 0.0, true;
-    BLISTER: "sap_blister", "Sap blister", [9], [("sap", 1)], 0.25, 0.8, 0.0, false;
-    MINERAL: "mineral", "Mineral nodule", [10], [("minerals", 1)], 0.3, 0.7, 0.35, false;
-    SHELF: "shelf_fungus", "Shelf fungus", [11], [("mushroom", 1)], 0.6, 0.7, 0.25, false;
-    TUFT: "moss_tuft", "Moss tuft", [15], [("moss", 1)], 0.25, 0.8, 0.0, false;
-    STALK: "moss_stalk", "Moss stalk", [16], [("spores", 1)], 1.1, 0.9, 0.0, false;
-    MUSHROOMS: "mushrooms", "Mushroom cluster", [17], [("mushroom", 2)], 0.4, 0.9, 0.0, false;
-    GLOWCAP: "glowcap", "Glowing mushroom", [18], [("glowcap", 1)], 0.35, 0.8, 0.0, false;
-    FERN: "fern", "Small fern", [19], [("leaf", 1)], 0.3, 1.0, 0.0, false;
-    LICHEN: "lichen", "Lichen cluster", [20, 21, 22], [("lichen", 1)], 0.12, 1.5, 0.0, false;
-    SHELL: "shell", "Shed beetle shell", [23], [("chitin", 2)], 0.3, 1.3, 0.5, false;
-    COCOON: "silk_bundle", "Silk bundle", [24], [("silk", 2)], 0.5, 1.2, 0.4, false;
-    SEEDLING: "seedling", "Seedling", [33, 34], [("leaf", 1)], 0.3, 0.7, 0.0, false;
-    STUCK: "stuck_seed", "Stuck seed", [35], [("seed", 1)], 0.3, 0.6, 0.0, false;
-    BED: "moss_bed", "", [12, 13], [], 0.4, 3.0, 0.0, false;
-    PAD: "moss_pad", "", [14], [], 0.15, 1.6, 0.0, false;
-    SPLINTERS: "d_splinters", "", [25], [], 0.1, 0.6, 0.0, true;
-    LEAF: "d_leaf", "", [26], [], 0.1, 0.4, 0.0, true;
-    DIRT: "d_dirt", "", [27], [], 0.1, 0.4, 0.0, true;
-    CRUMBS: "d_bark", "", [28], [], 0.1, 0.5, 0.0, true;
-    ROOTS: "d_roots", "", [29], [], 0.1, 0.6, 0.0, true;
-    LEG: "d_leg", "", [30], [], 0.1, 0.5, 0.0, true;
-    CAPS: "d_mushrooms", "", [31], [], 0.1, 0.3, 0.0, true;
+    TWIG: "twig", "Fallen twig", [0, 1], [("wood", 1)], 0.2, 0.9, 0.0, false, 40.0;
+    FLAKE: "bark_flake", "Bark flake", [2, 3], [("bark", 1)], 0.2, 0.8, 0.0, false, 20.0;
+    BAST: "bast", "Exposed bast", [4], [("fibre", 2)], 0.2, 0.9, 0.0, false, 40.0;
+    SPLINTER: "heartwood", "Heartwood splinter", [5], [("heartwood", 1)], 0.7, 0.8, 0.35, false, 120.0;
+    SAPLING: "sapling", "Small sapling", [6], [("wood", 3), ("seed", 1)], 0.8, 0.9, 0.2, false, 90.0;
+    RESIN: "resin_drop", "Resin droplet", [7], [("resin", 1)], 0.3, 0.7, 0.0, false, 40.0;
+    AMBER: "amber", "Amber piece", [8], [("amber", 1)], 0.18, 0.4, 0.0, true, 40.0;
+    BLISTER: "sap_blister", "Sap blister", [9], [("sap", 1)], 0.25, 0.8, 0.0, false, 20.0;
+    MINERAL: "mineral", "Mineral nodule", [10], [("minerals", 1)], 0.3, 0.7, 0.35, false, 90.0;
+    SHELF: "shelf_fungus", "Shelf fungus", [11], [("mushroom", 1)], 0.6, 0.7, 0.25, false, 60.0;
+    TUFT: "moss_tuft", "Moss tuft", [15], [("moss", 1)], 0.25, 0.8, 0.0, false, 20.0;
+    STALK: "moss_stalk", "Moss stalk", [16], [("spores", 1)], 1.1, 0.9, 0.0, false, 20.0;
+    MUSHROOMS: "mushrooms", "Mushroom cluster", [17], [("mushroom", 2)], 0.4, 0.9, 0.0, false, 20.0;
+    GLOWCAP: "glowcap", "Glowing mushroom", [18], [("glowcap", 1)], 0.35, 0.8, 0.0, false, 20.0;
+    FERN: "fern", "Small fern", [19], [("leaf", 1)], 0.3, 1.0, 0.0, false, 20.0;
+    LICHEN: "lichen", "Lichen cluster", [20, 21, 22], [("lichen", 1)], 0.12, 1.5, 0.0, false, 20.0;
+    SHELL: "shell", "Shed beetle shell", [23], [("chitin", 2)], 0.3, 1.3, 0.5, false, 60.0;
+    COCOON: "silk_bundle", "Silk bundle", [24], [("silk", 2)], 0.5, 1.2, 0.4, false, 60.0;
+    SEEDLING: "seedling", "Seedling", [33, 34], [("leaf", 1)], 0.3, 0.7, 0.0, false, 20.0;
+    STUCK: "stuck_seed", "Stuck seed", [35], [("seed", 1)], 0.3, 0.6, 0.0, false, 40.0;
+    BED: "moss_bed", "", [12, 13], [], 0.4, 3.0, 0.0, false, 0.0;
+    PAD: "moss_pad", "", [14], [], 0.15, 1.6, 0.0, false, 0.0;
+    SPLINTERS: "d_splinters", "", [25], [], 0.1, 0.6, 0.0, true, 0.0;
+    LEAF: "d_leaf", "", [26], [], 0.1, 0.4, 0.0, true, 0.0;
+    DIRT: "d_dirt", "", [27], [], 0.1, 0.4, 0.0, true, 0.0;
+    CRUMBS: "d_bark", "", [28], [], 0.1, 0.5, 0.0, true, 0.0;
+    ROOTS: "d_roots", "", [29], [], 0.1, 0.6, 0.0, true, 0.0;
+    LEG: "d_leg", "", [30], [], 0.1, 0.5, 0.0, true, 0.0;
+    CAPS: "d_mushrooms", "", [31], [], 0.1, 0.3, 0.0, true, 0.0;
 }
 
 /// One thing that grows.
@@ -297,12 +299,46 @@ impl OnBranch<'_> {
     }
 }
 
+/// It begins to heal so many ticks after the last hit, by so much a second.
+const HEALS_AFTER: u64 = 300;
+const HEALS_S: f64 = 2.0;
+/// Hits are remembered for so many ticks, to be shown, and so many at most.
+const SHOWN: u64 = 60;
+const MOST_SHOWN: usize = 48;
+
+/// What a growth has lost, and when it was last hit.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Hurt {
+    pub taken: f64,
+    pub at: u64,
+}
+
+impl Hurt {
+    /// What is still missing at `now`.
+    pub fn left(&self, now: u64) -> f64 {
+        let alone = now.saturating_sub(self.at + HEALS_AFTER) as f64 * TICK_S;
+        (self.taken - HEALS_S * alone).max(0.0)
+    }
+}
+
+/// A growth was hit.
+#[derive(Clone, Copy, Debug)]
+pub struct Hit {
+    pub spot: Spot,
+    pub index: u8,
+    pub at: u64,
+    pub broke: bool,
+}
+
 /// Everything that grows around you.
 #[derive(Default)]
 pub struct Growths {
     patches: HashMap<Spot, Option<Patch>>,
     /// What was cut, and the tick when it is there again.
     pub(in crate::world) cut: BTreeMap<(Spot, u8), u64>,
+    /// What is damaged, and what was hit a moment ago. Neither is saved.
+    pub hurt: BTreeMap<(Spot, u8), Hurt>,
+    pub hits: Vec<Hit>,
     /// Counts the changes to what is to be drawn.
     pub version: u64,
     /// Where you were when `near` was listed, and the list, farthest first.
@@ -335,7 +371,49 @@ impl Growths {
     pub fn settled(&self) -> bool {
         self.listed.is_some() && self.todo.is_empty()
     }
+    /// What a growth has lost.
+    pub fn lost(&self, spot: Spot, index: u8, now: u64) -> f64 {
+        self.hurt.get(&(spot, index)).map_or(0.0, |h| h.left(now))
+    }
+    /// Remember what it has lost now, and show the hit.
+    pub(super) fn wound(&mut self, spot: Spot, index: u8, taken: f64, now: u64) {
+        self.hurt.insert((spot, index), Hurt { taken, at: now });
+        self.show(spot, index, now, false);
+    }
+    pub(super) fn show(&mut self, spot: Spot, index: u8, at: u64, broke: bool) {
+        if self.hits.len() >= MOST_SHOWN {
+            self.hits.remove(0);
+        }
+        self.hits.push(Hit {
+            spot,
+            index,
+            at,
+            broke,
+        });
+    }
+    /// What nobody walks or shoots through near `at`: its foot, how wide and how high it is (m).
+    pub(in crate::world) fn hard_near(
+        &self,
+        at: &Position,
+        r_m: f64,
+        far: f64,
+    ) -> Vec<(LocalFrame, f64, f64)> {
+        let near = |p: &Position, far: f64| p.dist(at) * r_m < far;
+        let mut out = vec![];
+        for (spot, p) in self.patches().filter(|(_, p)| near(&p.at, far + PATCH_M)) {
+            for g in &p.growths {
+                let k = g.prefab();
+                let size = g.size as f64;
+                if k.hard > 0.0 && !self.is_cut(spot, g.index) && near(&g.frame.pos(), far) {
+                    let foot = LocalFrame::new(g.frame, r_m);
+                    out.push((foot, k.hard * size, 2.0 * k.middle * size));
+                }
+            }
+        }
+        out
+    }
     pub(super) fn cut_down(&mut self, spot: Spot, index: u8, now: u64) {
+        self.hurt.remove(&(spot, index));
         self.cut.insert((spot, index), now + REGROWS);
         self.version += 1;
     }
@@ -398,6 +476,8 @@ impl World {
         let now = self.engine.now;
         let before = g.cut.len();
         g.cut.retain(|_, back| *back > now);
+        g.hurt.retain(|_, h| h.left(now) > 0.0);
+        g.hits.retain(|h| h.at + SHOWN > now);
         if g.cut.len() != before {
             g.version += 1;
         }
