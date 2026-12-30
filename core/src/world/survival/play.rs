@@ -444,11 +444,11 @@ impl Bot {
         self.say(&format!("weaves {graft}"));
     }
 
-    /// The way along the limbs to `goal`, with falls across gaps for who has Gravity.
+    /// The way along the limbs to `goal`, with falls across gaps for who has Float.
     /// Empty if there is none.
     fn route(&self, goal: &Position) -> Vec<Leg> {
         let gravity =
-            wand(&self.w).web.cells[2].is_some_and(|p| p.knot == Knot::Spell(Spell::Gravity));
+            wand(&self.w).web.cells[2].is_some_and(|p| p.knot == Knot::Spell(Spell::Float));
         let most = if gravity { 34.0 } else { 0.0 };
         let snap = &self.w.snap;
         let r_m = self.w.params.r_meters;
@@ -575,7 +575,7 @@ impl Bot {
         }
     }
 
-    /// Fall across a gap with Gravity. False if it does not get over.
+    /// Fall across a gap with Float. False if it does not get over.
     fn fall(&mut self, l: &Leg) -> bool {
         let r_m = self.w.params.r_meters;
         let end = self.ticks + 60 * 90;
@@ -738,7 +738,7 @@ fn play(seed: u32) {
     // 3: a wand that takes spells, Bind, and Bolt from a Threadling
     b.make("ash_wand");
     b.reload();
-    b.make("graft_bind");
+    b.make("graft_construct");
     b.hunt(KIND_THREADLING);
     b.make("graft_bolt");
     let pocket = (0..29).find(|&i| b.w.pocket(i).is_some_and(|p| p.0 == "graft_bolt"));
@@ -760,8 +760,8 @@ fn play(seed: u32) {
     b.make("graft_perception");
     b.hunt(KIND_BEETLE);
     b.weave(3, "graft_perception");
-    b.make("graft_gravity");
-    b.weave(2, "graft_gravity");
+    b.make("graft_float");
+    b.weave(2, "graft_float");
     let minutes = b.ticks as f64 / 3600.0;
     println!(
         "seed {seed}: played in {minutes:.0} minutes, {} deaths",

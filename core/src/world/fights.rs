@@ -2,6 +2,7 @@
 //! and the beacon you come back to. All of it happens on the tick.
 
 use super::lights::{Glow, Source, LAMP_RANGE_M};
+use super::survival::magic::{Anchor, Cord};
 use super::survival::{wand::From as Origin, web::Numbers};
 use super::*;
 use h3_engine::query::{dir_of, Probe, TerrainQuery};
@@ -29,7 +30,7 @@ const BOLT_EVERY: u64 = 24;
 const BOLT_STEP_M: f64 = 0.25;
 /// Where it starts: metres right of, above and behind your eyes.
 const BOLT_FROM_M: [f64; 3] = [0.15, -0.2, -0.4];
-const BOLT_COLOR: [f32; 3] = [0.45, 0.9, 1.0];
+const BOLT_COLOR: [f32; 3] = [1., 0.48, 0.065];
 /// How long (ticks) the place it hit glows, and in what color if that was alive.
 const FLASH: u64 = 9;
 const HURT_COLOR: [f32; 3] = [1.0, 0.45, 0.3];
@@ -50,6 +51,7 @@ const BEAM_RADIUS_M: f64 = 0.15;
 const BEAM_COLOR: [f32; 3] = [0.45, 1.0, 0.7];
 
 struct Bolt {
+    silk: Option<Anchor>,
     id: u64,
     /// It flies toward −z.
     frame: LocalFrame,
@@ -64,7 +66,11 @@ struct Bolt {
 
 impl Bolt {
     fn color(&self) -> [f32; 3] {
-        self.shot.map_or(BOLT_COLOR, |s| s.color)
+        if self.silk.is_some() {
+            [0.6, 0.92, 1.]
+        } else {
+            self.shot.map_or(BOLT_COLOR, |s| s.color)
+        }
     }
 }
 
@@ -223,6 +229,7 @@ impl World {
             .insert(e, self.engine.now + shot.every);
         let id = self.fights.new_id();
         self.fights.bolts.push(Bolt {
+            silk: None,
             id,
             frame,
             last: frame.anchor,
@@ -261,20 +268,26 @@ impl World {
             return false;
         }
         self.fights.next_cast = now + BOLT_EVERY;
-        self.cast_bolt(&Origin::Wand, &Numbers::default());
+        self.cast_bolt(&Origin::Wand, &Numbers::default(), None);
         true
     }
 
-    pub(super) fn cast_bolt(&mut self, origin: &Origin, by: &Numbers) -> u64 {
+    pub(super) fn cast_bolt(
+        &mut self,
+        origin: &Origin,
+        by: &Numbers,
+        living: Option<&survival::Survival>,
+    ) -> u64 {
         let frame = match *origin {
             Origin::Place { at, way, .. } => {
                 let up = complete_basis(&at.p, &[snorm(&way)])[1];
                 LocalFrame::upright(at, &up, &way, self.params.r_meters)
             }
-            Origin::Wand => self.aim_bolt(BOLT_RANGE_M * by.reach, by.turn),
+            Origin::Wand => self.aim_bolt(BOLT_RANGE_M * by.reach, by.turn, living),
         };
         let id = self.fights.new_id();
         self.fights.bolts.push(Bolt {
+            silk: None,
             id,
             frame,
             last: frame.anchor,
@@ -285,6 +298,36 @@ impl World {
         id
     }
 
+    pub(super) fn cast_silk(
+        &mut self,
+        origin: &Origin,
+        by: &Numbers,
+        living: &survival::Survival,
+    ) -> u64 {
+        let id = self.cast_bolt(origin, by, Some(living));
+        let a = match *origin {
+            Origin::Wand => Anchor {
+                at: self.wand_tip(),
+                body: Some(self.engine.body),
+            },
+            Origin::Place { at, on, .. } => Anchor { at, body: on },
+        };
+        self.fights.bolts.last_mut().unwrap().silk = Some(a);
+        id
+    }
+    pub fn spell_model(&self, id: u64) -> Option<&'static str> {
+        let b = self
+            .fights
+            .bolts
+            .iter()
+            .find(|b| b.id == id && b.shot.is_none())?;
+        Some(if b.silk.is_some() {
+            "spells/spindle"
+        } else {
+            "spells/sap_dart"
+        })
+    }
+
     pub(super) fn bolt_frame(&self, id: u64) -> Option<Frame> {
         self.fights
             .bolts
@@ -292,7 +335,7 @@ impl World {
             .find(|b| b.id == id)
             .map(|b| b.frame.anchor)
     }
-    fn aim_bolt(&self, reach: f64, turn: f64) -> LocalFrame {
+    fn aim_bolt(&self, reach: f64, turn: f64, living: Option<&survival::Survival>) -> LocalFrame {
         let r_m = self.params.r_meters;
         let anchor = Frame {
             cell: self.player.cell,
@@ -301,13 +344,44 @@ impl World {
         let eyes = LocalFrame::new(anchor, r_m);
         let ahead = scale(&anchor.m.col(2), -1.0);
         let at = anchor.pos();
-        // it starts beside your eyes and meets your line of sight at what you look at
+        // Converge from the wand tip onto the nearest solid under the crosshair.
         let sight = Ground(self.field()).probe(at, dir_of(&at.p, &ahead), reach / r_m);
         let to = match sight {
             Probe::Hit { point, .. } if point.dist(&at) * r_m > 2.0 => point,
             _ => eyes.to_h([0.0, 0.0, -reach]),
         };
-        let from = eyes.to_h(BOLT_FROM_M);
+        let from = if self.in_tree {
+            self.wand_tip()
+        } else {
+            eyes.to_h(BOLT_FROM_M)
+        };
+        let mut to = to;
+        if self.in_tree {
+            let mut best = at.dist(&to) * r_m;
+            if let Some(s) = living {
+                for (base, wide, high) in s.growths.hard_near(&at, r_m, best + 2.) {
+                    let centre = base.to_h([0., high / 2., 0.]);
+                    let [x, y, z] = eyes.to_m(&centre);
+                    if z < 0. && -z < best && x.hypot(y) <= wide {
+                        best = -z;
+                        to = centre;
+                    }
+                }
+            }
+            for (&e, b) in &self.creatures.walkers {
+                let Some(k) = self.engine.store.kind(e).and_then(Kind::of) else {
+                    continue;
+                };
+                for part in b.body() {
+                    let p = part.to_h([0., k.middle, 0.]);
+                    let [x, y, z] = eyes.to_m(&p);
+                    if z < 0. && -z < best && x.hypot(y) <= k.hit {
+                        best = -z;
+                        to = p
+                    }
+                }
+            }
+        }
         let way = toward(&from.p, &to.in_chart(from.cell));
         // all arms of a Branch leave the tip of the wand
         let way = self.turn_left(&from, way, turn);
@@ -340,7 +414,20 @@ impl World {
         bolts.retain_mut(|b| {
             b.last = b.frame.anchor;
             let mut left = b.shot.map_or(BOLT_SPEED * b.by.speed, |s| s.speed) * TICK_S;
-            let range = b.shot.map_or(BOLT_RANGE_M * b.by.reach, |s| 1.5 * s.reach);
+            let range = b.shot.map_or(
+                if b.silk.is_some() { 32. } else { BOLT_RANGE_M } * b.by.reach,
+                |s| 1.5 * s.reach,
+            );
+            if b.by.pursuit {
+                let p = b.frame.anchor.pos();
+                if let Some(to) = self.seek(p, 32.) {
+                    if p.dist(&to) * self.params.r_meters > 0.01 {
+                        let way = snorm(&toward(&p.p, &to.in_chart(p.cell)));
+                        let up = complete_basis(&p.p, &[way])[1];
+                        b.frame = LocalFrame::upright(p, &up, &way, self.params.r_meters);
+                    }
+                }
+            }
             // your bolts stop at what you can't walk through
             let growths = self.survival.as_ref().filter(|_| b.shot.is_none());
             let r_m = self.params.r_meters;
@@ -405,9 +492,22 @@ impl World {
                             };
                             self.fights.landed.push((b.id, at, way, hit));
                         }
-                        if let Some(e) = hit {
+                        if let Some(a) = b.silk {
+                            if hit.is_some() || wood || stem {
+                                let length = a.at.dist(&at) * r_m;
+                                let until = self.engine.now + (300. * b.by.duration).round() as u64;
+                                if let Some(s) = &mut self.survival {
+                                    s.magic.cords.push(Cord {
+                                        a,
+                                        b: Anchor { at, body: hit },
+                                        until,
+                                        length,
+                                    })
+                                }
+                            }
+                        } else if let Some(e) = hit {
                             self.hurt(e, BOLT_DAMAGE * b.by.power);
-                        } else if wood || stem {
+                        } else if stem {
                             let hurts = BOLT_DAMAGE * b.by.power;
                             self.with_survival(|s, w| s.bolt_lands(w, &at, hurts));
                         }

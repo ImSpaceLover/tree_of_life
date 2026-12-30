@@ -536,16 +536,64 @@ pub(crate) fn threads(w: &World) -> VarDictionary {
     let at = |p: &h3core::frame::Position| v3(eye.to_m(p)) * unit;
     d.set("unit", unit);
     let mut strands = PackedVector3Array::new();
-    for (from, to, _) in &s.strands {
-        strands.push(at(from));
-        strands.push(at(to));
-    }
-    if let Some(r) = s.ride.filter(|r| r.way == Way::Strand) {
-        strands.push(at(&w.wand_tip()));
-        strands.push(at(&r.to));
+    for c in &s.magic.cords {
+        strands.push(at(&c.a.at));
+        strands.push(at(&c.b.at));
     }
     d.set("strands", &strands);
     let now = w.now();
+    let mut plans = PackedVector3Array::new();
+    for plan in &s.magic.plans {
+        plans.push(at(&plan.from));
+        plans.push(at(&plan.to));
+    }
+    d.set("plans", &plans);
+    let areas: Array<VarDictionary> = s
+        .magic
+        .fields
+        .iter()
+        .chain(&s.magic.pulses)
+        .filter(|a| a.spell != wand::Spell::Construct)
+        .map(|a| {
+            let mut v = VarDictionary::new();
+            v.set("id", a.spell.about().graft);
+            v.set("at", at(&a.at));
+            v.set("radius", a.radius as f32 * unit);
+            v.set(
+                "phase",
+                if a.id == 0 {
+                    now.saturating_sub(a.start) as f32 / 20.
+                } else {
+                    -1.
+                },
+            );
+            v
+        })
+        .collect();
+    d.set("areas", &areas);
+    let mut blades = PackedVector3Array::new();
+    for b in &s.magic.blades {
+        let edge = b.arc * (0.5 - (now.saturating_sub(b.start) + 1) as f64 / b.duration as f64);
+        for i in 0..=12 {
+            let t = i as f64 / 12.;
+            let angle = edge + t * b.arc * 0.35;
+            for r in [b.radius * (0.82 + 0.18 * t), b.radius] {
+                blades.push(at(&b.frame.to_h([r * angle.sin(), 0., -r * angle.cos()])));
+            }
+        }
+    }
+    d.set("blades", &blades);
+    let mut marks = PackedVector4Array::new();
+    for (p, eye, sail) in s.marks(w) {
+        let v = at(&p);
+        marks.push(Vector4::new(
+            v.x,
+            v.y,
+            v.z,
+            (eye as i32 + 2 * sail as i32) as f32,
+        ));
+    }
+    d.set("marks", &marks);
     // each current in the camera's own hyperboloid: a place, its way, two directions aside,
     // and how far along that place is, its length, how far it is seen and how bright
     let mut currents = PackedVector4Array::new();

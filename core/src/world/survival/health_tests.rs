@@ -86,6 +86,7 @@ fn power_counts() {
         for n in 1..=hits {
             assert!(stands(&w, (spot, i)), "{power}: {n}");
             cast(&mut w, Spell::Sever, power, From::Wand);
+            crate::world::creatures::tests::run(&mut w, 8);
         }
         assert!(!stands(&w, (spot, i)), "{power}");
     }
@@ -155,7 +156,7 @@ fn wood_takes_longer() {
 }
 
 #[test]
-fn a_bolt_hurts_it_less() {
+fn a_bolt_hits_only_the_contacted_stem() {
     let mut w = fresh();
     let (spot, i, at) = nearest(&w, "heartwood");
     let it = (spot, i);
@@ -174,7 +175,7 @@ fn a_bolt_hurts_it_less() {
     let landed = w.fights.landed[0].1;
     let off = landed.dist(&target) * w.params.r_meters;
     assert!(off < 0.6, "{off} m from it");
-    assert_eq!(lost(&w, it), 12.0);
+    assert_eq!(lost(&w, it), 40.0);
     // one that starts in it leaves it
     w.fights.landed.clear();
     let up = scale(&Ground(w.field()).gravity(&target), -1.0);
@@ -187,11 +188,11 @@ fn a_bolt_hurts_it_less() {
     for _ in 0..5 {
         w.tick_fights();
     }
-    assert_eq!(lost(&w, it), 12.0);
+    assert_eq!(lost(&w, it), 40.0);
 }
 
 #[test]
-fn an_impulse_shakes_everything_near() {
+fn an_impulse_leaves_growths_unharmed() {
     let mut w = fresh();
     let (spot, i, at) = nearest(&w, "heartwood");
     let from = From::Place {
@@ -200,19 +201,9 @@ fn an_impulse_shakes_everything_near() {
         on: None,
     };
     cast(&mut w, Spell::Impulse, 2.0, from);
-    assert_eq!(lost(&w, (spot, i)), 15.0);
-    let growths = &state(&w).growths;
-    assert!(growths.hurt.len() > 3, "{}", growths.hurt.len());
-    let r_m = w.params.r_meters;
-    for (spot, i) in growths.hurt.keys() {
-        let patch = growths.get(spot).unwrap();
-        let g = patch.growths.iter().find(|g| g.index == *i).unwrap();
-        assert!(!g.prefab().gives.is_empty() && g.frame.pos().dist(&at) * r_m < 8.5);
-    }
-    // it isn't worth it for moss
-    assert!(growths.hits.iter().all(|h| !h.broke));
+    assert_eq!(lost(&w, (spot, i)), 0.);
+    assert!(state(&w).growths.hurt.is_empty());
 }
-
 #[test]
 fn it_is_forgotten_with_its_patch() {
     let mut w = fresh();

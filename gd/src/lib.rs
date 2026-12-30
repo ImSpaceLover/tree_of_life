@@ -421,6 +421,10 @@ impl HyperWorld {
     }
 
     #[func]
+    fn plan_span(&mut self, undo: bool) -> bool {
+        self.world.plan_span(undo)
+    }
+    #[func]
     fn threads(&self) -> VarDictionary {
         slice::threads(&self.world)
     }

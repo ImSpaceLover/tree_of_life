@@ -8,6 +8,7 @@ pub mod growths;
 #[cfg(test)]
 mod health_tests;
 pub mod homes;
+pub mod magic;
 pub mod pieces;
 #[cfg(test)]
 mod play;
@@ -106,6 +107,7 @@ pub(super) struct Moved {
     pub pace: f64,
     pub weight: f64,
     pub bound: bool,
+    pub adhere: bool,
     /// You fall no faster than this (m/s).
     pub floats: Option<f64>,
 }
@@ -118,12 +120,14 @@ impl Default for Moved {
             pace: 1.0,
             weight: 1.0,
             bound: false,
+            adhere: false,
             floats: None,
         }
     }
 }
 
 pub struct Survival {
+    pub magic: magic::Magic,
     pub wands: BTreeMap<u32, Wand>,
     pub selected: Option<u8>,
     pub(in crate::world) found_splinter_wand: bool,
@@ -172,6 +176,7 @@ pub struct Survival {
 impl Default for Survival {
     fn default() -> Survival {
         Survival {
+            magic: Default::default(),
             wands: BTreeMap::new(),
             found_splinter_wand: false,
             selected: Some(0),
@@ -272,6 +277,7 @@ impl Survival {
     pub(super) fn tick(&mut self, w: &mut World) {
         let now = w.engine.now;
         self.growths_and_homes(w);
+        self.advance_magic(w);
         self.strands.retain(|s| s.2 > now);
         self.lit.retain(|l| l.until > now);
         self.worn.retain(|a| a.held || a.until > now);
@@ -333,6 +339,7 @@ impl Survival {
         }
         self.currents(w);
         self.go_along(w);
+        self.apply_fields(w);
         self.watch_tree(w);
         if now.is_multiple_of(10) {
             self.walls(w);

@@ -239,6 +239,7 @@ fn sever_takes_a_growth_once_and_a_save_keeps_it() {
     let mana = wand(&w).mana;
     press(&mut w, true);
     assert!(wand(&w).mana < mana - 3.0);
+    run(&mut w, 8);
     let wood = w.have("piece_wood");
     assert!(wood > 0, "{:?}", notice(&w));
     assert!(state(&w).growths.is_cut(&spot, index));
@@ -375,7 +376,9 @@ fn you_walk_around_what_is_hard() {
 fn a_bridge_grows_and_holds_you() {
     let mut w = branch();
     alone(&mut w);
-    hold(&mut w, web::Button::Left, Spell::Bind);
+    hold(&mut w, web::Button::Left, Spell::Construct);
+    w.player.pitch = 0.75;
+    assert!(w.plan_span(false));
     press(&mut w, true);
     assert!(notice(&w).contains("wood"));
     give(&mut w, "piece_wood", 2);
@@ -413,74 +416,27 @@ fn a_bridge_grows_and_holds_you() {
 }
 
 #[test]
-fn silk_and_gravity_carry_you() {
-    for spell in [Spell::Silk, Spell::Gravity] {
-        let mut w = branch();
-        alone(&mut w);
-        hold(&mut w, web::Button::Left, spell);
-        // along the branch, up a little
-        w.player.pitch = -0.12;
-        let to = w.sight(30.0).expect("the ground ahead");
-        let far = |w: &World| w.body_pos().dist(&to) * w.params.r_meters;
-        assert!(far(&w) > 6.0, "{}", far(&w));
-        press(&mut w, true);
-        assert!(state(&w).ride.is_some(), "{spell:?}");
-        for _ in 0..500 {
-            run(&mut w, 1);
-            if state(&w).ride.is_none() {
-                break;
-            }
-        }
-        assert!(far(&w) < 6.5, "{spell:?} left you {} m away", far(&w));
-        run(&mut w, 120);
-        assert!(w.player.grounded, "{spell:?}");
-    }
-}
-
-#[test]
-fn spells_move_creatures() {
+fn float_lifts_only_inside_and_bind_blocks_jump() {
     let mut w = branch();
     alone(&mut w);
-    let e = super::super::creatures::tests::creature(&mut w, KIND_CENTIPEDE);
-    super::super::creatures::tests::put(&mut w, e, 60.0, 5.0, 0.0);
-    run(&mut w, 2);
-    let place = |w: &World| w.engine.store.pos(e).unwrap();
-    let health = |w: &World| w.engine.store.health(e).unwrap();
-    let r_m = w.params.r_meters;
-    // silk holds it where it is
-    hold(&mut w, web::Button::Left, Spell::Silk);
-    let there = place(&w);
-    look_at(&mut w, &there);
+    hold(&mut w, web::Button::Left, Spell::Float);
+    let before = w.body_pos();
     press(&mut w, true);
-    assert!(state(&w).tied.contains_key(&e), "{}", notice(&w));
-    let at = place(&w);
-    run(&mut w, 120);
-    assert!(at.dist(&place(&w)) * r_m < 0.4);
-    // an impulse throws it away from you
-    hold(&mut w, web::Button::Left, Spell::Impulse);
-    let there = place(&w);
-    look_at(&mut w, &there);
-    let (at, had) = (place(&w), health(&w));
+    run(&mut w, 28);
+    assert!(!w.player.grounded && before.dist(&w.body_pos()) * w.params.r_meters > 0.1);
+    let mut w = branch();
+    alone(&mut w);
+    hold(&mut w, web::Button::Left, Spell::Bind);
     press(&mut w, true);
-    run(&mut w, 26);
-    assert!(
-        at.dist(&place(&w)) * r_m > 0.8,
-        "{}",
-        at.dist(&place(&w)) * r_m
-    );
-    assert!(health(&w) < had);
-    // gravity lifts it and lets it fall
-    hold(&mut w, web::Button::Left, Spell::Gravity);
-    let there = place(&w);
-    look_at(&mut w, &there);
-    let (at, had) = (place(&w), health(&w));
-    press(&mut w, true);
-    run(&mut w, 200);
-    assert!(at.dist(&place(&w)) * r_m > 1.5);
-    run(&mut w, 120);
-    assert!(health(&w) < had);
+    assert!(w.moved.adhere);
+    let mut input = FrameInput::default();
+    input.player.jump = true;
+    w.update(TICK_S, &input);
+    assert!(w.player.grounded);
+    w.survival.as_mut().unwrap().magic.fields.clear();
+    run(&mut w, 1);
+    assert!(!w.moved.adhere);
 }
-
 #[test]
 fn nobody_waits_where_you_wake_up() {
     let mut w = branch();
@@ -980,6 +936,7 @@ fn only_what_you_hold_acts() {
     assert!(!state(&w).lights(&w));
     w.select_place(0);
     press(&mut w, true);
+    run(&mut w, 8);
     assert!(state(&w).growths.is_cut(&spot, i));
     w.select_place(0);
     assert_eq!(state(&w).selected, None);
@@ -989,21 +946,13 @@ fn only_what_you_hold_acts() {
 #[test]
 fn continuous_never_complains() {
     for (button, told) in [(web::Button::Left, true), (web::Button::Steady, false)] {
-        // without wood
         let mut w = branch();
         alone(&mut w);
-        hold(&mut w, button, Spell::Bind);
+        assert!(w.plan_span(false));
+        hold(&mut w, button, Spell::Construct);
         press(&mut w, true);
-        assert_eq!(notice(&w), if told { "Bind takes 2 wood" } else { "" });
-        // off the ground
-        give(&mut w, "piece_wood", 2);
-        w.survival.as_mut().unwrap().notice_until = 0;
-        hold(&mut w, button, Spell::Bind);
-        w.player.grounded = false;
-        press(&mut w, true);
-        let text = if told { "Stand on something first" } else { "" };
-        assert_eq!(notice(&w), text);
-        assert_eq!(w.have("piece_wood"), 2);
+        assert_eq!(notice(&w), if told { "Construct takes 2 wood" } else { "" });
+        assert!(w.bridges.is_empty());
         // with a full pouch, from the wand and where a Bolt hatches
         let mut w = branch();
         alone(&mut w);
@@ -1044,6 +993,7 @@ fn continuous_never_complains() {
             } else {
                 press(&mut w, true);
             }
+            run(&mut w, 8);
             assert_eq!(notice(&w), if told { "The pouch is full" } else { "" });
             assert!(!state(&w).growths.is_cut(&spot, i));
         }
@@ -1342,315 +1292,149 @@ mod numbered_spells {
     fn close(a: f64, b: f64) {
         assert!((a - b).abs() < 0.001, "{a} != {b}");
     }
-    fn endpoint(end: End) -> Position {
-        let End::Place { at, .. } = end else {
-            panic!("{end:?}")
-        };
-        at
-    }
     #[test]
-    fn every_aimed_spell_turns() {
-        use super::super::web::ARC;
-        // no time passes between them, so nothing moves or grows
-        let mut w = fresh();
-        w.player.pitch = -0.18;
-        w.give(w.good_kind("piece_wood"), 9);
-        let eyes = w.eyes_now();
-        for spell in [
-            Spell::Sever,
-            Spell::Bind,
-            Spell::Silk,
-            Spell::Gravity,
-            Spell::Impulse,
-        ] {
-            let x = [ARC, 0., -ARC].map(|turn| {
-                let by = Numbers {
-                    turn,
-                    ..Default::default()
-                };
-                let [x, _, z] = eyes.to_m(&endpoint(fire(&mut w, spell, by, From::Wand)));
-                (-x).atan2(-z)
-            });
-            assert!(x[0] - x[1] > 0.6 * ARC, "{spell:?} left: {x:?}");
-            assert!(x[1] - x[2] > 0.6 * ARC, "{spell:?} right: {x:?}");
-        }
-    }
-
-    #[test]
-    fn each_spell_from_the_wand_and_from_a_place() {
+    fn spells_start_at_tip_or_explicit_trigger() {
         for local in [true, false] {
             let mut w = fresh();
-            let (spot, i, at) = nearest(&w, "twig");
-            assert!(w.with_survival(|s, w| s.hit(w, spot, i, 25.0, false)));
-            if local {
-                go_to(&mut w, &at);
-            }
-            let from = if local { From::Wand } else { place(&w, at) };
-            let end = fire(&mut w, Spell::Sever, Numbers::default(), from);
-            assert!(state(&w).growths.is_cut(&spot, i));
-            endpoint(end);
-            // Start the bridge check without wood from the Sever check.
-            let mut w = fresh();
-            w.player.pitch = -0.3;
-            let at = w.sight(30.).unwrap();
-            let origin = if local { From::Wand } else { place(&w, at) };
-            for (s, way, ticks) in [
-                (Spell::Silk, Way::Strand, 420),
-                (Spell::Gravity, Way::Fall, 600),
-            ] {
-                let end = fire(&mut w, s, Numbers::default(), origin);
-                close(endpoint(end).dist(&at) * w.params.r_meters, 0.);
-                let ride = state(&w).ride.unwrap();
-                assert_eq!((ride.way, ride.until - w.now()), (way, ticks));
-            }
-            let end = fire(&mut w, Spell::Impulse, Numbers::default(), origin);
-            close(endpoint(end).dist(&at) * w.params.r_meters, 0.);
-            assert_eq!(state(&w).bursts.len(), 1);
-            give(&mut w, "piece_wood", 2);
-            let end = fire(&mut w, Spell::Bind, Numbers::default(), origin);
-            let b = w.bridges.last().unwrap();
-            close(b.from.dist(&b.to) * w.params.r_meters, 8.);
-            close(endpoint(end).dist(&b.to) * w.params.r_meters, 0.);
-            assert_eq!(w.have("piece_wood"), 0);
-            let end = fire(&mut w, Spell::Light, Numbers::default(), origin);
-            assert!(matches!(end, End::Light(_)));
-            if local {
-                assert!(state(&w).lights(&w));
+            let tip = w.wand_tip();
+            let r = w.params.r_meters;
+            let p = if local {
+                tip
             } else {
-                let l = state(&w).lit.last().unwrap();
-                assert_eq!((l.lasts, l.range), (300, 45.));
-            }
-            let end = fire(&mut w, Spell::Bolt, Numbers::default(), origin);
-            assert!(matches!(end, End::Bolt(_)));
-            for s in [Spell::Perception, Spell::Sail] {
-                let origin = if local {
-                    From::Wand
-                } else {
-                    place(&w, w.body_pos())
+                w.body_frame().to_h([0., 6., -8.])
+            };
+            let from = if local { From::Wand } else { place(&w, p) };
+            for spell in Spell::ALL {
+                let end = fire(&mut w, spell, Numbers::default(), from);
+                let s = state(&w);
+                let start = match spell {
+                    Spell::Bolt | Spell::Silk => {
+                        let End::Bolt(id) = end else { panic!() };
+                        assert!(s.magic.cords.is_empty());
+                        w.bolt_frame(id).unwrap().pos()
+                    }
+                    Spell::Float | Spell::Bind => {
+                        let a = s.magic.fields.last().unwrap();
+                        assert_eq!(a.spell, spell);
+                        close(a.radius, 3.);
+                        assert_eq!(a.until - a.start, 240);
+                        a.at
+                    }
+                    Spell::Sever => s.magic.blades.last().unwrap().frame.anchor.pos(),
+                    Spell::Light => s.lit.last().unwrap().at,
+                    Spell::Construct => {
+                        assert!(w.bridges.is_empty());
+                        let End::Place { at, .. } = end else { panic!() };
+                        at
+                    }
+                    _ => s.magic.pulses.last().unwrap().at,
                 };
-                assert!(
-                    matches!(fire(&mut w,s,Numbers::default(),origin),End::On(e) if e==w.engine.body)
-                );
-                assert!(state(&w)
+                assert!(p.dist(&start) * r < 0.001, "{spell:?}");
+            }
+            assert_eq!(
+                state(&w)
                     .worn
                     .iter()
-                    .any(|a| a.spell == s && a.lasts == if s == Spell::Sail { 240 } else { 300 }));
-            }
+                    .filter(|a| matches!(a.spell, Spell::Perception | Spell::Sail))
+                    .count(),
+                if local { 2 } else { 0 }
+            );
         }
     }
-
     #[test]
-    fn numbers_change_what_they_should() {
+    fn pursuit_moves_an_already_active_field() {
         let mut w = fresh();
-        let e = creature(&mut w, KIND_SPIDER);
-        put(&mut w, e, 60., 10., 0.);
+        let e = creature(&mut w, KIND_CENTIPEDE);
+        put(&mut w, e, 60., 7., 0.);
         run(&mut w, 2);
-        let at = w.engine.store.pos(e).unwrap();
-        let there = place(&w, at);
-        fire(
-            &mut w,
-            Spell::Silk,
-            Numbers {
-                duration: 0.1,
-                ..Default::default()
-            },
-            there,
-        );
-        assert_eq!(state(&w).tied[&e] - w.now(), 30);
-        fire(
-            &mut w,
-            Spell::Gravity,
-            Numbers {
-                power: 0.1,
-                ..Default::default()
-            },
-            there,
-        );
-        close(state(&w).shoved[&e].hurts, 3.);
-        let boom = place(&w, w.body_pos());
-        let before = w.player.vel;
+        let r = w.params.r_meters;
+        let tip = w.wand_tip();
+        let target = w.seek(tip, 32.).unwrap();
+        let by = Numbers {
+            pursuit: true,
+            duration: 2.,
+            cast: 0.5,
+            ..Default::default()
+        };
+        for spell in [Spell::Bind, Spell::Float] {
+            fire(&mut w, spell, by, From::Wand);
+            let m = &state(&w).magic;
+            assert!(m.contains(spell, tip, r));
+            assert!(!m.contains(spell, target, r));
+            let a = m.fields.last().unwrap();
+            assert_eq!(a.until - a.start, 480);
+            close(a.radius, 1.5);
+        }
+        for _ in 0..40 {
+            w.engine.now += 1;
+            w.with_survival(|s, w| s.advance_magic(w));
+        }
+        for spell in [Spell::Bind, Spell::Float] {
+            let m = &state(&w).magic;
+            assert!(m.contains(spell, target, r));
+            assert!(!m.contains(spell, tip, r));
+        }
+        w.engine.now += 440;
+        w.with_survival(|s, w| s.advance_magic(w));
+        assert!(state(&w).magic.fields.is_empty());
+    }
+    #[test]
+    fn pulses_select_once_and_impulse_never_damages() {
+        let mut w = fresh();
+        let e = creature(&mut w, KIND_CENTIPEDE);
+        put(&mut w, e, 60., 5., 0.);
+        run(&mut w, 2);
+        let pos = w.engine.store.pos(e).unwrap();
+        let origin = place(&w, pos);
+        fire(&mut w, Spell::Perception, Numbers::default(), From::Wand);
+        assert!(!state(&w).keen.contains_key(&e));
+        fire(&mut w, Spell::Sail, Numbers::default(), origin);
+        assert!(state(&w).gliding.contains_key(&e));
+        let hp = w.engine.store.health(e);
+        let start = w.player.vel;
         fire(
             &mut w,
             Spell::Impulse,
             Numbers {
-                power: 2.,
                 size: 2.,
-                ..Default::default()
-            },
-            boom,
-        );
-        let by = state(&w).shoved[&e].by;
-        close(by[0].hypot(by[2]), 18.);
-        close(
-            (w.player.vel[0] - before[0]).hypot(w.player.vel[2] - before[2]) * w.params.r_meters,
-            18.,
-        );
-        let mut w = fresh();
-        let e = creature(&mut w, KIND_SPIDER);
-        put(&mut w, e, 60., 10., 0.);
-        run(&mut w, 2);
-        let at =
-            w.creatures.walkers[&e]
-                .frame
-                .to_h([0., Kind::of(KIND_SPIDER).unwrap().middle, 0.]);
-        look_at(&mut w, &at);
-        clear_but(&mut w, None);
-        let hp = w.engine.store.health(e).unwrap();
-        fire(
-            &mut w,
-            Spell::Bolt,
-            Numbers {
                 power: 2.,
                 ..Default::default()
             },
             From::Wand,
         );
-        run(&mut w, 15);
-        close(hp - w.engine.store.health(e).unwrap(), 80.);
-        let mut w = fresh();
-        let twig = nearest(&w, "twig");
-        clear_but(&mut w, Some((twig.0, twig.1)));
-        let at = w.body_pos();
-        let origin = place(&w, at);
-        for (speed, reach, ticks) in [(1., 1., 90), (2., 1., 45), (1., 0.5, 45)] {
-            let End::Bolt(id) = fire(
-                &mut w,
-                Spell::Bolt,
-                Numbers {
-                    speed,
-                    reach,
-                    ..Default::default()
-                },
-                origin,
-            ) else {
-                panic!()
-            };
-            run(&mut w, ticks - 1);
-            assert!(w.fights.landed.is_empty());
-            run(&mut w, 1);
-            let (landed, point, _, hit) = w.fights.landed[0];
-            assert_eq!((landed, hit), (id, None));
-            close(point.dist(&at) * w.params.r_meters, 90. * reach);
-        }
-        give(&mut w, "piece_wood", 2);
-        fire(
-            &mut w,
-            Spell::Bind,
-            Numbers {
-                reach: 0.5,
-                ..Default::default()
-            },
-            From::Wand,
-        );
-        let b = w.bridges.last().unwrap();
-        close(b.from.dist(&b.to) * w.params.r_meters, 4.);
-        let (spot, i, at) = twig;
-        let p = LocalFrame::new(w.frame_at(&at), w.params.r_meters).to_h([3., 0., 0.]);
-        let origin = place(&w, p);
-        for size in [1., 2.] {
-            fire(
-                &mut w,
-                Spell::Sever,
-                Numbers {
-                    size,
-                    ..Default::default()
-                },
-                origin,
-            );
-            assert!(!state(&w).growths.is_cut(&spot, i));
-            close(
-                state(&w).growths.lost(spot, i, w.now()),
-                if size == 2. { 25. } else { 0. },
-            );
-        }
+        assert_ne!(start, w.player.vel);
+        assert!(state(&w).shoved.contains_key(&e));
+        close(state(&w).magic.pulses.last().unwrap().radius, 13.);
+        assert_eq!(w.engine.store.health(e), hp);
+        assert_eq!(state(&w).shoved[&e].hurts, 0.);
     }
-
     #[test]
-    fn silk_and_gravity_take_everyone_in_their_range() {
+    fn silk_contacts_then_tightens() {
         let mut w = fresh();
-        for side in [-1., 1.] {
-            let at = w.stand_ahead(1., side).unwrap().anchor.pos();
-            w.enqueue(Command::Spawn {
-                kind: KIND_SPIDER,
-                at,
-            });
+        w.player.pitch = -0.18;
+        fire(&mut w, Spell::Silk, Numbers::default(), From::Wand);
+        assert!(state(&w).magic.cords.is_empty());
+        for _ in 0..18 {
+            w.tick_fights();
         }
-        run(&mut w, 2);
-        let origin = place(&w, w.body_pos());
-        for s in [Spell::Silk, Spell::Gravity] {
-            fire(&mut w, s, Numbers::default(), origin);
-            assert!(state(&w).ride.is_none());
-        }
-        assert_eq!((state(&w).tied.len(), state(&w).shoved.len()), (2, 2));
-        w.drop_creatures();
-        for s in [Spell::Silk, Spell::Gravity] {
-            fire(&mut w, s, Numbers::default(), origin);
-            assert!(state(&w).ride.is_some());
-        }
+        let link = &state(&w).magic.cords[0];
+        assert_eq!(link.a.body, Some(w.engine.body));
+        assert!(link.b.body.is_none());
+        let len = link.length;
+        w.with_survival(|s, w| s.apply_fields(w));
+        assert!(state(&w).magic.cords[0].length < len);
     }
-
     #[test]
-    fn what_achieves_nothing_still_has_an_end() {
+    fn an_unbuilt_plan_survives_a_save() {
         let mut w = fresh();
-        w.player.pitch = 1.5;
-        let eyes = w.eyes_now().anchor.pos();
-        for (s, d) in [
-            (Spell::Silk, 32.),
-            (Spell::Sever, 3.8),
-            (Spell::Bind, 8.),
-            (Spell::Impulse, 26.),
-        ] {
-            let end = fire(&mut w, s, Numbers::default(), From::Wand);
-            close(endpoint(end).dist(&eyes) * w.params.r_meters, d);
-        }
-        assert!(state(&w).ride.is_none());
-        give(&mut w, "piece_wood", 2);
-        w.player.grounded = false;
-        fire(&mut w, Spell::Bind, Numbers::default(), From::Wand);
-        assert_eq!(w.have("piece_wood"), 2);
+        assert!(w.plan_span(false));
+        let saved = w.save();
+        let mut v = fresh();
+        v.load(&saved).unwrap();
+        assert_eq!(state(&v).magic.plans.len(), 1);
+        assert!(v.plan_span(true));
+        assert!(state(&v).magic.plans.is_empty());
     }
-
-    #[test]
-    fn perception_and_glide_reach_who_is_near() {
-        let mut w = fresh();
-        let e = creature(&mut w, KIND_SPIDER);
-        put(&mut w, e, 60., 10., 0.);
-        run(&mut w, 2);
-        let at = w.engine.store.pos(e).unwrap();
-        let mut f = w.creatures.walkers[&e].frame;
-        f.step([1., 0., 0.]);
-        let boom = place(&w, f.anchor.pos());
-        let there = place(&w, at);
-        let push = |w: &mut World| {
-            fire(w, Spell::Impulse, Numbers::default(), boom);
-            let by = state(w).shoved[&e].by;
-            by[0].hypot(by[2])
-        };
-        let ordinary = push(&mut w);
-        for s in [Spell::Perception, Spell::Sail] {
-            assert!(matches!(fire(&mut w,s,Numbers::default(),there),End::On(who) if who==e));
-        }
-        assert!(state(&w).keen.contains_key(&e) && state(&w).gliding.contains_key(&e));
-        assert!(!state(&w).sails(w.now()) && !state(&w).perceives(&w));
-        close(push(&mut w), 2. * ordinary);
-        fire(
-            &mut w,
-            Spell::Gravity,
-            Numbers {
-                duration: 0.1,
-                ..Default::default()
-            },
-            there,
-        );
-        let hp = w.engine.store.health(e);
-        run(&mut w, 30);
-        assert_eq!(hp, w.engine.store.health(e));
-        for s in [Spell::Perception, Spell::Sail] {
-            fire(&mut w, s, Numbers::default(), From::Wand);
-        }
-        assert!(state(&w).sails(w.now()) && state(&w).perceives(&w));
-    }
-
     #[test]
     fn an_effect_fades_at_its_end() {
         let mut a = Worn {
@@ -1805,4 +1589,31 @@ fn never_without_sever() {
         Knot::Spell(Spell::Sever)
     );
     assert_eq!(w.have("graft_sever"), 0);
+}
+
+#[test]
+fn finalized_spell_roster_and_grafts() {
+    let mut names: Vec<_> = Spell::ALL.iter().map(|s| s.about().label).collect();
+    names.sort();
+    assert_eq!(
+        names,
+        [
+            "Bind",
+            "Bolt",
+            "Construct",
+            "Float",
+            "Impulse",
+            "Light",
+            "Perception",
+            "Sail",
+            "Sever",
+            "Silk"
+        ]
+    );
+    for s in Spell::ALL {
+        let a = s.about();
+        assert_eq!(Spell::of_graft(a.graft), Some(s));
+        assert_eq!(goods::good(a.graft).unwrap().label, a.label);
+        assert!(goods::recipe(a.graft).is_some());
+    }
 }

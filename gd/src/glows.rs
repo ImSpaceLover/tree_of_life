@@ -46,7 +46,11 @@ impl HyperWorld {
             let old = had.remove(&g.id);
             let old = old.filter(|id| self.models.all.contains_key(id));
             let id = old.unwrap_or_else(|| {
-                let root = self.glows.ball(g.radius, g.color);
+                let root = self
+                    .world
+                    .spell_model(g.id)
+                    .and_then(crate::slice::scene)
+                    .unwrap_or_else(|| self.glows.ball(g.radius, g.color));
                 self.add_root(root, g.frame)
             });
             if let Some(m) = self.models.all.get_mut(&id) {

@@ -334,9 +334,9 @@ func _amount(n: float) -> String:
 # The bridge gives the multipliers for this visit, including the cast type.
 func _numbers(line: Dictionary) -> Array:
 	var result := []
-	var power := {"graft_bolt": 40, "graft_impulse": 15, "graft_sever": 25, "graft_gravity": 30}
-	var reach := {"graft_bolt": 90, "graft_impulse": 26, "graft_sever": 3.8, "graft_silk": 32, "graft_gravity": 45, "graft_bind": 8}
-	var duration := {"graft_light": 5, "graft_perception": 5, "graft_sail": 4, "graft_silk": 5, "graft_gravity": 4}
+	var power := {"graft_bolt": 40, "graft_sever": 25}
+	var reach := {"graft_bolt": 90, "graft_sever": 3.8, "graft_silk": 32}
+	var duration := {"graft_light": 5, "graft_perception": 5, "graft_sail": 4, "graft_silk": 5, "graft_float": 4, "graft_bind": 4}
 	if line.id in power:
 		result.append("Power " + _amount(power[line.id] * line.power))
 	if line.id in reach:
@@ -345,12 +345,15 @@ func _numbers(line: Dictionary) -> Array:
 		result.append("Lasts %s s" % _amount(duration[line.id] * line.duration))
 	if line.id in ["graft_light", "graft_perception"]:
 		result.append("Range %s m" % _amount((45 if line.id == "graft_light" else 60) * line.active))
-	if line.id == "graft_bolt":
+	if line.id in ["graft_bolt", "graft_silk"]:
 		result.append("Speed %s m/s" % _amount(60 * line.speed))
-	if line.id == "graft_impulse" or (line.id == "graft_sever" and line.hatched):
-		result.append("Size %s m" % _amount((6.5 if line.id == "graft_impulse" else 2.2) * line.size))
-	if line.id in duration and line.id != "graft_light":
-		result.append("Cast %s m" % _amount(3 * line.cast))
+	if line.id == "graft_impulse":
+		result.append("Push %s m/s" % _amount(9 * line.power))
+		result.append("Radius %s m" % _amount(6.5 * line.size))
+	if line.id == "graft_sever":
+		result.append("Arc %s°" % _amount(minf(350, 150 * line.size)))
+	if line.id in ["graft_float", "graft_bind", "graft_construct", "graft_sail", "graft_perception"]:
+		result.append("Radius %s m" % _amount(3 * line.cast))
 	return result
 
 
@@ -458,14 +461,16 @@ func _unused(line: Dictionary, mod: String) -> bool:
 	if line.end != "":
 		return true
 	match mod:
+		"graft_pursuit":
+			return line.id in ["graft_impulse", "graft_perception", "graft_sail", "graft_construct"]
 		"graft_swift":
-			return line.id in ["graft_light", "graft_perception", "graft_sail"] or (line.hatched and line.id in ["graft_sever", "graft_impulse", "graft_silk", "graft_gravity"])
+			return line.id in ["graft_perception", "graft_sail", "graft_impulse", "graft_construct"]
 		"graft_wide":
-			return line.id in ["graft_light", "graft_bolt", "graft_bind"] or (line.id == "graft_sever" and not line.hatched)
+			return line.id in ["graft_light", "graft_bolt", "graft_silk"]
 		"graft_lasting":
-			return line.id in ["graft_sever", "graft_bind", "graft_bolt", "graft_impulse"]
+			return line.id in ["graft_sever", "graft_construct", "graft_bolt", "graft_impulse"]
 		"graft_heavy":
-			return line.id in ["graft_sail", "graft_light", "graft_perception", "graft_silk", "graft_bind"]
+			return line.id not in ["graft_bolt", "graft_sever", "graft_impulse"]
 	return false
 
 

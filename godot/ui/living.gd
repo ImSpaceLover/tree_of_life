@@ -35,7 +35,7 @@ var _carry := {}
 var _solid: Array[Rect2] = []
 var _masks := {}
 const POUCH_FRAME := Rect2(13, 77, 232, 104)
-const BUILD_FRAME := Rect2(13, 59, 232, 222)
+const BUILD_FRAME := Rect2(13, 59, 232, 253)
 const HINT := Rect2(312, 337, 244, 18)
 const HOME := Rect2(92, 187, 74, 19)
 const CENTRE := Rect2(14, 187, 74, 19)
@@ -637,6 +637,8 @@ func _draw_building(c: Control) -> void:
 		var label := "Make it" if r["makes"] == "twig_wand" else "Build it here"
 		_button(c, Rect2(24, y + 31, 210, 19), label if can else "Something is missing", func(): _craft(r["makes"]), can)
 		y += 62
+	_button(c, Rect2(24, y, 145, 19), "Plan span (2 wood)", func(): world.plan_span(false))
+	_button(c, Rect2(173, y, 61, 19), "Undo", func(): world.plan_span(true))
 
 
 ## What it takes, and how much of that you have.

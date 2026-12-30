@@ -27,7 +27,8 @@ use h3_space::local::LocalFrame;
 /// 11: numbered stacks and the hotbar.
 /// 12: directed webs and the duration and range of placed lights.
 /// 13: whether the first splinter wand has been found.
-const VERSION: u32 = 13;
+/// 14 separates Construct from adhesion, replaces Gravity with Float and stores plans.
+const VERSION: u32 = 14;
 const SANDBOX_VERSION: u32 = 8;
 /// No creature has more parts than this.
 const MAX_PARTS: u32 = 64;
@@ -363,12 +364,20 @@ fn write_stack(out: &mut Vec<u8>, kinds: &Kinds, s: &Stack, numbered: bool) {
 }
 
 /// None if there no longer is such a kind.
+fn graft_name(id: &str, version: u32) -> &str {
+    match (version, id) {
+        (..=13, "graft_gravity") => "graft_float",
+        (..=13, "graft_bind") => "graft_construct",
+        _ => id,
+    }
+}
+
 fn read_stack(
     r: &mut Reader<'_>,
     kinds: &Kinds,
     version: u32,
 ) -> Result<Option<Stack>, save::LoadError> {
-    let kind = kinds.by_id(&read_name(r)?);
+    let kind = kinds.by_id(graft_name(&read_name(r)?, version));
     let n = r.u64()?;
     if n == 0 {
         return Err(save::LoadError::Corrupt);
@@ -466,6 +475,11 @@ impl World {
             write_position(out, &b.from);
             write_position(out, &b.to);
         }
+        count(out, s.magic.plans.len());
+        for b in &s.magic.plans {
+            write_position(out, &b.from);
+            write_position(out, &b.to);
+        }
         count(out, s.lit.len());
         for l in &s.lit {
             write_position(out, &l.at);
@@ -539,7 +553,8 @@ fn read_survival(
             if version < 12 {
                 let mut sockets = [None; 4];
                 for (i, x) in sockets.iter_mut().enumerate() {
-                    *x = Spell::of_graft(&read_name(r)?).filter(|s| legacy_spell(*s, i));
+                    *x = Spell::of_graft(graft_name(&read_name(r)?, version))
+                        .filter(|s| legacy_spell(*s, i));
                 }
                 let (mut web, extra) = Web::of_sockets(of.id == ash.id, sockets);
                 if let Some(spell) = extra {
@@ -576,7 +591,7 @@ fn read_survival(
                             (p.knot.id() == id).then_some(p.knot)
                         }
                         _ if id == "empty" => Some(Knot::Empty),
-                        _ => Knot::of_graft(&id),
+                        _ => Knot::of_graft(graft_name(&id, version)),
                     };
                     if let Some(knot) = knot {
                         *cell = Some(Placed { knot, side })
@@ -661,6 +676,15 @@ fn read_survival(
     for _ in 0..r.u32()? {
         let (from, to) = (place(r)?, place(r)?);
         bridges.push(Bridge { from, to });
+    }
+    if version >= 14 {
+        let n = r.u32()?;
+        there(n <= 64)?;
+        for _ in 0..n {
+            let (from, to) = (place(r)?, place(r)?);
+            there(from.dist(&to) > 1e-10)?;
+            s.magic.plans.push(Bridge { from, to });
+        }
     }
     for _ in 0..r.u32()? {
         let at = place(r)?;

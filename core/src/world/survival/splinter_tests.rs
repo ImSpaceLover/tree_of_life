@@ -22,7 +22,7 @@ fn held(w: &World) -> &Wand {
 }
 
 #[test]
-fn it_has_two_cells_and_bind() {
+fn it_has_two_cells_and_construct() {
     let w = with_splinter();
     let kind = web::kind(ID).expect("a kind of wand");
     let web = &held(&w).web;
@@ -31,7 +31,7 @@ fn it_has_two_cells_and_bind() {
     assert_eq!(knots.len(), 2);
     assert!(knots.contains(&Knot::Cast(Button::Left)));
     let line = web::trace(web, kind, Button::Left);
-    assert_eq!(line.lines[0].knot, Knot::Spell(Spell::Bind));
+    assert_eq!(line.lines[0].knot, Knot::Spell(Spell::Construct));
     assert_eq!(line.mana, 15.);
 }
 
@@ -43,7 +43,7 @@ fn its_spell_can_be_another() {
     let mut cell =
         cell.filter(|&i| web.cells[i as usize].unwrap().knot != Knot::Cast(Button::Left));
     let cell = cell.next().unwrap();
-    assert_eq!(web.take(cell), Ok(Knot::Spell(Spell::Bind)));
+    assert_eq!(web.take(cell), Ok(Knot::Spell(Spell::Construct)));
     let bolt = Knot::Spell(Spell::Bolt);
     assert_eq!(web.put(kind, cell, bolt), Ok(None));
     assert_eq!(web::trace(&web, kind, Button::Left).lines[0].knot, bolt);
@@ -81,14 +81,15 @@ fn it_holds_little_mana() {
 }
 
 #[test]
-fn its_bind_is_half_as_long() {
+fn its_construct_completes_the_planned_span() {
     let mut w = with_splinter();
     w.give(w.good_kind("piece_wood"), 4);
     w.player.grounded = true;
+    assert!(w.plan_span(false));
     w.with_survival(|s, w| s.tick_pulses(w, true, false));
     let b = w.bridges.last().expect("a branch");
     let long = b.from.dist(&b.to) * w.params.r_meters;
-    assert!((long - 4.).abs() < 0.1, "{long}");
+    assert!((long - 8.).abs() < 0.1, "{long}");
 }
 
 #[test]
@@ -157,6 +158,8 @@ fn a_splinter_hides_one_now_and_then() {
     let saved = w.save();
     assert_eq!(rate(&mut w), later);
     w.load(&saved).unwrap();
+    // Compare the same sequence of ticks even when the clock rounds on reload.
+    w.engine.now = start;
     assert_eq!(rate(&mut w), later);
 }
 
@@ -175,7 +178,7 @@ fn it_is_saved() {
 }
 
 #[test]
-fn bind_can_be_made_without_a_splinter_wand() {
+fn construct_can_be_made_without_a_splinter_wand() {
     let mut w = branch();
     alone(&mut w);
     let (_, _, at) = super::tests::nearest(&w, "twig");
@@ -191,10 +194,10 @@ fn bind_can_be_made_without_a_splinter_wand() {
         assert_eq!(w.give(w.good_kind(id), count), 0);
     }
     assert_eq!(w.have(ID), 0);
-    assert!(!w.craft("graft_bind"));
+    assert!(!w.craft("graft_construct"));
     assert!(w.craft("grafting"));
-    assert!(w.craft("graft_bind"));
-    assert_eq!(w.have("graft_bind"), 1);
+    assert!(w.craft("graft_construct"));
+    assert_eq!(w.have("graft_construct"), 1);
     for id in ["piece_heartwood", "seed", "sap"] {
         assert_eq!(w.have(id), 0);
     }

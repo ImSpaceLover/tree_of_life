@@ -21,6 +21,7 @@ pub enum Modifier {
     Wide,
     Lasting,
     Frugal,
+    Pursuit,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Knot {
@@ -140,6 +141,7 @@ const EXTRA_GRAFTS: &[(Knot, &str)] = &[
     (Knot::Modifier(Modifier::Wide), "graft_wide"),
     (Knot::Modifier(Modifier::Lasting), "graft_lasting"),
     (Knot::Modifier(Modifier::Frugal), "graft_frugal"),
+    (Knot::Modifier(Modifier::Pursuit), "graft_pursuit"),
     (Knot::Fork, "graft_fork"),
     (Knot::Hatch, "graft_hatch"),
     (Knot::LateBloom, "graft_bloom"),
@@ -187,7 +189,7 @@ impl Web {
             SPLINTER => {
                 w.cells = [None; 29];
                 w.set(1, Knot::Cast(Button::Left), 0);
-                w.set(0, Knot::Spell(Spell::Bind), 3);
+                w.set(0, Knot::Spell(Spell::Construct), 3);
             }
             "ash_wand" => w.grow_into_ash(),
             _ => {}
@@ -251,6 +253,7 @@ pub struct Numbers {
     pub cast: f64,
     pub size: f64,
     pub speed: f64,
+    pub pursuit: bool,
     pub mana: f64,
     /// How far left of where it would go (radians), below 0 to the right.
     pub turn: f64,
@@ -267,6 +270,7 @@ impl Default for Numbers {
             cast: 1.,
             size: 1.,
             speed: 1.,
+            pursuit: false,
             mana: 1.,
             turn: 0.,
         }
@@ -285,6 +289,11 @@ impl Numbers {
         };
         for m in mods {
             match m {
+                Modifier::Pursuit => {
+                    n.pursuit = true;
+                    n.reach *= 1.5;
+                    n.mana *= 1.4;
+                }
                 Modifier::Swift => {
                     n.speed *= 2.;
                     n.reach *= 1.5;
@@ -307,8 +316,8 @@ impl Numbers {
                     n.mana *= 0.4;
                     if spell.about().has_power {
                         n.power *= 0.5
-                    } else if spell == Spell::Bind {
-                        n.reach *= 0.5
+                    } else if spell == Spell::Construct {
+                        n.cast *= 0.5
                     } else {
                         n.duration *= 0.5
                     }
@@ -1148,14 +1157,14 @@ mod tests {
     }
     #[test]
     fn frugal_finds_something() {
-        for s in [Bolt, Light, Bind] {
+        for s in [Bolt, Light, Bind, Construct] {
             let f = left(&line(&[M(Frugal), S(s)])).casts[0].2;
             assert_eq!(f.mana, 0.4);
             assert_eq!(
                 match s {
                     Bolt => f.power,
-                    Light => f.duration,
-                    _ => f.reach,
+                    Construct => f.cast,
+                    _ => f.duration,
                 },
                 0.5
             );

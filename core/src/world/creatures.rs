@@ -19,6 +19,7 @@ pub(super) struct Creatures {
     pub(super) walkers: BTreeMap<Entity, Walker>,
     /// How each kind walks, in the order of `KINDS`.
     gaits: Vec<Gait>,
+    lift: BTreeMap<Entity, f64>,
     /// Where the parts of loaded ones stood: they stand there again once the ground is
     /// known.
     waiting: BTreeMap<Entity, Vec<LocalFrame>>,
@@ -32,6 +33,7 @@ impl Default for Creatures {
             walkers: BTreeMap::new(),
             waiting: BTreeMap::new(),
             gaits: Kind::gaits(),
+            lift: Default::default(),
             order: None,
         }
     }
@@ -138,13 +140,38 @@ impl World {
         let mut bites = vec![];
         if !active.is_empty() {
             let ground = Ground(self.field());
+            all.lift.retain(|e, _| self.engine.store.is_active(*e));
             for (e, at, kind) in active {
                 let gait = &all.gaits[kind.index()];
                 match all.walkers.get_mut(&e) {
                     Some(w) => {
                         w.set_scale(r_m);
                         if let Some(s) = survival {
-                            if let Some(shove) = s.shoved.get(&e).copied() {
+                            use survival::wand::Spell;
+                            let contact = s.magic.contains(Spell::Bind, at, r_m)
+                                && ground.sample(&at).is_some_and(|d| d * r_m < 0.35);
+                            if !contact && s.magic.contains(Spell::Float, at, r_m) {
+                                let g = ground.gravity(&at);
+                                let a =
+                                    [0, 1, 2].map(|i| -mdot(&g, &w.frame.anchor.m.col(i)) * r_m);
+                                let magnitude = a.iter().map(|x| x * x).sum::<f64>().sqrt();
+                                let speed = all.lift.entry(e).or_default();
+                                *speed = (*speed + magnitude * TICK_S).min(MAX_FLY);
+                                let mut v = a.map(|x| x * *speed / magnitude.max(1e-8));
+                                if let Some(push) = s.shoved.get(&e).filter(|p| p.until > now) {
+                                    for i in 0..3 {
+                                        v[i] += push.by[i]
+                                    }
+                                }
+                                shift(w, gait, &ground, v);
+                                moved.push((e, w.frame.anchor.pos()));
+                                continue;
+                            }
+                            all.lift.remove(&e);
+                            if let Some(mut shove) = s.shoved.get(&e).copied() {
+                                if contact {
+                                    shove.by[1] = 0.;
+                                }
                                 if now >= shove.until {
                                     let gliding =
                                         s.gliding.get(&e).is_some_and(|&until| now < until);

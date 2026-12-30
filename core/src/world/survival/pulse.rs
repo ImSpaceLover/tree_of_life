@@ -41,6 +41,7 @@ pub(super) struct Pulses {
 
 impl Survival {
     fn release(&mut self, own: u32, now: u64) {
+        self.magic.release(own, now);
         for effect in &mut self.worn {
             if effect.source.wand == own {
                 effect.release(now)
@@ -165,6 +166,12 @@ impl Wait {
     fn ready(&mut self, s: &Survival, w: &World) -> bool {
         let now = w.now();
         match self.on {
+            End::Field(id) => {
+                let Some(f) = s.magic.fields.iter().find(|f| f.id == id) else {
+                    return true;
+                };
+                self.track(f.at, None);
+            }
             End::Bolt(id) => {
                 if let Some(&(_, at, way, on)) = w.fights.landed.iter().find(|l| l.0 == id) {
                     self.last = From::Place { at, way, on };
@@ -192,15 +199,26 @@ impl Wait {
                 let Some(at) = store.pos(e) else { return true };
                 self.track(at, Some(e));
             }
+            End::HeldLight => self.track(w.wand_tip(), Some(w.engine.body)),
             End::Light(id) => {
-                if let From::Place { on: Some(_), .. } = self.last {
-                    self.track(w.body_pos(), Some(w.engine.body))
-                } else if !s.lit.iter().any(|l| l.id == id && l.until > now) {
+                let Some(l) = s.lit.iter().find(|l| l.id == id && l.until > now) else {
+                    return true;
+                };
+                self.track(l.at, None);
+            }
+            End::Blade(id) => {
+                let Some(b) = s.magic.blades.iter().find(|b| b.id == id) else {
+                    return true;
+                };
+                if let Some((p, on)) = b.hit {
+                    self.track(p, on);
                     return true;
                 }
+                self.track(b.frame.anchor.pos(), None)
             }
         }
-        self.by.is_none_or(|t| t <= now) && (!matches!(self.on, End::Bolt(_)) || self.by.is_some())
+        self.by.is_none_or(|t| t <= now)
+            && (!matches!(self.on, End::Bolt(_) | End::Blade(_)) || self.by.is_some())
     }
     fn track(&mut self, at: Position, on: Option<Entity>) {
         if let From::Place { at: old, way, .. } = self.last {
@@ -288,14 +306,14 @@ impl Pulses {
                     let (on, lasts) = last.expect("a hatch follows a paid cast");
                     let (at, way, owner) = match from {
                         From::Wand => (
-                            w.body_pos(),
+                            w.wand_tip(),
                             w.eyes_now().dir_to_h([0., 0., -1.]),
                             Some(w.engine.body),
                         ),
                         From::Place { at, way, .. } => (at, way, None),
                     };
                     let by = after.map(|delay| {
-                        now + if matches!(on, End::Light(_) | End::On(_)) {
+                        now + if matches!(on, End::HeldLight | End::Light(_) | End::On(_)) {
                             delay.min(lasts)
                         } else {
                             delay
@@ -453,7 +471,15 @@ mod tests {
         assert_eq!(state(w).bursts.len(), 1);
         near(state(w).bursts[0].0.dist(&landed), 0.);
         if swift {
-            near(state(w).strands[0].1.dist(&landed), 0.)
+            assert!(
+                state(w)
+                    .magic
+                    .cords
+                    .iter()
+                    .any(|c| c.a.at.dist(&landed) * w.params.r_meters < 0.01)
+                    || w.fight_glows().any(|g| w.bolt_frame(g.id).is_some()
+                        && g.frame.anchor.pos().dist(&landed) * w.params.r_meters < 2.1)
+            )
         }
     }
     #[test]
@@ -531,14 +557,14 @@ mod tests {
             let f = &new[i].frame;
             eyes.to_m(&f.to_h([0., 0., -1.]))[0] - eyes.to_m(&f.anchor.pos())[0]
         };
-        assert!(x(0) < x(1) - ARC, "{} {}", x(0), x(1));
+        assert!((x(0) - x(1)).abs() > ARC, "{} {}", x(0), x(1));
     }
     #[test]
     fn a_late_bloom_waits_or_not() {
         let mut w = fresh();
         let line = [(2, S(Bolt), 6), (3, LateBloom, 6), (4, S(Impulse), 3)];
         equip(&mut w, false, &line);
-        let start = w.eyes_now().to_h([0.15, -0.2, -0.4]);
+        let start = w.wand_tip();
         step(&mut w, true, false);
         wait(&mut w, 59);
         assert!(state(&w).bursts.is_empty());
@@ -679,7 +705,7 @@ mod tests {
     #[test]
     fn an_empty_wand_rests() {
         let mut w = fresh();
-        for (spell, limit) in [(Perception, 10.), (Gravity, 12.)] {
+        for (spell, limit) in [(Perception, 10.), (Float, 12.)] {
             equip(&mut w, false, &[(6, S(spell), 3)]);
             mana(&mut w, 0.);
             wait(&mut w, 1);

@@ -3,7 +3,7 @@
 use super::super::*;
 use super::growths::{Spot, SPLINTER};
 use super::web::{self, Button, Numbers, WandKind, Web};
-use super::{goods::POCKETS, Ride, Survival, Way};
+use super::{goods::POCKETS, Survival};
 use h3_engine::query::{dir_of, Probe};
 use h3_game::items::Stack;
 
@@ -139,13 +139,14 @@ impl Survival {
 pub enum Spell {
     Light,
     Sever,
-    Bind,
+    Construct,
     Bolt,
     Silk,
     Impulse,
     Perception,
-    Gravity,
+    Float,
     Sail,
+    Bind,
 }
 
 pub struct About {
@@ -158,16 +159,17 @@ pub struct About {
 }
 
 impl Spell {
-    pub const ALL: [Spell; 9] = [
+    pub const ALL: [Spell; 10] = [
         Spell::Light,
         Spell::Sever,
-        Spell::Bind,
+        Spell::Construct,
         Spell::Bolt,
         Spell::Silk,
         Spell::Impulse,
         Spell::Perception,
-        Spell::Gravity,
+        Spell::Float,
         Spell::Sail,
+        Spell::Bind,
     ];
 
     pub fn about(self) -> &'static About {
@@ -180,16 +182,17 @@ impl Spell {
                 has_power,
             }
         }
-        static ALL: [About; 9] = [
+        static ALL: [About; 10] = [
             a("graft_light", "Light", 0.3, false),
             a("graft_sever", "Sever", 4.0, true),
-            a("graft_bind", "Bind", 15.0, false),
+            a("graft_construct", "Construct", 15.0, false),
             a("graft_bolt", "Bolt", 12.0, true),
-            a("graft_silk", "Silk strand", 15.0, false),
+            a("graft_silk", "Silk", 15.0, false),
             a("graft_impulse", "Impulse", 20.0, true),
             a("graft_perception", "Perception", 5.0, false),
-            a("graft_gravity", "Gravity", 30.0, true),
-            a("graft_sail", "Glide", 1.0, false),
+            a("graft_float", "Float", 30.0, false),
+            a("graft_sail", "Sail", 1.0, false),
+            a("graft_bind", "Bind", 15., false),
         ];
         &ALL[self as usize]
     }
@@ -206,37 +209,20 @@ pub const STRIKE_EVERY: u64 = 30;
 
 /// How far Sever reaches, and what it takes.
 pub const REACH_M: f64 = 3.8;
-const SEVER_HURTS: f64 = 25.0;
+pub(super) const SEVER_HURTS: f64 = 25.0;
 /// How far the others can be aimed (m).
-const SILK_M: f64 = 32.0;
-const IMPULSE_M: f64 = 26.0;
-const GRAVITY_M: f64 = 45.0;
-/// How long (ticks) silk holds a creature, and a strand can be seen.
-const HELD: u64 = 300;
-
-/// An impulse: how far around it reaches (m), how fast what it throws goes (m/s) and what
-/// it takes.
-const BLAST_M: f64 = 6.5;
-const BLAST_MS: f64 = 9.0;
-const BLAST_HURTS: f64 = 15.0;
-/// What grows loses only this part of what an impulse or a bolt takes from a creature, and a
-/// bolt hurts what is so near to where it lands (m).
-const BLAST_CUTS: f64 = 0.5;
-const BOLT_CUTS: f64 = 0.3;
-const BOLT_M: f64 = 1.2;
-/// Creatures hang in the air for so long (ticks) and are hurt when they fall.
-const LIFTED: u64 = 240;
-const FALL_HURTS: f64 = 30.0;
-/// Base duration of Glide in ticks.
+pub(super) const BLAST_M: f64 = 6.5;
+const BLAST_MS: f64 = 9.;
+/// Base duration of Sail in ticks.
 pub const SAILS: u64 = 240;
 /// The chance of another wand after the first find.
 const WAND_LATER: f64 = 0.15;
-/// Wood for a Bind.
-pub const BIND_WOOD: u64 = 2;
+/// Wood for a projection.
+pub const BUILD_WOOD: u64 = 2;
 
-/// What is grown with Bind: how long and thick it is (m).
-const BRIDGE_M: f64 = 8.0;
-const BRIDGE_R_M: f64 = 0.9;
+/// What is built with Construct: how long and thick it is (m).
+pub(super) const BRIDGE_M: f64 = 8.0;
+pub(super) const BRIDGE_R_M: f64 = 0.9;
 
 #[derive(Clone, Copy, Debug)]
 pub enum From {
@@ -250,6 +236,9 @@ pub enum From {
 #[derive(Clone, Copy, Debug)]
 pub enum End {
     Bolt(u64),
+    Field(u64),
+    Blade(u64),
+    HeldLight,
     Light(u64),
     On(Entity),
     Place { at: Position, way: V4 },
@@ -301,7 +290,7 @@ impl Lit {
     }
 }
 impl World {
-    fn in_radius(&self, at: &Position, radius: f64) -> Vec<(Entity, f64)> {
+    pub(super) fn in_radius(&self, at: &Position, radius: f64) -> Vec<(Entity, f64)> {
         let store = &self.engine.store;
         self.creatures
             .walkers
@@ -313,23 +302,6 @@ impl World {
                 (d <= radius).then_some((e, d))
             })
             .collect()
-    }
-    fn outward(&self, at: Position, incoming: V4) -> V4 {
-        let p = Position::new(
-            at.cell,
-            exp_map(&at.p, &incoming, -0.25 / self.params.r_meters),
-        );
-        let direction = toward(&p.p, &at.p);
-        match Ground(self.field()).probe(p, dir_of(&p.p, &direction), 0.6 / self.params.r_meters) {
-            Probe::Hit { point, normal, .. } => {
-                let n = h3_engine::query::tangent_of(&point.p, normal);
-                snorm(&tangent_at(
-                    &at.p,
-                    &chart_map(point.cell, at.cell).apply(&n),
-                ))
-            }
-            _ => scale(&incoming, -1.),
-        }
     }
 }
 
@@ -527,36 +499,33 @@ impl Survival {
             let v = chart_map(eyes.anchor.cell, at.cell).apply(&eyes.dir_to_h([0., 0., -1.]));
             snorm(&tangent_at(&at.p, &v))
         };
-        let miss = |d: f64| {
-            let at = eyes.to_h([0., 0., -d * by.reach]);
-            End::Place {
-                at,
-                way: forward(at),
-            }
-        };
         let local = matches!(from, From::Wand);
         // it would say the same again several times a second
         let quiet = source.button == Button::Steady;
         let mut from = *from;
         let (origin, way) = match &mut from {
-            From::Wand => (you, forward(you)),
+            From::Wand => (w.wand_tip(), forward(w.wand_tip())),
             From::Place { at, way, .. } => {
                 *way = w.turn_left(at, *way, by.turn);
                 (*at, *way)
             }
         };
         match s {
-            Spell::Bolt => End::Bolt(w.cast_bolt(&from, by)),
+            Spell::Bolt => End::Bolt(w.cast_bolt(&from, by, Some(self))),
             Spell::Light => {
                 let lasts = ticks(300);
                 let range = 45. * by.active;
                 self.light_id += 1;
                 let id = self.light_id;
-                if local {
+                if local && holds && !by.pursuit {
                     self.wear(w, s, source, range, lasts, holds);
+                    return End::HeldLight;
                 } else {
                     if self.lit.len() >= 16 {
                         self.lit.remove(0);
+                    }
+                    if by.pursuit {
+                        self.magic.lights.insert(id, super::magic::Motion::new(by));
                     }
                     self.lit.push(Lit {
                         id,
@@ -571,6 +540,7 @@ impl Survival {
             Spell::Perception | Spell::Sail => {
                 let lasts = ticks(if s == Spell::Sail { SAILS } else { 300 });
                 let radius = 3. * by.cast;
+                self.magic.pulse(s, origin, radius, now);
                 let mut closest = None;
                 let d = origin.dist(&you) * w.params.r_meters;
                 if d <= radius {
@@ -583,154 +553,29 @@ impl Survival {
                     &mut self.keen
                 };
                 for (e, d) in w.in_radius(&origin, radius) {
-                    effects.insert(e, now + lasts);
+                    effects
+                        .entry(e)
+                        .and_modify(|end| *end = (*end).max(now + lasts))
+                        .or_insert(now + lasts);
                     if closest.is_none_or(|(best, _)| d < best) {
                         closest = Some((d, e));
                     }
                 }
                 closest.map_or(End::Place { at: origin, way }, |(_, e)| End::On(e))
             }
-            Spell::Sever => {
-                if !local {
-                    let hurts = SEVER_HURTS * by.power;
-                    self.reap(w, &origin, 2.2 * by.size, hurts, quiet);
-                    for (e, _) in w.in_radius(&origin, 2.2 * by.size) {
-                        w.hurt(e, SEVER_HURTS * by.power);
-                    }
-                    return End::Place { at: origin, way };
-                }
-                match self.target_at(w, &aims, REACH_M * by.reach) {
-                    Some(Target::Creature(e)) => {
-                        let at = w.engine.store.pos(e).unwrap();
-                        w.hurt(e, SEVER_HURTS * by.power);
-                        End::Place {
-                            at,
-                            way: scale(&forward(at), -1.),
-                        }
-                    }
-                    Some(Target::Growth(spot, i)) => {
-                        let patch = self.growths.get(&spot).unwrap();
-                        let g = patch.growths.iter().find(|g| g.index == i).unwrap();
-                        let at = g.frame.pos();
-                        let way = g.frame.m.col(1);
-                        if self.hit(w, spot, i, SEVER_HURTS * by.power, quiet) {
-                            End::Place { at, way }
-                        } else {
-                            miss(REACH_M)
-                        }
-                    }
-                    None => miss(REACH_M),
-                }
+            Spell::Sever => self.sweep(w, origin, way, by, quiet),
+            Spell::Silk => End::Bolt(w.cast_silk(&from, by, self)),
+            Spell::Impulse => {
+                self.blast(w, origin, by);
+                End::Place { at: origin, way }
             }
-            Spell::Bind => {
-                let length = BRIDGE_M * by.reach;
-                let along = if local {
-                    let look = w.player.cam_forward();
-                    {
-                        let along = [0., look[1].max(0.), look[2]];
-                        w.body_frame().dir_to_h(rot3([0., 1., 0.], by.turn, along))
-                    }
-                } else {
-                    way
-                };
-                if local && !w.player.grounded {
-                    if !quiet {
-                        self.notice(w, "Stand on something first");
-                    }
-                } else if !w.pay(&[("piece_wood", BIND_WOOD)]) {
-                    if !quiet {
-                        self.notice(w, "Bind takes 2 wood");
-                    }
-                } else {
-                    let dir = snorm(&along);
-                    let side = complete_basis(&origin.p, &[dir])[1];
-                    let frame = LocalFrame::upright(origin, &dir, &side, w.params.r_meters);
-                    let start = if local {
-                        w.body_frame().to_h([0., -0.9 - BRIDGE_R_M + 0.12, 0.6])
-                    } else {
-                        frame.to_h([0., -0.5, 0.])
-                    };
-                    w.grow_bridge(start, frame, [0., 1., 0.], length);
-                    let at = w.bridges.last().unwrap().to;
-                    let way = snorm(&toward(&at.p, &start.in_chart(at.cell)));
-                    return End::Place {
-                        at,
-                        way: scale(&way, -1.),
-                    };
-                }
-                if local {
-                    miss(BRIDGE_M)
-                } else {
-                    let mut frame = LocalFrame::upright(
-                        origin,
-                        &way,
-                        &complete_basis(&origin.p, &[way])[1],
-                        w.params.r_meters,
-                    );
-                    frame.step([0., length, 0.]);
-                    End::Place {
-                        at: frame.anchor.pos(),
-                        way: frame.anchor.m.col(1),
-                    }
-                }
+            Spell::Float | Spell::Bind => {
+                let id = self.magic.field(s, origin, by, source, holds, now);
+                End::Field(id)
             }
-            Spell::Silk | Spell::Gravity | Spell::Impulse => {
-                let far = match s {
-                    Spell::Silk => SILK_M,
-                    Spell::Gravity => GRAVITY_M,
-                    _ => IMPULSE_M,
-                };
-                let (at, way) = if !local {
-                    (origin, way)
-                } else if let Some(at) = w
-                    .creature_ahead(&aims, far * by.reach, false)
-                    .and_then(|e| w.engine.store.pos(e))
-                {
-                    (at, scale(&forward(at), -1.))
-                } else if let Some(at) = w.sight_of(&aims, far * by.reach) {
-                    (at, w.outward(at, forward(at)))
-                } else {
-                    let end = miss(far);
-                    if let End::Place { at, .. } = end {
-                        if s == Spell::Impulse {
-                            self.blast(w, at, by, quiet);
-                        }
-                    }
-                    return end;
-                };
-                if s == Spell::Impulse {
-                    self.blast(w, at, by, quiet);
-                } else {
-                    let targets = w.in_radius(&at, 3. * by.cast);
-                    if targets.is_empty() {
-                        let strand = s == Spell::Silk;
-                        let until = now + ticks(if strand { 420 } else { 600 });
-                        if strand {
-                            self.strands.push((you, at, until));
-                        }
-                        self.ride = Some(Ride {
-                            way: if strand { Way::Strand } else { Way::Fall },
-                            from: you,
-                            to: at,
-                            until,
-                        });
-                    }
-                    for (e, _) in targets {
-                        if s == Spell::Silk {
-                            self.tied.insert(e, now + ticks(HELD));
-                        } else {
-                            self.shoved.insert(
-                                e,
-                                Shove {
-                                    by: [0., 1.1, 0.],
-                                    until: now + ticks(LIFTED),
-                                    hurts: FALL_HURTS * by.power,
-                                },
-                            );
-                        }
-                    }
-                }
-                End::Place { at, way }
+            Spell::Construct => {
+                self.construct(w, origin, 3. * by.cast, quiet);
+                End::Place { at: origin, way }
             }
         }
     }
@@ -817,62 +662,47 @@ impl Survival {
         true
     }
 
-    /// A bolt of yours lands at `at`.
+    /// Damage only the stem that intercepted the dart.
     pub(in crate::world) fn bolt_lands(&mut self, w: &mut World, at: &Position, hurts: f64) {
-        self.reap(w, at, BOLT_M, BOLT_CUTS * hurts, false);
-    }
-
-    /// Hit everything that gives something around `at`.
-    fn reap(&mut self, w: &mut World, at: &Position, radius: f64, hurts: f64, quiet: bool) {
-        let r_m = w.params.r_meters;
-        let near = |g: &super::growths::Growth| {
-            let middle = [0.0, g.prefab().middle * g.size as f64, 0.0];
-            let middle = LocalFrame::new(g.frame, r_m).to_h(middle);
-            g.frame.pos().dist(at).min(middle.dist(at)) * r_m <= radius
-        };
-        let all = self.growths.standing();
-        let all = all.filter(|(_, _, g)| !g.prefab().gives.is_empty() && near(g));
-        let all: Vec<_> = all.map(|(s, _, g)| (*s, g.index)).collect();
-        for (spot, index) in all {
-            self.hit(w, spot, index, hurts, quiet);
+        let r = w.params.r_meters;
+        let target = self
+            .growths
+            .standing()
+            .filter_map(|(spot, _, g)| {
+                let kind = g.prefab();
+                if kind.hard <= 0. || kind.gives.is_empty() {
+                    return None;
+                }
+                let [x, y, z] = LocalFrame::new(g.frame, r).to_m(at);
+                let k = g.size as f64;
+                (x.hypot(z) <= kind.hard * k && (0. ..=2. * kind.middle * k).contains(&y))
+                    .then_some((*spot, g.index))
+            })
+            .next();
+        if let Some((spot, index)) = target {
+            self.hit(w, spot, index, hurts, false);
         }
     }
 
-    /// Throw everything near `at` away from there, you too.
-    fn blast(&mut self, w: &mut World, at: Position, by: &Numbers, quiet: bool) {
+    fn blast(&mut self, w: &mut World, at: Position, by: &Numbers) {
         let radius = BLAST_M * by.size;
-        let hurts = BLAST_CUTS * BLAST_HURTS * by.power;
-        self.reap(w, &at, radius, hurts, quiet);
         let speed = BLAST_MS * by.power;
         for (e, _) in w.in_radius(&at, radius) {
             let f = &w.creatures.walkers[&e].frame;
-            let [x, _, z] = f.to_m(&at);
-            let d = x.hypot(z);
-            let (x, z) = if d > 1e-6 { (-x / d, -z / d) } else { (0., 1.) };
-            let v = if self.gliding.get(&e).is_some_and(|&t| t > w.now()) {
-                speed * 2.
-            } else {
-                speed
-            };
-            self.shoved.insert(
-                e,
-                Shove {
-                    by: [x * v, 0.45 * v, z * v],
-                    until: w.now() + 24,
-                    hurts: 0.,
-                },
-            );
-            w.hurt(e, BLAST_HURTS * by.power);
+            self.push_body(e, f.to_m(&at), -speed, w.now());
         }
         if w.body_pos().dist(&at) * w.params.r_meters <= radius {
-            let [x, _, z] = w.body_frame().to_m(&at);
-            let d = x.hypot(z);
-            let (x, z) = if d > 1e-6 { (-x / d, -z / d) } else { (0., 1.) };
-            for (i, k) in [x, 0.9, z].into_iter().enumerate() {
-                w.player.vel[i] += k * speed / w.params.r_meters;
-                w.player.fly_vel[i] += k * speed / w.params.r_meters;
+            let d = w.body_frame().to_m(&at);
+            let len = d.into_iter().map(|x| x * x).sum::<f64>().sqrt();
+            if len > 1e-6 {
+                for (i, k) in d.into_iter().enumerate() {
+                    let v = k / len * speed / w.params.r_meters;
+                    w.player.vel[i] -= v;
+                    w.player.fly_vel[i] -= v;
+                }
             }
         }
+        self.magic.pulse(Spell::Impulse, at, radius, w.now());
         self.bursts.push((at, w.now()));
     }
 }
@@ -886,7 +716,13 @@ pub struct Bridge {
 
 impl World {
     /// Grow one from `from` in the direction `way` of the frame `f`.
-    fn grow_bridge(&mut self, from: Position, f: LocalFrame, way: [f64; 3], length: f64) {
+    pub(super) fn grow_bridge(
+        &mut self,
+        from: Position,
+        f: LocalFrame,
+        way: [f64; 3],
+        length: f64,
+    ) {
         let r_m = self.params.r_meters;
         let long = (way[0] * way[0] + way[1] * way[1] + way[2] * way[2]).sqrt();
         let way = way.map(|x| x / long);

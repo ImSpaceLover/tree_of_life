@@ -244,7 +244,7 @@ pub struct World {
     pub survival: Option<survival::Survival>,
     /// Whether this is a living tree: `survival` is on loan while it is being worked on.
     in_tree: bool,
-    /// What you grew with Bind, and what it pulls with in the chart of `snap.center`.
+    /// What you built with Construct, and what it pulls with in the chart of `snap.center`.
     bridges: Vec<survival::wand::Bridge>,
     bridge_caps: Vec<crate::solid::Capsule>,
     /// What moves the body besides its feet.
@@ -1690,6 +1690,25 @@ impl World {
             self.player.fuel = 0.0;
         }
         let mut input = *input;
+        if self.moved.adhere {
+            input.jump = false;
+            let (d, n) = self.player.surface_normal(&mut f, 0.3 / r_m);
+            if d * r_m <= crate::player::tuning::BODY_RADIUS + 0.08 {
+                let separate = self
+                    .player
+                    .vel
+                    .iter()
+                    .zip(n)
+                    .map(|(v, n)| v * n)
+                    .sum::<f64>()
+                    .max(0.);
+                for (v, a) in self.player.vel.iter_mut().zip(n) {
+                    *v -= a * separate;
+                }
+                let at = self.body_frame().to_h(n.map(|a| -a));
+                f.bent = Some(field::Bent::Toward(at, 12. / r_m));
+            }
+        }
         if self.moved.bound {
             // silk around your feet
             self.player.pace *= 0.12;
