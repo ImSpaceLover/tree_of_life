@@ -390,7 +390,10 @@ impl World {
         // Keep the aim from the offset tip to the crosshair, including its pitch: `upright`
         // makes forward square to up, so up is the camera's, made square to the aim.
         let way = snorm(&way);
-        let camera_up = tangent_at(&from.p, &chart_map(anchor.cell, from.cell).apply(&anchor.m.col(1)));
+        let camera_up = tangent_at(
+            &from.p,
+            &chart_map(anchor.cell, from.cell).apply(&anchor.m.col(1)),
+        );
         let up = h3_space::lorentz::orth_to(&camera_up, &way);
         let up = if mdot(&up, &up) > 1e-6 {
             up
@@ -900,7 +903,9 @@ mod tests {
             };
             let at = eye.pos();
             let ahead = scale(&eye.m.col(2), -1.0);
-            let Probe::Hit { point, .. } = Ground(w.field()).probe(at, dir_of(&at.p, &ahead), 3.0 / r_m) else {
+            let Probe::Hit { point, .. } =
+                Ground(w.field()).probe(at, dir_of(&at.p, &ahead), 3.0 / r_m)
+            else {
                 continue;
             };
             let d = point.dist(&at) * r_m;
