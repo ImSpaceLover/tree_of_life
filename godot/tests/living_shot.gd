@@ -83,7 +83,7 @@ func _run() -> void:
 		return
 	await _shot("field")
 	for line in ["give piece_wood 20", "give piece_heartwood 9", "give fibre 9", "give piece_resin 6", "give amber 3", "give sap 7", "give seed 3", "give silk 9",
-			"give organ_silk 1", "give organ_needle 1", "give glowcap 3", "give fruit 4", "give moss 5", "give graft_bolt 1", "give graft_gravity 1", "give graft_silk 1", "give organ_sail 1", "give graft_sail 1", "give sap_heart 1", "give ember_seed 1"]:
+			"give organ_silk 1", "give organ_needle 1", "give glowcap 3", "give fruit 4", "give moss 5", "give graft_bolt 1", "give graft_float 1", "give graft_silk 1", "give organ_sail 1", "give graft_sail 1", "give sap_heart 1", "give ember_seed 1"]:
 		print(line, ": ", w.console(line))
 	var hud = main.hud
 	hud.living.go(Living.Mode.POUCH)

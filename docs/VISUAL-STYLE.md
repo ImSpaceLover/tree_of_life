@@ -101,11 +101,25 @@ Keep dark moving parts separate from the shell and pale cutting edges clear of t
 | Lasting | Resin drop around a flame | Triple duration |
 | Frugal | Curled dry leaf with a pale vein | Trade strength for a lower mana cost |
 | Late Bloom | Closed bud with one bright petal | Continue at the spell after a second, or sooner if it ends |
-| Thorn | Barbed spine | Pierce on impact |
 | Hatch | Whorled shell | Carry a continuation to impact |
-| Silk | Cocoon paying out one strand | Launch a line |
-| Anchor | Roots gripping a stone | Pin at the hit |
-| Cut | Paired mandibles around broken silk | Take a knot out |
+| Pursuit | Two amber prongs closing on a jade bead | Steer the spell that is already there toward its target |
+
+The ten spells. Each is a graft of its own and keeps its shape in the pouch, on the loom and, where it flies, in the air.
+
+| Spell | Silhouette | Meaning |
+| --- | --- | --- |
+| Bolt | Amber Sap Dart drawn out to a bright yellow point, three films of resin at its tail | A dart from the wand tip, damage on contact |
+| Silk | Teal cocoon wound with thread, paying out one strand | A line between where it left and where it struck |
+| Sever | Crescent of bone, gold, ember and red, serrated along its inner edge | A cut that sweeps from right to left |
+| Impulse | Three stacked rings around an ember gem | A push away from the caster |
+| Perception | The filter feeder's jade eye in a ring of combs | A pulse: those in it perceive more for a while |
+| Sail | Two tall veined mayfly wings on a green stalk | A pulse: slow falling and riding currents |
+| Construct | Three bark posts lashed to two golden beams | Builds what was planned, mends what is damaged |
+| Bind | Three roots that curl from a golden seed, hairs along them | A field: what is in it sticks to walls and ceilings |
+| Float | Raised turquoise forms around a suspended amber crystal | A field: gravity turns over inside it |
+| Light | Golden bud opening round its light, one leaf | Warm light where it is cast |
+
+**How spells are painted.** `tools/slice/spell_models.py` builds them with the same `Painter` as every other item, at 90 texels per metre of the finished model in the pouch and in flight alike, so pixels never stretch and are the same size on every face. Anything smaller than a few texels (root hairs, teeth, combs, wing membranes, wound thread, strands) is not modelled: it is a card, a flat face cut out in whole texels, with both sides. The script refuses a face whose texels are stretched, and draws the portraits with `interface.py`.
 
 Render item and spell portraits at higher resolution than their surrounding GUI. Keep the broad shapes simple. Preserve the source resolution when reducing decorative detail. The current review atlas is 1,254 × 1,254 RGBA with four rows of four. Inspect 64 px and 32 px crops and the smallest outer pockets.
 

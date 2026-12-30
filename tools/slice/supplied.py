@@ -326,7 +326,8 @@ if __name__ == "__main__":
     items = [("Emberfruit", "emberfruit", 0.42), ("Silk spool", "silk", 0.36), ("Ash wand", "ash_wand", 0.8),
              ("Heartwood", "heartwood", 0.3), ("Sap flask", "sap_flask", 0.4), ("Nightcap", "nightcap", 0.4),
              ("Fern", "fern", 0.45)]
-    grafts = ["Root", "Fork", "Swift", "Thorn", "Echo", "Silk", "Anchor", "Cut"]
+    # the spells themselves are spell_models.py's
+    grafts = ["Fork", "Swift", "Echo"]
     for name, file, high in items + [(g, "graft_" + g.lower(), 0.36) for g in grafts]:
         mesh, _ = load(named[name], grove_maps)
         made.append((name, glb.write(f"models/items/{file}.glb", fit(mesh, high))))

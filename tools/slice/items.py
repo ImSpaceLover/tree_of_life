@@ -1,5 +1,5 @@
 """What you carry and build that the studies have no model for: raw materials, organs,
-charms, grafts, the two stations and the platform that Bind grows. Run it to write
+charms, the modifier grafts and the two stations. Run it to write
 godot/models/items/*.glb and godot/models/stations/*.glb:
 
     python3 tools/slice/items.py [contact sheet.png]
@@ -363,116 +363,7 @@ def feather_stone(p):
 # grafts: spells to set into a wand ---------------------------------------------------------------
 
 
-@item(seed=40)
-def graft_light(p):
-    # a bud that has opened round its light
-    p.tube("leaf", [[0, 0, 0], [0.015, 0.1, 0], [0, 0.2, 0]], [0.034, 0.026, 0.03], 6, tone=0.42)
-    for i in range(5):
-        a = math.tau * i / 5
-        p.leaf("amber", way(a) * 0.02 + [0, 0.18, 0], way(a) * 0.17 + [0, 0.42, 0], 0.07, up=way(a + math.pi, 0.3), parts=3, bow=-0.18, tone=0.68)
-    p.blob("amber", [0, 0.3, 0], [0.065, 0.075, 0.065], 7, 4, glow="FFE6A0")
-    for s in (-1, 1):
-        p.leaf("leaf", [0, 0.07, 0], [0.17 * s, 0.13, 0.04], 0.05, tone=0.55)
-
-
-@item(seed=41)
-def graft_sever(p):
-    # a mantis blade of bone on a coral root
-    p.tube("coral", [[-0.12, 0, 0], [-0.06, 0.1, 0], [0.0, 0.2, 0]], [0.065, 0.055, 0.045], 6, tone=0.5)
-    edge = [vec([0.0, 0.2, 0]), vec([0.03, 0.34, 0]), vec([0.12, 0.45, 0]), vec([0.26, 0.5, 0]), vec([0.4, 0.46, 0])]
-    back = [vec([0.0, 0.2, 0]), vec([0.12, 0.27, 0]), vec([0.2, 0.34, 0]), vec([0.3, 0.39, 0]), vec([0.4, 0.46, 0])]
-    for i in range(4):
-        for s in (1, -1):
-            m0, m1 = (edge[i] + back[i]) / 2 + [0, 0, 0.032 * s * (i > 0)], (edge[i + 1] + back[i + 1]) / 2 + [0, 0, 0.032 * s * (i < 3)]
-            for f, tone in (([edge[i], m0, m1, edge[i + 1]], 0.5), ([m0, back[i], back[i + 1], m1], 0.9)):
-                p.face("pale", f if s > 0 else f[::-1], grain=edge[i + 1] - edge[i], tone=tone)
-    for k in range(3):
-        o = back[1] * (1 - k / 3) + back[3] * (k / 3)
-        p.tube("coral", [o, o + [0.035, -0.055, 0]], [0.018, 0.002], 4, tone=0.6)
-    p.blob("red", [-0.03, 0.17, 0.045], [0.035, 0.035, 0.02], 6, 3, glow="FFAE80")
-
-
-@item(seed=42)
-def graft_bind(p):
-    # two shoots that have grown round each other
-    for s in (0, math.pi):
-        pts = [[0.075 * math.cos(s + 1.5 * math.pi * t) * (1 - 0.3 * t), 0.02 + 0.42 * t, 0.075 * math.sin(s + 1.5 * math.pi * t) * (1 - 0.3 * t)]
-               for t in (i / 9 for i in range(10))]
-        p.tube("wood" if s else "leaf", pts, [0.05 - 0.0035 * i for i in range(10)], 6, tone=0.5)
-        e = vec(pts[-1])
-        p.leaf("leaf", e, e + way(s + 0.8, 0.5) * 0.18, 0.055, tone=0.65)
-    for y in (0.13, 0.29):
-        ring = [way(t) * 0.115 + [0, y + 0.012 * math.sin(2 * t), 0] for t in (math.tau * i / 8 for i in range(9))]
-        p.tube("amber", ring, [0.018] * 9, 4, tone=0.7, caps=(False, False))
-    p.blob("leaf", [0, 0.21, 0.09], [0.035, 0.045, 0.025], 6, 3, glow="C8F08A")
-
-
-@item(seed=43)
-def graft_bolt(p):
-    p.tube("coral", [[-0.16, 0.05, 0], [-0.1, 0.09, 0], [0.0, 0.17, 0], [0.06, 0.22, 0]], [0.04, 0.09, 0.085, 0.045], 7, tone=0.5)
-    p.tube("pale", [[0.04, 0.2, 0], [0.14, 0.28, 0], [0.32, 0.46, 0]], [0.05, 0.04, 0.002], 5, tone=0.72)
-    for a, b in (([-0.05, 0.2, 0], [0.0, 0.36, 0.02]), ([0.05, 0.12, 0], [0.2, 0.13, 0.02])):
-        p.tube("coral", [a, b], [0.026, 0.004], 5, tone=0.6)
-    p.blob("sap", [-0.03, 0.15, 0.075], [0.045, 0.045, 0.025], 6, 3, glow="FFC674")
-
-
-@item(seed=44)
-def graft_impulse(p):
-    # rings that widen, like a horn
-    for k, (r, y) in enumerate(((0.05, 0.05), (0.09, 0.14), (0.14, 0.25), (0.2, 0.37))):
-        ring = [way(t) * r + [0, y, 0] for t in (math.tau * i / 10 for i in range(11))]
-        p.tube("red", ring, [0.02 + 0.005 * k] * 11, 5, tone=0.45 + 0.1 * k, caps=(False, False))
-    for i in range(4):
-        d = way(math.tau * i / 4 + 0.4)
-        p.tube("limb", [[0, 0, 0], d * 0.09 + [0, 0.14, 0], d * 0.14 + [0, 0.25, 0], d * 0.21 + [0, 0.39, 0]], [0.03, 0.022, 0.018, 0.01], 4, tone=0.7)
-    p.blob("sap", [0, 0.2, 0], [0.05, 0.05, 0.05], 7, 4, glow="FFAE4F")
-
-
-@item(seed=45)
-def graft_perception(p):
-    p.tube("teal", [[0, 0, 0], [0.02, 0.08, 0], [0, 0.15, 0]], [0.04, 0.034, 0.05], 6, tone=0.42)
-    n = 8
-    for i in range(n):  # an eye with ribs for lashes
-        a = math.tau * i / n
-        d = vec([math.sin(a), math.cos(a) * 0.72, 0])
-        o = vec([0, 0.28, 0])
-        p.tube("frost", [o + d * 0.1, o + d * 0.17 + [0, 0, 0.02], o + d * 0.25], [0.024, 0.018, 0.003], 4, tone=0.6 + 0.12 * (i % 2))
-    ring = [[0.12 * math.sin(t), 0.28 + 0.09 * math.cos(t), 0] for t in (math.tau * i / 10 for i in range(11))]
-    p.tube("teal", ring, [0.026] * 11, 5, tone=0.62, caps=(False, False))
-    p.blob("frost", [0, 0.28, 0], [0.09, 0.07, 0.045], 8, 4, glow="CFFFE6")
-    p.blob("teal", [0, 0.28, 0.035], [0.026, 0.045, 0.016], 5, 3, tone=0.05)
-
-
-@item(seed=46)
-def graft_gravity(p):
-    p.blob("stone", [0, 0.1, 0], [0.16, 0.1, 0.15], 7, 4, 0.12, tone=0.5)
-    for i in range(3):
-        d = way(math.tau * i / 3 + 0.5)
-        p.tube("pale", [d * 0.13 + [0, 0.12, 0], d * 0.17 + [0, 0.24, 0], d * 0.1 + [0, 0.4, 0]], [0.034, 0.028, 0.003], 5, tone=0.6)
-    p.blob("sap", [0, 0.29, 0], [0.075, 0.075, 0.075], 7, 4, glow="FFC674")
-    for a, y, r in ((1.6, 0.42, 0.022), (3.6, 0.36, 0.026), (5.6, 0.46, 0.018)):  # crumbs that fall toward it
-        o = way(a) * 0.13
-        p.blob("stone", [o[0], y, o[2]], [r, r, r], 5, 2, tone=0.8)
-
-
-@item(seed=47)
-def graft_sail(p):
-    # a shoot whose leaf has filled like a sail
-    p.tube("leaf", [[0, 0, 0], [0.03, 0.1, 0], [0.0, 0.24, 0], [-0.06, 0.38, 0], [-0.05, 0.5, 0.0]], [0.045, 0.034, 0.026, 0.017, 0.004], 6, tone=0.5)
-    foot, top = vec([0.02, 0.14, 0]), vec([-0.05, 0.49, 0])
-    rows = []
-    for k in range(5):
-        t = k / 4
-        wide = 0.27 * math.sin(math.pi * (0.16 + 0.8 * t)) ** 0.8
-        at = foot + (top - foot) * t
-        rows.append([at, at + [wide * 0.5, 0.0, 0.09 * math.sin(math.pi * t) + 0.03], at + [wide, -0.03, 0.02]])
-    for a, b in zip(rows, rows[1:]):
-        for i in range(2):
-            p.flat("wing", [a[i], a[i + 1], b[i + 1], b[i]], both=True, grain=[1, 0, 0], tone=0.72 - 0.16 * i)
-    for r in rows[1:4]:
-        p.tube("coral", [r[0], r[1], r[2]], [0.013, 0.01, 0.004], 4, tone=0.55)
-    p.leaf("leaf", [0.02, 0.08, 0], [-0.16, 0.2, 0.05], 0.045)
-    p.blob("sap", [0.0, 0.17, 0.035], [0.034, 0.034, 0.025], 6, 3, glow="FFC674")
+# The ten spells and Pursuit are spell_models.py's; the modifiers are here.
 
 
 @item(seed=81)
