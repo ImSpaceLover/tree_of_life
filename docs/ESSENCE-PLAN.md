@@ -68,7 +68,7 @@ that were caught in it.
   goes through its thickest part. So currents lead to other trees, and later
   to other things. The old ones from fruit to fruit are gone.
 - **Never seen by eye.** Perception shows them for a short time.
-- **They move nothing.** Only the spell Glide lets you ride: a rail while it
+- **They move nothing.** Only the spell Sail lets you ride: a rail while it
   lasts, 110 m/s with the flow and half of that against it. Wood blocks you:
   you land, and walk around it.
 - **Where one goes through the bark**, seeds that drifted in it got stuck and
@@ -76,7 +76,7 @@ that were caught in it.
   lean with the flow. From afar it is only a little greener.
 - **The mayfly** lives there: 1.5 m long, wings like tall sails, long threads
   for a tail. It sits facing the current, is shy, and flees into the stream
-  when hurt. Its organ gives Glide.
+  when hurt. Its organ gives Sail.
 - **Filter feeders** live there too, with their combs turned into the flow,
   as well as near fruits.
 - **You wake up** 500–1,000 m from where the current leaves the trunk, and at
@@ -103,7 +103,7 @@ the arrow cut. The loom never refuses a knot.
 **Cast types** begin a line. Each is bound to a button, and multiplies the
 numbers of everything after it. They have fixed places on a wand's grid, and
 their numbers depend on the kind of wand: one with a better Continuous suits
-Light and Glide. As an example:
+Light and Sail. As an example:
 
 | Cast type | Button | Power | Duration | Range | Mana | Time between |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -111,29 +111,42 @@ Light and Glide. As an example:
 | Secondary | Right | 2 | 2 | 1.5 | 2.5 | 4 |
 | Continuous | None: always, while the wand is selected in the hotbar | 0.1 | 0.1 | 0.3 | 0.4 | 0.25 |
 
-**Spells** are Light, Sever, Bind, Bolt, Silk, Impulse, Gravity, Perception
-and Glide. Each is written once and does
-one thing, wherever it is.
+**Spells** are exactly ten: Bolt, Silk, Sever, Impulse, Perception, Sail,
+Construct, Bind, Float and Light. Each is written once and does one thing,
+wherever it is. A spell begins at its cast origin and does what it does at once;
+a modifier changes a property every spell has, never one pair of spells. Only
+Hatch, Late Bloom and other triggers decide when and where the next spell
+begins. Gravity is no longer a spell, and Bind no longer builds.
 
 **Categories** say how spells work together. The same rules hold for both.
 
-- **Projectiles:** Bolt, Sever and Impulse. It doesn't matter that one starts at
-  the caster.
-- **Effects:** Light, Perception, Glide, Silk, Gravity and Bind. An effect that
-  creatures have goes to every creature in a small region.
-  - **Cast range** is the size of that region.
-  - **Active range** is how far the effect itself reaches.
-  - Light has only an active range, Glide only a cast range. Perception has
-    both: how far you see, and who gets it.
-  - Silk and Gravity have only a cast range: they hold or lift every creature in
-    it. Where there is none, they move you.
-  - Bind grows a bridge that stays. What it will do is in
-    [Building](#5-building-being-designed).
+- **Projectiles:** Bolt and Silk fly from the wand tip. Bolt hurts what it
+  touches, without splash. Silk ties where it left to where it struck with a
+  strand that tightens; both ends follow the same rules, and the lighter one is
+  pulled in.
+- **Sweep:** Sever cuts a crescent from right to left and hits each thing in it
+  once. Its pivot can move.
+- **Pulses:** Impulse, Perception and Sail happen at once, at their origin, and
+  never travel. Impulse throws you and everything near away and does no harm by
+  itself. Perception and Sail go to whoever is inside at that moment; whoever
+  comes later gets nothing.
+- **Fields:** Bind and Float are spheres that last. Inside Bind you stick to
+  whatever you touch, walls and ceilings too, and walk and cast but cannot jump.
+  Inside Float gravity turns over, for you as for creatures. Leaving a field
+  ends it for you.
+- **Light** stays where one cast left it; cast continuously, it follows you.
+- **Construct** builds the bridges planned beforehand near where it is cast and
+  mends damaged ones. It never builds one by itself. What it builds is in
+  [Building](#5-building-being-designed).
+- **Pursuit** is a modifier: it steers a spell that already exists toward its
+  target. A field appears at the wand tip and then moves, holding everything it
+  passes over; it is never an invisible shot that makes the field where it
+  lands.
 - Modifiers, paths and cast types are the others.
 
 - Light costs 0.3 mana for 5 s and reaches 45 m, so 13 m in Continuous.
 - Perception costs 5 for 5 s: currents within 1 km, living things within 60 m.
-- Glide costs 1 for 4 s. Its wings catch whatever flows: a slow fall in still
+- Sail costs 1 for 4 s. Its wings catch whatever flows: a slow fall in still
   air, a longer flight from an Impulse, a ride in a current.
 - Continuous casts its whole line again after every recharge and pays each time.
   An effect stays at full strength until it is cast again. It fades only when
@@ -197,12 +210,12 @@ crafting stations that you place. There is no hammer or other item for it.
 
 - **Spectral pieces** are free. You place them where you want them and nothing is
   used up.
-- **Bind** makes the spectral pieces in an area real. That takes mana, and what
+- **Construct** makes the spectral pieces in an area real, and mends damaged ones. That takes mana, and what
   they are made of from the pouch.
-- **Some heartwood splinters are a wand** (done) with two cells: Primary, and Bind,
+- **Some heartwood splinters are a wand** (done) with two cells: Primary, and Construct,
   which you can drag back to the spell inventory. The first harvest in each
   world guarantees a wand. All later chances are 15%, even after loss. You can
-  craft Bind at the grafting station. See
+  craft Construct at the grafting station. See
   [the splinter wand](superpowers/specs/2026-12-29-splinter-wand-design.md). Finding
   the first is like the first tree in Minecraft, and will unlock the build menu.
 - **Nothing drops only the first time,** and nothing you can lose is needed to get
@@ -226,7 +239,7 @@ crafting stations that you place. There is no hammer or other item for it.
 1. Ground (done).
 2. Several worlds and their saves (done).
 3. Generator 3: size, distance, fruits, flowers, heat (done).
-4. Currents, the place they go through, the mayfly, Glide (done).
+4. Currents, the place they go through, the mayfly, Sail (done).
 5. The web (done).
 6. Splinter wand and health for what grows (done). Then other wands.
 7. Building.

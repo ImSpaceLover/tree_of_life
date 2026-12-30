@@ -38,7 +38,7 @@ Review without captions, objective markers, a change of lens or a cutscene. Keep
 
 The player starts with a lit wand and an empty pouch. Keep a walking route open. No compulsory grapple, jet, armour ladder, individual tools or quest tracker. Carrying a gland grants no spell. The rooted station extracts it and exchanges it for a knot that is on the wand. Only the spider loom places, turns and connects knots.
 
-The current tree is one structure among many. Keep ants for farming, bees for alchemy, beetles for local gravity and spiders for magic and the {7,3} tiling. Centipedes give Impulse, and filter feeders Perception, which shows the currents between trees. Mayflies give Glide, to ride them. Introduce harder relatives over time. A visit to one structure should never unlock a whole technology branch.
+The current tree is one structure among many. Keep ants for farming, bees for alchemy, beetles for local gravity and spiders for magic and the {7,3} tiling. Centipedes give Impulse, and filter feeders Perception, which shows the currents between trees. Mayflies give Sail, to ride them. Introduce harder relatives over time. A visit to one structure should never unlock a whole technology branch.
 
 ## Checks
 

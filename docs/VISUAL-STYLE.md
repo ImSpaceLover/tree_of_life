@@ -63,11 +63,11 @@ Start with a familiar organism and one adaptation. Let the player see the action
 | Species | Mechanic | Readable feature and environmental clue |
 | --- | --- | --- |
 | S2 Spindle spider | Magic, storage and H² {7,3} patterns. Half as large again it is the Weaver, which gives Silk | Indigo abdomen, one rust band and two pale spinnerets. Tension passes along a strand between branch forks. |
-| B3 Cradle beetle | Local gravity: gives the Gravity spell | Broad steel-blue wing cases, one rust seam and an open horn. The amber mass is a balance weight. A shift in the weight and loose bark can signal a change in pull. |
+| B3 Cradle beetle | Local gravity: gives the Float spell | Broad steel-blue wing cases, one rust seam and an open horn. The amber mass is a balance weight. A shift in the weight and loose bark can signal a change in pull. |
 | C3 Retort centipede | Impulse: gives the spell that throws things away from a point | A travelling contraction makes its segments readable. |
 | Threadling | Small bolts: gives the Bolt spell | A little spider with a raised, glowing needle. It backs away, stops for breath and shoots. |
 | Filter feeder | Perception: gives the spell that shows currents | A stalk with a fan of combs and one calm eye. It turns away and folds up. Near a current its combs stand across the flow. |
-| Mayfly | Currents: gives the Glide spell | 1.5 m long, with two tall pale wings like sails and long threads for a tail. It sits with its head toward the current, and flees into it when hurt. |
+| Mayfly | Currents: gives the Sail spell | 1.5 m long, with two tall pale wings like sails and long threads for a tail. It sits with its head toward the current, and flees into it when hurt. |
 | Ants | Farming | Tend shoots in sheltered galleries. |
 | Bees | Alchemy | Gather and refine sap. A station can communicate its function without resembling a honeycomb. |
 

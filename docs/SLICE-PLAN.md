@@ -36,7 +36,7 @@ stations change.
 
 | Question | Choice | Why |
 | --- | --- | --- |
-| How you get Bind | Grafted from the tree itself: heartwood, a seed and sap at the grafting station | It builds with living wood, and it must come before any fight, because bridges lead to the first Weaver |
+| How you get Construct | Grafted from the tree itself: heartwood, a seed and sap at the grafting station | It builds with living wood, and it must come before any fight, because bridges lead to the first Weaver |
 | Amber gives | Amber | Binds charms and the better wand |
 | A small fern gives | Leaf | Patches wounds a little, and feeds charms |
 | A glowing mushroom gives | Glowcap | Needed to extract a spell. It grows back, so the path stays lit |
@@ -88,7 +88,7 @@ bark fragments, dried roots, insect legs, tiny mushrooms.
 
 The first heartwood splinter you harvest in each world always gives a splinter
 wand. Every later splinter has a 15% chance, even after losing every wand.
-You can make Bind separately at the grafting station with 2 heartwood, 1 seed
+You can make Construct separately at the grafting station with 2 heartwood, 1 seed
 and 2 sap.
 
 ### What grows has health
@@ -132,7 +132,7 @@ You start with a twig wand selected in place 1: Sever on the left button, Light 
 
 **A wand is a web of knots.** Every knot has a direction, and you turn it by hand to point at the next one. A press sends a pulse from the button's knot along the arrows. Any spell can begin a line. The whole design is [the wand web](superpowers/specs/2026-12-28-wand-web-design.md).
 
-**One spell a line.** After a spell only a Hatch, a Late Bloom or a Branch goes on. Hatch and Late Bloom make room for one more spell, a Branch only splits. Two effects at once on Continuous, such as Light and Glide, take a Branch before them. A modifier goes right before the spell it changes, so behind the Hatch. At anything else the line ends, what stands there isn't cast and costs nothing. The loom refuses nothing: it cuts the arrow behind the spell. See [one spell a line](superpowers/specs/2026-12-29-one-spell-a-line-design.md).
+**One spell a line.** After a spell only a Hatch, a Late Bloom or a Branch goes on. Hatch and Late Bloom make room for one more spell, a Branch only splits. Two effects at once on Continuous, such as Light and Sail, take a Branch before them. A modifier goes right before the spell it changes, so behind the Hatch. At anything else the line ends, what stands there isn't cast and costs nothing. The loom refuses nothing: it cuts the arrow behind the spell. See [one spell a line](superpowers/specs/2026-12-29-one-spell-a-line-design.md).
 
 | Cast type | When | What it does to the spells after it |
 | --- | --- | --- |
@@ -140,23 +140,26 @@ You start with a twig wand selected in place 1: Sever on the left button, Light 
 | Secondary (ash wand) | Right mouse, hold to repeat | Double power and duration, 1.5 times the range, 2.5 times the mana, 4 times the recharge |
 | Continuous | Always, while the wand is held | A tenth of the power and duration, 0.3 of the range, 0.4 of the mana, a quarter of the recharge |
 
-The twig wand has 8 open cells, the **ash wand** 15, and the **splinter wand** 2, with Bind on it when you find it. A splinter wand is weak: 30 mana, half the range and no Continuous. The grafting station shows the cells that have something in them and exchanges it: drag a graft onto a cell, or a spell off it. **Only the spider loom** places, moves and turns them.
+The twig wand has 8 open cells, the **ash wand** 15, and the **splinter wand** 2, with Construct on it when you find it. A splinter wand is weak: 30 mana, half the range and no Continuous. The grafting station shows the cells that have something in them and exchanges it: drag a graft onto a cell, or a spell off it. **Only the spider loom** places, moves and turns them.
 
 | Spell | From | What it does | Mana |
 | --- | --- | --- | --- |
 | Light | First wand | Shows the ground around you, or where it is cast, for 5 s | 0.3 |
 | Sever | First wand | Takes 25 health from a growth at normal power. Also hurts creatures up close | 4 |
-| Bind | The tree | Grows a platform from where you stand. It pulls you toward itself | 15 and 2 wood |
-| Bolt | Threadling | Flies and hurts | 12 |
-| Silk | Weaver | A strand between you and what you aim at, to glide along. Holds creatures for 5 s | 15 |
-| Impulse | Centipede | Throws everything near the point you aim at away from it, you too | 20 |
-| Perception | Filter feeder | Shows currents, and living things in the dark, for 5 s | 5 |
-| Gravity | Cradle beetle | What you aim at pulls you until you land there. Lifts creatures | 30 |
-| Glide | Mayfly | For 4 s you fall slowly, and a current carries you | 1 |
+| Construct | The tree | Builds the bridges planned near where it is cast, 2 wood each, and mends damaged ones for 1 wood. Never builds unasked | 15 |
+| Bolt | Threadling | A Sap Dart from the wand tip. Hurts what it touches, without splash | 12 |
+| Silk | Weaver | Flies, and ties where it left to where it struck with a strand that tightens. The lighter end is pulled in, for 5 s | 15 |
+| Impulse | Centipede | At once, throws everything near the cast origin away from it, you too. Does no harm by itself | 20 |
+| Perception | Filter feeder | A pulse: those inside it at that moment see currents, and living things in the dark, for 5 s | 5 |
+| Float | Cradle beetle | A field where gravity turns over, for 4 s, you too. Leave it and it is over | 30 |
+| Sail | Mayfly | A pulse: those inside it at that moment fall slowly, and a current carries them, for 4 s | 1 |
+| Bind | Fibre and resin | A field for 4 s: inside it you stick to what you touch, walls and ceilings too. You walk and cast but cannot jump | 15 |
+
+Sever sweeps a crescent from right to left and hits each thing in its way once; Light stays where one cast left it, and follows you while you cast it continuously. Only Hatch, Late Bloom and other triggers move where the next spell starts. **Pursuit**, a modifier, steers the spell after it toward what you aim at once it exists: a Bind or Float field appears at the wand tip and then moves, holding everything it passes over. Pulses (Impulse, Perception, Sail) happen at once where they are cast and do not travel.
 
 | Other knot | What it does |
 | --- | --- |
-| Swift, Heavy, Wide, Lasting, Frugal | Change the numbers of the next spell |
+| Swift, Heavy, Wide, Lasting, Frugal, Pursuit | Change the numbers of the next spell; Pursuit also steers it |
 | Branch | Splits the pulse in two. The first arm casts 8° to the left, the second 8° to the right. See [Branch](superpowers/specs/2026-12-29-branch-design.md) |
 | Hatch | The rest happens where the last spell hits |
 | Late Bloom | The rest happens a second later, where the last spell is then |
@@ -164,7 +167,7 @@ The twig wand has 8 open cells, the **ash wand** 15, and the **splinter wand** 2
 
 **Never without Sever:** wood in the hand strikes. Each strike takes 10 health from the growth you aim at within 2.2 m. You can strike every half second without mana. Wood also hurts creatures. If you lose your wand, make a new one by hand from three wood. It has no spells, and Sever takes 2 chitin and 1 sap.
 
-**Currents** lead to other trees, and riding one out with Glide is how you leave
+**Currents** lead to other trees, and riding one out with Sail is how you leave
 yours. You can only see them with Perception. How they run is in
 [the plan for trees and currents](ESSENCE-PLAN.md).
 
@@ -182,8 +185,9 @@ animal.
 | Made at the grafting station | From |
 | --- | --- |
 | Ash wand | Twig wand, 3 heartwood, 2 fibre, 1 amber |
-| Bind | 2 heartwood, 1 seed, 2 sap |
-| Bolt, Silk, Impulse, Perception, Gravity, Glide | The organ of its creature, 1 sap, 1 glowcap |
+| Construct | 2 heartwood, 1 seed, 2 sap |
+| Bind; Pursuit | 2 resin, 2 fibre, 1 sap; 1 sieve organ, 1 seed, 1 sap |
+| Bolt, Silk, Impulse, Perception, Float, Sail | The organ of its creature, 1 sap, 1 glowcap |
 | Light; Sever | 1 glowcap, 1 sap; 2 chitin, 1 sap |
 | Swift; Wide | 2 leaves, 1 spores, 1 sap; 2 moss, 1 spores, 1 sap |
 | Heavy; Frugal; Lasting | 3 minerals, 1 sap; 2 lichen, 1 sap; 2 resin, 1 amber |
@@ -194,7 +198,7 @@ animal.
 | Sap heart | 3 sap, 1 amber, 2 moss |
 | Quick knot | Pulse organ, 3 fibre, 1 resin |
 | Clear lens | Sieve organ, 1 amber, 2 minerals |
-| Refined stone, then feather stone | Gravity organ, 3 minerals; then 2 sap, 2 spores, 1 lichen |
+| Refined stone, then feather stone | Float organ, 3 minerals; then 2 sap, 2 spores, 1 lichen |
 
 **Organs do nothing by themselves,** neither in the pouch nor in the wand.
 
