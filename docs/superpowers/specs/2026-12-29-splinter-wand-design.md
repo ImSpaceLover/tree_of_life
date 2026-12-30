@@ -16,9 +16,10 @@ where they disagree.
 
 ## Where it comes from
 
-- A heartwood splinter **always gives a wand** when there is no splinter wand in your pouch,
-  your hotbar or on the ground. Otherwise the chance is **15 %** (decided). The other
-  85 % give heartwood.
+- The first successful heartwood harvest in a world **always gives a wand**.
+  Every later harvest gives a wand **15 %** of the time and heartwood the other
+  85 %. Losing the wand or reloading the world never renews the guarantee.
+- Make Bind at the grafting station with 2 heartwood, 1 seed and 2 sap.
 - If the pouch has no room for it, the splinter stays (my call).
 
 ## Numbers

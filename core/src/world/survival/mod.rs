@@ -126,6 +126,7 @@ impl Default for Moved {
 pub struct Survival {
     pub wands: BTreeMap<u32, Wand>,
     pub selected: Option<u8>,
+    pub(in crate::world) found_splinter_wand: bool,
 
     pub stations: Vec<Station>,
     pub growths: Growths,
@@ -172,6 +173,7 @@ impl Default for Survival {
     fn default() -> Survival {
         Survival {
             wands: BTreeMap::new(),
+            found_splinter_wand: false,
             selected: Some(0),
 
             stations: vec![],

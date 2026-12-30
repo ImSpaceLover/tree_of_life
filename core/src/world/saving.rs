@@ -26,7 +26,8 @@ use h3_space::local::LocalFrame;
 /// 9 had the first sketch of the living tree. 10: the living tree (see `write_survival`).
 /// 11: numbered stacks and the hotbar.
 /// 12: directed webs and the duration and range of placed lights.
-const VERSION: u32 = 12;
+/// 13: whether the first splinter wand has been found.
+const VERSION: u32 = 13;
 const SANDBOX_VERSION: u32 = 8;
 /// No creature has more parts than this.
 const MAX_PARTS: u32 = 64;
@@ -438,6 +439,7 @@ impl World {
         let count = |out: &mut Vec<u8>, n: usize| out.extend_from_slice(&(n as u32).to_le_bytes());
 
         out.push(s.selected.unwrap_or(u8::MAX));
+        out.push(u8::from(s.found_splinter_wand));
         count(out, s.wands.len());
         for (own, wand) in &s.wands {
             out.extend_from_slice(&own.to_le_bytes());
@@ -630,6 +632,16 @@ fn read_survival(
         }
         let place = r.take(1)?[0];
         s.selected = (place < items::PLACES as u8).then_some(place);
+        s.found_splinter_wand = if version >= 13 {
+            match r.take(1)?[0] {
+                0 => false,
+                1 => true,
+                _ => return Err(Corrupt),
+            }
+        } else {
+            // Earlier saves only know about wands that still exist.
+            wands.values().any(|kind| kind.id == web::SPLINTER)
+        };
         for _ in 0..r.u32()? {
             let own = r.u32()?;
             let mana = r.f64()?;
@@ -847,6 +859,26 @@ mod tests {
     const LIVING6: &[u8] = include_bytes!("../../tests/data/world-living6.sav");
 
     const LIVING7: &[u8] = include_bytes!("../../tests/data/world-living7.sav");
+
+    #[test]
+    fn version_12_recognizes_a_splinter_wand_on_the_ground() {
+        // Selected place and seven empty lists, before the first find was recorded.
+        let bytes = [0; 1 + 7 * 4];
+        let w = World::new(quick());
+        let kind = w.item_kinds().by_id(web::SPLINTER).unwrap();
+        let dropped = [(Entity(1), Lying::new(Stack::of(kind, 1), w.body_frame()))];
+        for lying in [&dropped[..], &[]] {
+            let tree = read_survival(
+                &mut Reader::new(&bytes),
+                12,
+                &mut Containers::default(),
+                lying,
+                |_| false,
+            )
+            .unwrap();
+            assert_eq!(tree.survival.found_splinter_wand, !lying.is_empty());
+        }
+    }
 
     fn quick() -> WorldParams {
         WorldParams {

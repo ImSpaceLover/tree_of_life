@@ -141,9 +141,10 @@ fn a_splinter_hides_one_now_and_then() {
         }
         f64::from(n) / 4000.
     };
+    let start = w.engine.now;
     let later = rate(&mut w);
     assert!((0.135..0.165).contains(&later), "{later}");
-    // without one, wherever it went, it is as at the start
+    // Losing the last wand must leave every subsequent roll unchanged.
     for i in 0..33 {
         if w.stack_at(i).is_some_and(|x| x.kind == w.good_kind(ID)) {
             let (bag, slot) = goods::slot_of(i).unwrap();
@@ -151,8 +152,12 @@ fn a_splinter_hides_one_now_and_then() {
             bag.take_from(slot as usize, 1);
         }
     }
-    let first = rate(&mut w);
-    assert_eq!(first, 1.0);
+    assert_eq!(w.have(ID), 0);
+    w.engine.now = start;
+    let saved = w.save();
+    assert_eq!(rate(&mut w), later);
+    w.load(&saved).unwrap();
+    assert_eq!(rate(&mut w), later);
 }
 
 #[test]
@@ -167,4 +172,30 @@ fn it_is_saved() {
     w.load(&saved).unwrap();
     assert_eq!(held(&w).web, web);
     assert_eq!(held(&w).mana, 7.);
+}
+
+#[test]
+fn bind_can_be_made_without_a_splinter_wand() {
+    let mut w = branch();
+    alone(&mut w);
+    let (_, _, at) = super::tests::nearest(&w, "twig");
+    super::tests::go_to(&mut w, &at);
+    for (id, count) in [
+        ("piece_wood", 4),
+        ("fibre", 3),
+        ("piece_resin", 2),
+        ("piece_heartwood", 2),
+        ("seed", 1),
+        ("sap", 2),
+    ] {
+        assert_eq!(w.give(w.good_kind(id), count), 0);
+    }
+    assert_eq!(w.have(ID), 0);
+    assert!(!w.craft("graft_bind"));
+    assert!(w.craft("grafting"));
+    assert!(w.craft("graft_bind"));
+    assert_eq!(w.have("graft_bind"), 1);
+    for id in ["piece_heartwood", "seed", "sap"] {
+        assert_eq!(w.have(id), 0);
+    }
 }

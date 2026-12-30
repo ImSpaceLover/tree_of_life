@@ -86,9 +86,10 @@ stations change.
 Decoration without use or collision: splinters, fallen leaves, dirt clumps,
 bark fragments, dried roots, insect legs, tiny mushrooms.
 
-The first heartwood splinter always gives a splinter wand. While a splinter wand
-is in the hotbar, in the pouch or lying on the ground, the chance is 15%.
-Lose the last one and the next is guaranteed again.
+The first heartwood splinter you harvest in each world always gives a splinter
+wand. Every later splinter has a 15% chance, even after losing every wand.
+You can make Bind separately at the grafting station with 2 heartwood, 1 seed
+and 2 sap.
 
 ### What grows has health
 

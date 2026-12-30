@@ -229,7 +229,7 @@ const LIFTED: u64 = 240;
 const FALL_HURTS: f64 = 30.0;
 /// Base duration of Glide in ticks.
 pub const SAILS: u64 = 240;
-/// The chance of another wand while one already exists.
+/// The chance of another wand after the first find.
 const WAND_LATER: f64 = 0.15;
 /// Wood for a Bind.
 pub const BIND_WOOD: u64 = 2;
@@ -735,11 +735,9 @@ impl Survival {
         }
     }
 
-    /// The first splinter always gives a wand, even after losing the last one.
+    /// Only the first successful harvest in this world guarantees a wand.
     pub(super) fn finds_wand(&self, w: &World, spot: Spot, index: u8) -> bool {
-        let kind = w.good_kind(web::SPLINTER);
-        let lies = w.items.lying.values().any(|l| l.stack.kind == kind);
-        if !lies && w.have(web::SPLINTER) == 0 {
+        if !self.found_splinter_wand {
             return true;
         }
         let xs = [
@@ -808,6 +806,9 @@ impl Survival {
         let mut told = vec![];
         for (id, n) in gives {
             self.gain(w, id, n);
+            if id == web::SPLINTER {
+                self.found_splinter_wand = true;
+            }
             let label = super::goods::good(id).map_or(id, |g| g.label);
             told.push(format!("+{n} {label}"));
         }

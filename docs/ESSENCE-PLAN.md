@@ -200,8 +200,9 @@ crafting stations that you place. There is no hammer or other item for it.
 - **Bind** makes the spectral pieces in an area real. That takes mana, and what
   they are made of from the pouch.
 - **Some heartwood splinters are a wand** (done) with two cells: Primary, and Bind,
-  which you can drag back to the spell inventory. The chance is 100% while there
-  are none in the pouch, hotbar or on the ground, then 15%. See
+  which you can drag back to the spell inventory. The first harvest in each
+  world guarantees a wand. All later chances are 15%, even after loss. You can
+  craft Bind at the grafting station. See
   [the splinter wand](superpowers/specs/2026-12-29-splinter-wand-design.md). Finding
   the first is like the first tree in Minecraft, and will unlock the build menu.
 - **Nothing drops only the first time,** and nothing you can lose is needed to get
