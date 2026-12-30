@@ -523,10 +523,14 @@ mod tests {
             step(&mut w, true, false);
             let turns = bolts_turn(&w);
             assert_eq!(turns.len(), 2);
-            // they leave the wand, which is beside your eyes
+            // they leave the wand, which is beside your eyes, and close up both converge
+            // on the bark under the crosshair: the arc is around that aim, not your sight
             let between = turns[0] - turns[1];
             assert!((between - 2. * ARC).abs() < 0.02, "{pitch}: {turns:?}");
-            assert!(turns[0] > 0. && turns[1] < 0., "{pitch}: {turns:?}");
+            assert!(turns[0] > turns[1], "{pitch}: {turns:?}");
+            if pitch > -1. {
+                assert!(turns[0] > 0. && turns[1] < 0., "{pitch}: {turns:?}");
+            }
         }
     }
     #[test]

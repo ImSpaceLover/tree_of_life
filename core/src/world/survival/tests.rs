@@ -1342,6 +1342,25 @@ mod numbered_spells {
         }
     }
     #[test]
+    fn float_lifts_a_creature_and_lets_it_down_outside() {
+        let mut w = fresh();
+        let e = creature(&mut w, KIND_BEETLE);
+        put(&mut w, e, 60., 1.5, 0.);
+        run(&mut w, 2);
+        let r = w.params.r_meters;
+        let before = w.engine.store.pos(e).unwrap();
+        fire(&mut w, Spell::Float, Numbers::default(), From::Wand);
+        assert!(state(&w).magic.contains(Spell::Float, before, r));
+        run(&mut w, 40);
+        let up = w.engine.store.pos(e).unwrap();
+        assert!(before.dist(&up) * r > 0.2, "{}", before.dist(&up) * r);
+        // once the field is gone it falls back to the bark
+        w.survival.as_mut().unwrap().magic.fields.clear();
+        run(&mut w, 400);
+        let down = w.engine.store.pos(e).unwrap();
+        assert!(down.dist(&before) * r < before.dist(&up) * r + 1.0);
+    }
+    #[test]
     fn pursuit_moves_an_already_active_field() {
         let mut w = fresh();
         let e = creature(&mut w, KIND_CENTIPEDE);

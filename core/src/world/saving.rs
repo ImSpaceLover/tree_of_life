@@ -874,6 +874,18 @@ mod tests {
     /// How a save comes back that doesn't know where you had been.
     const BEFORE_PLACES: Loaded = Loaded::NewTrees;
 
+    #[test]
+    fn old_grafts_take_their_new_names() {
+        assert_eq!(graft_name("graft_gravity", 13), "graft_float");
+        assert_eq!(graft_name("graft_bind", 13), "graft_construct");
+        assert_eq!(graft_name("graft_bind", 12), "graft_construct");
+        assert_eq!(graft_name("graft_bind", VERSION), "graft_bind");
+        assert_eq!(graft_name("graft_sail", 13), "graft_sail");
+        // what was Gravity is now Float, a spell and a recipe of its own
+        assert!(Spell::of_graft(graft_name("graft_gravity", 13)).is_some());
+        assert!(Knot::of_graft(graft_name("graft_bind", 13)).is_some());
+    }
+
     const FORMAT3: &[u8] = include_bytes!("../../tests/data/world-format3.sav");
     const FORMAT4: &[u8] = include_bytes!("../../tests/data/world-format4.sav");
     const LIVING1: &[u8] = include_bytes!("../../tests/data/world-living1.sav");

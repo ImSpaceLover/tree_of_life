@@ -344,16 +344,18 @@ impl World {
         let eyes = LocalFrame::new(anchor, r_m);
         let ahead = scale(&anchor.m.col(2), -1.0);
         let at = anchor.pos();
-        // Converge from the wand tip onto the nearest solid under the crosshair.
-        let sight = Ground(self.field()).probe(at, dir_of(&at.p, &ahead), reach / r_m);
-        let to = match sight {
-            Probe::Hit { point, .. } if point.dist(&at) * r_m > 2.0 => point,
-            _ => eyes.to_h([0.0, 0.0, -reach]),
-        };
         let from = if self.in_tree {
             self.wand_tip()
         } else {
             eyes.to_h(BOLT_FROM_M)
+        };
+        // Converge from the wand tip onto the nearest solid under the crosshair, however
+        // near, as long as it lies beyond the tip (not between a camera behind you and you).
+        let sight = Ground(self.field()).probe(at, dir_of(&at.p, &ahead), reach / r_m);
+        let tip_depth = -eyes.to_m(&from)[2];
+        let to = match sight {
+            Probe::Hit { point, .. } if -eyes.to_m(&point)[2] > tip_depth + 0.25 => point,
+            _ => eyes.to_h([0.0, 0.0, -reach]),
         };
         let mut to = to;
         if self.in_tree {
@@ -385,11 +387,15 @@ impl World {
         let way = toward(&from.p, &to.in_chart(from.cell));
         // all arms of a Branch leave the tip of the wand
         let way = self.turn_left(&from, way, turn);
-        // Keep the aim from the offset tip to the crosshair, including its pitch.
-        let up = if self.in_tree {
-            complete_basis(&from.p, &[snorm(&way)])[1]
+        // Keep the aim from the offset tip to the crosshair, including its pitch: `upright`
+        // makes forward square to up, so up is the camera's, made square to the aim.
+        let way = snorm(&way);
+        let camera_up = tangent_at(&from.p, &chart_map(anchor.cell, from.cell).apply(&anchor.m.col(1)));
+        let up = h3_space::lorentz::orth_to(&camera_up, &way);
+        let up = if mdot(&up, &up) > 1e-6 {
+            up
         } else {
-            chart_map(anchor.cell, from.cell).apply(&anchor.m.col(1))
+            complete_basis(&from.p, &[way])[1]
         };
         LocalFrame::upright(from, &up, &way, r_m)
     }
@@ -871,6 +877,45 @@ mod tests {
     }
 
     /// A bolt stops at what it meets: the spider under the branch is safe from above.
+    /// Close up the dart still meets the bark under the crosshair, though it leaves the
+    /// wand tip and not your eye.
+    #[test]
+    fn a_bolt_meets_the_crosshair_up_close() {
+        let mut w = small_branch(3.0);
+        run(&mut w, 2);
+        let r_m = w.params.r_meters;
+        let mut tested = 0;
+        for _ in 0..80 {
+            let down = FrameInput {
+                player: Input {
+                    pitch: -0.03,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            go(&mut w, &down, 1);
+            let eye = Frame {
+                cell: w.player.cell,
+                m: w.player.camera(),
+            };
+            let at = eye.pos();
+            let ahead = scale(&eye.m.col(2), -1.0);
+            let Probe::Hit { point, .. } = Ground(w.field()).probe(at, dir_of(&at.p, &ahead), 3.0 / r_m) else {
+                continue;
+            };
+            let d = point.dist(&at) * r_m;
+            if !(0.8..1.9).contains(&d) {
+                continue;
+            }
+            let shot = w.aim_bolt(90.0, 0.0, None);
+            let along = shot.anchor.pos().dist(&point) * r_m;
+            let miss = shot.to_h([0.0, 0.0, -along]).dist(&point) * r_m;
+            assert!(miss < 0.05, "{miss} m off at {d} m");
+            tested += 1;
+        }
+        assert!(tested > 0, "the crosshair never met bark within 2 m");
+    }
+
     #[test]
     fn bolts_do_not_pass_through_wood() {
         let mut w = small_branch(1.0);
