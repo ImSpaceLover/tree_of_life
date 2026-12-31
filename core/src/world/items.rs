@@ -672,6 +672,9 @@ impl World {
         for (_, e) in arrived {
             let stack = self.items.lying[&e].stack;
             let left = self.items.stow(stack);
+            if left < stack.n {
+                self.fights.sounds.emit("pickup", self.items.lying[&e].at());
+            }
             if left == 0 {
                 self.take_away(e);
             } else if let Some(l) = self.items.lying.get_mut(&e) {
@@ -1074,6 +1077,10 @@ pub(super) mod tests {
         run(&mut w, 60);
         assert!(!w.items.lying.contains_key(&near) && w.items.lying.contains_key(&away));
         assert_eq!(w.gathered()[materials::WOOD], 30);
+        assert_eq!(
+            w.drain_sounds().filter(|(cue, _)| cue == "pickup").count(),
+            1
+        );
 
         w.player.pitch = -1.2;
         w.enqueue(Command::Throw {

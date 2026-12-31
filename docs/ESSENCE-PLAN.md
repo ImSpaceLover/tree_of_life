@@ -203,11 +203,11 @@ A modifier costs its mana also on a spell it can't change, such as Swift on Ligh
 
 ---
 
-## 4a. Sound system (planned before building)
+## 4a. Sound system
 
 Rust reports game events with their position, source and lifetime. Godot
 selects and plays the sounds. Track asset preparation separately from in-game
-integration. Start with individual spell sounds.
+integration. The Sound section in Tab saves five levels in comfort.cfg.
 
 ### Spell sounds (approved playback rules)
 
@@ -241,15 +241,26 @@ launch sound.
 
 ### Other events and assets
 
-- Prepared for integration: footfalls on bark, moss and stone, timed to foot
-  contact. Pick a variant for each step and avoid immediate repeats.
+- Footfalls use bark or moss at foot contact and avoid immediate repeats.
+  Stone recordings are ready for a future surface.
 - Opening the pouch uses the equipped bag material (canvas or leather).
   Use the parchment click (GUI 3) for button presses.
 - Creature movement, bites, charge, projectile hits and receiving damage.
   Loop flight only in the air. Match wing sounds to animation. The mayfly
   has nine beats per second. Keep its audio in phase without changing the rig.
-- Still to design: gathering and digging by material, building and breaking,
-  ambient wind, local currents, and music.
+- Hand gathering uses a pluck for glowcaps and a pouch sound for seeds and
+  twigs. Loose stacks sound only when at least one unit enters the inventory.
+  Damage and destruction have separate cues for all 20 harvestable growths.
+- Sandbox digging uses bark, resin, packed fill or wood. Heartwood and burl
+  share wood. Rapid edits share a 100 ms sound cooldown. Filling uses the
+  packed material sound. The cooldown never limits the tool.
+- A station makes a wooden assembly sound after placement. Magical bridge
+  building keeps the Construct cue. Add structural damage and demolition
+  cues when player-built walls have an actual destruction event.
+- In the living tree, a breeze and a stronger rush use the Ambience bus.
+  Sample the local current ten times per second using the same falloff as
+  plant lean. Fade between layers and stop both on pause.
+- Remaining work includes music and a listening pass in a crowded scene.
 
 ### Playback and checks
 

@@ -606,7 +606,26 @@ impl World {
         let Some((spot, i, _)) = self.within_reach() else {
             return false;
         };
-        self.with_survival(|s, w| s.cut(w, spot, i, false))
+        self.with_survival(|s, w| {
+            let Some(g) = s
+                .growths
+                .get(&spot)
+                .and_then(|p| p.growths.iter().find(|g| g.index == i))
+            else {
+                return false;
+            };
+            let at = g.frame.pos();
+            let cue = if g.what == growths::GLOWCAP {
+                "gather"
+            } else {
+                "pickup"
+            };
+            if !s.cut(w, spot, i, false) {
+                return false;
+            }
+            s.magic.sounds.emit(cue, at);
+            true
+        })
     }
 
     /// Move a stack or part of it between pouch and hotbar cells.
@@ -960,6 +979,7 @@ impl Survival {
             kind,
             frame: frame.anchor,
         });
+        self.magic.sounds.emit("build", at);
         // what grew there makes room
         let under = self.growths.standing();
         let under = under.filter(|(_, _, g)| g.frame.pos().dist(&at) * r_m < 1.5);

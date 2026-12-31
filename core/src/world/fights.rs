@@ -86,7 +86,7 @@ struct Flash {
 pub(super) struct Fights {
     bolts: Vec<Bolt>,
     // Combat can occur while Survival is borrowed by a sweep.
-    sounds: survival::magic::SoundQueue,
+    pub(super) sounds: survival::magic::SoundQueue,
     flashes: Vec<Flash>,
     /// Ids of bolts and flashes, for the front end; 0 is the lamp in your hand.
     last_id: u64,

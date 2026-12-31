@@ -441,6 +441,11 @@ impl HyperWorld {
     }
 
     #[func]
+    fn current_strength(&self) -> f64 {
+        self.world.current_strength()
+    }
+
+    #[func]
     fn audio_speed(&self) -> f64 {
         if self.world.held {
             0.0

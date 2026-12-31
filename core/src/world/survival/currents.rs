@@ -210,6 +210,16 @@ impl World {
         Streams::new(all, self.snap.center, self.params.r_meters)
     }
 
+    /// Use the same falloff as the plants that lean into the current.
+    pub fn current_strength(&self) -> f64 {
+        let at = self.body_pos();
+        self.listed()
+            .all
+            .iter()
+            .map(|c| strong(c.near(&at).2 * self.params.r_meters))
+            .fold(0., f64::max)
+    }
+
     /// For the shader: the point of the nearest current that is nearest to your eyes, and
     /// its way there, as the camera has them.
     pub fn stream_camera(&self) -> Option<(V4, V4)> {

@@ -8,8 +8,14 @@ class MockWorld:
 	var wings: Array[Dictionary] = []
 	var speed := 1.0
 
+	var living := true
+	var flow := 0.0
+
 	func is_living() -> bool:
-		return true
+		return living
+
+	func current_strength() -> float:
+		return flow
 
 	func audio_speed() -> float:
 		return speed
@@ -83,6 +89,19 @@ func _test() -> void:
 		var last: int = player._last_step.get("moss", 0)
 		player.step()
 		assert(player._last_step.moss != last)
+	mock.flow = 1.0
+	player._process(0.5)
+	assert(player._ambient.wind.bus == &"Ambience" and player._ambient.wind.playing)
+	assert(player._ambient.current.playing)
+	mock.flow = 0.0
+	player._process(1.0)
+	assert(not player._ambient.current.playing)
+	mock.living = false
+	mock.events.append({"cue": "dig/bark", "at": Vector3.DOWN})
+	mock.events.append({"cue": "dig/wood", "at": Vector3.DOWN})
+	player._process(0.1)
+	assert(player._loops.is_empty() and not player._ambient.wind.playing)
+	assert(player._voices.filter(func(v): return v.stream in [player.BANK["dig/bark"], player.BANK["dig/wood"]]).size() == 1)
 	mock.speed = 0.0
 	player._process(0)
 	assert(player._loops.is_empty())

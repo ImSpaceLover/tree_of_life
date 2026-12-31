@@ -1,9 +1,17 @@
 extends Node
-## Short positional effects. Rust supplies listener-relative metres.
+## Positional effects, interface sounds and ambient loops. Rust supplies listener-relative metres.
 const Mixer := preload("res://mixer.gd")
 const LIMIT := 16
 const RANGE_M := 32.0
 const BANK := {
+	"dig/bark": preload("res://environment_audio/bark.wav"),
+	"dig/wood": preload("res://environment_audio/wood.wav"),
+	"dig/resin": preload("res://environment_audio/resin.wav"),
+	"dig/packed": preload("res://environment_audio/fill.wav"),
+	"fill": preload("res://environment_audio/fill.wav"),
+	"build": preload("res://environment_audio/build.wav"),
+	"gather": preload("res://environment_audio/gather.wav"),
+	"pickup": preload("res://environment_audio/pickup.wav"),
 	"bolt_hit": preload("res://spell_audio/Bolt-Hit.wav"),
 	"silk_hit": preload("res://spell_audio/Silk-Hit.wav"),
 	"sever_hit": preload("res://spell_audio/Sever-Hit.wav"),
@@ -95,7 +103,15 @@ const UI := {
 	"leather": preload("res://ui_audio/Bag-Leather.wav"),
 	"canvas": preload("res://ui_audio/Bag-Canvas.wav"),
 }
+const AMBIENCE := {
+	"wind": preload("res://environment_audio/wind.wav"),
+	"current": preload("res://environment_audio/current.wav"),
+}
 const LOOP_LIMIT := 8
+var _ambient := {}
+var _cooldown := {}
+var _flow := 0.0
+var _sample_in := 0.0
 var creatures: Node
 var _loops := {}
 var _streams := {}
@@ -105,18 +121,57 @@ var _ui := {}
 
 func _ready() -> void:
 	Mixer.setup()
+	for key in AMBIENCE:
+		var layer := AudioStreamPlayer.new()
+		layer.bus = &"Ambience"
+		layer.stream = _loop(AMBIENCE[key])
+		layer.volume_db = -80.0
+		add_child(layer)
+		_ambient[key] = layer
 	for key in LOOPS:
-		var stream: AudioStreamWAV = LOOPS[key].duplicate()
-		stream.loop_mode = AudioStreamWAV.LOOP_FORWARD
-		stream.loop_begin = 0
-		stream.loop_end = roundi(stream.mix_rate * stream.get_length())
-		_streams[key] = stream
+		_streams[key] = _loop(LOOPS[key])
 	for key in ["click", "bag"]:
 		var player := AudioStreamPlayer.new()
 		player.bus = &"UI"
 		player.volume_db = -4.0
 		add_child(player)
 		_ui[key] = player
+
+
+func _loop(source: AudioStreamWAV) -> AudioStreamWAV:
+	var stream: AudioStreamWAV = source.duplicate()
+	stream.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	stream.loop_begin = 0
+	stream.loop_end = roundi(stream.mix_rate * stream.get_length())
+	return stream
+
+
+func _environment(delta: float, active: bool) -> void:
+	if not active:
+		_sample_in = 0.0
+		for layer in _ambient.values():
+			if layer.playing:
+				layer.stop()
+				layer.volume_db = -80.0
+		return
+	_sample_in -= delta
+	if _sample_in <= 0.0:
+		_sample_in = 0.1
+		_flow = clampf(world.current_strength(), 0.0, 1.0)
+	_fade(_ambient.wind, 0.16, delta)
+	_fade(_ambient.current, 0.37 * _flow, delta)
+
+
+func _fade(layer: AudioStreamPlayer, target: float, delta: float) -> void:
+	var gain := move_toward(layer.volume_linear, target, delta * 0.46)
+	if gain <= 0.0002:
+		if layer.playing:
+			layer.stop()
+		layer.volume_db = -80.0
+		return
+	layer.volume_linear = gain
+	if not layer.playing:
+		layer.play()
 
 
 func click() -> void:
@@ -142,18 +197,28 @@ func step() -> void:
 	_play("step/%s-%d" % [surface, index], contact.at)
 
 
-func _process(_delta: float) -> void:
-	if not world.is_living() or world.audio_speed() <= 0.0:
+func _process(delta: float) -> void:
+	var living: bool = world.is_living()
+	var speed: float = world.audio_speed()
+	_environment(delta, living and speed > 0.0)
+	if speed <= 0.0:
+		_cooldown.clear()
 		_sync([], 0.0)
 		for voice in _voices:
 			if voice.playing:
 				voice.stop()
 		return
-	var sources: Array = world.flying_sounds()
+	for key in _cooldown.keys():
+		_cooldown[key] -= delta
+		if _cooldown[key] <= 0.0:
+			_cooldown.erase(key)
+	# Hand digging runs in the sandbox, where spell and wing loops are absent.
+	var sources: Array = world.flying_sounds() if living else []
 	for item in sources:
 		item.cue = "silk" if item.silk else "bolt"
-	sources.append_array(world.wing_sounds())
-	_sync(sources, world.audio_speed())
+	if living:
+		sources.append_array(world.wing_sounds())
+	_sync(sources, speed)
 	var heard := {}
 	var events: Array = world.take_sounds()
 	events.sort_custom(_nearer)
@@ -162,6 +227,12 @@ func _process(_delta: float) -> void:
 		var at: Vector3 = event.at
 		if not BANK.has(cue) or at.length_squared() >= RANGE_M * RANGE_M:
 			continue
+		# Fast tools can make a terrain edit every tick. Limit the sound, never the tool.
+		var group := "scoop" if cue.begins_with("dig/") or cue == "fill" else cue
+		if group in ["scoop", "pickup"]:
+			if _cooldown.has(group):
+				continue
+			_cooldown[group] = 0.10 if group == "scoop" else 0.075
 		var positions: Array = heard.get(cue, [])
 		if positions.size() >= 3 or positions.any(func(p: Vector3): return p.distance_squared_to(at) < 2.25):
 			continue
@@ -228,5 +299,5 @@ func _play(cue: String, at: Vector3) -> void:
 	voice.position = at
 	voice.stream = BANK[cue]
 	voice.volume_db = -8.0 if cue.begins_with("step/") else -5.0
-	voice.pitch_scale = _rng.randf_range(0.95, 1.05) if cue.contains("/") else 1.0
+	voice.pitch_scale = _rng.randf_range(0.95, 1.05) if cue.contains("/") or cue in ["pickup", "gather", "fill", "build"] else 1.0
 	voice.play()

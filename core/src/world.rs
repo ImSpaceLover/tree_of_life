@@ -1369,6 +1369,17 @@ impl World {
         self.wake_items(&op);
         let _ = self.tx.send(Cmd::Edit(self.engine.body.0, op));
         self.engine.bus.push(Event::TerrainChanged { at: *at });
+        let cue = if dig {
+            match self.material_at(at) {
+                Some(materials::BARK) => "dig/bark",
+                Some(materials::RESIN) => "dig/resin",
+                Some(materials::PACKED) => "dig/packed",
+                _ => "dig/wood",
+            }
+        } else {
+            "fill"
+        };
+        self.fights.sounds.emit(cue, *at);
     }
 
     /// One tunable world parameter, by name; what is not in [`PARAM_RANGES`] is

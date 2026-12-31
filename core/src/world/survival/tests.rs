@@ -269,11 +269,14 @@ fn you_make_a_station_a_wand_and_a_graft() {
     alone(&mut w);
     let (_, _, at) = nearest(&w, "twig");
     go_to(&mut w, &at);
+    w.drain_sounds().for_each(drop);
     assert!(!w.craft("grafting"), "for nothing");
+    assert_eq!(w.drain_sounds().count(), 0);
     give(&mut w, "piece_wood", 4);
     give(&mut w, "fibre", 5);
     give(&mut w, "piece_resin", 2);
     assert!(w.craft("grafting"), "{}", notice(&w));
+    assert_eq!(w.drain_sounds().map(|e| e.0).collect::<Vec<_>>(), ["build"]);
     assert_eq!((w.have("piece_wood"), w.have("fibre")), (0, 2));
     assert_eq!(w.station_near(), Some(StationKind::Grafting));
     give(&mut w, "graft_bolt", 1);
@@ -1222,10 +1225,13 @@ fn twigs_seeds_and_small_mushrooms_need_no_wand() {
     .enumerate()
     {
         within_reach(&mut w, what, i as u8);
+        w.drain_sounds().for_each(drop);
         assert_eq!(w.pick_up_ahead(), !id.is_empty(), "{what}");
+        assert_eq!(w.drain_sounds().count(), usize::from(!id.is_empty()));
         if !id.is_empty() {
             assert_eq!(w.have(id), 1);
             assert!(!w.pick_up_ahead());
+            assert_eq!(w.drain_sounds().count(), 0);
         }
     }
     assert_eq!(state(&w).wands[&own].mana, 100.0);
@@ -1635,4 +1641,19 @@ fn finalized_spell_roster_and_grafts() {
         assert_eq!(goods::good(a.graft).unwrap().label, a.label);
         assert!(goods::recipe(a.graft).is_some());
     }
+}
+
+#[test]
+fn audio_scoop_follows_the_edit() {
+    let mut w = branch();
+    let at = w.body_frame().to_h([0., -0.95, 0.]);
+    let radius = 0.3 / w.params.r_meters;
+    w.drain_sounds().for_each(drop);
+    w.push_edit(&at, radius, true);
+    w.push_edit(&at, radius, false);
+    let events: Vec<_> = w.drain_sounds().collect();
+    assert_eq!(events.len(), 2);
+    assert!(events[0].0.starts_with("dig/"));
+    assert_eq!(events[1].0, "fill");
+    assert!(events[1].1.dist(&at) < 1e-6);
 }
