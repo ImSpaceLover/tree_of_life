@@ -102,6 +102,8 @@ pub struct HyperWorld {
     /// Mouse look sensitivity (radians per pixel).
     #[export]
     pub(crate) sensitivity: f64,
+    #[export]
+    pub(crate) invert_y: bool,
     pub(crate) brush_scale: f64,
     /// Show on the terrain what the brush would take.
     pub(crate) dig_cursor: bool,
@@ -143,6 +145,7 @@ impl INode3D for HyperWorld {
             edges: HashSet::new(),
             console_open: false,
             sensitivity: 0.0024,
+            invert_y: false,
             brush_scale: 1.0,
             dig_cursor: true,
             slice: Default::default(),
@@ -309,7 +312,8 @@ impl HyperWorld {
         p.forward = axis(self.key_down("forward"), self.key_down("back"));
         p.up = axis(self.key_down("up"), self.key_down("down"));
         p.yaw = -(self.mouse.x as f64) * self.sensitivity;
-        p.pitch = -(self.mouse.y as f64) * self.sensitivity;
+        let vertical = if self.invert_y { 1.0 } else { -1.0 };
+        p.pitch = vertical * f64::from(self.mouse.y) * self.sensitivity;
         p.jump = self.key_edge("up");
         p.sprint = self.key_down("sprint");
         p.brake = self.key_down("brake");

@@ -128,10 +128,13 @@ const vec3 GLOW = vec3(0.42, 0.85, 1.0);
 // How bright fruits make a surface with normal `n`. `shine` is the sum of the directions to
 // them times their strength, and `all` that of the strengths: a quarter of the light comes
 // round corners.
+global uniform float hyp_shadow_strength;
+
 float hyp_shine(vec4 n, vec4 shine, float all) {
 	// a pixel whose normal is off must not outshine the fruits: the glow would show it
 	all = max(all, 0.0);
-	return 0.75 * clamp(md(n, shine), 0.0, all) + 0.25 * all;
+	float facing = clamp(md(n, shine), 0.0, all);
+	return mix(all, facing, 0.75 * hyp_shadow_strength);
 }
 
 // The color of a surface point `h` with unit normal `n`, before the haze. `kind` is a

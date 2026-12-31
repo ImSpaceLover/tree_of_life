@@ -138,6 +138,21 @@ func _run() -> void:
 	# Esc stops the world and goes on again
 	await _tap(KEY_ESCAPE)
 	_check(hud.menu.is_open() and Input.mouse_mode == Input.MOUSE_MODE_VISIBLE, "Esc opens the menu")
+	hud.open_settings()
+	await _frames(2)
+	_check(hud._options.visible and not hud._panel.visible, "player settings stay separate from the world editor")
+	for section in ["Graphics", "Audio", "Controls", "Gameplay", "Accessibility"]:
+		hud._options.select(section, false)
+		_check(hud._options.pages[section].is_visible_in_tree(), section + " page")
+	var old_speed: float = hud._comfort.sensitivity
+	var old_invert: bool = hud._comfort.invert_y
+	hud._comfort_ui.sensitivity[0].value = 150
+	hud._comfort_ui.invert_y.button_pressed = not old_invert
+	_check(is_equal_approx(w.sensitivity, 0.0036) and w.invert_y != old_invert, "mouse options reach the extension")
+	hud._comfort_ui.sensitivity[0].value = old_speed
+	hud._comfort_ui.invert_y.button_pressed = old_invert
+	await _tap(KEY_ESCAPE)
+	_check(not hud._options.visible and hud.menu.is_open(), "Esc returns to the paused menu")
 	await _tap(KEY_ESCAPE)
 	_check(not hud.menu.is_open(), "and closes it")
 

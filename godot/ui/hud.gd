@@ -4,6 +4,9 @@ extends CanvasLayer
 ## and the console (F9). Everything is built in code so there is no scene to
 ## keep in sync with the extension.
 
+const Options := preload("res://ui/player_settings.gd")
+var _options := Options.new()
+var _resolution: OptionButton
 const Mixer := preload("res://mixer.gd")
 const COMFORT_PATH := "user://comfort.cfg"
 # lines the console keeps
@@ -35,7 +38,10 @@ var _death_label: Label
 var _hurt: ColorRect
 # comfort settings, kept in COMFORT_PATH between runs
 var _free_ui: CheckBox
-var _comfort := {"fov": 100.0, "pace": 1.0, "vignette": 0.6, "horizon": true, "dig_cursor": true, "third_person": false, "wild": true, "see_through": true}
+var _comfort := {"fov": 100.0, "pace": 1.0, "vignette": 0.6, "horizon": true, "dig_cursor": true, "third_person": false, "wild": true, "see_through": true,
+	"resolution": 0, "fullscreen": false, "vsync": true, "fps": 0, "msaa": 2,
+	"shade": 100.0, "distance": 0.0, "sensitivity": 100.0, "invert_y": false,
+	"ui_size": 100.0, "brightness": 100.0, "effects": 100.0, "show_hud": true, "hints": true}
 var _comfort_ui := {}
 var _audio := {}
 # what the machine can take, as a console `preset`; empty until you choose one
@@ -65,7 +71,6 @@ const SETTINGS := [
 	["branching", "Branching", 0.0, 1.0, 0.05, false, ""],
 	["foliage", "Foliage", 0.0, 1.0, 0.05, false, ""],
 	["density", "Trees per region", 0.1, 1.0, 0.05, false, ""],
-	["view", "View distance (R)", 1.5, 6.0, 0.1, false, ""],
 	["surface_g", "Surface gravity (main limbs)", 0.5, 30.0, 0.1, false, "m/s²"],
 	["voxel_range", "Voxel terrain range (R)", 0.1, 1.6, 0.05, false, ""],
 	["voxel_m", "Finest voxel size", 0.5, 8.0, 0.25, false, "m"],
@@ -199,8 +204,11 @@ func _ready() -> void:
 	if _preset != "":
 		world.console("preset " + _preset)
 		_use_glow()
+	if _comfort.distance <= 0.0:
+		_comfort.distance = world.get_setting("view")
+	world.set_setting("view", _comfort.distance)
 	_build_panel()
-	_build_controls()
+	_build_player_settings()
 	_build_console()
 	_show_keys()
 	_apply_comfort()
@@ -219,6 +227,10 @@ func _load_comfort() -> void:
 		return
 	for k in _comfort.keys():
 		_comfort[k] = cfg.get_value("comfort", k, _comfort[k])
+	_comfort.resolution = clampi(_comfort.resolution, 0, Options.SIZES.size() - 1)
+	_comfort.msaa = clampi(_comfort.msaa, 0, 3)
+	if not _comfort.fps in Options.LIMITS:
+		_comfort.fps = 0
 	_preset = cfg.get_value("graphics", "preset", "")
 	# the second preset has had another name
 	if _preset != "" and _preset != "pc":
@@ -239,6 +251,15 @@ func _save_comfort() -> void:
 func _apply_comfort() -> void:
 	camera.keep_aspect = Camera3D.KEEP_WIDTH
 	camera.fov = _comfort["fov"]
+	world.sensitivity = 0.0024 * _comfort.sensitivity / 100.0
+	world.invert_y = _comfort.invert_y
+	living.show_hints = _comfort.hints
+	living.hud_scale = _comfort.ui_size / 100.0
+	_options.ui_scale = living.hud_scale
+	_options.fit()
+	_resolution.disabled = _comfort.fullscreen
+	RenderingServer.global_shader_parameter_set("hyp_shadow_strength", _comfort.shade / 100.0)
+	_use_glow()
 	# in the living tree you always see yourself
 	if not world.is_living():
 		world.set_setting("third_person", 1.0 if _comfort["third_person"] else 0.0)
@@ -290,6 +311,87 @@ func _on_audio_slider(value: float, spec: Array, label: Label) -> void:
 	_save_comfort()
 
 
+func _build_player_settings() -> void:
+	_options.hide()
+	add_child(_options)
+	_options.closed.connect(close_settings)
+	_options.clicked.connect(menu.button_pressed.emit)
+	_preset_ui = _options.choice("Graphics", "Graphics preset", ["PC", "Slower PC"],
+		1 if _preset == "low" or (_preset == "" and world.get_setting("detail") > 0.0015) else 0,
+		func(i: int): _console_line("preset " + PRESETS[i][0]))
+	var sizes := ["Automatic"]
+	for dimensions in Options.SIZES.slice(1):
+		sizes.append("%d × %d" % [dimensions.x, dimensions.y])
+	_resolution = _options.choice("Graphics", "Window resolution", sizes, _comfort.resolution, _display_changed.bind("resolution"))
+	_options.choice("Graphics", "Frame limit", ["Unlimited", "30 FPS", "60 FPS", "90 FPS", "120 FPS", "144 FPS", "165 FPS", "240 FPS"],
+		Options.LIMITS.find(_comfort.fps), func(i): _display_changed(Options.LIMITS[i], "fps"))
+	_options.choice("Graphics", "Anti-aliasing", ["Off", "MSAA 2×", "MSAA 4×", "MSAA 8×"], _comfort.msaa, _display_changed.bind("msaa"))
+	for spec in [["fullscreen", "Fullscreen"], ["vsync", "Vertical sync"], ["see_through", "Transparent resin"]]:
+		_toggle("Graphics", spec)
+	_slider("Graphics", ["shade", "Shadow strength", 0.0, 100.0, 5.0, false, "%"])
+	_slider("Graphics", ["distance", "View distance", 1.5, 6.0, 0.1, false, "R"])
+	_build_audio(_options.pages.Audio)
+	_slider("Controls", ["sensitivity", "Mouse sensitivity", 10.0, 300.0, 5.0, false, "%"])
+	_toggle("Controls", ["invert_y", "Invert vertical look"])
+	_build_controls()
+	for spec in COMFORT_SLIDERS:
+		_slider("Accessibility" if spec[0] == "vignette" else "Gameplay", spec)
+	for spec in COMFORT_TOGGLES:
+		if spec[0] != "see_through":
+			_toggle("Gameplay", spec)
+	_toggle("Gameplay", ["show_hud", "Show interface"])
+	_toggle("Gameplay", ["hints", "Show interaction hints"])
+	_slider("Accessibility", ["ui_size", "Interface scale", 75.0, 125.0, 5.0, false, "%"])
+	_slider("Accessibility", ["brightness", "Brightness", 60.0, 160.0, 5.0, false, "%"])
+	_slider("Accessibility", ["effects", "Glow and damage flash", 0.0, 100.0, 5.0, false, "%"])
+	_options.apply_display(_comfort)
+
+
+func _display_changed(value: int, key: String) -> void:
+	_comfort[key] = value
+	_options.apply_display(_comfort)
+	_save_comfort()
+
+
+func _slider(section: String, spec: Array) -> void:
+	var pair := _add_slider(_options.pages[section], spec, _comfort[spec[0]], _on_comfort_slider)
+	_comfort_ui[spec[0]] = pair
+	_show_value(pair[0].value, spec, pair[1])
+
+
+func _toggle(section: String, spec: Array) -> void:
+	var cb := CheckBox.new()
+	cb.text = spec[1]
+	cb.button_pressed = _comfort[spec[0]]
+	cb.toggled.connect(_on_comfort_toggle.bind(spec[0]))
+	cb.pressed.connect(menu.button_pressed.emit)
+	_options.pages[section].add_child(cb)
+	_comfort_ui[spec[0]] = cb
+
+
+func open_settings() -> void:
+	if _panel.visible:
+		toggle_panel()
+	_comfort_ui.distance[0].set_value_no_signal(world.get_setting("view"))
+	_comfort_ui.distance[1].text = "%.1f R" % world.get_setting("view")
+	_comfort_ui.third_person.disabled = world.is_living()
+	_comfort_ui.third_person.text = "Third-person camera (fixed in Living Tree)" if world.is_living() else "Third-person camera"
+	_comfort_ui.third_person.set_pressed_no_signal(world.is_living() or _comfort.third_person)
+	_options.show()
+	_options.select(_options.active, false)
+	_options.fit()
+	_options.buttons[_options.active].grab_focus()
+	set_mouse()
+
+
+func close_settings() -> void:
+	_binding = ""
+	_show_keys()
+	_options.hide()
+	get_viewport().gui_release_focus()
+	set_mouse()
+
+
 func _build_panel() -> void:
 	_panel = PanelContainer.new()
 	_panel.set_anchors_and_offsets_preset(Control.PRESET_RIGHT_WIDE)
@@ -300,15 +402,8 @@ func _build_panel() -> void:
 	_panel.visible = false
 	var v := _scrolling(_panel)
 	var title := Label.new()
-	title.text = "World settings"
+	title.text = "Developer · World settings"
 	v.add_child(title)
-	_preset_ui = OptionButton.new()
-	_preset_ui.focus_mode = Control.FOCUS_NONE
-	for p in PRESETS:
-		_preset_ui.add_item("Made for: " + p[1])
-	_preset_ui.selected = 1 if world.get_setting("detail") > 0.0015 else 0
-	_preset_ui.item_selected.connect(func(i: int): _console_line("preset " + PRESETS[i][0]))
-	v.add_child(_preset_ui)
 	_world_ui = OptionButton.new()
 	_world_ui.focus_mode = Control.FOCUS_NONE
 	_world_ui.item_selected.connect(func(i: int): _go_to_world(_world_ui.get_item_metadata(i)))
@@ -323,21 +418,6 @@ func _build_panel() -> void:
 		_sliders[s[0]] = pair
 		_on_setting(pair[0].value, s, pair[1], true)
 	v.add_child(HSeparator.new())
-	var comfort_title := Label.new()
-	comfort_title.text = "Comfort"
-	v.add_child(comfort_title)
-	for s in COMFORT_SLIDERS:
-		var pair := _add_slider(v, s, _comfort[s[0]], _on_comfort_slider)
-		_comfort_ui[s[0]] = pair
-		_show_value(pair[0].value, s, pair[1])
-	for t in COMFORT_TOGGLES:
-		var cb := CheckBox.new()
-		cb.text = t[1]
-		cb.button_pressed = _comfort[t[0]]
-		cb.focus_mode = Control.FOCUS_NONE
-		cb.toggled.connect(_on_comfort_toggle.bind(t[0]))
-		v.add_child(cb)
-		_comfort_ui[t[0]] = cb
 	# it belongs to the world, not to you, so it is not among the comfort settings
 	_free_ui = CheckBox.new()
 	_free_ui.text = "Free building: every digging spell, and the wheel sets the size"
@@ -345,7 +425,6 @@ func _build_panel() -> void:
 	_free_ui.focus_mode = Control.FOCUS_NONE
 	_free_ui.toggled.connect(func(on: bool): world.set_setting("free_building", 1.0 if on else 0.0))
 	v.add_child(_free_ui)
-	_build_audio(v)
 	v.add_child(HSeparator.new())
 	var buttons := [
 		["Apply and regenerate", _apply],
@@ -354,7 +433,6 @@ func _build_panel() -> void:
 		["Load", _load],
 		["Put the pale side of the sky back", func(): world.console("sun back")],
 		["Remove all edits", func(): world.clear_edits(); say("Edits removed, and all that was dug out.")],
-		["Controls", func(): _controls.visible = not _controls.visible],
 	]
 	for b in buttons:
 		var btn := Button.new()
@@ -383,37 +461,31 @@ func _scrolling(parent: Control) -> VBoxContainer:
 
 func _build_controls() -> void:
 	_controls = PanelContainer.new()
-	_controls.set_anchors_and_offsets_preset(Control.PRESET_RIGHT_WIDE)
-	_controls.offset_left = -742
-	_controls.offset_right = -384  # beside the settings panel
-	_controls.offset_top = 44  # below the messages
-	_controls.offset_bottom = -44  # above the hint bar
-	_controls.visible = false
+	_controls.add_theme_stylebox_override("panel", StyleBoxEmpty.new())
+	_options.pages.Controls.add_child(_controls)
 	var v := VBoxContainer.new()
 	_controls.add_child(v)
-	var title := Label.new()
-	title.text = "Controls"
-	v.add_child(title)
-	var list := _scrolling(v)
 	for a in Controls.ACTIONS:
 		var row := HBoxContainer.new()
 		var name_l := Label.new()
 		name_l.text = a[1]
+		name_l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		name_l.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		row.add_child(name_l)
 		var btn := Button.new()
-		btn.custom_minimum_size = Vector2(130, 0)
+		btn.custom_minimum_size = Vector2(148, 0)
 		btn.focus_mode = Control.FOCUS_NONE
+		btn.pressed.connect(menu.button_pressed.emit)
 		btn.pressed.connect(_start_binding.bind(a[0]))
 		row.add_child(btn)
-		list.add_child(row)
+		v.add_child(row)
 		_bind_ui[a[0]] = btn
 	var reset := Button.new()
 	reset.text = "Back to the default controls"
 	reset.focus_mode = Control.FOCUS_NONE
+	reset.pressed.connect(menu.button_pressed.emit)
 	reset.pressed.connect(func(): Controls.reset(); _show_keys())
 	v.add_child(reset)
-	add_child(_controls)
 
 
 ## Put the keys in use everywhere they are named.
@@ -428,12 +500,14 @@ func _show_keys() -> void:
 func _start_binding(action: String) -> void:
 	_binding = action
 	_show_keys()
-	_bind_ui[action].text = "Press a key… (Esc)"
+	_bind_ui[action].text = "Press a key…"
+	_options.message.text = "Press a key or mouse button. Esc cancels."
 
 
 ## The next key or mouse button goes to the action that waits for one.
 func _finish_binding(event: InputEvent) -> void:
 	var action := _binding
+	_options.message.text = "Changes are saved automatically."
 	var code := Controls.code_of(event)
 	if event is InputEventKey and event.physical_keycode == KEY_ESCAPE:
 		_binding = ""
@@ -464,6 +538,7 @@ func _list_worlds() -> void:
 func came_to_world() -> void:
 	_hud = {}
 	_show_world(world.hud()["world"])
+	world.set_setting("view", _comfort.distance)
 	_show_settings()
 	_apply_comfort()
 
@@ -497,12 +572,16 @@ func _show_value(value: float, s: Array, val_l: Label) -> void:
 func _on_comfort_slider(value: float, s: Array, val_l: Label) -> void:
 	_show_value(value, s, val_l)
 	_comfort[s[0]] = value
+	if s[0] == "distance":
+		world.set_setting("view", value)
 	_apply_comfort()
 	_save_comfort()
 
 
 func _on_comfort_toggle(on: bool, key: String) -> void:
 	_comfort[key] = on
+	if key in ["fullscreen", "vsync"]:
+		_options.apply_display(_comfort)
 	_apply_comfort()
 	_save_comfort()
 
@@ -552,6 +631,8 @@ func _show_settings() -> void:
 
 func say(text: String, seconds := 4.0) -> void:
 	_toast.text = text
+	if _options.visible:
+		_options.message.text = text
 	_toast_t = seconds
 
 
@@ -563,6 +644,11 @@ func _input(event: InputEvent) -> void:
 	if _binding != "":
 		get_viewport().set_input_as_handled()
 		_finish_binding(event)
+	elif _options.visible:
+		if event is InputEventKey and event.physical_keycode == KEY_ESCAPE:
+			close_settings()
+			get_viewport().set_input_as_handled()
+		return
 	elif _console_open and event is InputEventKey and event.physical_keycode == KEY_ESCAPE:
 		toggle_console()
 		get_viewport().set_input_as_handled()
@@ -610,7 +696,6 @@ func _is_typing(event: InputEventKey) -> bool:
 func toggle_panel() -> void:
 	_panel.visible = not _panel.visible
 	if not _panel.visible:
-		_controls.visible = false
 		_binding = ""
 		_show_keys()
 		get_viewport().gui_release_focus()
@@ -619,12 +704,12 @@ func toggle_panel() -> void:
 
 ## The mouse is yours while anything is open, and turns your head otherwise.
 func set_mouse() -> void:
-	var free := _panel.visible or _console_open or menu.is_open() or living.is_open()
+	var free := _options.visible or _panel.visible or _console_open or menu.is_open() or living.is_open()
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if free else Input.MOUSE_MODE_CAPTURED
 
 
 func panel_open() -> bool:
-	return _panel.visible
+	return _panel.visible or _options.visible
 
 
 func _build_console() -> void:
@@ -700,6 +785,10 @@ func _console_line(text: String) -> String:
 		_preset = words[1]
 		_preset_ui.selected = 1 if _preset == "low" else 0
 		_use_glow()
+		_comfort.distance = world.get_setting("view")
+		var spec := ["distance", "View distance", 1.5, 6.0, 0.1, false, "R"]
+		_comfort_ui.distance[0].set_value_no_signal(_comfort.distance)
+		_show_value(_comfort.distance, spec, _comfort_ui.distance[1])
 		# a preset decides this too, but you can change it after
 		_comfort_ui["see_through"].button_pressed = world.get_setting("see_through") > 0.5
 		_save_comfort()
@@ -740,10 +829,10 @@ func _process(delta: float) -> void:
 	# scripts can switch the camera too; keep the checkbox and the saved setting in step
 	var alive: bool = world.is_living()
 	var covered := menu.is_open()
-	_box.visible = (not alive or _numbers) and not covered
-	_hint.visible = not alive and not covered
-	_overlay.visible = not covered
-	living.modulate.a = 0.0 if covered else 1.0
+	_box.visible = (not alive or _numbers) and not covered and _comfort.show_hud
+	_hint.visible = not alive and not covered and _comfort.show_hud and _comfort.hints
+	_overlay.visible = not covered and _comfort.show_hud
+	living.modulate.a = 0.0 if covered or (not _comfort.show_hud and not living.is_open()) else 1.0
 	if not alive and h["third_person"] != _comfort["third_person"]:
 		_comfort["third_person"] = h["third_person"]
 		_comfort_ui["third_person"].set_pressed_no_signal(h["third_person"])
@@ -773,13 +862,18 @@ func _process(delta: float) -> void:
 
 ## The glow around fruits and lamps is worked out over the whole picture: not on slow PCs.
 func _use_glow() -> void:
-	get_viewport().find_world_3d().environment.glow_enabled = _preset != "low"
+	var env := get_viewport().find_world_3d().environment
+	if env:
+		env.glow_enabled = _preset != "low" and _comfort.effects > 0.0
+		env.glow_intensity = 0.9 * _comfort.effects / 100.0
+		env.adjustment_enabled = _comfort.brightness != 100.0
+		env.adjustment_brightness = _comfort.brightness / 100.0
 
 
 ## Say what a key has just done where the picture alone may not.
 func _tell(before: Dictionary, now: Dictionary) -> void:
 	if now["health"] < before["health"]:
-		_hurt.color.a = 0.35
+		_hurt.color.a = 0.35 * _comfort.effects / 100.0
 	if now["sun_moved"] and not before["sun_moved"]:
 		say("The pale side of the sky is where you look. %s while you look at it puts it back." % Controls.key("sun"))
 	elif before["sun_moved"] and not now["sun_moved"]:

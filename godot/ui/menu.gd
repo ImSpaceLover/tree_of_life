@@ -506,7 +506,7 @@ func _draw_main(c: Control) -> void:
 		all.append(["New world", _new_page])
 	if alive or _any:
 		all.append(["Worlds", go.bind(Page.WORLDS)])
-	all.append(["Settings", hud.toggle_panel])
+	all.append(["Settings", hud.open_settings])
 	all.append(["Save and quit" if alive and trees and _started else "Quit", _quit])
 	_put(c, "hollow", 155, 2)
 	Pixels.text(c, 320, 71, "Tree of Life", Pixels.GOLD, 10)

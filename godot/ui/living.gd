@@ -16,6 +16,8 @@ const NEWS_S := 3.5
 var world: Node
 var camera: Camera3D
 var mode := Mode.FIELD
+var show_hints := true
+var hud_scale := 1.0
 ## What `HyperWorld.living_info` said this frame.
 var info := {}
 var goods := {}
@@ -328,8 +330,14 @@ func _draw_frames(c: Control) -> void:
 func _draw_field(c: Control) -> void:
 	if info["health"] <= 0.0:
 		return
+	# Keep the reticle and the inventory on their original interaction grid.
+	var factor := hud_scale if mode == Mode.FIELD else 1.0
+	var origin := Vector2(0, SIZE.y)
+	var first_icon := _art.size()
+	c.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE * factor)
 	c.draw_texture(_picture("dial"), Vector2.ZERO)
 	_draw_needle(c)
+	c.draw_set_transform(origin * (1.0 - factor), 0.0, Vector2.ONE * factor)
 	c.draw_texture(_picture("bar"), Vector2(0, 285))
 	_draw_orb(c, "health", Vector2(26, 305), info["health"] / 100.0)
 	_draw_orb(c, "mana", Vector2(180, 305), info["mana"] / maxf(1.0, info["most_mana"]))
@@ -353,14 +361,19 @@ func _draw_field(c: Control) -> void:
 			if _left(cell) > 1:
 				Pixels.text(c, at.x + 7, at.y + 6, str(_left(cell)))
 		Pixels.text(c, at.x, 334, str(i + 1), Pixels.GOLD if chosen else Pixels.SILK)
+	c.draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
+	for i in range(first_icon, _art.size()):
+		var icon: Rect2 = _art[i][1]
+		_art[i][1] = Rect2(origin + (icon.position - origin) * factor, icon.size * factor)
 	var news := _news.slice(-5) if mode == Mode.FIELD else []
 	for i in news.size():
 		var n: Array = news[i]
 		var y := (296.0 if info["station"] == "" and info["pick"] == "" and info["ride"] != "current" else 250.0) - 15.0 * i
 		var col := Pixels.BONE
 		col.a = clampf(n[2] * 2.0, 0.0, 1.0)
-		_icon(_item(n[0]), 252, y + 3, 13, Color(1, 1, 1, col.a))
-		Pixels.text_from(c, 264, y, "+%d %s" % [n[1], _label(n[0])], col)
+		var x := roundf(252 * maxf(1.0, factor))
+		_icon(_item(n[0]), x, y + 3, 13, Color(1, 1, 1, col.a))
+		Pixels.text_from(c, x + 12, y, "+%d %s" % [n[1], _label(n[0])], col)
 	if info["notice"] != "":
 		Pixels.text(c, 320, 74, info["notice"], Pixels.GOLD)
 	if mode == Mode.POUCH:
@@ -368,6 +381,8 @@ func _draw_field(c: Control) -> void:
 		return
 	if info["held"].ends_with("_wand"):
 		_draw_sight(c)
+	if not show_hints:
+		return
 	if info["station"] != "" or info["pick"] != "" or info["ride"] == "current":
 		var what: String = info["pick"] if info["station"] == "" else "Grafting station" if info["station"] == "grafting" else "Spider loom"
 		var label: String = "%s  %s" % [Controls.key("use"), what]

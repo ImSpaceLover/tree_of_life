@@ -44,7 +44,7 @@ const ACTIONS := [
 	["spectator", "Spectator camera", [KEY_V]],
 	["pause", "Pause", [KEY_P]],
 	["collision_view", "Collision view", [KEY_F3]],
-	["settings", "Settings", [KEY_TAB]],
+	["settings", "Developer panel", [KEY_TAB]],
 	["save", "Save", [KEY_F5]],
 	["load", "Load", [KEY_F10]],
 	["console", "Console", [KEY_F9]],
@@ -185,5 +185,5 @@ static func hint() -> String:
 		"wheel or %s, %s digging spell" % [key("hand_1"), key("hand_2")], "wheel speed when flying", key("headlamp") + " headlamp", key("lamp") + " lamp",
 		key("carry_lamp") + " carry lamp", key("sun") + " move sky",
 		key("collision_view") + " collision view", key("set_home") + " home", key("respawn") + " respawn",
-		key("settings") + " settings", key("save") + " save", key("console") + " console", key("load") + " load",
+		key("settings") + " developer panel", key("save") + " save", key("console") + " console", key("load") + " load",
 	])
