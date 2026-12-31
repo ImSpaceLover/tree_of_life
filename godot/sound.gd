@@ -1,5 +1,6 @@
 extends Node
 ## Short positional effects. Rust supplies listener-relative metres.
+const Mixer := preload("res://mixer.gd")
 const LIMIT := 16
 const RANGE_M := 32.0
 const BANK := {
@@ -103,6 +104,7 @@ var _ui := {}
 
 
 func _ready() -> void:
+	Mixer.setup()
 	for key in LOOPS:
 		var stream: AudioStreamWAV = LOOPS[key].duplicate()
 		stream.loop_mode = AudioStreamWAV.LOOP_FORWARD
@@ -111,6 +113,7 @@ func _ready() -> void:
 		_streams[key] = stream
 	for key in ["click", "bag"]:
 		var player := AudioStreamPlayer.new()
+		player.bus = &"UI"
 		player.volume_db = -4.0
 		add_child(player)
 		_ui[key] = player
@@ -189,6 +192,7 @@ func _sync(sources: Array, speed: float) -> void:
 		var voice: AudioStreamPlayer3D = _loops.get(id)
 		if not voice:
 			voice = AudioStreamPlayer3D.new()
+			voice.bus = &"Effects"
 			voice.stream = _streams[item.cue]
 			voice.volume_db = -11.0
 			voice.unit_size = 2.0
@@ -215,6 +219,7 @@ func _play(cue: String, at: Vector3) -> void:
 		if _voices.size() >= LIMIT:
 			return
 		voice = AudioStreamPlayer3D.new()
+		voice.bus = &"Effects"
 		voice.unit_size = 3.0
 		voice.max_distance = RANGE_M
 		voice.max_db = 0.0

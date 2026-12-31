@@ -50,6 +50,18 @@ func _test() -> void:
 	assert(player._voices.size() == 3)
 	assert(player._loops.size() == 2)
 	var dart: AudioStreamPlayer3D = player._loops[1]
+	assert(dart.bus == &"Effects" and player._voices[0].bus == &"Effects")
+	assert(player._ui.click.bus == &"UI" and player._ui.bag.bus == &"UI")
+	var bus := AudioServer.get_bus_index("Effects")
+	var count := AudioServer.bus_count
+	player.Mixer.setup()
+	assert(AudioServer.bus_count == count)
+	player.Mixer.set_level("Effects", 0)
+	assert(AudioServer.is_bus_mute(bus) and not AudioServer.is_bus_mute(AudioServer.get_bus_index("UI")))
+	player.Mixer.set_level("Effects", 50)
+	assert(not AudioServer.is_bus_mute(bus))
+	assert(is_equal_approx(db_to_linear(AudioServer.get_bus_volume_db(bus)), 0.5))
+	player.Mixer.set_level("Effects", 100)
 	assert(dart.stream.loop_mode == AudioStreamWAV.LOOP_FORWARD)
 	mock.bolts[0].at = Vector3.RIGHT
 	mock.wings.clear()

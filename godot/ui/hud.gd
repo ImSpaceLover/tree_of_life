@@ -4,6 +4,7 @@ extends CanvasLayer
 ## and the console (F9). Everything is built in code so there is no scene to
 ## keep in sync with the extension.
 
+const Mixer := preload("res://mixer.gd")
 const COMFORT_PATH := "user://comfort.cfg"
 # lines the console keeps
 const FEED_LINES := 300
@@ -36,6 +37,7 @@ var _hurt: ColorRect
 var _free_ui: CheckBox
 var _comfort := {"fov": 100.0, "pace": 1.0, "vignette": 0.6, "horizon": true, "dig_cursor": true, "third_person": false, "wild": true, "see_through": true}
 var _comfort_ui := {}
+var _audio := {}
 # what the machine can take, as a console `preset`; empty until you choose one
 var _preset := ""
 var _preset_ui: OptionButton
@@ -207,7 +209,13 @@ func _ready() -> void:
 
 func _load_comfort() -> void:
 	var cfg := ConfigFile.new()
-	if cfg.load(COMFORT_PATH) != OK:
+	var loaded := cfg.load(COMFORT_PATH) == OK
+	Mixer.setup()
+	for channel in Mixer.CHANNELS:
+		var level = cfg.get_value("audio", channel, 100.0)
+		_audio[channel] = clampf(level, 0.0, 100.0) if level is float or level is int else 100.0
+		Mixer.set_level(channel, _audio[channel])
+	if not loaded:
 		return
 	for k in _comfort.keys():
 		_comfort[k] = cfg.get_value("comfort", k, _comfort[k])
@@ -222,6 +230,8 @@ func _save_comfort() -> void:
 	var cfg := ConfigFile.new()
 	for k in _comfort.keys():
 		cfg.set_value("comfort", k, _comfort[k])
+	for channel in _audio:
+		cfg.set_value("audio", channel, _audio[channel])
 	cfg.set_value("graphics", "preset", _preset)
 	cfg.save(COMFORT_PATH)
 
@@ -260,6 +270,24 @@ func _add_slider(v: VBoxContainer, s: Array, value: float, on_change: Callable) 
 	row.add_child(sl)
 	v.add_child(row)
 	return [sl, val_l]
+
+
+func _build_audio(v: VBoxContainer) -> void:
+	v.add_child(HSeparator.new())
+	var title := Label.new()
+	title.text = "Sound"
+	v.add_child(title)
+	for channel in Mixer.CHANNELS:
+		var spec := [channel, channel, 0.0, 100.0, 1.0, false, "%"]
+		var pair := _add_slider(v, spec, _audio[channel], _on_audio_slider)
+		_show_value(pair[0].value, spec, pair[1])
+
+
+func _on_audio_slider(value: float, spec: Array, label: Label) -> void:
+	_show_value(value, spec, label)
+	_audio[spec[0]] = value
+	Mixer.set_level(spec[0], value)
+	_save_comfort()
 
 
 func _build_panel() -> void:
@@ -317,6 +345,7 @@ func _build_panel() -> void:
 	_free_ui.focus_mode = Control.FOCUS_NONE
 	_free_ui.toggled.connect(func(on: bool): world.set_setting("free_building", 1.0 if on else 0.0))
 	v.add_child(_free_ui)
+	_build_audio(v)
 	v.add_child(HSeparator.new())
 	var buttons := [
 		["Apply and regenerate", _apply],
