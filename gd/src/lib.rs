@@ -445,7 +445,7 @@ impl HyperWorld {
         if self.world.held {
             0.0
         } else {
-            self.world.time_scale as f64
+            self.world.time_scale
         }
     }
 
