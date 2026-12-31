@@ -209,7 +209,7 @@ Rust reports game events with their position, source and lifetime. Godot
 selects and plays the sounds. Track asset preparation separately from in-game
 integration. Start with individual spell sounds.
 
-### Spell sounds
+### Spell sounds (approved playback rules)
 
 Use the same events for all spells, including those cast by a trigger. A
 cast starts at the wand tip or the explicit trigger point. Use the selected
@@ -230,12 +230,13 @@ launch sound.
 | Construct | Timber fitting together on successful build or repair | — | — |
 
 - Start the flight loop with the projectile. Stop it on contact, expiry or
-  removal. A miss has no impact sound. Group simultaneous hits from one sweep.
+  removal. Play the impact once at the contact point. A miss has no impact
+  sound. Group simultaneous hits from one sweep.
 - Play creation once, even when Continuous refreshes an existing effect.
   Pursuit moves an already active source. Play the shared end once at its last
   position when it expires. A field needs no travelling projectile sound.
-- Use one shared application sound when a creature gains a status, including
-  the player. Suppress repeats on refresh and group nearby simultaneous cues.
+- Play the shared application sound at the recipient's position when a
+  creature or the player gains a status. Suppress repeats on refresh and group nearby simultaneous cues.
   Instant pulses only select recipients at cast time.
 
 ### Other events and assets
