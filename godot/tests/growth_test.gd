@@ -26,8 +26,10 @@ func _run() -> void:
 	for i in 60:
 		await process_frame
 		if w.has_method("growth_wounds") and w.growth_wounds().size() > 0 and w.growth_wounds()[0].w < 1.0:
-			if not w.has_method("growth_pieces") or w.growth_pieces() != 4:
-				print("SMOKE FAILED no four pieces")
+			# Sever sweeps a crescent and takes everything in it once, so the splinter
+			# and whatever grows beside it each break into pieces of their own
+			if not w.has_method("growth_pieces") or w.growth_pieces() < 4:
+				print("SMOKE FAILED no pieces: ", w.growth_pieces())
 				quit(1)
 				return
 			var until: int = w.living_info().tick + 60

@@ -245,11 +245,11 @@ func _splinter() -> void:
 	var middle: Vector2 = (living._centers[0] + living._centers[1]) / 2.0
 	_check(middle.distance_to(living._middle) < 1.0, "in the middle: %s" % middle)
 	_check(living._cell_at(living._centers[2]) == -1, "nothing where it has no cell")
-	_check(living.info.aims[2] == 0 and living.info.web[0] == "graft_bind", "Primary leads to Bind")
+	_check(living.info.aims[2] == 0 and living.info.web[0] == "graft_construct", "Primary leads to Construct")
 	_drag(_at(0), _at(3))
-	_check(living.info.web[0] == "graft_bind", "a hidden cell does not remove Bind")
+	_check(living.info.web[0] == "graft_construct", "a hidden cell does not remove Construct")
 	_drag(_at(0), Loom.LIST.get_center())
-	_check(living.info.web[0] == "" and living.info.bag.has("graft_bind"), "Bind comes out")
+	_check(living.info.web[0] == "" and living.info.bag.has("graft_construct"), "Construct comes out")
 	_drag(_row("graft_bolt"), _at(0))
 	_check(living.info.web[0] == "graft_bolt", "Bolt goes in: %s" % living.info.web[0])
 	living.go(Living.Mode.FIELD)
@@ -412,8 +412,9 @@ func _cast() -> void:
 		await process_frame
 		var t: Dictionary = world.threads()
 		if not t.bursts.is_empty():
-			# One strand and the segment joining the wand to the ride.
-			_check(t.strands.size() == 4 and t.bursts.size() == 1, "one strand and one burst")
+			# The Bolt lands and hatches the Branch: Impulse bursts there at once, and the Silk
+			# flies on from the bark, tying a cord only if it lands (the core tests check that).
+			_check(t.bursts.size() == 1, "one burst: %d" % t.bursts.size())
 			return
 	_check(false, "the mouse-built web fired")
 
@@ -432,7 +433,7 @@ func _grafting() -> void:
 	await _settle()
 	_check(living.stage.shown == "grafting" and living.stage.model != null, "the station's model")
 	var recipes = living.recipes.filter(func(r): return not r.hand)
-	_check(recipes.size() == 25, "all station recipes")
+	_check(recipes.size() == 27, "all station recipes")
 	for i in recipes.size():
 		var recipe = recipes[i]
 		var makes: String = recipe.makes
