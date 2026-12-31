@@ -424,6 +424,26 @@ impl HyperWorld {
     fn plan_span(&mut self, undo: bool) -> bool {
         self.world.plan_span(undo)
     }
+    /// One-shot cues in listener space, in metres (not scaled render units).
+    #[func]
+    fn take_sounds(&mut self) -> Array<VarDictionary> {
+        let eye = self.world.eye_frame();
+        let Some(s) = &mut self.world.survival else {
+            return Array::new();
+        };
+        s.magic
+            .sounds
+            .drain()
+            .map(|(cue, pos)| {
+                let mut event = VarDictionary::new();
+                let [x, y, z] = eye.to_m(&pos);
+                event.set("cue", cue.as_str());
+                event.set("at", Vector3::new(x as f32, y as f32, z as f32));
+                event
+            })
+            .collect()
+    }
+
     #[func]
     fn threads(&self) -> VarDictionary {
         slice::threads(&self.world)

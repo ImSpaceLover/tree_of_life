@@ -11,7 +11,26 @@ pub struct Magic {
     pub lights: BTreeMap<u64, Motion>,
     pub cords: Vec<Cord>,
     pub blades: Vec<Blade>,
+    /// Transient, drained once per audio frame. Never part of a save.
+    pub sounds: SoundQueue,
     next: u64,
+}
+
+#[derive(Default)]
+pub struct SoundQueue(std::collections::VecDeque<(String, Position)>);
+
+impl SoundQueue {
+    pub(super) fn emit(&mut self, cue: impl Into<String>, at: Position) {
+        // Headless simulations need not consume events.
+        if self.0.len() >= 64 {
+            self.0.pop_front();
+        }
+        self.0.push_back((cue.into(), at));
+    }
+
+    pub fn drain(&mut self) -> impl Iterator<Item = (String, Position)> + '_ {
+        self.0.drain(..)
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -113,6 +132,7 @@ pub struct Area {
 }
 impl Magic {
     pub fn pulse(&mut self, spell: Spell, at: Position, radius: f64, now: u64) {
+        self.sounds.emit(spell.about().graft, at);
         self.pulses.push(Area {
             id: 0,
             spell,
@@ -145,6 +165,7 @@ impl Magic {
                 return a.id;
             }
         }
+        self.sounds.emit(spell.about().graft, at);
         self.next += 1;
         self.fields.push(Area {
             id: self.next,
@@ -265,6 +286,7 @@ impl Survival {
         self.magic.pulses.retain(|a| now < a.until);
         self.magic.fields.retain_mut(|a| {
             if a.held.is_none() && now >= a.until {
+                self.magic.sounds.emit("field_end", a.at);
                 return false;
             }
             if a.held.is_some() && a.motion.speed == 0. {

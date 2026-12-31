@@ -279,6 +279,14 @@ impl Survival {
         self.growths_and_homes(w);
         self.advance_magic(w);
         self.strands.retain(|s| s.2 > now);
+        for light in self.lit.iter().filter(|l| l.until <= now) {
+            self.magic.sounds.emit("field_end", light.at);
+        }
+        for effect in &self.worn {
+            if effect.spell == Spell::Light && !effect.held && effect.until <= now {
+                self.magic.sounds.emit("field_end", w.body_pos());
+            }
+        }
         self.lit.retain(|l| l.until > now);
         self.worn.retain(|a| a.held || a.until > now);
         self.keen

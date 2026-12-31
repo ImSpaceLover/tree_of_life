@@ -67,6 +67,10 @@ func _ready() -> void:
 	threads.world = world
 	add_child(threads)
 
+	var sounds := preload("res://sound.gd").new()
+	sounds.world = world
+	add_child(sounds)
+
 	hud = Hud.new()
 	hud.world = world
 	hud.camera = cam

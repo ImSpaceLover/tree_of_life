@@ -510,6 +510,19 @@ impl Survival {
                 (*at, *way)
             }
         };
+        // Both wand casts and triggered casts reach this point.
+        if matches!(s, Spell::Bolt | Spell::Silk | Spell::Sever)
+            || (s == Spell::Light
+                && !(local
+                    && holds
+                    && !by.pursuit
+                    && self
+                        .worn
+                        .iter()
+                        .any(|a| a.source == source && a.held && a.spell == s)))
+        {
+            self.magic.sounds.emit(s.about().graft, origin);
+        }
         match s {
             Spell::Bolt => End::Bolt(w.cast_bolt(&from, by, Some(self))),
             Spell::Light => {
@@ -612,12 +625,19 @@ impl Survival {
         };
         let now = w.engine.now;
         let health = g.prefab().health;
+        let id = g.prefab().id;
+        let at = g.frame.pos();
         let had = self.growths.lost(spot, index, now);
         if had + amount < health - 1e-6 {
+            self.magic.sounds.emit(format!("damage/{id}"), at);
             self.growths.wound(spot, index, had + amount, now);
             return true;
         }
         let broke = self.cut(w, spot, index, quiet);
+        self.magic.sounds.emit(
+            format!("{}/{id}", if broke { "break" } else { "damage" }),
+            at,
+        );
         if broke {
             self.growths.show(spot, index, now, true);
         } else {

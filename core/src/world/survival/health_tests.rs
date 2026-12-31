@@ -252,3 +252,25 @@ fn even_an_unhurt_growth_shakes_when_the_pouch_is_full() {
     w.engine.now += 60;
     assert!(state(&w).growths.wounds(w.now()).is_empty());
 }
+
+#[test]
+fn splinter_sounds_once_per_hit_and_only_breaks_on_the_last() {
+    let mut w = fresh();
+    // The test world casts Light during setup, before the first hit.
+    w.survival
+        .as_mut()
+        .unwrap()
+        .magic
+        .sounds
+        .drain()
+        .for_each(drop);
+    let (spot, i, _) = nearest(&w, "heartwood");
+    for n in 1..=5 {
+        assert!(hit(&mut w, (spot, i), SEVER));
+        let queue = &mut w.survival.as_mut().unwrap().magic.sounds;
+        let cues: Vec<_> = queue.drain().map(|(cue, _)| cue).collect();
+        let kind = if n == 5 { "break" } else { "damage" };
+        assert_eq!(cues, [format!("{kind}/heartwood")]);
+        assert_eq!(queue.drain().count(), 0);
+    }
+}
