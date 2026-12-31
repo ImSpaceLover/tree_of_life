@@ -203,6 +203,67 @@ A modifier costs its mana also on a spell it can't change, such as Swift on Ligh
 
 ---
 
+## 4a. Sound system (planned before building)
+
+Rust reports game events with their position, source and lifetime. Godot
+selects and plays the sounds. Track asset preparation separately from in-game
+integration. Start with individual spell sounds.
+
+### Spell sounds
+
+Use the same events for all spells, including those cast by a trigger. A
+cast starts at the wand tip or the explicit trigger point. Use the selected
+general wand sound (cast 1) as a fallback. Avoid doubling it with a dedicated
+launch sound.
+
+| Spell | Start | While active | Contact or end |
+| --- | --- | --- | --- |
+| Bolt | Sap dart launch | Flight loop follows the dart | Impact at contact |
+| Silk | Thread release | Unspooling loop follows the projectile | Sticky impact and cord catching |
+| Sever | One sound covers cast and short sweep | No separate loop | Cut at contact |
+| Bind | Roots tightening | Follow the live field | Shared field end |
+| Float | Rising rush of air | Follow the live field | Shared field end |
+| Light | Glow kindling | Follow the light source | Shared field end |
+| Impulse | One pressure wave at the origin | — | — |
+| Perception | One revealing ping at the origin | — | Shared effect cue on recipients |
+| Sail | One gust opening a sail at the origin | — | Shared effect cue on recipients |
+| Construct | Timber fitting together on successful build or repair | — | — |
+
+- Start the flight loop with the projectile. Stop it on contact, expiry or
+  removal. A miss has no impact sound. Group simultaneous hits from one sweep.
+- Play creation once, even when Continuous refreshes an existing effect.
+  Pursuit moves an already active source. Play the shared end once at its last
+  position when it expires. A field needs no travelling projectile sound.
+- Use one shared application sound when a creature gains a status, including
+  the player. Suppress repeats on refresh and group nearby simultaneous cues.
+  Instant pulses only select recipients at cast time.
+
+### Other events and assets
+
+- Prepared for integration: footfalls on bark, moss and stone, timed to foot
+  contact. Pick a variant for each step and avoid immediate repeats.
+- Opening the pouch uses the equipped bag material (canvas or leather).
+  Use the parchment click (GUI 3) for button presses.
+- Creature movement, bites, charge, projectile hits and receiving damage.
+  Loop flight only in the air. Match wing sounds to animation. The mayfly
+  has nine beats per second. Keep its audio in phase without changing the rig.
+- Still to design: gathering and digging by material, building and breaking,
+  ambient wind, local currents, and music.
+
+### Playback and checks
+
+- Use positional AudioStreamPlayer3D sources with listener-relative placement
+  and hyperbolic distance attenuation. Keep interface sounds non-positional.
+- Separate volume controls for master, UI, effects, ambience and music.
+  Allow small gain and pitch variations on repeated one-shots. Keep synced
+  loops at their authored speed.
+- Limit concurrent voices per event and overall. Prioritise nearby cues,
+  cap bursts and release loops on despawn, world change or interruption.
+- Check rapid casts, crowds, overlapping fields, off-screen sources, loop
+  seams, bag selection, volume settings and save/reload in Godot.
+
+---
+
 ## 5. Building (being designed)
 
 It should feel familiar to players of Valheim and Rust: walls, floors and
@@ -256,8 +317,9 @@ crafting stations that you place. There is no hammer or other item for it.
 4. Currents, the place they go through, the mayfly, Sail (done).
 5. The web (done).
 6. Splinter wand and health for what grows (done). Then other wands.
-7. Building.
-8. Base life: hiding, spawn points, creatures that attack walls, farming.
+7. Sound system, starting with individual spell effects.
+8. Building.
+9. Base life: hiding, spawn points, creatures that attack walls, farming.
 
 No place in the order yet, and each needs a design first:
 
