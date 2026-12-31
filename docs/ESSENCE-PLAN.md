@@ -227,6 +227,20 @@ crafting stations that you place. There is no hammer or other item for it.
   a wall and a floor are the same piece, and every piece can be turned any way.
 - **Turning to gravity:** a piece can turn by itself so that it is parallel or
   perpendicular to the strongest gravity where it is.
+- **Overlapping walls in the same plane.** Let players close gaps without a grid.
+  Earlier walls keep their shape. Show only the uncovered part of the new wall
+  in the spectral preview and build that same shape. Reject a fully covered
+  wall. Edges that merely touch are fine.
+  - Subtract the union of earlier coplanar footprints in the new wall's local
+    2D Klein coordinates. Allow for numerical error when comparing planes.
+    Leave angled intersections alone.
+  - Give the remaining regions thickness. Use the same cut for the mesh and
+    collision, omit duplicate faces to prevent z-fighting, and keep the original
+    texture coordinates so the grain stays in place and retains its scale.
+  - Save each wall's full outline and placement order. Each keeps its own
+    health, material and owner even if the cut splits it into several parts.
+    On removal or destruction, restore only the portions no longer covered.
+    Rebuild affected walls in placement order on edits and load, never per frame.
 - **Creatures attack walls.** Pieces have health.
 - **Pieces that nothing connects to the bark** fall apart.
 - **A base** is where you hide from creatures, wake up again, place crafting
