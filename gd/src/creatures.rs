@@ -20,6 +20,7 @@ pub(crate) struct Creatures {
     parts: Array<Transform3D>,
     /// 1 for those in the air.
     flies: PackedByteArray,
+    pub(crate) wing_sources: Array<VarDictionary>,
     /// Draw foot targets and body axes.
     marks: bool,
 }
@@ -51,6 +52,8 @@ impl HyperWorld {
         let mut had = std::mem::take(&mut self.creatures.models);
         let (mut ids, mut speeds, mut feet, mut flies) = (vec![], vec![], vec![], vec![]);
         self.creatures.parts = Array::new();
+        let listener = self.world.eye_frame();
+        self.creatures.wing_sources = Array::new();
         for c in shown {
             // `model clear` may have taken it
             let old = had.remove(&(c.entity, c.kind));
@@ -64,6 +67,18 @@ impl HyperWorld {
             ids.push(id);
             speeds.push(c.speed as f32);
             flies.push(c.flies as u8);
+            if c.flies {
+                if let Some(kind) =
+                    Kind::of(c.kind).filter(|k| matches!(k.name, "mayfly" | "beetle"))
+                {
+                    let [x, y, z] = listener.to_m(&c.frame.anchor.pos());
+                    let mut source = VarDictionary::new();
+                    source.set("id", -id - 1);
+                    source.set("cue", kind.name);
+                    source.set("at", Vector3::new(x as f32, y as f32, z as f32));
+                    self.creatures.wing_sources.push(&source);
+                }
+            }
             for part in &c.tail {
                 self.creatures.parts.push(seen_from(&c.frame, part));
             }

@@ -3,6 +3,8 @@ extends Sheet
 ## The start screen and the one Esc opens: your worlds, their saves, new worlds. It also
 ## holds which world you are in and saves it. The world stands still while it is open.
 
+signal button_pressed
+
 enum Page { SHUT, MAIN, WORLDS, SAVES, NEW, NAME, DROP }
 
 ## How long you play before the world is saved again (s).
@@ -342,10 +344,12 @@ func key(event: InputEventKey) -> void:
 		back()
 	elif code in [KEY_ENTER, KEY_KP_ENTER]:
 		if _at >= 0 and _at < _hot.size():
+			button_pressed.emit()
 			_hot[_at][1].call()
 		elif writes():
 			_accept_name()
 		elif page == Page.MAIN:
+			button_pressed.emit()
 			_hot[0][1].call()
 		elif page == Page.WORLDS and not _worlds.is_empty():
 			_open_picked()
@@ -409,6 +413,7 @@ func _gui_input(event: InputEvent) -> void:
 	elif event.button_index == MOUSE_BUTTON_LEFT:
 		for h in _hot:
 			if h[0].has_point(_over):
+				button_pressed.emit()
 				h[1].call()
 				return
 		var ring := _save_at(_over) if page == Page.SAVES else -1

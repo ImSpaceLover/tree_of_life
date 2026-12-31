@@ -557,6 +557,9 @@ impl Survival {
                 let mut closest = None;
                 let d = origin.dist(&you) * w.params.r_meters;
                 if d <= radius {
+                    if self.effect_range(s, now) <= 0. {
+                        self.magic.sounds.emit("effect_apply", you);
+                    }
                     self.wear(w, s, source, 60. * by.active, lasts, holds);
                     closest = Some((d, w.engine.body));
                 }
@@ -566,6 +569,11 @@ impl Survival {
                     &mut self.keen
                 };
                 for (e, d) in w.in_radius(&origin, radius) {
+                    if !effects.get(&e).is_some_and(|&end| end > now) {
+                        if let Some(at) = w.engine.store.pos(e) {
+                            self.magic.sounds.emit("effect_apply", at);
+                        }
+                    }
                     effects
                         .entry(e)
                         .and_modify(|end| *end = (*end).max(now + lasts))

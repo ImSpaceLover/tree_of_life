@@ -4,6 +4,9 @@ extends Sheet
 ## pouch, the grafting station and the loom when you open them. All of it is drawn at
 ## 640 x 360 and scaled up with hard pixels; pictures of items are finer.
 
+signal button_pressed
+signal pouch_opened(material: String)
+
 enum Mode { FIELD, POUCH, GRAFTING, LOOM }
 
 const PANE_R := 107.0
@@ -127,6 +130,8 @@ func go(to: Mode) -> void:
 		world.set_weaving(to == Mode.LOOM)
 	loom = Loom.new(self) if to == Mode.LOOM else Grafting.new(self) if to == Mode.GRAFTING else null
 	mode = to
+	if to == Mode.POUCH:
+		pouch_opened.emit(info.get("bag_material", "leather"))
 	stage.present({Mode.LOOM: "loom", Mode.GRAFTING: "grafting"}.get(to, ""))
 	_put_back()
 	_last_tap = [-1, 0]
@@ -892,6 +897,7 @@ func _gui_input(event: InputEvent) -> void:
 				return
 			for h in _hot:
 				if h[0].has_point(at):
+					button_pressed.emit()
 					h[1].call()
 					return
 		if mode == Mode.FIELD:

@@ -428,18 +428,68 @@ impl HyperWorld {
     #[func]
     fn take_sounds(&mut self) -> Array<VarDictionary> {
         let eye = self.world.eye_frame();
-        let Some(s) = &mut self.world.survival else {
-            return Array::new();
-        };
-        s.magic
-            .sounds
-            .drain()
+        self.world
+            .drain_sounds()
             .map(|(cue, pos)| {
                 let mut event = VarDictionary::new();
                 let [x, y, z] = eye.to_m(&pos);
                 event.set("cue", cue.as_str());
                 event.set("at", Vector3::new(x as f32, y as f32, z as f32));
                 event
+            })
+            .collect()
+    }
+
+    #[func]
+    fn audio_speed(&self) -> f64 {
+        if self.world.held {
+            0.0
+        } else {
+            self.world.time_scale as f64
+        }
+    }
+
+    #[func]
+    fn wing_sounds(&self) -> Array<VarDictionary> {
+        self.creatures.wing_sources.clone()
+    }
+
+    /// Check only on foot contact, before converting to camera space.
+    #[func]
+    fn foot_sound(&self) -> VarDictionary {
+        use h3core::world::survival::growths::{BED, PAD};
+        let w = &self.world;
+        let foot = w.body_frame().to_h([0., -0.9, 0.]);
+        let r = w.params.r_meters;
+        let moss = w.survival.as_ref().is_some_and(|s| {
+            s.growths
+                .patches()
+                .filter(|(_, p)| p.at.dist(&foot) * r < 9.)
+                .flat_map(|(_, p)| &p.growths)
+                .any(|g| {
+                    matches!(g.what, BED | PAD)
+                        && g.frame.pos().dist(&foot) * r < g.prefab().wide * f64::from(g.size)
+                })
+        });
+        let mut d = VarDictionary::new();
+        let [x, y, z] = w.eye_frame().to_m(&foot);
+        d.set("at", Vector3::new(x as f32, y as f32, z as f32));
+        d.set("surface", if moss { "moss" } else { "bark" });
+        d
+    }
+
+    #[func]
+    fn flying_sounds(&self) -> Array<VarDictionary> {
+        let eye = self.world.eye_frame();
+        self.world
+            .flying_spells()
+            .map(|(id, silk, at)| {
+                let mut item = VarDictionary::new();
+                let [x, y, z] = eye.to_m(&at);
+                item.set("id", id as i64);
+                item.set("silk", silk);
+                item.set("at", Vector3::new(x as f32, y as f32, z as f32));
+                item
             })
             .collect()
     }

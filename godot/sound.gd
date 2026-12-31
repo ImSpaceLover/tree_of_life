@@ -3,6 +3,28 @@ extends Node
 const LIMIT := 16
 const RANGE_M := 32.0
 const BANK := {
+	"bolt_hit": preload("res://spell_audio/Bolt-Hit.wav"),
+	"silk_hit": preload("res://spell_audio/Silk-Hit.wav"),
+	"sever_hit": preload("res://spell_audio/Sever-Hit.wav"),
+	"effect_apply": preload("res://spell_audio/Effect-Apply.wav"),
+	"attack/spider": preload("res://creature_audio/Spider-Bite.wav"),
+	"attack/beetle": preload("res://creature_audio/Beetle-Ram.wav"),
+	"attack/centipede": preload("res://creature_audio/Centipede-Bite.wav"),
+	"attack/threadling": preload("res://creature_audio/Threadling-Bite.wav"),
+	"attack/weaver": preload("res://creature_audio/Weaver-Bite.wav"),
+	"creature_hit": preload("res://creature_audio/Creature-Hit.wav"),
+	"web_hit": preload("res://creature_audio/Threadling-Shot-Hit.wav"),
+	"step/bark-1": preload("res://steps/bark-1.wav"),
+	"step/bark-2": preload("res://steps/bark-2.wav"),
+	"step/bark-3": preload("res://steps/bark-3.wav"),
+	"step/bark-4": preload("res://steps/bark-4.wav"),
+	"step/moss-1": preload("res://steps/moss-1.wav"),
+	"step/moss-2": preload("res://steps/moss-2.wav"),
+	"step/moss-3": preload("res://steps/moss-3.wav"),
+	"step/stone-1": preload("res://steps/stone-1.wav"),
+	"step/stone-2": preload("res://steps/stone-2.wav"),
+	"step/stone-3": preload("res://steps/stone-3.wav"),
+	"step/stone-4": preload("res://steps/stone-4.wav"),
 	"break/amber": preload("res://audio/break/amber.wav"),
 	"break/bark_flake": preload("res://audio/break/bark_flake.wav"),
 	"break/bast": preload("res://audio/break/bast.wav"),
@@ -61,23 +83,126 @@ var _voices: Array[AudioStreamPlayer3D] = []
 var _rng := RandomNumberGenerator.new()
 
 
+const LOOPS := {
+	"bolt": preload("res://spell_audio/Bolt-Flight.wav"),
+	"silk": preload("res://spell_audio/Silk-Flight.wav"),
+	"mayfly": preload("res://wings/Mayfly-Flight.wav"),
+	"beetle": preload("res://wings/Beetle-Flight.wav"),
+}
+const UI := {
+	"click": preload("res://ui_audio/Scroll.wav"),
+	"leather": preload("res://ui_audio/Bag-Leather.wav"),
+	"canvas": preload("res://ui_audio/Bag-Canvas.wav"),
+}
+const LOOP_LIMIT := 8
+var creatures: Node
+var _loops := {}
+var _streams := {}
+var _last_step := {}
+var _ui := {}
+
+
+func _ready() -> void:
+	for key in LOOPS:
+		var stream: AudioStreamWAV = LOOPS[key].duplicate()
+		stream.loop_mode = AudioStreamWAV.LOOP_FORWARD
+		stream.loop_begin = 0
+		stream.loop_end = roundi(stream.mix_rate * stream.get_length())
+		_streams[key] = stream
+	for key in ["click", "bag"]:
+		var player := AudioStreamPlayer.new()
+		player.volume_db = -4.0
+		add_child(player)
+		_ui[key] = player
+
+
+func click() -> void:
+	_ui.click.stream = UI.click
+	_ui.click.play()
+
+
+func pouch(material: String) -> void:
+	_ui.bag.stream = UI.get(material, UI.leather)
+	_ui.bag.play()
+
+
+func step() -> void:
+	if not world.is_living() or world.audio_speed() <= 0.0:
+		return
+	var contact: Dictionary = world.foot_sound()
+	var surface: String = contact.surface
+	var count := 3 if surface == "moss" else 4
+	var index := _rng.randi_range(1, count)
+	if _last_step.has(surface):
+		index = 1 + (int(_last_step[surface]) - 1 + _rng.randi_range(1, count - 1)) % count
+	_last_step[surface] = index
+	_play("step/%s-%d" % [surface, index], contact.at)
+
+
 func _process(_delta: float) -> void:
-	if not world.is_living():
+	if not world.is_living() or world.audio_speed() <= 0.0:
+		_sync([], 0.0)
 		for voice in _voices:
 			if voice.playing:
 				voice.stop()
 		return
+	var sources: Array = world.flying_sounds()
+	for item in sources:
+		item.cue = "silk" if item.silk else "bolt"
+	sources.append_array(world.wing_sounds())
+	_sync(sources, world.audio_speed())
 	var heard := {}
-	for event in world.take_sounds():
+	var events: Array = world.take_sounds()
+	events.sort_custom(_nearer)
+	for event in events:
 		var cue: String = event.cue
 		var at: Vector3 = event.at
 		if not BANK.has(cue) or at.length_squared() >= RANGE_M * RANGE_M:
 			continue
-		# A sweep through a clump should not stack identical samples.
-		if heard.has(cue) and at.distance_squared_to(heard[cue]) < 2.25:
+		var positions: Array = heard.get(cue, [])
+		if positions.size() >= 3 or positions.any(func(p: Vector3): return p.distance_squared_to(at) < 2.25):
 			continue
-		heard[cue] = at
+		positions.append(at)
+		heard[cue] = positions
 		_play(cue, at)
+
+
+func _nearer(a: Dictionary, b: Dictionary) -> bool:
+	return a.at.length_squared() < b.at.length_squared()
+
+
+func _sync(sources: Array, speed: float) -> void:
+	sources.sort_custom(_nearer)
+	var keep := {}
+	for item in sources:
+		if keep.size() >= LOOP_LIMIT or item.at.length_squared() >= RANGE_M * RANGE_M:
+			break
+		keep[item.id] = item
+	for id in _loops.keys():
+		var old: AudioStreamPlayer3D = _loops[id]
+		if not keep.has(id) or old.stream != _streams[keep[id].cue]:
+			old.stop()
+			old.queue_free()
+			_loops.erase(id)
+	for id in keep:
+		var item: Dictionary = keep[id]
+		var voice: AudioStreamPlayer3D = _loops.get(id)
+		if not voice:
+			voice = AudioStreamPlayer3D.new()
+			voice.stream = _streams[item.cue]
+			voice.volume_db = -11.0
+			voice.unit_size = 2.0
+			voice.max_distance = RANGE_M
+			voice.max_db = -5.0
+			add_child(voice)
+			_loops[id] = voice
+		voice.position = item.at
+		voice.pitch_scale = speed
+		if not voice.playing:
+			var offset := 0.0
+			if id < 0 and creatures and creatures.rigs.has(-id - 1):
+				offset = creatures.rigs[-id - 1].beat_seconds()
+			voice.play(offset)
 
 
 func _play(cue: String, at: Vector3) -> void:
@@ -97,6 +222,6 @@ func _play(cue: String, at: Vector3) -> void:
 		_voices.append(voice)
 	voice.position = at
 	voice.stream = BANK[cue]
-	voice.volume_db = -5.0
+	voice.volume_db = -8.0 if cue.begins_with("step/") else -5.0
 	voice.pitch_scale = _rng.randf_range(0.95, 1.05) if cue.contains("/") else 1.0
 	voice.play()

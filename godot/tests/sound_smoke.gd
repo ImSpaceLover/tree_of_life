@@ -1,0 +1,82 @@
+extends SceneTree
+## godot --headless --path godot --script tests/sound_smoke.gd
+
+class MockWorld:
+	extends Node
+	var events: Array = []
+	var bolts: Array[Dictionary] = []
+	var wings: Array[Dictionary] = []
+	var speed := 1.0
+
+	func is_living() -> bool:
+		return true
+
+	func audio_speed() -> float:
+		return speed
+
+	func foot_sound() -> Dictionary:
+		return {"surface": "moss", "at": Vector3.DOWN}
+
+	func flying_sounds() -> Array[Dictionary]:
+		return bolts.duplicate(true)
+
+	func wing_sounds() -> Array[Dictionary]:
+		return wings
+
+	func take_sounds() -> Array:
+		var result := events
+		events = []
+		return result
+
+
+func _initialize() -> void:
+	call_deferred("_test")
+
+
+func _test() -> void:
+	var player := preload("res://sound.gd").new()
+	var mock := MockWorld.new()
+	root.add_child(mock)
+	player.world = mock
+	root.add_child(player)
+	for bank in [player.BANK, player.LOOPS, player.UI]:
+		for clip in bank.values():
+			assert(clip.get_length() > 0.0)
+	for key in ["effect_apply", "effect_apply", "break/heartwood", "graft_bolt"]:
+		mock.events.append({"cue": key, "at": Vector3.FORWARD})
+	mock.bolts.append({"id": 1, "silk": false, "at": Vector3.FORWARD})
+	mock.wings.append({"id": -4, "cue": "mayfly", "at": Vector3.UP})
+	player._process(0)
+	assert(player._voices.size() == 3)
+	assert(player._loops.size() == 2)
+	var dart: AudioStreamPlayer3D = player._loops[1]
+	assert(dart.stream.loop_mode == AudioStreamWAV.LOOP_FORWARD)
+	mock.bolts[0].at = Vector3.RIGHT
+	mock.wings.clear()
+	player._process(0)
+	assert(player._loops.size() == 1 and player._loops[1] == dart and dart.position == Vector3.RIGHT)
+	mock.bolts.clear()
+	player._process(0)
+	assert(player._loops.is_empty() and not dart.playing)
+	for i in 12:
+		mock.bolts.append({"id": i + 1, "silk": true, "at": Vector3.UP * i})
+	player._process(0)
+	assert(player._loops.size() == player.LOOP_LIMIT and not player._loops.has(12))
+	player.pouch("canvas")
+	assert(player._ui.bag.stream == player.UI.canvas)
+	player.pouch("leather")
+	player.click()
+	assert(player._ui.bag.stream == player.UI.leather and player._ui.click.playing)
+	for i in 10:
+		var last: int = player._last_step.get("moss", 0)
+		player.step()
+		assert(player._last_step.moss != last)
+	mock.speed = 0.0
+	player._process(0)
+	assert(player._loops.is_empty())
+	player.queue_free()
+	mock.queue_free()
+	await process_frame
+	await create_timer(0.18).timeout
+	print("Sound smoke passed")
+	quit()

@@ -69,12 +69,17 @@ func _ready() -> void:
 
 	var sounds := preload("res://sound.gd").new()
 	sounds.world = world
+	sounds.creatures = creatures
+	wick.footfall.connect(sounds.step)
 	add_child(sounds)
 
 	hud = Hud.new()
 	hud.world = world
 	hud.camera = cam
 	add_child(hud)
+	hud.menu.button_pressed.connect(sounds.click)
+	hud.living.button_pressed.connect(sounds.click)
+	hud.living.pouch_opened.connect(sounds.pouch)
 	hud.menu.sandbox = sandbox
 	if at_once:
 		hud.menu.start_new(Worlds.free_name(), 1)

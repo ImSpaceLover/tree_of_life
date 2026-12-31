@@ -85,6 +85,8 @@ struct Flash {
 #[derive(Default)]
 pub(super) struct Fights {
     bolts: Vec<Bolt>,
+    // Combat can occur while Survival is borrowed by a sweep.
+    sounds: survival::magic::SoundQueue,
     flashes: Vec<Flash>,
     /// Ids of bolts and flashes, for the front end; 0 is the lamp in your hand.
     last_id: u64,
@@ -149,12 +151,36 @@ fn chance(seed: u64, n: u64) -> f64 {
 }
 
 impl World {
+    pub fn drain_sounds(&mut self) -> impl Iterator<Item = (String, Position)> + '_ {
+        self.fights.sounds.drain().chain(
+            self.survival
+                .iter_mut()
+                .flat_map(|s| s.magic.sounds.drain()),
+        )
+    }
+
+    /// Stable source id, whether this is silk, and current position.
+    pub fn flying_spells(&self) -> impl Iterator<Item = (u64, bool, Position)> + '_ {
+        self.fights
+            .bolts
+            .iter()
+            .filter(|b| b.shot.is_none())
+            .map(|b| (b.id, b.silk.is_some(), b.frame.anchor.pos()))
+    }
+
     /// Take `amount` health from `e`, or less if it is tough, with all that follows.
     pub(super) fn hurt(&mut self, e: Entity, amount: f64) {
         let kind = self.engine.store.kind(e).and_then(Kind::of);
         let amount = amount / kind.map_or(1.0, |k| k.tough);
         if e == self.engine.body && amount > 0.0 {
             self.fights.heal_at = self.engine.now + HEAL_AFTER;
+        }
+        if self.in_tree && amount > 0. && self.engine.store.alive(e) {
+            if let Some(body) = self.creatures.walkers.get(&e) {
+                self.fights
+                    .sounds
+                    .emit("creature_hit", body.frame.anchor.pos());
+            }
         }
         if self.engine.store.damage(e, amount) {
             if let Some(kind) = kind.filter(|_| self.in_tree) {
@@ -204,6 +230,11 @@ impl World {
             return;
         }
         self.fights.next_bite.insert(e, now + kind.bite.every);
+        if self.in_tree && kind.bite.damage > 0. {
+            self.fights
+                .sounds
+                .emit(format!("attack/{}", kind.name), from);
+        }
         if kind.bite.push > 0.0 {
             let frame = LocalFrame::new(self.body_at(), self.params.r_meters);
             let away = frame.to_m(&from).map(|x| -x);
@@ -466,6 +497,16 @@ impl World {
                     continue;
                 }
                 if hit.is_some() || wood || stem {
+                    if self.in_tree {
+                        let cue = if b.shot.is_some() {
+                            "web_hit"
+                        } else if b.silk.is_some() {
+                            "silk_hit"
+                        } else {
+                            "bolt_hit"
+                        };
+                        self.fights.sounds.emit(cue, at);
+                    }
                     let id = self.fights.new_id();
                     self.fights.flashes.push(Flash {
                         id,
@@ -523,6 +564,9 @@ impl World {
                     }
                     (Some(s), Some(you)) => {
                         if s.binds > 0 {
+                            if self.in_tree && self.fights.bound <= self.engine.now {
+                                self.fights.sounds.emit("effect_apply", at);
+                            }
                             self.fights.bound = self.engine.now + s.binds;
                         }
                         self.hurt(you, s.damage);

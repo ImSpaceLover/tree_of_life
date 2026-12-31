@@ -3,6 +3,8 @@ extends Node3D
 ## You, as you see yourself: the wizard walking, and wood or a wand in the right hand. The
 ## world places the root (`HyperWorld.set_traveller`); all here is in the model's metres.
 
+signal footfall
+
 const MODEL := preload("res://models/creatures/wick.glb")
 ## Speed (m/s) at which the walk clip plays at its own pace.
 const STRIDE := 1.6
@@ -16,6 +18,8 @@ var _tree: AnimationTree
 var _held: Node3D
 var _arm := -1
 var _pace := 0.0
+var _walk_time := 0.0
+var _cycle: float
 
 
 func _init() -> void:
@@ -26,6 +30,7 @@ func _init() -> void:
 	var player: AnimationPlayer = model.find_children("*", "AnimationPlayer", true, false)[0]
 	for clip in ["idle", "walk"]:
 		player.get_animation(clip).loop_mode = Animation.LOOP_LINEAR
+	_cycle = player.get_animation("walk").length
 	var root := AnimationNodeBlendTree.new()
 	var blend := AnimationNodeBlend2.new()
 	for clip in ["idle", "walk"]:
@@ -83,7 +88,14 @@ func hold(item: String) -> void:
 func pose(speed: float, grounded: bool, swung: int, delta: float) -> void:
 	_pace = lerpf(_pace, clampf(speed / STRIDE, 0.0, 1.0) if grounded else 0.0, minf(10.0 * delta, 1.0))
 	_tree.set("parameters/mix/blend_amount", _pace)
-	_tree.set("parameters/pace/scale", clampf(speed / STRIDE, 0.6, 2.2))
+	var rate := clampf(speed / STRIDE, 0.6, 2.2)
+	_tree.set("parameters/pace/scale", rate)
+	# Opposite feet reach the front at 1/4 and 3/4 of the walk cycle.
+	var before := _walk_time
+	_walk_time = fmod(before + rate * delta, _cycle)
+	if grounded and speed > 0.2 and _pace > 0.15 and delta > 0.0:
+		if floori(2.0 * before / _cycle + 0.5) != floori(2.0 * (before + rate * delta) / _cycle + 0.5):
+			footfall.emit()
 	_tree.advance(delta)
 	var t := swung / 60.0 / SWING_S
 	if t < 1.0 and _arm >= 0:

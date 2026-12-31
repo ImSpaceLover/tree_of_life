@@ -20,7 +20,7 @@ pub struct Magic {
 pub struct SoundQueue(std::collections::VecDeque<(String, Position)>);
 
 impl SoundQueue {
-    pub(super) fn emit(&mut self, cue: impl Into<String>, at: Position) {
+    pub(in crate::world) fn emit(&mut self, cue: impl Into<String>, at: Position) {
         // Headless simulations need not consume events.
         if self.0.len() >= 64 {
             self.0.pop_front();
@@ -409,6 +409,7 @@ impl Survival {
         End::Blade(id)
     }
     fn slice(&mut self, w: &mut World, b: &mut Blade) {
+        let first = b.hit.is_none();
         let step = b.arc / b.duration as f64;
         let edge = 0.5 * b.arc - step * (w.now() - b.start) as f64;
         let frame = b.frame;
@@ -452,6 +453,11 @@ impl Survival {
             if intersects(p, (k.wide * scale).max(0.32)) && b.cut.insert((*spot, g.index)) {
                 b.hit.get_or_insert((p, None));
                 cuts.push((*spot, g.index))
+            }
+        }
+        if first {
+            if let Some((at, _)) = b.hit {
+                self.magic.sounds.emit("sever_hit", at);
             }
         }
         for (spot, i) in cuts {

@@ -274,3 +274,69 @@ fn splinter_sounds_once_per_hit_and_only_breaks_on_the_last() {
         assert_eq!(queue.drain().count(), 0);
     }
 }
+
+fn audio(w: &mut World) -> Vec<String> {
+    w.drain_sounds().map(|(cue, _)| cue).collect()
+}
+
+#[test]
+fn audio_status_refresh_is_silent() {
+    let mut w = fresh();
+    audio(&mut w);
+    for spell in [Spell::Sail, Spell::Perception] {
+        for expected in [1, 0] {
+            cast(&mut w, spell, 1., From::Wand);
+            let cues = audio(&mut w);
+            assert_eq!(
+                cues.iter().filter(|s| *s == "effect_apply").count(),
+                expected
+            );
+        }
+    }
+}
+
+#[test]
+fn audio_flight_ends_on_contact_or_miss() {
+    for spell in [Spell::Bolt, Spell::Silk] {
+        let mut w = fresh();
+        audio(&mut w);
+        let (spot, i, at) = nearest(&w, "heartwood");
+        clear_but(&mut w, Some((spot, i)));
+        go_to(&mut w, &at);
+        let target = middle(&w, (spot, i));
+        look_at(&mut w, &target);
+        cast(&mut w, spell, 1., From::Wand);
+        assert_eq!(w.flying_spells().next().unwrap().1, spell == Spell::Silk);
+        for _ in 0..30 {
+            w.tick_fights();
+        }
+        assert_eq!(w.flying_spells().count(), 0);
+        let hit = if spell == Spell::Silk {
+            "silk_hit"
+        } else {
+            "bolt_hit"
+        };
+        assert_eq!(audio(&mut w).iter().filter(|s| *s == hit).count(), 1);
+        let up = scale(&Ground(w.field()).gravity(&target), -1.);
+        let from = From::Place {
+            at: target,
+            way: snorm(&up),
+            on: None,
+        };
+        w.with_survival(|s, w| {
+            let by = Numbers {
+                reach: 0.001,
+                ..Default::default()
+            };
+            let source = Source {
+                wand: 1,
+                button: Button::Left,
+                cell: 2,
+            };
+            s.cast_spell(w, spell, &by, &from, source, false);
+        });
+        w.tick_fights();
+        assert_eq!(w.flying_spells().count(), 0);
+        assert!(!audio(&mut w).iter().any(|s| s == hit));
+    }
+}

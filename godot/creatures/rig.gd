@@ -58,7 +58,7 @@ func _build(model: Node3D) -> void:
 	for i in 2:
 		var clip := AnimationNodeAnimation.new()
 		clip.animation = ["idle", "walk"][i]
-		blend.add_blend_point(clip, float(i), -1, clip.animation)
+		blend.add_blend_point(clip, float(i))
 	tree = AnimationTree.new()
 	tree.tree_root = blend
 	model.add_child(tree)
@@ -168,3 +168,7 @@ func _posed() -> void:
 
 func _bone_at(bone: String) -> Vector3:
 	return skeleton.global_transform * skeleton.get_bone_global_pose(skeleton.find_bone(bone)).origin
+
+
+func beat_seconds() -> float:
+	return _beat / BEATS
