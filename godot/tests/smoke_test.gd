@@ -88,8 +88,9 @@ func _run() -> void:
 	# Tab closes the settings panel even after a slider took focus
 	var hud = main.hud
 	hud.toggle_panel()
-	var slider: HSlider = hud._sliders["view"][0]
+	var slider: HSlider = hud._sliders["r_meters"][0]
 	slider.grab_focus()
+	_check(slider.has_focus(), "world slider took focus before Tab")
 	var tab := InputEventKey.new()
 	tab.physical_keycode = KEY_TAB
 	tab.keycode = KEY_TAB
