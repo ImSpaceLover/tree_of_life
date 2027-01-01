@@ -13,7 +13,7 @@ func _run() -> void:
 	var ok := true
 	var hud = main.hud
 	print(await hud._console_line("preset low"))
-	ok = ok and main.world.get_setting("view") == 4.0 and hud._sliders["view"][0].value == 4.0
+	ok = ok and main.world.get_setting("view") == 4.0 and hud._comfort_ui["distance"][0].value == 4.0
 	ok = ok and hud._preset_ui.selected == 1
 	ok = ok and (await hud._console_line("preset toaster")).begins_with("error")
 	main.world.set_setting("pace", 2.0)
