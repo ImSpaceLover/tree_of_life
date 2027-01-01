@@ -62,6 +62,9 @@ Where this plan and an older one disagree, this one holds. The look is in the
 > side of the sky. Currents are random straight lines through the whole of
 > space, each with its own direction of flow, and no common source. Giant
 > regions (trees among them) sit on them, and you travel between regions along
+> them. Light comes from the regions themselves and from the currents: each
+> current glows along its whole length and lights what is near it, but the
+> line itself is never seen.
 > them. Worlds already generated keep the current lines and light they have.
 > The work is task S.16 in [the ECS plan](ECS-REWRITE-PLAN.md). The text
 > below describes what is built today.
