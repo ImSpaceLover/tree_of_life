@@ -14,22 +14,71 @@
   - the **base game is pack `base`**, with data in `content/base/`.
 - **Design and phases:** [ECS-REWRITE-PLAN.md](ECS-REWRITE-PLAN.md).
 - **Modding:** [MODDING-PLAN.md](MODDING-PLAN.md) and [MODS.md](MODS.md).
+- **Which tasks you may take:** see [Who can do what](#who-can-do-what).
 
 ## Status
 
 **Keep this table current.** Every change that moves this work forward updates
-its row in the same commit. The next agent continues from the first row that
-isn't done.
+its row in the same commit, and ticks the task in the plan. The tasks, with
+their level (L1–L4) and agent class (A–C), are in
+[the plan](ECS-REWRITE-PLAN.md#phases-and-tasks).
 
-| Phase | State | Notes |
+| Phase | State | Tasks | Levels | Classes |
+|---|---|---|---|---|
+| Decisions: library, approach, base pack, branch | Done | | | |
+| 0. Groundwork | **Next** | 0.1–0.9 | L1–L3 | A, B, C |
+| 1. ECS core | Not started | 1.1–1.3 | L2–L4 | B, C |
+| 2. Content registry and `base` pack | Not started | 2.1–2.9 | L1–L4 | A, B, C |
+| 3. Components and content ids out of systems | Not started | 3.1–3.10 | L1–L4 | A, B, C |
+| 4. Saves | Not started | 4.1–4.4 | L1–L4 | A, B, C |
+| 5. Presentation, terrain content, mod API 2 | Not started | 5.1–5.6 | L1–L4 | A, B, C |
+
+**Open now, by class.** Update this list whenever a task finishes.
+
+- **C:** 0.1 (scenario language, on the critical path), 0.8 (content header in saves)
+- **B:** 0.4 (sort the tests), 0.7 (keep unknown item stacks), 0.9 (`mod_smoke` in CI)
+- **A:** 0.5 (probe baseline), 0.6 (`h3-cli mod validate`)
+
+## Who can do what
+
+Every task in [the plan](ECS-REWRITE-PLAN.md#phases-and-tasks) has a
+difficulty level and an agent class.
+
+### Levels
+
+| Level | Meaning | Typical task |
 |---|---|---|
-| Decisions: library, approach, base pack, branch | Done | See the plan's decision table |
-| 0. Reference replays, test sort, probe baseline, API 1 gaps | **Next** | Start with the reference replays |
-| 1. ECS core in `h3-engine/src/ecs/`, `Store` columns as components, `World::tick` as a schedule | Not started | Exit: tests and replays unchanged bit for bit |
-| 2. `h3-content`, the `base` pack, tables into `content/base/` | Not started | One table per commit, each with a parity test |
-| 3. Entity state to components, content ids out of systems | Not started | Creatures → combat → items → magic → survival |
-| 4. New save format and converter | Not started | |
-| 5. Presentation from content, terrain content, mod API 2 | Not started | |
+| **L1 Routine** | One or two files. Copies an existing example. A test or parity check proves it right or wrong | Move a table whose neighbour has already moved. Add a codec and its round-trip test. Add a creature from an existing template |
+| **L2 Pattern** | Several files. Follows an API and an example that exist. Needs to understand one feature's flow | Port one feature onto components after the first feature has been ported. A CI job. A rig or growth table move |
+| **L3 Cross-cutting** | Large files, several features, or places where determinism, replays or saves can break without a test noticing | Port creatures or combat. The save converter. The asset resolver |
+| **L4 Design** | Sets an API, format or pattern that later tasks copy. Has open choices, and the user reviews the result | The ECS core. The content registry. Spell effect primitives. The save format |
+
+### Agent classes
+
+| Class | Who | Takes |
+|---|---|---|
+| **A** | A local model in a tool-using coding agent (Aider, OpenHands and similar), about 14–32B class, with a context window of 32k or more | L1 tasks, and tasks marked A–B when the user assigns them |
+| **B** | A strong local model (about 70B class or a large coding model, 128k context), or a mid-tier cloud agent | L1 and L2 |
+| **C** | A frontier cloud agent (Claude Code or Codex on a top model) or a person | Any level. L4 and pattern-setting tasks always need the user's review |
+
+These size classes are rough guides for early 2027 models. What matters is
+whether the agent passes the "done when" check without help. If class A
+agents keep failing a task, raise it to B in the plan.
+
+### Rules for every agent
+
+1. **Check the task's class before starting.** If it is above yours, don't
+   start. Tell the user which task is next and which class it needs. If you
+   can't tell what class you are, ask the user.
+2. **Check the "Needs" column.** A task whose needs aren't done is harder than
+   its level says. Don't take it.
+3. **Done means the "Done when" check passes.** Run it, show its output, then
+   tick the task in the plan and update the status table below in the same
+   commit. Never tick a task whose check you couldn't run. Say what you couldn't run.
+4. **L3 and L4 tasks:** stop for the user's review before marking them done.
+5. If a task turns out harder than its level, stop and say so, and suggest a
+   new level for the plan. Don't push through with workarounds: no `RefCell`
+   everywhere, no cloning to escape the borrow checker, no skipped tests.
 
 ## Working rules on `ecs`
 

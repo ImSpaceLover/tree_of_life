@@ -167,96 +167,121 @@ Extract writes a `FrameSnapshot`, which is all the Godot bridge reads.
   A converter reads survival VERSION ≤ 14 and sandbox ≤ 8, maps kind numbers
   2–9 to `base:` templates, and writes the new format.
 
-## Phases
+## Phases and tasks
 
-Each phase ends with `cargo test --release --workspace`, the reference
-replays, `tools/smoke.sh` and a playable game.
+Every task has a **difficulty level (L1–L4)** and the **class of agent (A, B, C)**
+that can do it. Both are defined in [ECS.md](ECS.md#who-can-do-what). In short:
+
+- **L1:** routine, one pattern to copy, checked by a test.
+- **L2:** several files on an established pattern.
+- **L3:** cross-cutting, or where determinism and saves are at stake.
+- **L4:** design that other work builds on.
+- **Class A:** a local model agent.
+- **Class B:** a strong local model or a mid-tier cloud agent.
+- **Class C:** a frontier cloud agent or a person.
+
+A level holds only once the task's **needs** are done. Before that, the task
+is harder than it says. A task marked **sets the pattern** gives later tasks
+their example. It always needs class C, and the user reviews it.
+
+Every phase ends with `tools/ecs-check.sh` (tests, reference replays,
+content-id check; written in phase 0), `tools/smoke.sh` and a playable game.
 
 ### Phase 0: groundwork
 
-- [ ] Record 10–20 reference scenario replays with fingerprints and event logs:
-      walking, digging, fights, each spell, crafting, a death and respawn, a save
-      and reload, a modded run with `grove`. Extend the `h3-cli` scenario
-      language where something can't be driven yet.
-- [ ] Sort the 571 Rust tests into *behaviour* and *internals*. Write the list
-      in `docs/ECS-TESTS.md`.
-- [ ] Record the `h3-cli probe all` baseline.
-- [ ] Finish mod API 1 gaps that the base pack needs anyway:
-      - a content header in saves;
-      - keep unknown item stacks;
-      - `h3-cli mod validate`;
-      - run `mod_smoke.gd` in CI.
+| # | Task | Level | Agent | Needs | Done when |
+|---|---|---|---|---|---|
+| 0.1 | Extend the `h3-cli` scenario language and replay harness, so fights, each spell, crafting, death and respawn, and save and reload can be scripted. Record fingerprints and event logs | L3 | C | | A sample scenario of each kind runs twice with the same fingerprint |
+| 0.2 | Write the 10–20 reference scenarios, including a modded run with `grove`, and commit their fingerprints | L2 | B | 0.1 | All run green in `tools/ecs-check.sh` |
+| 0.3 | `tools/ecs-check.sh`: workspace tests, reference replays, and (from phase 3) the content-id check, failing loudly | L1 | A | 0.1 | The script exits non-zero on a deliberately broken replay |
+| 0.4 | Sort the 571 Rust tests into *behaviour* and *internals* in `docs/ECS-TESTS.md` | L2 | B | | Every test file is listed with a reason per group |
+| 0.5 | Record the `h3-cli probe all` baseline in `docs/ECS-TESTS.md` | L1 | A | | Numbers and machine noted |
+| 0.6 | `h3-cli mod validate <dir>` over the existing loader | L1 | A | | Prints errors for a broken copy of `grove`, nothing for `grove` |
+| 0.7 | Keep unknown item stacks as placeholders that survive save and reload | L2 | B | | Round-trip test with an item id no pack defines |
+| 0.8 | Content header in saves (packs, versions, hash), read and reported on load | L3 | C | | Old saves still load. The header round-trips. A test loads a save with a missing pack |
+| 0.9 | Run `godot/tests/mod_smoke.gd` in CI with `grove` in a temporary user directory | L2 | B | | The CI job is green and fails when `grove` is broken |
 
 ### Phase 1: the ECS core
 
-- [ ] `h3-engine/src/ecs/`: component storage, lifetime, joins, resources,
-      schedule and the save-codec registry, with unit tests. One short spike
-      first to settle the access API. Write the API into `ECS.md`.
-- [ ] Move `Store`'s fixed columns (pos, vel, health, kind, active) onto
-      components behind the existing `Store` methods, so callers don't change yet.
-- [ ] Register today's `World::tick` steps as systems in the same order,
-      wrapping the existing methods.
-- [ ] **Exit:** every test and replay is unchanged, bit for bit.
+| # | Task | Level | Agent | Needs | Done when |
+|---|---|---|---|---|---|
+| 1.1 | **Sets the pattern.** Design and build `h3-engine/src/ecs/`: component storage in `Entity` order, cleanup on despawn, joins, split borrows, resources, the schedule, the save-codec registry. Unit tests. Write the real API, with one short example each, into `ECS.md` | L4 | C + user review | Phase 0 | Unit tests pass, including the lifetime test. `ECS.md` shows working code |
+| 1.2 | Move `Store`'s columns (pos, vel, health, kind, active) onto components behind the existing `Store` methods | L3 | C | 1.1 | `ecs-check.sh` passes with unchanged fingerprints |
+| 1.3 | Register today's `World::tick` steps as systems in the same order, wrapping the existing methods. Add a test that prints the order | L2 | B | 1.1 | Unchanged fingerprints. The order test matches `World::tick` |
 
 ### Phase 2: content registry and the `base` pack
 
-Each table moves in its own commit, with its parity test.
-
-- [ ] Add `h3-content` with keys, `Id`s, the frozen `Arc<Content>` and its hash.
-      Load `base` and then mods through the `mods.rs` loader, made general.
-      `World` owns the content, and the `OnceLock` goes.
-- [ ] Move tables to `content/base/` in this order: items, recipes and
-      charms; wand kinds, knots and modifier numbers; stations; species stats,
-      templates and scripts; rigs (the `walker/gaits.rs` constructors); growth
-      prefabs and models.
-- [ ] Translate API 1 manifests into patches and templates. `grove` loads the
-      same.
-- [ ] **Exit:** no content tables left as Rust statics, except terrain
-      materials and tree kinds (phase 5). Every test, replay and parity test
-      passes.
+| # | Task | Level | Agent | Needs | Done when |
+|---|---|---|---|---|---|
+| 2.1 | **Sets the pattern.** `h3-content`: keys, `Id<T>`, the frozen `Arc<Content>` and hash. Make the `mods.rs` loader general so it loads `base` and then mods. `World` owns the content; remove the `OnceLock`. Embed `content/base/` through `core/build.rs` | L4 | C + user review | Phase 1 | `grove` loads the same. Tests pass. A parity-test helper exists |
+| 2.2 | **Sets the pattern.** Move `GOODS` to `content/base/items.json` with a parity test, and delete the static | L3 | C | 2.1 | Parity test passes, static gone, fingerprints unchanged |
+| 2.3 | Move `RECIPES` and `CHARMS` the same way | L1 | A | 2.2 | As 2.2 |
+| 2.4 | Move wand kinds, knots, `EXTRA_GRAFTS` and modifier numbers | L2 | B | 2.2 | As 2.2 |
+| 2.5 | Move `StationKind` to station definitions | L2 | B | 2.2 | As 2.2 |
+| 2.6 | **Sets the pattern.** Template format. Species stats and scripts become templates in `content/base/species/`, and `content/creatures/*.luau` moves under `content/base/` | L3 | C | 2.2 | Parity test for all seven species. Hot reload still works |
+| 2.7 | Move the seven `walker/gaits.rs` constructors to `content/base/rigs/*.json` | L2 | B | 2.6 | Parity test per rig. The gait probe is unchanged |
+| 2.8 | Move growth prefabs and models to `content/base/growths.json`, keeping generation order | L2 | B | 2.2 | Parity test. Growth and golden tests are unchanged |
+| 2.9 | Translate API 1 manifests into patches and templates | L2 | B | 2.6 | `grove` and the mod tests pass unchanged |
 
 ### Phase 3: entity state becomes components, and content ids leave systems
 
-One feature per step. Each step moves its tables to components and its code
-into systems, and replaces its content-id branches with properties (see the
-table in [MODDING-PLAN.md](MODDING-PLAN.md), phase 3).
-
-- [ ] Creatures: walkers, lift, waiting, minds and orders, activation, homes
-      and wild spawning.
-- [ ] Combat: bites, shots, bolts, flashes, damage, deaths and loot.
-- [ ] Items: lying items, inventory, crafting and stations.
-- [ ] Magic: wands and webs. Spells become templates that spawn effect entities
-      (modding plan phase 4). Fields, lights, bridges, silk and pulses.
-- [ ] Survival: statuses, heat, healing, hunger, boons, currents, gliding,
-      regrowth and the wake-up start.
-- [ ] A test fails on quoted content ids or `KIND_*` constants in
-      `core/src/world/**` outside the loader and save migration.
-- [ ] **Exit:** `World` is a thin owner of the ECS world, its resources and the
-      schedule. All tests and replays pass, or changes are recorded where
-      behaviour changed on purpose. All Godot tests and screenshot scripts run,
-      with screenshots reviewed against the art direction at close and gameplay
-      distances.
+| # | Task | Level | Agent | Needs | Done when |
+|---|---|---|---|---|---|
+| 3.1 | **Sets the pattern.** Creatures: walkers, lift, waiting, minds and orders, activation, homes and wild spawning as components and systems. Remove their content-id branches | L3 | C + user review | Phase 2 | `ecs-check.sh` passes. Creature Godot tests run. Porting-table rows filled |
+| 3.2 | Combat: bites, shots, bolts, flashes, damage, deaths and loot | L3 | C | 3.1 | As 3.1, plus the fight tests |
+| 3.3 | Items: lying items, inventory, crafting, stations | L2 | B | 3.1 | As 3.1, plus the item, loom and drag tests |
+| 3.4 | **Sets the pattern.** Spell effect primitives. Spells become templates that spawn effect entities. Modifiers become parameter changes. Wands and webs become entities | L4 | C + user review | 3.2 | Survival and splinter tests pass, or changes are recorded. Each spell has a scenario |
+| 3.5 | Fields, lights, bridges, silk and pulses on the 3.4 primitives | L2 | B | 3.4 | As 3.1 |
+| 3.6 | Statuses (`Tied`, `Shoved`, `Keen`, `Gliding`, cooldowns), heat, healing, hunger, boons | L2 | B | 3.1 | As 3.1, plus the health tests |
+| 3.7 | Currents, gliding, regrowth, the wake-up start | L3 | C | 3.6 | As 3.1, plus the `play.rs` bot |
+| 3.8 | Replace each remaining content-id branch with a property, one per commit (the table in [MODDING-PLAN.md](MODDING-PLAN.md), phase 3) | L1–L2 | A–B | The feature's port | The content-id check finds none |
+| 3.9 | Turn on the content-id check in `ecs-check.sh` | L1 | A | 3.8 | It fails on a planted `"piece_wood"` |
+| 3.10 | Review the Godot tests and screenshot scripts against the art direction at close and gameplay distances | L2 | B with screenshots, or the user | 3.1–3.7 | Differences listed and approved |
 
 ### Phase 4: saves
 
-- [ ] The new save format and the old-save converter. Round-trip tests for
-      every codec. Convert real saves collected from the old versions.
-- [ ] Remove `saving.rs`'s version branches, and the `mod_worlds` folder split
-      if the user agrees.
-
-### Phase 5: presentation, terrain content, mods
-
-- [ ] Godot reads models, icons, sounds and content lists from content
-      (modding plan phase 6). Remove the duplicated tables in GDScript.
-- [ ] Terrain materials as a registry; tree kinds as data through a new tree
-      generator v4, keyed by a hash (modding plan phase 7).
-- [ ] Mod API 2: templates, component parameters, Luau hooks (`on_hit`,
-      `on_hurt`, `on_cast`, `on_use`) and `ScriptState`. Update `docs/MODS.md`.
+| # | Task | Level | Agent | Needs | Done when |
+|---|---|---|---|---|---|
+| 4.1 | **Sets the pattern.** New save format: content header, resources, entities with component records. Opaque records for unknown keys | L4 | C + user review | Phase 3 | Round trip of a full world. Unknown records survive |
+| 4.2 | One codec and round-trip test per component, one per commit | L1 | A | 4.1 | Each round-trip test passes |
+| 4.3 | Converter from survival ≤ 14 and sandbox ≤ 8 | L3 | C | 4.1 | Real old saves convert and play: same player, items, wands, cuts and creatures |
+| 4.4 | Remove `saving.rs`'s version branches, and the `mod_worlds` split if the user agrees | L2 | B | 4.3 | Tests pass. Worlds list correctly |
 
 ### Merge
 
-When phase 4 is done, `ecs` can merge into `main`. Phase 5 can continue on
-`main` or on `ecs`, as the user chooses.
+When phase 4 is done, `ecs` can merge into `main` (user decision). Phase 5
+can continue on either branch.
+
+### Phase 5: presentation, terrain content, mods
+
+| # | Task | Level | Agent | Needs | Done when |
+|---|---|---|---|---|---|
+| 5.1 | **Sets the pattern.** Asset resolver: `gd/src` asks content for a model, icon or sound key. Load `.glb`, PNG and WAV from packs with size checks | L3 | C | Phase 4 | A test pack with its own model, icon and sound shows in game |
+| 5.2 | Replace one GDScript content list per commit (`FEEDS`, `WANDS`, `HUES`, `VIEWS`, station names, loom tables, `sound.gd` tables) with bridge data | L1–L2 | A–B | 5.1 | That script's Godot test passes |
+| 5.3 | Terrain materials as a registry; `Tally` becomes a `Vec` | L3 | C | Phase 4 | Golden tests unchanged |
+| 5.4 | Tree generator v4 reading tree kinds from data, keyed by a hash; v2 and v3 frozen | L4 | C + user review | 5.3 | v2 and v3 golden tests unchanged. v4 has its own golden test |
+| 5.5 | Mod API 2 (templates, parameters, Luau hooks, `ScriptState`) and `docs/MODS.md` | L3 | C | 5.1 | Example packs load. Docs match |
+| 5.6 | More example packs and docs | L2 | B | 5.5 | `mod validate` passes. Each works in game |
+
+### After the base pack exists (ongoing)
+
+| Task | Level | Agent | Needs |
+|---|---|---|---|
+| New creature, item, recipe, growth or spell from existing components and templates | L1 | A | 2.x for that kind, 3.x for spells |
+| The same, with a new Luau behaviour | L2 | B | As above |
+| A new mechanic: a new component and system | L3 | C | Phase 3 |
+| A new model or icon for base content | L2 | B, reviewed against the art direction | 5.1 for packs; base assets any time |
+
+### How the work splits
+
+- **Class A (local model):** 8 of the 41 numbered tasks, two of them shared
+  with B. The check script, the probe baseline, `mod validate`, the recipe and
+  charm move, per-component codecs, content-id removals, GDScript lists, the
+  content-id check. Plus routine content once the base pack exists.
+- **Class B:** 16 tasks, mostly following a pattern in several files.
+- **Class C:** 17 tasks, 8 of them pattern-setting, which the user reviews.
+- **Critical path:** 0.1 → 1.1 → 2.1 → 2.2 / 2.6 → 3.1 → 3.4 → 4.1 → 4.3.
+  These are class C tasks. Work for class A and B agents opens up after each of them.
 
 ## Risks
 
@@ -264,6 +289,7 @@ When phase 4 is done, `ecs` can merge into `main`. Phase 5 can continue on
 |---|---|
 | Behaviour drifts without anyone noticing | Reference replays and the sorted behaviour tests from phase 0, checked at every step |
 | `main` and `ecs` drift apart | `main` gets hotfixes only. Each hotfix is merged into `ecs` right away |
+| A task is given to an agent below its class | Each task names its level and class. Agents check it before starting and stop if it is above them (ECS.md) |
 | Our own ECS grows into an engine project | The requirements above are the scope. Anything more (parallelism, change detection) waits for a measured need |
 | Old saves break | Old formats keep working until phase 4. Then the converter, with tests on real saves |
 | Performance | `h3-cli probe all` against the baseline at the end of every phase |
