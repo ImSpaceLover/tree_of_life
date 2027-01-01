@@ -290,7 +290,9 @@ can continue on either branch.
 
 ## Track S: structures, with trees as one type among several
 
-**Decided with the user:** trees are not *the* world generator. They are one
+**Decided with the user:** generation can be queried deterministically, and
+the view distance is practically unlimited (see "Deterministic queries" below).
+Trees are not *the* world generator. They are one
 *structure type* among others, such as spheres, sponge-like and brain-like
 forms, and Platonic solids. Each type has:
 - its own main shape;
@@ -355,11 +357,84 @@ is no noise and no general boolean operators at generation time.
 - **Look:** chains keep bark shading. Other materials get pixel textures per
   the art direction, reviewed in the running shader.
 
+### Deterministic queries and unlimited view distance
+
+**Decided with the user:** generation is deterministic and can be *queried*.
+For any point, the game can say what terrain, biome and structure is there, to
+a chosen level of detail, without generating the surroundings. Distant terrain
+is drawn as low-quality LODs, so the view distance is practically unlimited.
+
+**Today:**
+- Slots are already queryable without growing anything:
+  - `tree::seed_of(params, slot)` gives a tree's root and whether it grows;
+  - `visibility::rooted_within` finds slots by distance;
+  - no solid reaches farther than `SOLID_REACH` (5 R) from its root.
+- Exact shape at a point needs the whole tree grown, because trees grow limb
+  by limb.
+- There are no biomes and no level above slots.
+- The view ends at `VIEW` = 5 R (10 km at the default `r_meters` of 2000),
+  with haze.
+
+**What hyperbolic space means for "unlimited":**
+- The number of slots within distance *d* grows like e^(2d). Going from 5 R to
+  10 R means about 20 000 times as many.
+- But each one looks e^(−d) times smaller, so every distance shell fills about
+  the same share of the view.
+- Far structures therefore can't be drawn one by one at any LOD. Beyond some
+  distance the view has to be drawn from *summaries* of whole regions. At the
+  horizon it becomes a backdrop that matches the world's statistics.
+
+**Principles:**
+1. **Coarse decides fine.** Generation is a hierarchy of nested regions. Each
+   level is a pure function of (seed, generator version, region, the parent's
+   result). Never of children or finer neighbours.
+   - The binary tiling's blocks nest when their orders divide: an order-2m block
+     is an order-m block plus order-m blocks below it. So slots are order 7, and
+     the levels above are order 14 ("zones") and 28 ("regions"). This follows
+     from the block definition in `h3-space/src/tiling.rs`; S.16 confirms it with
+     a test.
+   - A block's diameter grows linearly with its order while its volume grows
+     exponentially, just as distance and volume do in H³.
+2. **Fields without global coordinates.** Biome and climate fields and noise
+   are defined on the block hierarchy (value noise per block, blended across
+   neighbours). They give the same value from every chart.
+3. **Every level publishes a summary for drawing and queries:**
+
+   | Level | Summary |
+   |---|---|
+   | Region | Biome weights, palette, density |
+   | Zone | Structure-type mix and density |
+   | Slot | A structure *descriptor*: type, root, size, orientation, main-shape parameters, palette. Enough for a low-resolution stand-in |
+   | Structure | The full SDF, evaluated only near the player |
+
+4. **Bounded influence.** A structure, its boolean operations and its noise
+   stay within a reach of its root. A point query then only looks at a few
+   nearby slots.
+5. **Local evaluation.** A new structure type must be evaluable at a point
+   from its descriptor, without building the whole structure (a shape graph
+   does this). Trees are the exception: grown whole, with bounded cost.
+6. **Consistency tests.**
+   - A summary agrees with what full generation produces at the level below:
+     type, position, size, and palette within a tolerance.
+   - Queries give the same answer in any order and from any chart.
+7. **Versioned like the tree generators.** The hierarchy belongs to a
+   generator version. Places generated under v1–v3 keep their trees (`places.rs`).
+
+**Drawing by distance:**
+- near: voxels;
+- middle: per-structure LOD meshes, then descriptor stand-ins;
+- far: zone and region impostors built from summaries;
+- horizon: a direction-based backdrop.
+
+Each step hands over within a colour and size tolerance, so nothing pops.
+Very far regions are drawn in directions from the viewer, not chart positions,
+because the charts' floating-point precision runs out at large distances.
+
 ### Tasks
 
 | # | Task | Level | Agent | Needs | Done when |
 |---|---|---|---|---|---|
-| S.1 | **Sets the pattern.** Write the structure spec: the `Structure` interface, the surface record, the shape-graph format, and the gravity, material and far-LOD contracts. Decide the concave-gravity rule with the user | L4 | C + user review | | Spec in `docs/STRUCTURES.md`, approved |
+| S.1 | **Sets the pattern.** Write the structure spec: the `Structure` interface, the surface record, the shape-graph format, and the gravity, material and far-LOD contracts. Decide the concave-gravity rule with the user. Include the descriptor a structure type must derive locally (see "Deterministic queries") | L4 | C + user review | | Spec in `docs/STRUCTURES.md`, approved |
 | S.2 | A surface query for gameplay. Trees implement it from chains; growth spots and homes key on its region ids | L3 | C | S.1 | Growth and home tests pass. No fingerprints change. **Lands before 3.1**, so phase 3 ports use it |
 | S.3 | The `Structure` interface in `h3-terrain`, with trees wrapped as the first type | L3 | C | S.1 | v1–v3 golden tests unchanged |
 | S.4 | H³ SDF primitives and operators with Lipschitz bounds: sphere, plane sets, capsule, union, subtract, intersect, smooth versions | L3 | C | S.3 | Tests for sign, bounds, and agreement across neighbouring charts |
@@ -368,17 +443,24 @@ is no noise and no general boolean operators at generation time.
 | S.7 | The shape graph read from content, and checked by `mod validate` | L3 | C | S.4, 2.1 | An example structure loads from JSON and meshes |
 | S.8 | Materials as a registry (plan task 5.3, moved here) and material layers per structure | L3 | C | 2.1 | v1–v3 golden tests unchanged. A layered sphere shows its bands |
 | S.9 | Gravity models per type, and blending between types | L3 | C | S.3 | You can walk all the way around a sphere and a cube. Trees are unchanged |
-| S.10 | **Sets the pattern.** Layout: structure type per slot from content weights, as a new generator version | L4 | C + user review | S.3, S.7 | Old worlds are unchanged. A new world mixes types deterministically |
-| S.11 | Far LOD for non-tree types: cached coarse meshes baked from the SDF, with culling bounds | L4 | C | S.3 | `h3-cli probe all` within budget with a mixed world in view |
+| S.10 | **Sets the pattern.** Layout: structure type per slot from zone and biome weights (S.16–S.18), as a new generator version | L4 | C + user review | S.3, S.7, S.16 | Old worlds are unchanged. A new world mixes types deterministically |
+| S.11 | Far LOD for non-tree types: cached coarse meshes baked from the SDF, with culling bounds. This is the per-structure level below S.21 | L4 | C | S.3 | `h3-cli probe all` within budget with a mixed world in view |
 | S.12 | Gameplay on any structure: placement rules for growths, homes, the wake-up site and moss and lichen read the surface record; currents between any structures | L3 | C | S.2, 3.1 | A non-tree world is playable from waking to crafting |
 | S.13 | Shading: generic pixel-texture materials for non-tree surfaces, per the art direction | L3 | C + art review | S.8 | Reviewed in the running shader at close and gameplay distances |
 | S.14 | Base structure types: sphere cluster, sponge, brain-like, Platonic solids | L2 | B (brain-like: C) | S.7, S.9, S.13 | Each loads, meshes, can be walked on, and passes review |
 | S.15 | A new structure type from existing primitives and operators, once S.7 exists | L1 | A | S.7 | Loads, and passes `mod validate` and its mesh test |
+| S.16 | **Sets the pattern.** The generation hierarchy: nested blocks (slot, zone, region), the pure-function rule, summaries and their formats, and the query API `what_at(point, detail)` | L4 | C + user review | S.1 | In `docs/STRUCTURES.md`, approved |
+| S.17 | Hierarchical fields: value noise and biome and climate fields on nested blocks, the same from every chart | L3 | C | S.16 | Chart-agreement, determinism and continuity tests |
+| S.18 | Biomes as content: each picks structure-type weights, palettes and materials from the fields | L3 | C | S.17, S.7 | A world shows distinct biomes, queryable at a point |
+| S.19 | Summaries per level, with consistency tests against full generation | L3 | C | S.16, S.10 | Summaries match full generation within set tolerances |
+| S.20 | The query API for gameplay, tools and the map: `what_at` at region, zone, slot and structure detail | L2 | B | S.19 | Answers agree with generation. Cost is measured per detail level |
+| S.21 | Far rendering, part 1: descriptor stand-ins, and zone and region impostors built from summaries, with matching hand-over tolerances | L4 | C | S.19, S.11 | View distance well beyond 5 R, within the probe budget, with no visible pops at hand-overs |
+| S.22 | Far rendering, part 2: a direction-based horizon backdrop that matches the world's statistics | L3 | C + art review | S.21 | Seamless with S.21. Reviewed in the running shader |
 
-**Order:** S.1 can start now, since it is design only. S.2 and S.3 come
+**Order:** S.1 and S.16 can start now, since they are design only. S.2 and S.3 come
 before phase 3. S.4–S.11 run beside phase 3: terrain is its own crate, and
 gameplay only uses S.2's query. S.12 belongs with phase 3's ports. S.13–S.15
-come after.
+come after. S.17–S.20 follow S.16 beside phase 3. S.21 and S.22 come last.
 
 ## Risks
 
