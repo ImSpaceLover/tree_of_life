@@ -4,6 +4,10 @@ Written 1 January 2027 after a read-through of the code. **Baseline:** branch
 `codex/mod-support` (HEAD `636f711`), the newest branch. It adds mod packs on top
 of `main` (`e25e838`). Nothing here is built yet. This is a plan, not a record.
 
+**Superseded in part:** the game moves to an ECS ([ECS-REWRITE-PLAN.md](ECS-REWRITE-PLAN.md),
+status in [ECS.md](ECS.md)). Phases 1, 3 and 5 below happen as part of that
+rewrite. Phase 0 and phases 2, 4, 6–8 still hold.
+
 ## Where we are
 
 `codex/mod-support` adds **mod API 1**: JSON manifests in `user://mods/<pack>/`

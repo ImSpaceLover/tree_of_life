@@ -1,7 +1,12 @@
 # Plan: rebuild the game simulation on an ECS
 
 Written 1 January 2027. **Baseline:** `codex/mod-support` (`636f711`), the
-newest branch. Nothing here is built yet. Read it together with
+newest branch.
+
+**Status:** the user has chosen the ECS direction. The library and the other
+questions at the end are still open. Progress is tracked in the status table of
+[docs/ECS.md](ECS.md), not here. That file is also the how-to for adding
+components, systems and templates. Read it together with
 [the modding plan](MODDING-PLAN.md): this plan replaces that plan's phases 1, 3
 and 5 with a deeper change, and keeps the rest.
 
