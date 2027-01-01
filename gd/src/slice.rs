@@ -746,6 +746,7 @@ pub(crate) fn steps(w: &World) -> Array<VarDictionary> {
                     );
                     l.set("mana", line.mana);
                     if let Knot::Spell(spell) = line.knot {
+                        l.set("effect", spell.effect().about().graft);
                         let n = web::Numbers::for_spell(times, &line.modifiers, spell);
                         l.set("power", n.power);
                         l.set("duration", n.duration);

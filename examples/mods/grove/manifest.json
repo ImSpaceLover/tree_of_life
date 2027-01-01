@@ -5,7 +5,14 @@
   "items": [
     {"id":"tonic", "label":"Leaf tonic", "model":"sap", "about":"Restores 18 health and 8 mana", "stack":8, "health":18, "mana":8}
   ],
+  "spells": [
+    {"id":"thorn", "label":"Thorn", "base":"graft_bolt", "mana":7, "power":0.8, "speed":1.6, "range":1.25, "size":0.65}
+  ],
+  "species": [
+    {"id":"briar_spider", "kind":10501, "base":"spider", "toughness":1.5, "damage":9, "wild":0.08, "loot":"grove:tonic"}
+  ],
   "recipes": [
+    {"makes":"thorn", "needs":{"fibre":1,"piece_wood":2}},
     {"makes":"tonic", "needs":{"leaf":2,"sap":1}}
   ],
   "mana": {"graft_bolt":9},

@@ -333,26 +333,27 @@ func _amount(n: float) -> String:
 
 # The bridge gives the multipliers for this visit, including the cast type.
 func _numbers(line: Dictionary) -> Array:
+	var effect: String = line.get("effect", line.id)
 	var result := []
 	var power := {"graft_bolt": 40, "graft_sever": 25}
 	var reach := {"graft_bolt": 90, "graft_sever": 3.8, "graft_silk": 32}
 	var duration := {"graft_light": 5, "graft_perception": 5, "graft_sail": 4, "graft_silk": 5, "graft_float": 4, "graft_bind": 4}
-	if line.id in power:
-		result.append("Power " + _amount(power[line.id] * line.power))
-	if line.id in reach:
-		result.append("Range %s m" % _amount(reach[line.id] * line.reach))
-	if line.id in duration:
-		result.append("Lasts %s s" % _amount(duration[line.id] * line.duration))
-	if line.id in ["graft_light", "graft_perception"]:
-		result.append("Range %s m" % _amount((45 if line.id == "graft_light" else 60) * line.active))
-	if line.id in ["graft_bolt", "graft_silk"]:
+	if effect in power:
+		result.append("Power " + _amount(power[effect] * line.power))
+	if effect in reach:
+		result.append("Range %s m" % _amount(reach[effect] * line.reach))
+	if effect in duration:
+		result.append("Lasts %s s" % _amount(duration[effect] * line.duration))
+	if effect in ["graft_light", "graft_perception"]:
+		result.append("Range %s m" % _amount((45 if effect == "graft_light" else 60) * line.active))
+	if effect in ["graft_bolt", "graft_silk"]:
 		result.append("Speed %s m/s" % _amount(60 * line.speed))
-	if line.id == "graft_impulse":
+	if effect == "graft_impulse":
 		result.append("Push %s m/s" % _amount(9 * line.power))
 		result.append("Radius %s m" % _amount(6.5 * line.size))
-	if line.id == "graft_sever":
+	if effect == "graft_sever":
 		result.append("Arc %s°" % _amount(minf(350, 150 * line.size)))
-	if line.id in ["graft_float", "graft_bind", "graft_construct", "graft_sail", "graft_perception"]:
+	if effect in ["graft_float", "graft_bind", "graft_construct", "graft_sail", "graft_perception"]:
 		result.append("Radius %s m" % _amount(3 * line.cast))
 	return result
 
@@ -458,19 +459,20 @@ func leads(row: Dictionary) -> bool:
 
 
 func _unused(line: Dictionary, mod: String) -> bool:
+	var effect: String = line.get("effect", line.id)
 	if line.end != "":
 		return true
 	match mod:
 		"graft_pursuit":
-			return line.id in ["graft_impulse", "graft_perception", "graft_sail", "graft_construct"]
+			return effect in ["graft_impulse", "graft_perception", "graft_sail", "graft_construct"]
 		"graft_swift":
-			return line.id in ["graft_perception", "graft_sail", "graft_impulse", "graft_construct"]
+			return effect in ["graft_perception", "graft_sail", "graft_impulse", "graft_construct"]
 		"graft_wide":
-			return line.id in ["graft_light", "graft_bolt", "graft_silk"]
+			return effect in ["graft_light", "graft_bolt", "graft_silk"]
 		"graft_lasting":
-			return line.id in ["graft_sever", "graft_construct", "graft_bolt", "graft_impulse"]
+			return effect in ["graft_sever", "graft_construct", "graft_bolt", "graft_impulse"]
 		"graft_heavy":
-			return line.id not in ["graft_bolt", "graft_sever", "graft_impulse"]
+			return effect not in ["graft_bolt", "graft_sever", "graft_impulse"]
 	return false
 
 

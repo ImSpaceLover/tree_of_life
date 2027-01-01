@@ -26,7 +26,7 @@ pub(crate) struct Creatures {
 }
 
 fn scene_of(kind: u32) -> Option<String> {
-    Kind::of(kind).map(|k| format!("res://models/creatures/{}.glb", k.name))
+    Kind::of(kind).map(|k| format!("res://models/creatures/{}.glb", k.template()))
 }
 
 /// `part` as seen from `body`: both are in metres, a few metres apart.
@@ -69,12 +69,12 @@ impl HyperWorld {
             flies.push(c.flies as u8);
             if c.flies {
                 if let Some(kind) =
-                    Kind::of(c.kind).filter(|k| matches!(k.name, "mayfly" | "beetle"))
+                    Kind::of(c.kind).filter(|k| matches!(k.template(), "mayfly" | "beetle"))
                 {
                     let [x, y, z] = listener.to_m(&c.frame.anchor.pos());
                     let mut source = VarDictionary::new();
                     source.set("id", -id - 1);
-                    source.set("cue", kind.name);
+                    source.set("cue", kind.template());
                     source.set("at", Vector3::new(x as f32, y as f32, z as f32));
                     self.creatures.wing_sources.push(&source);
                 }

@@ -147,7 +147,10 @@ pub enum Spell {
     Float,
     Sail,
     Bind,
+    Added(GraftIndex),
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct GraftIndex(u16);
 
 #[derive(Clone, Copy)]
 pub struct About {
@@ -195,14 +198,29 @@ impl Spell {
             a("graft_sail", "Sail", 1.0, false),
             a("graft_bind", "Bind", 15., false),
         ];
-        let base = &ALL[self as usize];
+        if let Some(g) = self.definition() {
+            return &g.about;
+        }
+        let base = &ALL[Self::ALL.iter().position(|v| *v == self).unwrap()];
         super::super::mods::active()
             .and_then(|r| r.spells.get(base.graft))
             .unwrap_or(base)
     }
 
     pub fn of_graft(id: &str) -> Option<Spell> {
+        if let Some(r) = super::super::mods::active() {
+            if let Some(index) = r.added.iter().position(|g| g.about.graft == id) {
+                return Some(Self::Added(GraftIndex(index as u16)));
+            }
+        }
         Spell::ALL.into_iter().find(|s| s.about().graft == id)
+    }
+    pub(super) fn definition(self) -> Option<&'static super::super::mods::AddedSpell> {
+        let Self::Added(i) = self else { return None };
+        Some(&super::super::mods::active().unwrap().added[i.0 as usize])
+    }
+    pub fn effect(self) -> Self {
+        self.definition().map_or(self, |g| g.base)
     }
 }
 
@@ -495,6 +513,7 @@ impl Survival {
         holds: bool,
     ) -> End {
         let now = w.now();
+        let s = s.effect();
         let ticks = |n: u64| (n as f64 * by.duration).round() as u64;
         let aims = w.player.turned(by.turn);
         let eyes = w.eyes_of(&aims);
@@ -528,6 +547,7 @@ impl Survival {
             self.magic.sounds.emit(s.about().graft, origin);
         }
         match s {
+            Spell::Added(_) => unreachable!("effect resolves a mod graft to a built-in"),
             Spell::Bolt => End::Bolt(w.cast_bolt(&from, by, Some(self))),
             Spell::Light => {
                 let lasts = ticks(300);

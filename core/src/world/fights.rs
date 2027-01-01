@@ -233,7 +233,7 @@ impl World {
         if self.in_tree && kind.bite.damage > 0. {
             self.fights
                 .sounds
-                .emit(format!("attack/{}", kind.name), from);
+                .emit(format!("attack/{}", kind.template()), from);
         }
         if kind.bite.push > 0.0 {
             let frame = LocalFrame::new(self.body_at(), self.params.r_meters);
@@ -636,7 +636,10 @@ impl World {
         }
         self.fights.next_wild = now + WILD_RETRY;
         let mut dice = chance(self.params.seed as u64, now ^ 0x5eed);
-        let kind = KINDS.iter().find(|k| {
+        if super::mods::active().is_some_and(|r| !r.templates.is_empty()) {
+            dice *= Kind::all().map(|k| k.wild).sum::<f64>();
+        }
+        let kind = Kind::all().find(|k| {
             dice -= k.wild;
             dice < 0.0
         });

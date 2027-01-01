@@ -24,6 +24,8 @@ struct Manifest {
     recipes: Option<Vec<Craft>>,
     mana: Option<Map<String, f64>>,
     creatures: Option<Map<String, Creature>>,
+    spells: Option<Vec<Graft>>,
+    species: Option<Vec<Species>>,
     sounds: Option<Map<String, String>>,
 }
 #[derive(DeJson)]
@@ -49,9 +51,46 @@ struct Creature {
     script: Option<String>,
 }
 
+#[derive(DeJson)]
+struct Graft {
+    id: String,
+    label: String,
+    base: String,
+    mana: f64,
+    model: Option<String>,
+    about: Option<String>,
+    power: Option<f64>,
+    range: Option<f64>,
+    duration: Option<f64>,
+    speed: Option<f64>,
+    size: Option<f64>,
+}
+#[derive(DeJson)]
+struct Species {
+    id: String,
+    kind: u32,
+    base: String,
+    toughness: Option<f64>,
+    damage: Option<f64>,
+    script: Option<String>,
+    loot: Option<String>,
+    wild: Option<f64>,
+}
+pub(super) struct AddedSpell {
+    pub about: About,
+    pub base: Spell,
+    pub power: f64,
+    pub range: f64,
+    pub duration: f64,
+    pub speed: f64,
+    pub size: f64,
+}
+
 #[derive(Default)]
 pub struct Registry {
     pub packs: Vec<String>,
+    pub(super) added: Vec<AddedSpell>,
+    pub(super) templates: Map<u32, &'static str>,
     pub sounds: Map<String, PathBuf>,
     pub(super) scripts: Map<String, PathBuf>,
     pub(super) items: Vec<Good>,
@@ -186,6 +225,61 @@ fn load(root: &Path) -> Result<Registry, String> {
                 feeds,
             });
         }
+        for g in m.spells.into_iter().flatten() {
+            let id = own(&g.id);
+            let base = Spell::ALL
+                .into_iter()
+                .find(|s| s.about().graft == g.base)
+                .ok_or_else(|| format!("{id}: unknown spell base {}", g.base))?;
+            if !valid(&g.id)
+                || g.label.trim().is_empty()
+                || g.label.len() > 100
+                || !(0.01..=10000.).contains(&g.mana)
+                || r.items.len() >= 2048
+                || r.items.iter().any(|v| v.id == id)
+                || ![g.power, g.range, g.duration, g.speed, g.size]
+                    .into_iter()
+                    .flatten()
+                    .all(|v| (0.1..=4.0).contains(&v))
+            {
+                return Err(format!("invalid or duplicate spell {id}"));
+            }
+            let model = GOODS
+                .iter()
+                .find(|v| match &g.model {
+                    Some(name) => v.model == name,
+                    None => v.id == g.base,
+                })
+                .ok_or_else(|| format!("{id}: unknown spell model"))?
+                .model;
+            let graft = intern(id);
+            let label = intern(g.label);
+            r.items.push(Good {
+                id: graft,
+                label,
+                most: 1,
+                model,
+                about: intern(
+                    g.about
+                        .unwrap_or_else(|| format!("Graft. Based on {}", base.about().label)),
+                ),
+                feeds: (0., 0.),
+            });
+            r.added.push(AddedSpell {
+                about: About {
+                    graft,
+                    label,
+                    mana: g.mana,
+                    has_power: base.about().has_power,
+                },
+                base,
+                power: g.power.unwrap_or(1.),
+                range: g.range.unwrap_or(1.),
+                duration: g.duration.unwrap_or(1.),
+                size: g.size.unwrap_or(1.),
+                speed: g.speed.unwrap_or(1.),
+            });
+        }
         for craft in m.recipes.into_iter().flatten() {
             let id = own(&craft.makes);
             let result = r
@@ -237,27 +331,56 @@ fn load(root: &Path) -> Result<Registry, String> {
             }
             r.spells.insert(a.graft, About { mana, ..*a });
         }
-        for (name, c) in m.creatures.into_iter().flatten() {
+        for v in m.species.into_iter().flatten() {
+            let name = own(&v.id);
+            if !valid(&v.id)
+                || !(10000..=999999999).contains(&v.kind)
+                || r.templates.len() >= 128
+                || r.creatures.contains_key(&v.kind)
+                || r.creatures.values().any(|k| k.name == name)
+            {
+                return Err(format!(
+                    "invalid or duplicate species {name} or kind {}",
+                    v.kind
+                ));
+            }
             let mut k = KINDS
+                .iter()
+                .find(|k| k.name == v.base)
+                .ok_or_else(|| format!("{name}: unknown species base {}", v.base))?
+                .clone();
+            r.templates.insert(v.kind, k.name);
+            k.id = v.kind;
+            k.name = intern(name);
+            k.wild = v.wild.unwrap_or(0.);
+            if !(0.0..=10.).contains(&k.wild) {
+                return Err(format!("invalid spawn weight {}", k.name));
+            }
+            if let Some(loot) = v.loot {
+                k.leaves = GOODS
+                    .iter()
+                    .chain(&r.items)
+                    .find(|g| g.id == loot)
+                    .ok_or_else(|| format!("unknown loot {loot}"))?
+                    .id;
+            }
+            r.register(
+                &dir,
+                k,
+                Creature {
+                    script: v.script,
+                    toughness: v.toughness,
+                    damage: v.damage,
+                },
+            )?;
+        }
+        for (name, c) in m.creatures.into_iter().flatten() {
+            let k = KINDS
                 .iter()
                 .find(|k| k.name == name)
                 .ok_or_else(|| format!("unknown creature {name}"))?
                 .clone();
-            k.tough = c.toughness.unwrap_or(k.tough);
-            k.bite.damage = c.damage.unwrap_or(k.bite.damage);
-            if !(0.01..=1000.).contains(&k.tough)
-                || !(0.0..=10000.).contains(&k.bite.damage)
-                || r.creatures.contains_key(&k.id)
-            {
-                return Err(format!("invalid or conflicting creature {name}"));
-            }
-            if let Some(script) = c.script {
-                let path = asset(&dir, &script, "luau")?;
-                let src = fs::read_to_string(&path).map_err(|e| e.to_string())?;
-                h3_script::Script::load(k.script.0, &src).map_err(|e| format!("{name}: {e}"))?;
-                r.scripts.insert(name, path);
-            }
-            r.creatures.insert(k.id, k);
+            r.register(&dir, k, c)?;
         }
         for (cue, file) in m.sounds.into_iter().flatten() {
             if r.sounds.contains_key(&cue) {
@@ -269,16 +392,47 @@ fn load(root: &Path) -> Result<Registry, String> {
     Ok(r)
 }
 
+impl Registry {
+    fn register(&mut self, dir: &Path, mut k: Kind, c: Creature) -> Result<(), String> {
+        let name = k.name.to_string();
+        k.tough = c.toughness.unwrap_or(k.tough);
+        k.bite.damage = c.damage.unwrap_or(k.bite.damage);
+        if !(0.01..=1000.).contains(&k.tough)
+            || !(0.0..=10000.).contains(&k.bite.damage)
+            || self.creatures.contains_key(&k.id)
+        {
+            return Err(format!("invalid or conflicting creature {name}"));
+        }
+        if let Some(script) = c.script {
+            let path = asset(dir, &script, "luau")?;
+            let src = fs::read_to_string(&path).map_err(|e| e.to_string())?;
+            h3_script::Script::load(k.script.0, &src).map_err(|e| format!("{name}: {e}"))?;
+            self.scripts.insert(name, path);
+        }
+        self.creatures.insert(k.id, k);
+        Ok(())
+    }
+    pub fn species_signature(&self) -> String {
+        self.templates
+            .keys()
+            .map(|id| format!("{}={}", self.creatures[id].name, id))
+            .collect::<Vec<_>>()
+            .join(",")
+    }
+}
+
 pub fn install(root: &Path) -> Result<(), String> {
-    if ACTIVE.get().is_none() {
+    static INIT: OnceLock<Result<(), String>> = OnceLock::new();
+    INIT.get_or_init(|| {
         let result = load(root);
         let err = result.as_ref().err().cloned();
         let _ = ACTIVE.set(result.unwrap_or_default());
         if let Some(e) = err {
             return Err(e);
         }
-    }
-    Ok(())
+        Ok(())
+    })
+    .clone()
 }
 
 #[cfg(test)]

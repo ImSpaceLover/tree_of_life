@@ -40,7 +40,7 @@ impl Minds {
     /// (Re)load the scripts that are new or whose file has changed. Returns errors.
     fn refresh(&mut self) -> Vec<String> {
         let mut errors = vec![];
-        for kind in &KINDS {
+        for kind in Kind::all() {
             let (name, built_in) = kind.script;
             let file = super::mods::active()
                 .and_then(|r| r.scripts.get(kind.name))

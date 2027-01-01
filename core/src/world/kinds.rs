@@ -222,6 +222,18 @@ pub static KINDS: [Kind; 7] = [
 ];
 
 impl Kind {
+    pub fn all() -> impl Iterator<Item = &'static Kind> + Clone {
+        KINDS.iter().map(|k| Self::of(k.id).unwrap()).chain(
+            super::mods::active()
+                .into_iter()
+                .flat_map(|r| r.creatures.range(10000..).map(|(_, k)| k)),
+        )
+    }
+    pub fn template(&self) -> &'static str {
+        super::mods::active()
+            .and_then(|r| r.templates.get(&self.id).copied())
+            .unwrap_or(self.name)
+    }
     /// The kind of creature with this number, if it is one.
     pub fn of(id: u32) -> Option<&'static Kind> {
         super::mods::active()
@@ -236,24 +248,24 @@ impl Kind {
 
     /// The gaits of all kinds, in the table's order.
     pub(super) fn gaits() -> Vec<Gait> {
-        KINDS.iter().map(|k| (k.gait)()).collect()
+        Self::all().map(|k| (k.gait)()).collect()
     }
 
     /// Its place in the table.
     pub(super) fn index(&self) -> usize {
-        let at = KINDS.iter().position(|k| k.id == self.id);
+        let at = Self::all().position(|k| k.id == self.id);
         at.expect("a kind from the table")
     }
 
     /// The names of all of them, for messages.
     pub fn names() -> String {
-        KINDS.iter().map(|k| k.name).collect::<Vec<_>>().join(", ")
+        Self::all().map(|k| k.name).collect::<Vec<_>>().join(", ")
     }
 }
 
 /// The number of the kind called `name`: a number, or the name of a creature.
 pub fn kind_named(name: &str) -> Option<u32> {
-    let known = KINDS.iter().find(|k| k.name == name);
+    let known = Kind::all().find(|k| k.name == name);
     known.map(|k| k.id).or_else(|| name.parse().ok())
 }
 

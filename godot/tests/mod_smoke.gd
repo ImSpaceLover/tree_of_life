@@ -11,6 +11,8 @@ func _run() -> void:
 	assert(info.packs == "grove@1.0.0")
 	assert(w.goods()["grove:tonic"].most == 8)
 	assert(w.goods().graft_bolt.cost == 9)
+	assert(w.goods()["grove:thorn"].knot and w.goods()["grove:thorn"].cost == 7)
+	assert(w.console("spawn grove:briar_spider 0 0 1").contains("10501"))
 	assert(w.recipes().any(func(r): return r.makes == "grove:tonic"))
 	Worlds.select_profile(info)
 	var modded := Worlds.dir("1")

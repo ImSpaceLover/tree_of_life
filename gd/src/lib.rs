@@ -528,7 +528,11 @@ impl HyperWorld {
                 .map(|g| g.id)
                 .collect();
             ids.sort_unstable();
-            info.set("items", ids.join(",").as_str());
+            let mut signature = ids.join(",");
+            if !registry.species_signature().is_empty() {
+                signature.push_str(&format!("|{}", registry.species_signature()));
+            }
+            info.set("items", signature.as_str());
             for (cue, path) in &registry.sounds {
                 sounds.set(cue.as_str(), path.to_string_lossy().as_ref());
             }

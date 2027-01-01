@@ -212,7 +212,7 @@ impl Web {
         w.set(
             5,
             Knot::Cast(Button::Steady),
-            if steady == Some(Spell::Perception) {
+            if steady.map(Spell::effect) == Some(Spell::Perception) {
                 3
             } else {
                 6
@@ -226,7 +226,7 @@ impl Web {
             if i == 3 && !ash {
                 continue;
             }
-            let hatch = s == Some(Spell::Bolt) && hit.is_some();
+            let hatch = s.map(Spell::effect) == Some(Spell::Bolt) && hit.is_some();
             attached |= hatch;
             w.set(
                 i,
@@ -287,6 +287,15 @@ impl Numbers {
             mana: times.mana,
             ..Self::default()
         };
+        if let Some(g) = spell.definition() {
+            n.power *= g.power;
+            n.duration *= g.duration;
+            n.reach *= g.range;
+            n.active *= g.range;
+            n.cast *= g.range;
+            n.speed *= g.speed;
+            n.size *= g.size;
+        }
         for m in mods {
             match m {
                 Modifier::Pursuit => {
@@ -316,7 +325,7 @@ impl Numbers {
                     n.mana *= 0.4;
                     if spell.about().has_power {
                         n.power *= 0.5
-                    } else if spell == Spell::Construct {
+                    } else if spell.effect() == Spell::Construct {
                         n.cast *= 0.5
                     } else {
                         n.duration *= 0.5
@@ -602,6 +611,8 @@ fn walk_to_event(
                 *count += 1;
                 shot.casts += 1;
                 arm.pending = Some(cell);
+                // Keep identity for crafting, saves and cost. Effects use the same path as native casts.
+                let spell = spell.effect();
                 arm.last = Some((spell, true));
                 return Step::Cast {
                     cell,
