@@ -412,6 +412,22 @@ impl Registry {
         self.creatures.insert(k.id, k);
         Ok(())
     }
+    /// Leave weight one to the original habitat generator. Stable kind order
+    /// makes the choice independent of folder names and file enumeration.
+    pub(super) fn tenant(&self, roll: f64) -> Option<u32> {
+        if self.templates.is_empty() {
+            return None;
+        }
+        let added = self.creatures.range(10000..);
+        let mut pick = roll * (1.0 + added.clone().map(|(_, k)| k.wild).sum::<f64>());
+        for (&id, k) in added {
+            if pick < k.wild {
+                return Some(id);
+            }
+            pick -= k.wild;
+        }
+        None
+    }
     pub fn species_signature(&self) -> String {
         self.templates
             .keys()
@@ -457,6 +473,13 @@ mod tests {
             )
             .unwrap();
         };
+        put(
+            "alpha",
+            r#""species":[{"id":"briar","kind":10500,"base":"spider","wild":1.0},{"id":"quiet","kind":10501,"base":"beetle"}]"#,
+        );
+        let registry = load(&root).unwrap();
+        assert_eq!(registry.tenant(0.25), Some(10500));
+        assert_eq!(registry.tenant(0.75), None);
         put("alpha", r#""requires":["zeta"]"#);
         assert!(load(&root).is_err());
         put("zeta", r#""requires":["alpha"]"#);

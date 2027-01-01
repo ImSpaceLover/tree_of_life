@@ -139,6 +139,12 @@ impl Limbs<'_> {
             home.kind = KIND_MAYFLY;
             return Some(home);
         }
+        // Preserve current outlets. Reuse the region seed for every query,
+        // including growth generation, loading and the live spawn pass.
+        if let Some(id) = crate::world::mods::active().and_then(|r| r.tenant(dice(21))) {
+            home.kind = id;
+            return Some(home);
+        }
         // whoever fits here, one after the other
         let sifts = light > 0.3 || flow < 120.0;
         let kinds = [
