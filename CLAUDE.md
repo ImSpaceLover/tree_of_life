@@ -7,6 +7,10 @@ Before making or changing any player, creature, prop, terrain, material, texture
 - Review materials in the running shader at close and gameplay distances. For UI, also check the smallest readable slot. Label incomplete work explicitly and name any checks you could not run.
 - When the user revises a choice, update the relevant guide, prompt or test in the same change. Keep this section outside generated tool blocks.
 
+# Architecture work continues on the branch `ecs`
+
+The game is moving to an entity component system of our own, with the base game as the pack `base`. That work lives on the branch `ecs`. `main` takes hotfixes only until `ecs` merges. Before any gameplay, save, content or mod change, fetch and switch to `ecs` (`git fetch origin ecs && git checkout ecs`), unless the user asks otherwise. Then read `docs/ECS.md` there: its status table says where to continue, and it says how to add components, systems and content. Merge every hotfix made on `main` into `ecs` at once. Keep this section outside generated tool blocks.
+
 <!-- gitnexus:start -->
 # GitNexus — Code Intelligence
 
