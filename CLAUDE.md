@@ -14,7 +14,7 @@ The user decided in January 2027 that the game simulation moves to an entity com
 - Work on the branch `ecs`. `main` takes hotfixes only, and each one is merged into `ecs` at once.
 - Continue from the first unfinished row of the status table in `docs/ECS.md`, and update that row in the same commit as the work.
 - Each task has a difficulty level and an agent class ("Who can do what" in `docs/ECS.md`). Take only open tasks your class covers. If the next task is above your class, stop and tell the user which task it is and which class it needs.
-- Don't add another entity framework or ECS crate. Systems never name content. Keep ordering and randomness deterministic, as `docs/ECS.md` describes.
+- Don't add another entity framework or ECS crate. Systems never name content. Trees are one structure type among several: gameplay reads the terrain through the surface query of track S, never through tree chains. Keep ordering and randomness deterministic, as `docs/ECS.md` describes.
 - When the user revises an ECS decision, update `docs/ECS.md` and the plan in the same change. Keep this section outside generated tool blocks.
 
 <!-- gitnexus:start -->

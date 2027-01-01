@@ -252,6 +252,10 @@ fails on new ones.
 
 ### Phase 7: world generation and terrain
 
+**Replaced** by track S in [ECS-REWRITE-PLAN.md](ECS-REWRITE-PLAN.md): trees
+become one structure type among several. The notes below are kept for
+background.
+
 This phase carries the most risk and is the least needed for typical mods, so
 it comes last.
 

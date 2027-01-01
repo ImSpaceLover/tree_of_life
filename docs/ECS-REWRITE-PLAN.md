@@ -14,6 +14,7 @@ components, systems, resources and templates.
 | Approach | **Migrate in place** on one long-lived branch. No second world beside the old one | No other branch is worked on meanwhile, so there is nothing to keep in step and no reason to write the game twice |
 | Base content | **The base game is pack `base`**, loaded through the same loader as mods, with data in `content/base/` built into the binary | The user's goal: adding base content later should be data plus a test. Mods get the same power |
 | Playability | Every **phase** ends with tests passing and the game playable. Between phases the branch may be rough | The user accepts a slower stretch on its own branch |
+| World generation | **Trees are one structure type among several** (spheres, sponges, brain-like forms, Platonic solids…), each with its own shape, materials, LODs, boolean operations and noise, defined as content | The user's direction. See track S |
 | Mod API 1 (`codex/mod-support`) | Kept. Its loader becomes the base-pack loader. API 1 manifests are translated into templates | Its pack ids, dependency order, path checks and save profiles are sound |
 
 ## What exists and what changes
@@ -258,8 +259,8 @@ can continue on either branch.
 |---|---|---|---|---|---|
 | 5.1 | **Sets the pattern.** Asset resolver: `gd/src` asks content for a model, icon or sound key. Load `.glb`, PNG and WAV from packs with size checks | L3 | C | Phase 4 | A test pack with its own model, icon and sound shows in game |
 | 5.2 | Replace one GDScript content list per commit (`FEEDS`, `WANDS`, `HUES`, `VIEWS`, station names, loom tables, `sound.gd` tables) with bridge data | L1–L2 | A–B | 5.1 | That script's Godot test passes |
-| 5.3 | Terrain materials as a registry; `Tally` becomes a `Vec` | L3 | C | Phase 4 | Golden tests unchanged |
-| 5.4 | Tree generator v4 reading tree kinds from data, keyed by a hash; v2 and v3 frozen | L4 | C + user review | 5.3 | v2 and v3 golden tests unchanged. v4 has its own golden test |
+| 5.3 | Moved to track S (S.8) | | | | |
+| 5.4 | Tree kinds as data: the tree structure type reads its kinds from content through S.7, keyed by a hash. v1–v3 stay frozen | L3 | C | S.7, S.10 | v1–v3 golden tests unchanged. The data-driven tree type has its own golden test |
 | 5.5 | Mod API 2 (templates, parameters, Luau hooks, `ScriptState`) and `docs/MODS.md` | L3 | C | 5.1 | Example packs load. Docs match |
 | 5.6 | More example packs and docs | L2 | B | 5.5 | `mod validate` passes. Each works in game |
 
@@ -282,6 +283,98 @@ can continue on either branch.
 - **Class C:** 17 tasks, 8 of them pattern-setting, which the user reviews.
 - **Critical path:** 0.1 → 1.1 → 2.1 → 2.2 / 2.6 → 3.1 → 3.4 → 4.1 → 4.3.
   These are class C tasks. Work for class A and B agents opens up after each of them.
+
+## Track S: structures, with trees as one type among several
+
+**Decided with the user:** trees are not *the* world generator. They are one
+*structure type* among others, such as spheres, sponge-like and brain-like
+forms, and Platonic solids. Each type has:
+- its own main shape;
+- its own materials and levels of detail;
+- generation-time boolean operations (add, remove, intersect with other
+  shapes) and noise.
+
+Structure types are content, so packs can add them.
+
+**Today this isn't possible without engine work.** The voxel core is general:
+it samples any signed distance field (SDF) per cell, meshes it with marching
+cubes in LOD chunks, streams it, and applies digging and filling as boolean
+edits. But everything that feeds it assumes trees:
+
+| Part | Why it assumes trees | File |
+|---|---|---|
+| The field | A smooth union of tapered capsules from chains, plus knots, burls, holes and resin | `field.rs`, `solid.rs`, `features.rs` |
+| One solid per slot | Slots and lattices belong to the tree generators (v1–v3, frozen for old worlds) | `tree.rs`, `visibility.rs` |
+| Gravity | Pulls toward the nearest chain's *axis* (Gauss's law on a tube) | `gravity.rs` |
+| Materials | Bark, heartwood and resin come from depth relative to the capsule radius | `materials.rs` |
+| Far level of detail | Beyond the voxel range, trees are drawn as tubes of their chains | `tubes.rs`, `lod.rs` |
+| Surface coordinates | Bark shading, growth spots (`chain, ring, side`), homes, the wake-up site and moss and lichen coverage by branch radius | `shaders/hyper.gdshader`, `growths.rs`, `homes.rs`, `start.rs` |
+| Currents | Lines from tree to tree | `tree/v3/lines.rs`, `currents.rs` |
+
+Two primitives exist already (`Capsule::ball`, `Capsule::half_space`). There
+is no noise and no general boolean operators at generation time.
+
+### Design in short
+
+- **A `Structure` interface** in `h3-terrain`. For a point it answers: distance
+  (SDF), bounds, material and depth, gravity, and a *surface* record. It also
+  provides a far-LOD mesh. Trees become the first implementation, and their
+  output is unchanged, which the golden tests prove.
+- **A shape graph from content** (`content/base/structures/*.json`):
+  - **primitives:** sphere, capsule, plane sets (boxes, Platonic solids),
+    torus, triply periodic surfaces for sponges (gyroid, Schwarz P);
+  - **operators:** union, subtract, intersect, smooth and hard;
+  - **noise displacement:** brain-like folds come from ridged noise on a
+    sphere;
+  - per-node material layers.
+
+  All of it is evaluated geodesically in H³, in the structure's own chart.
+  Fields that aren't exact distances carry a Lipschitz bound, so meshing and
+  culling stay correct.
+- **Gravity per type:** toward chain axes (trees), toward a centre, or along
+  the surface normal (the SDF gradient). Blended between neighbours as today.
+  Concave shapes such as sponge interiors need a rule chosen with the user.
+- **Layout:** a new generator version chooses a structure type per slot from
+  content weights. Worlds saved with v1–v3 keep their trees.
+- **Gameplay is surface-agnostic.** Growths, homes, the wake-up site and
+  coverage rules read a surface record:
+  - "up"
+  - material and depth
+  - a stable region id
+  - size and curvature
+  - tags
+
+  They never read chain coordinates. Trees provide region ids from their
+  chains, and other types from a hash of surface position.
+- **Far LOD for non-tree types:** a coarse mesh baked from the SDF per
+  structure, cached. This is the main performance risk, so probe it early.
+- **Look:** chains keep bark shading. Other materials get pixel textures per
+  the art direction, reviewed in the running shader.
+
+### Tasks
+
+| # | Task | Level | Agent | Needs | Done when |
+|---|---|---|---|---|---|
+| S.1 | **Sets the pattern.** Write the structure spec: the `Structure` interface, the surface record, the shape-graph format, and the gravity, material and far-LOD contracts. Decide the concave-gravity rule with the user | L4 | C + user review | | Spec in `docs/STRUCTURES.md`, approved |
+| S.2 | A surface query for gameplay. Trees implement it from chains; growth spots and homes key on its region ids | L3 | C | S.1 | Growth and home tests pass. No fingerprints change. **Lands before 3.1**, so phase 3 ports use it |
+| S.3 | The `Structure` interface in `h3-terrain`, with trees wrapped as the first type | L3 | C | S.1 | v1–v3 golden tests unchanged |
+| S.4 | H³ SDF primitives and operators with Lipschitz bounds: sphere, plane sets, capsule, union, subtract, intersect, smooth versions | L3 | C | S.3 | Tests for sign, bounds, and agreement across neighbouring charts |
+| S.5 | More primitives on the S.4 pattern (torus, gyroid and Schwarz sponges, each Platonic solid) | L2 | B | S.4 | The same tests per primitive |
+| S.6 | Deterministic noise in H³ and noise displacement, with bounds | L3 | C | S.4 | Same value from every chart. Meshing finds no cracks |
+| S.7 | The shape graph read from content, and checked by `mod validate` | L3 | C | S.4, 2.1 | An example structure loads from JSON and meshes |
+| S.8 | Materials as a registry (plan task 5.3, moved here) and material layers per structure | L3 | C | 2.1 | v1–v3 golden tests unchanged. A layered sphere shows its bands |
+| S.9 | Gravity models per type, and blending between types | L3 | C | S.3 | You can walk all the way around a sphere and a cube. Trees are unchanged |
+| S.10 | **Sets the pattern.** Layout: structure type per slot from content weights, as a new generator version | L4 | C + user review | S.3, S.7 | Old worlds are unchanged. A new world mixes types deterministically |
+| S.11 | Far LOD for non-tree types: cached coarse meshes baked from the SDF, with culling bounds | L4 | C | S.3 | `h3-cli probe all` within budget with a mixed world in view |
+| S.12 | Gameplay on any structure: placement rules for growths, homes, the wake-up site and moss and lichen read the surface record; currents between any structures | L3 | C | S.2, 3.1 | A non-tree world is playable from waking to crafting |
+| S.13 | Shading: generic pixel-texture materials for non-tree surfaces, per the art direction | L3 | C + art review | S.8 | Reviewed in the running shader at close and gameplay distances |
+| S.14 | Base structure types: sphere cluster, sponge, brain-like, Platonic solids | L2 | B (brain-like: C) | S.7, S.9, S.13 | Each loads, meshes, can be walked on, and passes review |
+| S.15 | A new structure type from existing primitives and operators, once S.7 exists | L1 | A | S.7 | Loads, and passes `mod validate` and its mesh test |
+
+**Order:** S.1 can start now, since it is design only. S.2 and S.3 come
+before phase 3. S.4–S.11 run beside phase 3: terrain is its own crate, and
+gameplay only uses S.2's query. S.12 belongs with phase 3's ports. S.13–S.15
+come after.
 
 ## Risks
 
