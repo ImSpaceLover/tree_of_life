@@ -103,7 +103,21 @@ const UI := {
 	"leather": preload("res://ui_audio/Bag-Leather.wav"),
 	"canvas": preload("res://ui_audio/Bag-Canvas.wav"),
 }
+const PERSONAL := {
+	"land": preload("res://environment_audio/land.wav"),
+	"hurt": preload("res://environment_audio/hurt.wav"),
+	"death": preload("res://environment_audio/death.wav"),
+	"rebirth": preload("res://environment_audio/rebirth.wav"),
+}
+var _body := AudioStreamPlayer.new()
+var _branch := AudioStreamPlayer.new()
+var _next_creak := 9.0
+var _fall := 0.0
+var _previous := {}
+var _duck := 0.0
 const AMBIENCE := {
+	"leaves": preload("res://environment_audio/leaves.wav"),
+	"bugs": preload("res://environment_audio/bugs.wav"),
 	"wind": preload("res://environment_audio/wind.wav"),
 	"current": preload("res://environment_audio/current.wav"),
 }
@@ -121,6 +135,12 @@ var _ui := {}
 
 func _ready() -> void:
 	Mixer.setup()
+	_body.bus = &"Effects"
+	add_child(_body)
+	_branch.bus = &"Ambience"
+	_branch.stream = preload("res://environment_audio/creak.wav")
+	_branch.volume_db = -14
+	add_child(_branch)
 	for key in AMBIENCE:
 		var layer := AudioStreamPlayer.new()
 		layer.bus = &"Ambience"
@@ -146,8 +166,40 @@ func _loop(source: AudioStreamWAV) -> AudioStreamWAV:
 	return stream
 
 
+# Reuse the snapshot already built for the HUD. A fatal hit plays only death.
+func player_snapshot(now: Dictionary, delta: float) -> void:
+	if not world.is_living() or world.audio_speed() <= 0.0:
+		_previous = {}
+		_fall = 0.0
+		return
+	var before := _previous
+	_previous = now
+	if before.is_empty() or before.world != now.world:
+		_fall = 0.0
+		return
+	if before.life != now.life:
+		_personal("death" if now.life == "dead" else "rebirth", -3.0)
+	elif now.life == "alive":
+		if now.health < before.health:
+			_personal("hurt", -6.0)
+		elif now.mode == "walking" and _fall >= 0.22 and _duck <= 0:
+			_personal("land", lerpf(-12.0, -5.0, minf(_fall, 1.0)))
+	_fall = _fall + delta if now.mode == "falling to surface" and now.life == "alive" else 0.0
+
+
+func _personal(key: String, gain: float) -> void:
+	_body.stream = PERSONAL[key]
+	_body.volume_db = gain
+	_body.pitch_scale = _rng.randf_range(0.96, 1.04) if key in ["land", "hurt"] else 1.0
+	_body.play()
+	_duck = 0.0 if key == "land" else minf(_body.stream.get_length(), 0.85)
+
+
 func _environment(delta: float, active: bool) -> void:
 	if not active:
+		_branch.stop()
+		_body.stop()
+		_duck = 0.0
 		_sample_in = 0.0
 		for layer in _ambient.values():
 			if layer.playing:
@@ -158,8 +210,17 @@ func _environment(delta: float, active: bool) -> void:
 	if _sample_in <= 0.0:
 		_sample_in = 0.1
 		_flow = clampf(world.current_strength(), 0.0, 1.0)
-	_fade(_ambient.wind, 0.16, delta)
-	_fade(_ambient.current, 0.37 * _flow, delta)
+	_next_creak -= delta
+	if _next_creak <= 0.0:
+		_next_creak = _rng.randf_range(17.0, 42.0)
+		_branch.pitch_scale = _rng.randf_range(0.82, 1.1)
+		if _duck <= 0:
+			_branch.play()
+	var bed := 0.4 if _duck > 0 else 1.0
+	_fade(_ambient.wind, 0.14 * bed, delta)
+	_fade(_ambient.current, 0.30 * _flow * bed, delta)
+	_fade(_ambient.leaves, (0.13 + 0.09 * _flow) * bed, delta)
+	_fade(_ambient.bugs, 0.11 * (1.0 - _flow) * bed, delta)
 
 
 func _fade(layer: AudioStreamPlayer, target: float, delta: float) -> void:
@@ -200,6 +261,7 @@ func step() -> void:
 func _process(delta: float) -> void:
 	var living: bool = world.is_living()
 	var speed: float = world.audio_speed()
+	_duck = maxf(0.0, _duck - delta)
 	_environment(delta, living and speed > 0.0)
 	if speed <= 0.0:
 		_cooldown.clear()
@@ -265,12 +327,13 @@ func _sync(sources: Array, speed: float) -> void:
 			voice = AudioStreamPlayer3D.new()
 			voice.bus = &"Effects"
 			voice.stream = _streams[item.cue]
-			voice.volume_db = -11.0
 			voice.unit_size = 2.0
 			voice.max_distance = RANGE_M
 			voice.max_db = -5.0
 			add_child(voice)
 			_loops[id] = voice
+		var crowd := 10.0 * log(maxf(1.0, keep.size() / 2.0)) / log(10.0)
+		voice.volume_db = -11.0 - crowd - (6.0 if _duck > 0 else 0.0)
 		voice.position = item.at
 		voice.pitch_scale = speed
 		if not voice.playing:
@@ -299,5 +362,6 @@ func _play(cue: String, at: Vector3) -> void:
 	voice.position = at
 	voice.stream = BANK[cue]
 	voice.volume_db = -8.0 if cue.begins_with("step/") else -5.0
+	voice.volume_db -= minf(6.0, 0.6 * _voices.filter(func(v): return v.playing).size())
 	voice.pitch_scale = _rng.randf_range(0.95, 1.05) if cue.contains("/") or cue in ["pickup", "gather", "fill", "build"] else 1.0
 	voice.play()

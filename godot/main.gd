@@ -77,6 +77,7 @@ func _ready() -> void:
 	hud.world = world
 	hud.camera = cam
 	add_child(hud)
+	hud.player_snapshot.connect(sounds.player_snapshot)
 	hud.menu.button_pressed.connect(sounds.click)
 	hud.living.button_pressed.connect(sounds.click)
 	hud.living.pouch_opened.connect(sounds.pouch)

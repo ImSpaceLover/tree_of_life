@@ -89,6 +89,29 @@ func _test() -> void:
 		var last: int = player._last_step.get("moss", 0)
 		player.step()
 		assert(player._last_step.moss != last)
+	var state := {"world":"default", "life":"alive", "health":100, "mode":"walking"}
+	player.player_snapshot(state, 0.1)
+	assert(not player._body.playing)
+	var air := state.duplicate()
+	air.mode = "falling to surface"
+	player.player_snapshot(air, 0.3)
+	player.player_snapshot(state, 0.01)
+	assert(player._body.stream == player.PERSONAL.land)
+	var hit := state.duplicate()
+	hit.health = 60
+	player.player_snapshot(hit, 0.01)
+	assert(player._body.stream == player.PERSONAL.hurt)
+	var dead := state.duplicate()
+	dead.life = "dead"
+	dead.health = 0
+	player.player_snapshot(dead, 0.01)
+	assert(player._body.stream == player.PERSONAL.death)
+	player.player_snapshot(state, 0.01)
+	assert(player._body.stream == player.PERSONAL.rebirth)
+	player._next_creak = 0
+	player._process(1.0)
+	assert(player._branch.playing and player._ambient.bugs.playing and player._ambient.leaves.playing)
+	assert(player._loops[1].volume_db < -16.0)
 	mock.flow = 1.0
 	player._process(0.5)
 	assert(player._ambient.wind.bus == &"Ambience" and player._ambient.wind.playing)
@@ -102,6 +125,7 @@ func _test() -> void:
 	player._process(0.1)
 	assert(player._loops.is_empty() and not player._ambient.wind.playing)
 	assert(player._voices.filter(func(v): return v.stream in [player.BANK["dig/bark"], player.BANK["dig/wood"]]).size() == 1)
+	assert(not player._body.playing and not player._branch.playing and not player._ambient.leaves.playing)
 	mock.speed = 0.0
 	player._process(0)
 	assert(player._loops.is_empty())

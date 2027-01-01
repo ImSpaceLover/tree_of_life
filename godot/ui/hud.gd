@@ -4,6 +4,8 @@ extends CanvasLayer
 ## and the console (F9). Everything is built in code so there is no scene to
 ## keep in sync with the extension.
 
+signal player_snapshot(state: Dictionary, delta: float)
+
 const Options := preload("res://ui/player_settings.gd")
 var _options := Options.new()
 var _resolution: OptionButton
@@ -819,6 +821,7 @@ func _on_world_events(batch: PackedStringArray) -> void:
 func _process(delta: float) -> void:
 	var before := _hud
 	_hud = world.hud()
+	player_snapshot.emit(_hud, delta)
 	var h := _hud
 	if not before.is_empty() and before["world"] == h["world"]:
 		_tell(before, h)
