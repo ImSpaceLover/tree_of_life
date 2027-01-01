@@ -7,13 +7,13 @@ Before making or changing any player, creature, prop, terrain, material, texture
 - Review materials in the running shader at close and gameplay distances. For UI, also check the smallest readable slot. Label incomplete work explicitly and name any checks you could not run.
 - When the user revises a choice, update the relevant guide, prompt or test in the same change. Keep this section outside generated tool blocks.
 
-# Architecture: the game moves to an ECS
+# Architecture: the game moves to our own ECS, with the base game as a pack
 
-The user has decided that the game simulation moves to an entity component system. Before any gameplay, save, content or mod change, read [docs/ECS.md](docs/ECS.md): its status table says where the work stands and what comes next, and it says how to add components, systems, resources and templates. The design is in [the ECS rewrite plan](docs/ECS-REWRITE-PLAN.md), and modding builds on it ([the modding plan](docs/MODDING-PLAN.md)).
+The user decided in January 2027 that the game simulation moves to an entity component system of our own inside `h3-engine`, migrated in place on the branch `ecs`, with the base game loaded as the pack `base` from `content/base/`. Before any gameplay, save, content or mod change, read [docs/ECS.md](docs/ECS.md): its status table says where the work stands and what comes next, and it says how to add components, systems, resources and content. The design and phases are in [the ECS plan](docs/ECS-REWRITE-PLAN.md), and modding builds on it ([the modding plan](docs/MODDING-PLAN.md)).
 
+- Work on the branch `ecs`. `main` takes hotfixes only, and each one is merged into `ecs` at once.
 - Continue from the first unfinished row of the status table in `docs/ECS.md`, and update that row in the same commit as the work.
-- Until the switch-over, don't start new gameplay features in the old `World` in areas whose phase has started. Don't add another entity framework.
-- Systems never name content. Keep ordering and randomness deterministic, as `docs/ECS.md` describes.
+- Don't add another entity framework or ECS crate. Systems never name content. Keep ordering and randomness deterministic, as `docs/ECS.md` describes.
 - When the user revises an ECS decision, update `docs/ECS.md` and the plan in the same change. Keep this section outside generated tool blocks.
 
 <!-- gitnexus:start -->

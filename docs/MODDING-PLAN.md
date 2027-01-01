@@ -4,9 +4,12 @@ Written 1 January 2027 after a read-through of the code. **Baseline:** branch
 `codex/mod-support` (HEAD `636f711`), the newest branch. It adds mod packs on top
 of `main` (`e25e838`). Nothing here is built yet. This is a plan, not a record.
 
-**Superseded in part:** the game moves to an ECS ([ECS-REWRITE-PLAN.md](ECS-REWRITE-PLAN.md),
-status in [ECS.md](ECS.md)). Phases 1, 3 and 5 below happen as part of that
-rewrite. Phase 0 and phases 2, 4, 6–8 still hold.
+**Superseded in part:** the game moves to our own ECS with the base game as the
+pack `base`, on the branch `ecs` ([ECS-REWRITE-PLAN.md](ECS-REWRITE-PLAN.md),
+status in [ECS.md](ECS.md)). Phases 1–3 and 5 below happen as part of that
+work. Phase 4 comes with phase 3 there, and phases 6–8 with phase 5. Phase 0
+still holds: its save and tooling items are that plan's phase 0, and the rest
+can land on `ecs` at any time. The findings and the content-id table below still hold.
 
 ## Where we are
 
