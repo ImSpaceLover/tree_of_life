@@ -15,10 +15,7 @@
   - **trees are one structure type among several** (spheres, sponges,
     brain-like forms, Platonic solids…), defined as content. Gameplay reads the
     terrain only through a surface query, never through chains (track S in
-    the plan);
-  - **generation is hierarchical and can be queried deterministically:** coarse
-    levels decide fine ones. Distant terrain is drawn from summaries, for a
-    practically unlimited view distance (track S).
+    the plan).
 - **Design and phases:** [ECS-REWRITE-PLAN.md](ECS-REWRITE-PLAN.md).
 - **Modding:** [MODDING-PLAN.md](MODDING-PLAN.md) and [MODS.md](MODS.md).
 - **Which tasks you may take:** see [Who can do what](#who-can-do-what).
@@ -39,11 +36,11 @@ their level (L1–L4) and agent class (A–C), are in
 | 3. Components and content ids out of systems | Not started | 3.1–3.10 | L1–L4 | A, B, C |
 | 4. Saves | Not started | 4.1–4.4 | L1–L4 | A, B, C |
 | 5. Presentation, terrain content, mod API 2 | Not started | 5.1–5.6 | L1–L4 | A, B, C |
-| S. Structures (trees as one type) | Not started. S.1 can start now; S.2 and S.3 before phase 3 | S.1–S.22 | L1–L4 | A, B, C |
+| S. Structures (trees as one type) | Not started. S.1 can start now; S.2 and S.3 before phase 3 | S.1–S.15 | L1–L4 | A, B, C |
 
 **Open now, by class.** Update this list whenever a task finishes.
 
-- **C:** 0.1 (scenario language, on the critical path), 0.8 (content header in saves), S.1 (structure spec) and S.16 (generation hierarchy), both with the user
+- **C:** 0.1 (scenario language, on the critical path), 0.8 (content header in saves), S.1 (structure spec, with the user)
 - **B:** 0.4 (sort the tests), 0.7 (keep unknown item stacks), 0.9 (`mod_smoke` in CI)
 - **A:** 0.5 (probe baseline), 0.6 (`h3-cli mod validate`)
 
