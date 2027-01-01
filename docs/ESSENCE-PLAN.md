@@ -58,6 +58,14 @@ Where this plan and an older one disagree, this one holds. The look is in the
 
 ## 3. Currents (done)
 
+> **Revised by the user (January 2027), not built yet:** there is no pale
+> side of the sky. Currents are random straight lines through the whole of
+> space, each with its own direction of flow, and no common source. Giant
+> regions (trees among them) sit on them, and you travel between regions along
+> them. Worlds already generated keep the current lines and light they have.
+> The work is task S.16 in [the ECS plan](ECS-REWRITE-PLAN.md). The text
+> below describes what is built today.
+
 A current is an essence that gives life. It came first: trees grow from seeds
 that were caught in it.
 

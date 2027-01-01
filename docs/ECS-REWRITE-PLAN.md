@@ -313,7 +313,7 @@ edits. But everything that feeds it assumes trees:
 | Materials | Bark, heartwood and resin come from depth relative to the capsule radius | `materials.rs` |
 | Far level of detail | Beyond the voxel range, trees are drawn as tubes of their chains | `tubes.rs`, `lod.rs` |
 | Surface coordinates | Bark shading, growth spots (`chain, ring, side`), homes, the wake-up site and moss and lichen coverage by branch radius | `shaders/hyper.gdshader`, `growths.rs`, `homes.rs`, `start.rs` |
-| Currents | Lines from tree to tree | `tree/v3/lines.rs`, `currents.rs` |
+| Currents | Lines from tree to tree, all leading away from the pale side of the sky (`lorentz::LIGHT`), which is also the light source. The user has removed the pale side: see S.16 | `tree/v3/lines.rs`, `currents.rs`, `lorentz.rs`, `shine.rs` |
 
 Two primitives exist already (`Capsule::ball`, `Capsule::half_space`). There
 is no noise and no general boolean operators at generation time.
@@ -374,6 +374,7 @@ is no noise and no general boolean operators at generation time.
 | S.13 | Shading: generic pixel-texture materials for non-tree surfaces, per the art direction | L3 | C + art review | S.8 | Reviewed in the running shader at close and gameplay distances |
 | S.14 | Base structure types: sphere cluster, sponge, brain-like, Platonic solids | L2 | B (brain-like: C) | S.7, S.9, S.13 | Each loads, meshes, can be walked on, and passes review |
 | S.15 | A new structure type from existing primitives and operators, once S.7 exists | L1 | A | S.7 | Loads, and passes `mod validate` and its mesh test |
+| S.16 | **Sets the pattern.** No pale side of the sky (user decision). Currents become random straight lines through all space: an isometry-invariant line process, generated locally and deterministically, each line with its own flow direction. Regions sit on them. Replace what `lorentz::LIGHT` does today: tree growth direction, fruit and moon light, tree orientation, the sky, the `sun` console command and the K key. The new light source is still to be decided with the user. New generator version; old worlds keep v3 lines | L4 | C + user review | S.3, S.10 | New worlds: line density the same everywhere, lines generated the same from any chart. Old worlds unchanged. Lighting reviewed in the running shader |
 
 **Order:** S.1 can start now, since it is design only. S.2 and S.3 come
 before phase 3. S.4–S.11 run beside phase 3: terrain is its own crate, and

@@ -36,7 +36,7 @@ their level (L1–L4) and agent class (A–C), are in
 | 3. Components and content ids out of systems | Not started | 3.1–3.10 | L1–L4 | A, B, C |
 | 4. Saves | Not started | 4.1–4.4 | L1–L4 | A, B, C |
 | 5. Presentation, terrain content, mod API 2 | Not started | 5.1–5.6 | L1–L4 | A, B, C |
-| S. Structures (trees as one type) | Not started. S.1 can start now; S.2 and S.3 before phase 3 | S.1–S.15 | L1–L4 | A, B, C |
+| S. Structures (trees as one type) | Not started. S.1 can start now; S.2 and S.3 before phase 3 | S.1–S.16 | L1–L4 | A, B, C |
 
 **Open now, by class.** Update this list whenever a task finishes.
 
