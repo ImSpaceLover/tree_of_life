@@ -12,5 +12,6 @@ h3-game = { path = "../crates/h3-game" }
 h3-script = { path = "../crates/h3-script" }
 h3-sim = { path = "../crates/h3-sim" }
 rayon = "1"
+nanoserde = { version = "0.2.1", default-features = false, features = ["json", "std"] }
 
 [dev-dependencies]

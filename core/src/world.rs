@@ -11,6 +11,7 @@ pub mod items;
 pub mod kinds;
 pub mod lights;
 mod minds;
+pub mod mods;
 mod placing;
 mod saving;
 pub mod spells;

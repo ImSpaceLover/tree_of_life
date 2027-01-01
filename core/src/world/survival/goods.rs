@@ -331,8 +331,22 @@ pub static GOODS: &[Good] = &[
     ),
 ];
 
+pub fn all_goods() -> impl Iterator<Item = &'static Good> {
+    GOODS.iter().chain(
+        super::super::mods::active()
+            .into_iter()
+            .flat_map(|r| r.items.iter()),
+    )
+}
+pub fn all_recipes() -> impl Iterator<Item = &'static Recipe> {
+    RECIPES.iter().chain(
+        super::super::mods::active()
+            .into_iter()
+            .flat_map(|r| r.recipes.iter()),
+    )
+}
 pub fn good(id: &str) -> Option<&'static Good> {
-    GOODS.iter().find(|g| g.id == id)
+    all_goods().find(|g| g.id == id)
 }
 
 /// What a growth's `gives` calls it, as the table has it.
@@ -343,7 +357,7 @@ pub(super) fn id_of(name: &str) -> &'static str {
 }
 
 pub(in crate::world) fn kinds() -> impl Iterator<Item = Item> {
-    GOODS.iter().map(|g| Item {
+    all_goods().map(|g| Item {
         id: g.id.into(),
         label: g.label.into(),
         color: [0.8, 0.6, 0.35],
@@ -562,7 +576,7 @@ pub static RECIPES: &[Recipe] = &[
 ];
 
 pub fn recipe(makes: &str) -> Option<&'static Recipe> {
-    RECIPES.iter().find(|r| r.makes == makes)
+    all_recipes().find(|r| r.makes == makes)
 }
 
 /// What works from the pouch, and what makes it stronger when it lies next to it.

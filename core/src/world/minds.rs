@@ -42,7 +42,10 @@ impl Minds {
         let mut errors = vec![];
         for kind in &KINDS {
             let (name, built_in) = kind.script;
-            let file = self.dir.as_ref().map(|d| d.join(name));
+            let file = super::mods::active()
+                .and_then(|r| r.scripts.get(kind.name))
+                .cloned()
+                .or_else(|| self.dir.as_ref().map(|d| d.join(name)));
             let changed = file
                 .as_ref()
                 .and_then(|f| std::fs::metadata(f).and_then(|m| m.modified()).ok());

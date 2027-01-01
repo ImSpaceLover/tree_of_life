@@ -660,7 +660,7 @@ pub(crate) fn pockets() -> VarDictionary {
 /// Everything there is to carry: id → what the interface says and shows.
 pub(crate) fn all_goods() -> VarDictionary {
     let mut d = VarDictionary::new();
-    for g in goods::GOODS {
+    for g in goods::all_goods() {
         let mut one = VarDictionary::new();
         one.set("label", g.label);
         one.set("model", g.model);
@@ -687,7 +687,7 @@ pub(crate) fn recipes() -> Array<VarDictionary> {
         d.set("n", &PackedInt32Array::from(n));
         d
     };
-    goods::RECIPES.iter().map(one).collect()
+    goods::all_recipes().map(one).collect()
 }
 
 /// Keep the expensive walk off the per-frame HUD path.

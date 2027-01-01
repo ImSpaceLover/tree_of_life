@@ -53,6 +53,8 @@ func _ready() -> void:
 
 	Controls.setup()
 	world = ClassDB.instantiate("HyperWorld")
+	var mods: Dictionary = world.mod_info()
+	Worlds.select_profile(mods)
 	add_child(world)
 	world.attach(cam, sky_mat)
 	wick = Wick.new()
@@ -68,6 +70,7 @@ func _ready() -> void:
 	add_child(threads)
 
 	var sounds := preload("res://sound.gd").new()
+	sounds.load_overrides(mods.sounds)
 	sounds.world = world
 	sounds.creatures = creatures
 	wick.footfall.connect(sounds.step)

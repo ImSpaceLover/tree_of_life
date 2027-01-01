@@ -133,23 +133,43 @@ var _last_step := {}
 var _ui := {}
 
 
+var _overrides := {}
+
+
+func load_overrides(paths: Dictionary) -> void:
+	for key in paths:
+		if not (BANK.has(key) or LOOPS.has(key) or AMBIENCE.has(key) or PERSONAL.has(key) or UI.has(key) or key == "creak"):
+			push_warning("Unknown mod sound: " + key)
+			continue
+		var clip := AudioStreamWAV.load_from_file(paths[key])
+		if not clip or clip.get_length() <= 0.0:
+			push_warning("Invalid mod sound: " + key)
+			continue
+		clip.loop_mode = AudioStreamWAV.LOOP_DISABLED
+		_overrides[key] = clip
+
+
+func _clip(bank: Dictionary, key: String) -> AudioStreamWAV:
+	return _overrides.get(key, bank[key])
+
+
 func _ready() -> void:
 	Mixer.setup()
 	_body.bus = &"Effects"
 	add_child(_body)
 	_branch.bus = &"Ambience"
-	_branch.stream = preload("res://environment_audio/creak.wav")
+	_branch.stream = _overrides.get("creak", preload("res://environment_audio/creak.wav"))
 	_branch.volume_db = -14
 	add_child(_branch)
 	for key in AMBIENCE:
 		var layer := AudioStreamPlayer.new()
 		layer.bus = &"Ambience"
-		layer.stream = _loop(AMBIENCE[key])
+		layer.stream = _loop(_clip(AMBIENCE, key))
 		layer.volume_db = -80.0
 		add_child(layer)
 		_ambient[key] = layer
 	for key in LOOPS:
-		_streams[key] = _loop(LOOPS[key])
+		_streams[key] = _loop(_clip(LOOPS, key))
 	for key in ["click", "bag"]:
 		var player := AudioStreamPlayer.new()
 		player.bus = &"UI"
@@ -188,7 +208,7 @@ func player_snapshot(now: Dictionary, delta: float) -> void:
 
 
 func _personal(key: String, gain: float) -> void:
-	_body.stream = PERSONAL[key]
+	_body.stream = _clip(PERSONAL, key)
 	_body.volume_db = gain
 	_body.pitch_scale = _rng.randf_range(0.96, 1.04) if key in ["land", "hurt"] else 1.0
 	_body.play()
@@ -236,12 +256,12 @@ func _fade(layer: AudioStreamPlayer, target: float, delta: float) -> void:
 
 
 func click() -> void:
-	_ui.click.stream = UI.click
+	_ui.click.stream = _clip(UI, "click")
 	_ui.click.play()
 
 
 func pouch(material: String) -> void:
-	_ui.bag.stream = UI.get(material, UI.leather)
+	_ui.bag.stream = _clip(UI, material if material in ["canvas", "leather"] else "leather")
 	_ui.bag.play()
 
 
@@ -360,7 +380,7 @@ func _play(cue: String, at: Vector3) -> void:
 		add_child(voice)
 		_voices.append(voice)
 	voice.position = at
-	voice.stream = BANK[cue]
+	voice.stream = _clip(BANK, cue)
 	voice.volume_db = -8.0 if cue.begins_with("step/") else -5.0
 	voice.volume_db -= minf(6.0, 0.6 * _voices.filter(func(v): return v.playing).size())
 	voice.pitch_scale = _rng.randf_range(0.95, 1.05) if cue.contains("/") or cue in ["pickup", "gather", "fill", "build"] else 1.0

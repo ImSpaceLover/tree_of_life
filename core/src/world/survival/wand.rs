@@ -149,6 +149,7 @@ pub enum Spell {
     Bind,
 }
 
+#[derive(Clone, Copy)]
 pub struct About {
     /// Its name in saves is that of its graft.
     pub graft: &'static str,
@@ -194,7 +195,10 @@ impl Spell {
             a("graft_sail", "Sail", 1.0, false),
             a("graft_bind", "Bind", 15., false),
         ];
-        &ALL[self as usize]
+        let base = &ALL[self as usize];
+        super::super::mods::active()
+            .and_then(|r| r.spells.get(base.graft))
+            .unwrap_or(base)
     }
 
     pub fn of_graft(id: &str) -> Option<Spell> {

@@ -15,6 +15,7 @@ pub const KIND_MAYFLY: u32 = 9;
 
 /// What it does to you when it gets close: health, how far (m) from its middle it reaches,
 /// ticks between two, and how fast (m/s) it throws you.
+#[derive(Clone)]
 pub(super) struct Bite {
     pub damage: f64,
     pub reach: f64,
@@ -23,6 +24,7 @@ pub(super) struct Bite {
 }
 
 /// What it throws at you from afar.
+#[derive(Clone)]
 pub(super) struct Shot {
     pub damage: f64,
     /// How far it aims (m) and how fast the thing flies (m/s).
@@ -34,6 +36,7 @@ pub(super) struct Shot {
     pub color: [f32; 3],
 }
 
+#[derive(Clone)]
 pub struct Kind {
     pub id: u32,
     pub name: &'static str,
@@ -221,7 +224,9 @@ pub static KINDS: [Kind; 7] = [
 impl Kind {
     /// The kind of creature with this number, if it is one.
     pub fn of(id: u32) -> Option<&'static Kind> {
-        KINDS.iter().find(|k| k.id == id)
+        super::mods::active()
+            .and_then(|r| r.creatures.get(&id))
+            .or_else(|| KINDS.iter().find(|k| k.id == id))
     }
 
     /// It never hurts you.

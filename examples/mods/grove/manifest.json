@@ -1,0 +1,13 @@
+{
+  "api": 1,
+  "id": "grove",
+  "version": "1.0.0",
+  "items": [
+    {"id":"tonic", "label":"Leaf tonic", "model":"sap", "about":"Restores 18 health and 8 mana", "stack":8, "health":18, "mana":8}
+  ],
+  "recipes": [
+    {"makes":"tonic", "needs":{"leaf":2,"sap":1}}
+  ],
+  "mana": {"graft_bolt":9},
+  "creatures": {"spider":{"toughness":1.2,"damage":6}}
+}

@@ -3,6 +3,17 @@ class_name Worlds
 ## earlier ones, a picture, and what the list says about it.
 
 const ROOT := "user://worlds/"
+static var _root := ROOT
+
+
+# Never open a world whose item names the current registry cannot resolve.
+static func select_profile(info: Dictionary) -> void:
+	_root = ROOT
+	if not info.packs.is_empty():
+		var signature: String = info.packs + "|" + info.items
+		_root = "user://mod_worlds/" + signature.sha256_text() + "/"
+		print("Active mods: ", info.packs, "  Worlds: ", _root)
+
 const NOW := "now.tol"
 const HAND := "hand.tol"
 ## How the world was before you went back to an earlier save.
@@ -21,7 +32,7 @@ const LONGEST_NAME := 24
 
 
 static func dir(id: String) -> String:
-	return ROOT + id + "/"
+	return _root + id + "/"
 
 
 static func path(id: String, file := NOW) -> String:
@@ -60,9 +71,9 @@ static func tell(id: String, news: Dictionary) -> bool:
 ## All worlds that can be opened, the one you played last first.
 static func all() -> Array:
 	var found := []
-	if not DirAccess.dir_exists_absolute(ROOT):
+	if not DirAccess.dir_exists_absolute(_root):
 		return found
-	for id in DirAccess.get_directories_at(ROOT):
+	for id in DirAccess.get_directories_at(_root):
 		if not saves(id).is_empty():
 			found.append(about(id))
 	found.sort_custom(func(a, b): return a["last"] > b["last"] or (a["last"] == b["last"] and a["id"].naturalnocasecmp_to(b["id"]) > 0))
@@ -189,6 +200,8 @@ static func remove(id: String) -> bool:
 
 ## Saves from before there were worlds: each becomes a world of its own.
 static func adopt() -> void:
+	if _root != ROOT:
+		return
 	var old := {"autosave.tol": "Old trees", "world.tol": "Saved trees", "autosave.tol.unread": "Unread trees"}
 	for file in DirAccess.get_files_at("user://"):
 		var n := file.trim_prefix("trees-").trim_suffix(".tol")

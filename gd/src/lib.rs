@@ -129,6 +129,10 @@ pub struct HyperWorld {
 #[godot_api]
 impl INode3D for HyperWorld {
     fn init(base: Base<Node3D>) -> Self {
+        let path = godot::classes::ProjectSettings::singleton().globalize_path("user://mods");
+        if let Err(error) = h3core::world::mods::install(std::path::Path::new(&path.to_string())) {
+            godot_warn!("Mods disabled: {error}");
+        }
         HyperWorld {
             base,
             world: World::new(WorldParams::default()),
@@ -511,6 +515,26 @@ impl HyperWorld {
     #[func]
     fn pockets(&self) -> VarDictionary {
         slice::pockets()
+    }
+
+    #[func]
+    fn mod_info(&self) -> VarDictionary {
+        let mut info = VarDictionary::new();
+        let mut sounds = VarDictionary::new();
+        if let Some(registry) = h3core::world::mods::active() {
+            info.set("packs", registry.packs.join(",").as_str());
+            let mut ids: Vec<_> = h3core::world::survival::goods::all_goods()
+                .filter(|g| g.id.contains(':'))
+                .map(|g| g.id)
+                .collect();
+            ids.sort_unstable();
+            info.set("items", ids.join(",").as_str());
+            for (cue, path) in &registry.sounds {
+                sounds.set(cue.as_str(), path.to_string_lossy().as_ref());
+            }
+        }
+        info.set("sounds", &sounds);
+        info
     }
 
     #[func]
