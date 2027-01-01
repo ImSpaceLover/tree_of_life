@@ -226,9 +226,13 @@ content-id check; written in phase 0), `tools/smoke.sh` and a playable game.
 
 ### Phase 3: entity state becomes components, and content ids leave systems
 
+Gameplay reads the terrain only through S.2's surface query, never through
+tree chains, rings or capsules, so every port works on all structure types.
+S.2 must be done before 3.1 starts.
+
 | # | Task | Level | Agent | Needs | Done when |
 |---|---|---|---|---|---|
-| 3.1 | **Sets the pattern.** Creatures: walkers, lift, waiting, minds and orders, activation, homes and wild spawning as components and systems. Remove their content-id branches | L3 | C + user review | Phase 2 | `ecs-check.sh` passes. Creature Godot tests run. Porting-table rows filled |
+| 3.1 | **Sets the pattern.** Creatures: walkers, lift, waiting, minds and orders, activation, homes and wild spawning as components and systems. Remove their content-id branches | L3 | C + user review | Phase 2, S.2 | `ecs-check.sh` passes. Creature Godot tests run. Porting-table rows filled |
 | 3.2 | Combat: bites, shots, bolts, flashes, damage, deaths and loot | L3 | C | 3.1 | As 3.1, plus the fight tests |
 | 3.3 | Items: lying items, inventory, crafting, stations | L2 | B | 3.1 | As 3.1, plus the item, loom and drag tests |
 | 3.4 | **Sets the pattern.** Spell effect primitives. Spells become templates that spawn effect entities. Modifiers become parameter changes. Wands and webs become entities | L4 | C + user review | 3.2 | Survival and splinter tests pass, or changes are recorded. Each spell has a scenario |
